@@ -1,0 +1,192 @@
+// Public constants of upstream `src/platform/input/constants.js` (playcanvas ABI: names and values are upstream's).
+// Internal code uses the enums; the `const`s are the exported names. Bootstrapped by scripts/gen-constants.mjs.
+
+// ACTION_*
+export enum InputAction: int { Mouse = 0, Keyboard = 1, Gamepad = 2 }
+export const string ACTION_MOUSE = "mouse";
+export const string ACTION_KEYBOARD = "keyboard";
+export const string ACTION_GAMEPAD = "gamepad";
+const string[] inputActionNames = [ACTION_MOUSE, ACTION_KEYBOARD, ACTION_GAMEPAD];
+export string inputActionAbi(InputAction v) { return inputActionNames[v.abi]; }
+export InputAction? inputActionFrom(string s) { return InputAction.from(inputActionNames.indexOf(s)); }
+
+// AXIS_*
+export enum InputAxis: int { MouseX = 0, MouseY = 1, PadLX = 2, PadLY = 3, PadRX = 4, PadRY = 5, Key = 6 }
+export const string AXIS_MOUSE_X = "mousex";
+export const string AXIS_MOUSE_Y = "mousey";
+export const string AXIS_PAD_L_X = "padlx";
+export const string AXIS_PAD_L_Y = "padly";
+export const string AXIS_PAD_R_X = "padrx";
+export const string AXIS_PAD_R_Y = "padry";
+export const string AXIS_KEY = "key";
+const string[] inputAxisNames = [
+  AXIS_MOUSE_X, AXIS_MOUSE_Y, AXIS_PAD_L_X, AXIS_PAD_L_Y, AXIS_PAD_R_X, AXIS_PAD_R_Y, AXIS_KEY
+];
+export string inputAxisAbi(InputAxis v) { return inputAxisNames[v.abi]; }
+export InputAxis? inputAxisFrom(string s) { return InputAxis.from(inputAxisNames.indexOf(s)); }
+
+// KEY_*
+export enum Key: int {
+  Backspace = 8, Tab = 9, Return = 13, Shift = 16, Control = 17, Alt = 18, Pause = 19, CapsLock = 20, Escape = 27,
+  Space = 32, PageUp = 33, PageDown = 34, End = 35, Home = 36, Left = 37, Up = 38, Right = 39, Down = 40,
+  PrintScreen = 44, Insert = 45, Delete = 46, Digit0 = 48, Digit1 = 49, Digit2 = 50, Digit3 = 51, Digit4 = 52,
+  Digit5 = 53, Digit6 = 54, Digit7 = 55, Digit8 = 56, Digit9 = 57, Semicolon = 59, Equal = 61, A = 65, B = 66,
+  C = 67, D = 68, E = 69, F = 70, G = 71, H = 72, I = 73, J = 74, K = 75, L = 76, M = 77, N = 78, O = 79, P = 80,
+  Q = 81, R = 82, S = 83, T = 84, U = 85, V = 86, W = 87, X = 88, Y = 89, Z = 90, Windows = 91, ContextMenu = 93,
+  Numpad0 = 96, Numpad1 = 97, Numpad2 = 98, Numpad3 = 99, Numpad4 = 100, Numpad5 = 101, Numpad6 = 102, Numpad7 = 103,
+  Numpad8 = 104, Numpad9 = 105, Multiply = 106, Add = 107, Separator = 108, Subtract = 109, Decimal = 110,
+  Divide = 111, F1 = 112, F2 = 113, F3 = 114, F4 = 115, F5 = 116, F6 = 117, F7 = 118, F8 = 119, F9 = 120, F10 = 121,
+  F11 = 122, F12 = 123, Comma = 188, Period = 190, Slash = 191, OpenBracket = 219, BackSlash = 220,
+  CloseBracket = 221, Meta = 224
+}
+export const int KEY_BACKSPACE = Key.Backspace.abi;
+export const int KEY_TAB = Key.Tab.abi;
+export const int KEY_RETURN = Key.Return.abi;
+export const int KEY_ENTER = Key.Return.abi;
+export const int KEY_SHIFT = Key.Shift.abi;
+export const int KEY_CONTROL = Key.Control.abi;
+export const int KEY_ALT = Key.Alt.abi;
+export const int KEY_PAUSE = Key.Pause.abi;
+export const int KEY_CAPS_LOCK = Key.CapsLock.abi;
+export const int KEY_ESCAPE = Key.Escape.abi;
+export const int KEY_SPACE = Key.Space.abi;
+export const int KEY_PAGE_UP = Key.PageUp.abi;
+export const int KEY_PAGE_DOWN = Key.PageDown.abi;
+export const int KEY_END = Key.End.abi;
+export const int KEY_HOME = Key.Home.abi;
+export const int KEY_LEFT = Key.Left.abi;
+export const int KEY_UP = Key.Up.abi;
+export const int KEY_RIGHT = Key.Right.abi;
+export const int KEY_DOWN = Key.Down.abi;
+export const int KEY_PRINT_SCREEN = Key.PrintScreen.abi;
+export const int KEY_INSERT = Key.Insert.abi;
+export const int KEY_DELETE = Key.Delete.abi;
+export const int KEY_0 = Key.Digit0.abi;
+export const int KEY_1 = Key.Digit1.abi;
+export const int KEY_2 = Key.Digit2.abi;
+export const int KEY_3 = Key.Digit3.abi;
+export const int KEY_4 = Key.Digit4.abi;
+export const int KEY_5 = Key.Digit5.abi;
+export const int KEY_6 = Key.Digit6.abi;
+export const int KEY_7 = Key.Digit7.abi;
+export const int KEY_8 = Key.Digit8.abi;
+export const int KEY_9 = Key.Digit9.abi;
+export const int KEY_SEMICOLON = Key.Semicolon.abi;
+export const int KEY_EQUAL = Key.Equal.abi;
+export const int KEY_A = Key.A.abi;
+export const int KEY_B = Key.B.abi;
+export const int KEY_C = Key.C.abi;
+export const int KEY_D = Key.D.abi;
+export const int KEY_E = Key.E.abi;
+export const int KEY_F = Key.F.abi;
+export const int KEY_G = Key.G.abi;
+export const int KEY_H = Key.H.abi;
+export const int KEY_I = Key.I.abi;
+export const int KEY_J = Key.J.abi;
+export const int KEY_K = Key.K.abi;
+export const int KEY_L = Key.L.abi;
+export const int KEY_M = Key.M.abi;
+export const int KEY_N = Key.N.abi;
+export const int KEY_O = Key.O.abi;
+export const int KEY_P = Key.P.abi;
+export const int KEY_Q = Key.Q.abi;
+export const int KEY_R = Key.R.abi;
+export const int KEY_S = Key.S.abi;
+export const int KEY_T = Key.T.abi;
+export const int KEY_U = Key.U.abi;
+export const int KEY_V = Key.V.abi;
+export const int KEY_W = Key.W.abi;
+export const int KEY_X = Key.X.abi;
+export const int KEY_Y = Key.Y.abi;
+export const int KEY_Z = Key.Z.abi;
+export const int KEY_WINDOWS = Key.Windows.abi;
+export const int KEY_CONTEXT_MENU = Key.ContextMenu.abi;
+export const int KEY_NUMPAD_0 = Key.Numpad0.abi;
+export const int KEY_NUMPAD_1 = Key.Numpad1.abi;
+export const int KEY_NUMPAD_2 = Key.Numpad2.abi;
+export const int KEY_NUMPAD_3 = Key.Numpad3.abi;
+export const int KEY_NUMPAD_4 = Key.Numpad4.abi;
+export const int KEY_NUMPAD_5 = Key.Numpad5.abi;
+export const int KEY_NUMPAD_6 = Key.Numpad6.abi;
+export const int KEY_NUMPAD_7 = Key.Numpad7.abi;
+export const int KEY_NUMPAD_8 = Key.Numpad8.abi;
+export const int KEY_NUMPAD_9 = Key.Numpad9.abi;
+export const int KEY_MULTIPLY = Key.Multiply.abi;
+export const int KEY_ADD = Key.Add.abi;
+export const int KEY_SEPARATOR = Key.Separator.abi;
+export const int KEY_SUBTRACT = Key.Subtract.abi;
+export const int KEY_DECIMAL = Key.Decimal.abi;
+export const int KEY_DIVIDE = Key.Divide.abi;
+export const int KEY_F1 = Key.F1.abi;
+export const int KEY_F2 = Key.F2.abi;
+export const int KEY_F3 = Key.F3.abi;
+export const int KEY_F4 = Key.F4.abi;
+export const int KEY_F5 = Key.F5.abi;
+export const int KEY_F6 = Key.F6.abi;
+export const int KEY_F7 = Key.F7.abi;
+export const int KEY_F8 = Key.F8.abi;
+export const int KEY_F9 = Key.F9.abi;
+export const int KEY_F10 = Key.F10.abi;
+export const int KEY_F11 = Key.F11.abi;
+export const int KEY_F12 = Key.F12.abi;
+export const int KEY_COMMA = Key.Comma.abi;
+export const int KEY_PERIOD = Key.Period.abi;
+export const int KEY_SLASH = Key.Slash.abi;
+export const int KEY_OPEN_BRACKET = Key.OpenBracket.abi;
+export const int KEY_BACK_SLASH = Key.BackSlash.abi;
+export const int KEY_CLOSE_BRACKET = Key.CloseBracket.abi;
+export const int KEY_META = Key.Meta.abi;
+
+// MOUSEBUTTON_*
+export enum MouseButton: int { None = -1, Left = 0, Middle = 1, Right = 2 }
+export const int MOUSEBUTTON_NONE = MouseButton.None.abi;
+export const int MOUSEBUTTON_LEFT = MouseButton.Left.abi;
+export const int MOUSEBUTTON_MIDDLE = MouseButton.Middle.abi;
+export const int MOUSEBUTTON_RIGHT = MouseButton.Right.abi;
+
+// PAD_*
+export enum Pad: int {
+  N1 = 0, N2 = 1, N3 = 2, N4 = 3, LShoulder1 = 4, RShoulder1 = 5, LShoulder2 = 6, RShoulder2 = 7, Select = 8,
+  Start = 9, LStickButton = 10, RStickButton = 11, Up = 12, Down = 13, Left = 14, Right = 15, Vendor = 16
+}
+export const int PAD_1 = Pad.N1.abi;
+export const int PAD_2 = Pad.N2.abi;
+export const int PAD_3 = Pad.N3.abi;
+export const int PAD_4 = Pad.N4.abi;
+export const int PAD_L_SHOULDER_1 = Pad.LShoulder1.abi;
+export const int PAD_R_SHOULDER_1 = Pad.RShoulder1.abi;
+export const int PAD_L_SHOULDER_2 = Pad.LShoulder2.abi;
+export const int PAD_R_SHOULDER_2 = Pad.RShoulder2.abi;
+export const int PAD_SELECT = Pad.Select.abi;
+export const int PAD_START = Pad.Start.abi;
+export const int PAD_L_STICK_BUTTON = Pad.LStickButton.abi;
+export const int PAD_R_STICK_BUTTON = Pad.RStickButton.abi;
+export const int PAD_UP = Pad.Up.abi;
+export const int PAD_DOWN = Pad.Down.abi;
+export const int PAD_LEFT = Pad.Left.abi;
+export const int PAD_RIGHT = Pad.Right.abi;
+export const int PAD_VENDOR = Pad.Vendor.abi;
+export const int PAD_L_STICK_X = Pad.N1.abi;
+export const int PAD_L_STICK_Y = Pad.N2.abi;
+export const int PAD_R_STICK_X = Pad.N3.abi;
+export const int PAD_R_STICK_Y = Pad.N4.abi;
+
+// PAD_FACE_*
+export enum PadFace: int { N1 = 0, N2 = 1, N3 = 2, N4 = 3 }
+export const int PAD_FACE_1 = PadFace.N1.abi;
+export const int PAD_FACE_2 = PadFace.N2.abi;
+export const int PAD_FACE_3 = PadFace.N3.abi;
+export const int PAD_FACE_4 = PadFace.N4.abi;
+
+// XRPAD_*
+export enum XrPad: int { TouchpadX = 0, TouchpadY = 1, StickX = 2, StickY = 3, A = 4, B = 5 }
+export const int XRPAD_TOUCHPAD_X = XrPad.TouchpadX.abi;
+export const int XRPAD_TOUCHPAD_Y = XrPad.TouchpadY.abi;
+export const int XRPAD_STICK_X = XrPad.StickX.abi;
+export const int XRPAD_STICK_Y = XrPad.StickY.abi;
+export const int XRPAD_TOUCHPAD_BUTTON = XrPad.StickX.abi;
+export const int XRPAD_TRIGGER = XrPad.TouchpadX.abi;
+export const int XRPAD_SQUEEZE = XrPad.TouchpadY.abi;
+export const int XRPAD_STICK_BUTTON = XrPad.StickY.abi;
+export const int XRPAD_A = XrPad.A.abi;
+export const int XRPAD_B = XrPad.B.abi;

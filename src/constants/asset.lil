@@ -1,0 +1,31 @@
+// Public constants of upstream `src/framework/asset/constants.js` (playcanvas ABI: names and values are upstream's).
+// Internal code uses the enums; the `const`s are the exported names. Bootstrapped by scripts/gen-constants.mjs.
+
+// ASSET_*
+export enum AssetType: int {
+  Animation = 0, Audio = 1, Image = 2, Json = 3, Model = 4, Material = 5, Text = 6, Texture = 7, Textureatlas = 8,
+  Cubemap = 9, Shader = 10, Css = 11, Html = 12, Script = 13, Container = 14
+}
+export const string ASSET_ANIMATION = "animation";
+export const string ASSET_AUDIO = "audio";
+export const string ASSET_IMAGE = "image";
+export const string ASSET_JSON = "json";
+export const string ASSET_MODEL = "model";
+export const string ASSET_MATERIAL = "material";
+export const string ASSET_TEXT = "text";
+export const string ASSET_TEXTURE = "texture";
+export const string ASSET_TEXTUREATLAS = "textureatlas";
+export const string ASSET_CUBEMAP = "cubemap";
+export const string ASSET_SHADER = "shader";
+export const string ASSET_CSS = "css";
+export const string ASSET_HTML = "html";
+export const string ASSET_SCRIPT = "script";
+export const string ASSET_CONTAINER = "container";
+const string[] assetTypeNames = [
+  ASSET_ANIMATION, ASSET_AUDIO, ASSET_IMAGE, ASSET_JSON, ASSET_MODEL, ASSET_MATERIAL, ASSET_TEXT, ASSET_TEXTURE,
+  ASSET_TEXTUREATLAS, ASSET_CUBEMAP, ASSET_SHADER, ASSET_CSS, ASSET_HTML, ASSET_SCRIPT, ASSET_CONTAINER
+];
+export string assetTypeAbi(AssetType v) { return assetTypeNames[v.abi]; }
+export AssetType? assetTypeFrom(string s) { return AssetType.from(assetTypeNames.indexOf(s)); }
+
+// Not yet here (tables, maps and functions; still upstream): ABSOLUTE_URL.
