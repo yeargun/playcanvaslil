@@ -1,0 +1,16 @@
+// Constant families the components lane needs before the integrator's shared constant modules land on `main`.
+// Values are upstream's public ABI; switch these to the shared modules once they exist.
+
+// scene/constants.js ORIENTATION_*
+export enum Orientation: int {
+  Horizontal = 0,
+  Vertical = 1,
+}
+
+// framework/components/layout-group/constants.js FITTING_*
+export enum Fitting: int {
+  None = 0,
+  Stretch = 1,
+  Shrink = 2,
+  Both = 3,
+}

@@ -1,5 +1,5 @@
 // Port of src/core/math/vec4.js (playcanvas v2.24.2).
-import { Object } from "../../host.lil";
+import { freeze } from "../../host.lil";
 
 export class Vec4 {
   float x;
@@ -23,7 +23,7 @@ export class Vec4 {
 
   JsValue clone() {
     JsValue cstr = (this as JsValue).constructor;
-    return new cstr(this.x, this.y, this.z, this.w);
+    return new cstr().copy(this);
   }
 
   Vec4 copy(Vec4 rhs) { this.x = rhs.x; this.y = rhs.y; this.z = rhs.z; this.w = rhs.w; return this; }
@@ -52,7 +52,7 @@ export class Vec4 {
   Vec4 mul(Vec4 rhs) { this.x *= rhs.x; this.y *= rhs.y; this.z *= rhs.z; this.w *= rhs.w; return this; }
   Vec4 mul2(Vec4 lhs, Vec4 rhs) { this.x = lhs.x * rhs.x; this.y = lhs.y * rhs.y; this.z = lhs.z * rhs.z; this.w = lhs.w * rhs.w; return this; }
   Vec4 mulScalar(float scalar) { this.x *= scalar; this.y *= scalar; this.z *= scalar; this.w *= scalar; return this; }
-  Vec4 scale(float scalar) { return this.mulScalar(scalar); }
+  Vec4 scale(float scalar) { this.x *= scalar; this.y *= scalar; this.z *= scalar; this.w *= scalar; return this; }
 
   Vec4 normalize(Vec4? src = null) {
     Vec4 s = src ?? this;
@@ -118,6 +118,6 @@ export class Vec4 {
 export constructor Vec4;
 
 JsValue vec4Ctor = Vec4 as JsValue;
-vec4Ctor.ZERO = Object.freeze(new Vec4(0.0, 0.0, 0.0, 0.0));
-vec4Ctor.HALF = Object.freeze(new Vec4(0.5, 0.5, 0.5, 0.5));
-vec4Ctor.ONE = Object.freeze(new Vec4(1.0, 1.0, 1.0, 1.0));
+vec4Ctor.ZERO = freeze(new Vec4(0.0, 0.0, 0.0, 0.0));
+vec4Ctor.HALF = freeze(new Vec4(0.5, 0.5, 0.5, 0.5));
+vec4Ctor.ONE = freeze(new Vec4(1.0, 1.0, 1.0, 1.0));

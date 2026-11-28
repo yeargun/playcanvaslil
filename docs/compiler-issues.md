@@ -81,3 +81,45 @@ upstream surface tests and the differential surface check read `.name`. Workarou
 `src/host.lil` renames them once at load. Cost: about 330 raw / 170 brotli bytes plus one pass over 10 objects at
 startup. Wanted: name functions installed as a descriptor `value`/`get`/`set` or object-literal member after their
 key, as JavaScript's own NamedEvaluation does for class members.
+
+## Issues reported by the lanes (folded 2026-11-28, round 2; repros in each lane's `docs/lanes/<lane>.md`)
+
+8. **No `get`/`set` accessors in class bodies** (scene 1; threelil 1). Every public accessor is an
+   `Object.defineProperty` at module level; costs startup calls, bytes, and the accessor `.name` (issue 7).
+9. **`virtual` calls ignore JS subclass overrides of a published sealed class** (framework CI-1, scene 2;
+   threelil 3). `export sealed class Script { virtual void update(float dt) {} }` + JS `class Mine extends Script
+   { update(dt) {...} }`: LilScript `s.update(dt)` runs the base body. R8 says a prototype method is used "where
+   identity is observed"; a published constructor is such a place. Workaround: `(s as JsValue).update(dt)` at the
+   real override points. Cost: no inlining of script methods in the closed world.
+10. **`import extern` cannot bind an `extern class`** (extras C1). A lane cannot extend an upstream class it
+    imports. Workaround: a JS bridge module that puts the classes on a global record plus `[host.javascript]
+    X = "__pcUpstream.X"`. Cost: one global read per use and a global name.
+11. **`.ordinal` on a dense `enum: int` emits a match helper** (extras C2, development profile): `a===0?0:a===1?1:2`
+    for an identity. Workaround: use `.abi` where values are the ordinals (the shared constants do).
+12. **Required const evaluation of string concatenation costs ~25 steps per character** (shaderlib C1): a 4,372-char
+    `const string` concatenation needs `[language.const_evaluation] steps` >= 114,688. Workaround: plain module
+    `string`s for the three concatenated chunks.
+13. **A private `const string` used by a function and inside an exported const array is emitted twice**
+    (shaderlib C2). 369 shader chunks (740,604 raw bytes) appear twice in the all-chunks bundle; brotli hides most
+    of it, raw and gzip pay.
+14. **No `?:` conditional** (next): `int a = p > 0 ? p : 1;` fails; expression `if` works and lowers to `?:`.
+    `docs/language.md` mentions neither. **Statement `match` arms cannot be blocks** (`K.A => { r = 1; }` parses as
+    a record). **`int` has no `min`/`max`.** **`x + 0` index offsets are kept** (`b[n+0]`). **An inlined
+    constructor keeps field defaults next to its init values** (`{weights:new Float32Array(0),…,weights:new
+    Float32Array(64)}`: a dead allocation and duplicate keys, ~80 raw bytes per site).
+15. **`flags enum` cannot name the empty set** (integrator, constants): `flags enum G: int { None = 0, A = 1 }` is
+    refused ("each declared flag must name a distinct nonzero bit"). Upstream has `BODYGROUP_NONE = 0`. Workaround:
+    the empty value is a plain `const int`. Not a bug; noted.
+16. **Integer-keyed store on an empty `object {}` panics aggregate folding** (`src/program/rules/aggregates.rs:1297:38`):
+    ```lil
+    export JsValue make() { JsValue o = object {}; o[0] = "a"; return o; }
+    ```
+    panics the compiler (`internal error: entered unreachable code` on `Key::Index`). Workaround: populate
+    integer-keyed tables inside a loop helper (`idxObj(string[] vals)`) or use string-literal keys in `object { ... }`.
+    Cost: small helper function (actually saves bytes across repeated lookup tables).
+17. **Internal calls to published class methods emit module-level functions + prototype trampolines**:
+    When LilScript calls `this.normalize()` or `a.mul2(b, c)` on a published class, the compiler lifts the body to a
+    standalone `let` function and turns the prototype method into a trampoline (`normalize(a=void 0){return C(this,a)}`).
+    On hot leaf math methods (`Vec3.length/normalize`, `Mat4.mul2`) this adds ~1.6 KB across 42 trampolines and costs
+    12–37% V8 speed in microbenchmarks. Workaround: inline scalar reads in hot cross-method callers (`Mat4`, `Mat3`,
+    `Quat`, `Vec2/3/4`) so leaf methods stay directly on the prototype.

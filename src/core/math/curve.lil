@@ -1,5 +1,5 @@
 // Port of src/core/math/curve.js (playcanvas v2.24.2).
-import { Object } from "../../host.lil";
+import { defAccessor } from "../../host.lil";
 import { CurveType } from "./constants.lil";
 import { CurveEvaluator } from "./curve-evaluator.lil";
 
@@ -9,7 +9,7 @@ export class Curve {
   float[][] keys;
   CurveType type;
   float tension;
-  CurveEvaluator _eval;
+  CurveEvaluator? _eval = null;
 
   // `data` is a flat [time, value, ...] array-like, as upstream.
   init(JsValue data) {
@@ -57,7 +57,7 @@ export class Curve {
   void sort() { (this.keys as JsValue).sort(compareKeys); }
 
   // we force reset the evaluation because keys may have changed since the last evaluate
-  float value(float time) { return this._eval.evaluate(time, true); }
+  float value(float time) { return (this._eval as JsValue as CurveEvaluator).evaluate(time, true); }
 
   float[]? closest(float time) {
     float[][] keys = this.keys;
@@ -97,8 +97,9 @@ export class Curve {
     float step = 1.0 / (precision - 1.0);
 
     // quantize graph to table of interpolated values
-    values[0] = this._eval.evaluate(0.0, true);
-    for (int i = 1; i < precision; i++) values[i] = this._eval.evaluate(step * i);
+    CurveEvaluator ev = this._eval as JsValue as CurveEvaluator;
+    values[0] = ev.evaluate(0.0, true);
+    for (int i = 1; i < precision; i++) values[i] = ev.evaluate(step * i);
     return values;
   }
 
@@ -111,7 +112,4 @@ export class Curve {
 export constructor Curve;
 
 // Upstream `get length()`: a non-enumerable, configurable prototype accessor.
-Object.defineProperty((Curve as JsValue).prototype, "length", object {
-  get: (this Curve self) => self.keys.length,
-  configurable: true
-});
+defAccessor((Curve as JsValue).prototype, "length", (this Curve self) => self.keys.length);

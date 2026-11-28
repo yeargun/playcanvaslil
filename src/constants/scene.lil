@@ -1,0 +1,490 @@
+// Public constants of upstream `src/scene/constants.js` (playcanvas ABI: names and values are upstream's).
+// Internal code uses the enums; the `const`s are the exported names. Bootstrapped by scripts/gen-constants.mjs.
+import { PIXELFORMAT_DEPTH, PIXELFORMAT_DEPTH16, PIXELFORMAT_RGBA16F, PIXELFORMAT_RGBA32F, PIXELFORMAT_R32F } from "./graphics.lil";
+
+// BLEND_*
+export enum Blend: int {
+  Subtractive = 0, Additive = 1, Normal = 2, None = 3, Premultiplied = 4, Multiplicative = 5, Additivealpha = 6,
+  Multiplicative2x = 7, Screen = 8, Min = 9, Max = 10
+}
+export const int BLEND_SUBTRACTIVE = Blend.Subtractive.abi;
+export const int BLEND_ADDITIVE = Blend.Additive.abi;
+export const int BLEND_NORMAL = Blend.Normal.abi;
+export const int BLEND_NONE = Blend.None.abi;
+export const int BLEND_PREMULTIPLIED = Blend.Premultiplied.abi;
+export const int BLEND_MULTIPLICATIVE = Blend.Multiplicative.abi;
+export const int BLEND_ADDITIVEALPHA = Blend.Additivealpha.abi;
+export const int BLEND_MULTIPLICATIVE2X = Blend.Multiplicative2x.abi;
+export const int BLEND_SCREEN = Blend.Screen.abi;
+export const int BLEND_MIN = Blend.Min.abi;
+export const int BLEND_MAX = Blend.Max.abi;
+
+// FOG_*
+export enum Fog: int { None = 0, Linear = 1, Exp = 2, Exp2 = 3 }
+export const string FOG_NONE = "none";
+export const string FOG_LINEAR = "linear";
+export const string FOG_EXP = "exp";
+export const string FOG_EXP2 = "exp2";
+const string[] fogNames = [FOG_NONE, FOG_LINEAR, FOG_EXP, FOG_EXP2];
+export string fogAbi(Fog v) { return fogNames[v.abi]; }
+export Fog? fogFrom(string s) { return Fog.from(fogNames.indexOf(s)); }
+
+// FRESNEL_*
+export enum Fresnel: int { None = 0, Schlick = 2 }
+export const int FRESNEL_NONE = Fresnel.None.abi;
+export const int FRESNEL_SCHLICK = Fresnel.Schlick.abi;
+
+// LAYER_*
+export enum LayerKind: int { Hud = 0, Gizmo = 1, World = 15 }
+export const int LAYER_HUD = LayerKind.Hud.abi;
+export const int LAYER_GIZMO = LayerKind.Gizmo.abi;
+export const int LAYER_WORLD = LayerKind.World.abi;
+
+// LAYERID_*
+export enum LayerId: int { World = 0, Depth = 1, Skybox = 2, Immediate = 3, Ui = 4 }
+export const int LAYERID_WORLD = LayerId.World.abi;
+export const int LAYERID_DEPTH = LayerId.Depth.abi;
+export const int LAYERID_SKYBOX = LayerId.Skybox.abi;
+export const int LAYERID_IMMEDIATE = LayerId.Immediate.abi;
+export const int LAYERID_UI = LayerId.Ui.abi;
+
+// LIGHTTYPE_*
+export enum LightType: int { Directional = 0, Omni = 1, Spot = 2, Count = 3 }
+export const int LIGHTTYPE_DIRECTIONAL = LightType.Directional.abi;
+export const int LIGHTTYPE_OMNI = LightType.Omni.abi;
+export const int LIGHTTYPE_POINT = LightType.Omni.abi;
+export const int LIGHTTYPE_SPOT = LightType.Spot.abi;
+export const int LIGHTTYPE_COUNT = LightType.Count.abi;
+
+export const int LIGHT_COLOR_DIVIDER = 100;
+// LIGHTSHAPE_*
+export enum LightShape: int { Punctual = 0, Rect = 1, Disk = 2, Sphere = 3 }
+export const int LIGHTSHAPE_PUNCTUAL = LightShape.Punctual.abi;
+export const int LIGHTSHAPE_RECT = LightShape.Rect.abi;
+export const int LIGHTSHAPE_DISK = LightShape.Disk.abi;
+export const int LIGHTSHAPE_SPHERE = LightShape.Sphere.abi;
+
+// LIGHTFALLOFF_*
+export enum LightFalloff: int { Linear = 0, Inversesquared = 1 }
+export const int LIGHTFALLOFF_LINEAR = LightFalloff.Linear.abi;
+export const int LIGHTFALLOFF_INVERSESQUARED = LightFalloff.Inversesquared.abi;
+
+// SHADOW_*
+export enum ShadowType: int {
+  Pcf332f = 0, Vsm16f = 2, Vsm32f = 3, Pcf532f = 4, Pcf132f = 5, Pcss32f = 6, Pcf116f = 7, Pcf316f = 8, Pcf516f = 9
+}
+export const int SHADOW_PCF3_32F = ShadowType.Pcf332f.abi;
+export const int SHADOW_PCF3 = ShadowType.Pcf332f.abi;
+export const int SHADOW_VSM_16F = ShadowType.Vsm16f.abi;
+export const int SHADOW_VSM16 = ShadowType.Vsm16f.abi;
+export const int SHADOW_VSM_32F = ShadowType.Vsm32f.abi;
+export const int SHADOW_VSM32 = ShadowType.Vsm32f.abi;
+export const int SHADOW_PCF5_32F = ShadowType.Pcf532f.abi;
+export const int SHADOW_PCF5 = ShadowType.Pcf532f.abi;
+export const int SHADOW_PCF1_32F = ShadowType.Pcf132f.abi;
+export const int SHADOW_PCF1 = ShadowType.Pcf132f.abi;
+export const int SHADOW_PCSS_32F = ShadowType.Pcss32f.abi;
+export const int SHADOW_PCF1_16F = ShadowType.Pcf116f.abi;
+export const int SHADOW_PCF3_16F = ShadowType.Pcf316f.abi;
+export const int SHADOW_PCF5_16F = ShadowType.Pcf516f.abi;
+
+// SHADOW_CASCADE_*
+export enum ShadowCascade: int { N0 = 1, N1 = 2, N2 = 4, N3 = 8, All = 255 }
+export const int SHADOW_CASCADE_0 = ShadowCascade.N0.abi;
+export const int SHADOW_CASCADE_1 = ShadowCascade.N1.abi;
+export const int SHADOW_CASCADE_2 = ShadowCascade.N2.abi;
+export const int SHADOW_CASCADE_3 = ShadowCascade.N3.abi;
+export const int SHADOW_CASCADE_ALL = ShadowCascade.All.abi;
+
+// BLUR_*
+export enum BlurType: int { Box = 0, Gaussian = 1 }
+export const int BLUR_BOX = BlurType.Box.abi;
+export const int BLUR_GAUSSIAN = BlurType.Gaussian.abi;
+
+// PARTICLESORT_*
+export enum ParticleSort: int { None = 0, Distance = 1, NewerFirst = 2, OlderFirst = 3 }
+export const int PARTICLESORT_NONE = ParticleSort.None.abi;
+export const int PARTICLESORT_DISTANCE = ParticleSort.Distance.abi;
+export const int PARTICLESORT_NEWER_FIRST = ParticleSort.NewerFirst.abi;
+export const int PARTICLESORT_OLDER_FIRST = ParticleSort.OlderFirst.abi;
+
+// PARTICLEMODE_*
+export enum ParticleMode: int { Gpu = 0, Cpu = 1 }
+export const int PARTICLEMODE_GPU = ParticleMode.Gpu.abi;
+export const int PARTICLEMODE_CPU = ParticleMode.Cpu.abi;
+
+// EMITTERSHAPE_*
+export enum EmitterShape: int { Box = 0, Sphere = 1 }
+export const int EMITTERSHAPE_BOX = EmitterShape.Box.abi;
+export const int EMITTERSHAPE_SPHERE = EmitterShape.Sphere.abi;
+
+// PARTICLEORIENTATION_*
+export enum ParticleOrientation: int { Screen = 0, World = 1, Emitter = 2 }
+export const int PARTICLEORIENTATION_SCREEN = ParticleOrientation.Screen.abi;
+export const int PARTICLEORIENTATION_WORLD = ParticleOrientation.World.abi;
+export const int PARTICLEORIENTATION_EMITTER = ParticleOrientation.Emitter.abi;
+
+// PROJECTION_*
+export enum Projection: int { Perspective = 0, Orthographic = 1 }
+export const int PROJECTION_PERSPECTIVE = Projection.Perspective.abi;
+export const int PROJECTION_ORTHOGRAPHIC = Projection.Orthographic.abi;
+
+// RENDERSTYLE_*
+export enum RenderStyle: int { Solid = 0, Wireframe = 1, Points = 2 }
+export const int RENDERSTYLE_SOLID = RenderStyle.Solid.abi;
+export const int RENDERSTYLE_WIREFRAME = RenderStyle.Wireframe.abi;
+export const int RENDERSTYLE_POINTS = RenderStyle.Points.abi;
+
+// CUBEPROJ_*
+export enum CubeProjection: int { None = 0, Box = 1 }
+export const int CUBEPROJ_NONE = CubeProjection.None.abi;
+export const int CUBEPROJ_BOX = CubeProjection.Box.abi;
+
+// DETAILMODE_*
+export enum DetailMode: int { Mul = 0, Add = 1, Screen = 2, Overlay = 3, Min = 4, Max = 5 }
+export const string DETAILMODE_MUL = "mul";
+export const string DETAILMODE_ADD = "add";
+export const string DETAILMODE_SCREEN = "screen";
+export const string DETAILMODE_OVERLAY = "overlay";
+export const string DETAILMODE_MIN = "min";
+export const string DETAILMODE_MAX = "max";
+const string[] detailModeNames = [
+  DETAILMODE_MUL, DETAILMODE_ADD, DETAILMODE_SCREEN, DETAILMODE_OVERLAY, DETAILMODE_MIN, DETAILMODE_MAX
+];
+export string detailModeAbi(DetailMode v) { return detailModeNames[v.abi]; }
+export DetailMode? detailModeFrom(string s) { return DetailMode.from(detailModeNames.indexOf(s)); }
+
+// GAMMA_*
+export enum Gamma: int { None = 0, Srgb = 1 }
+export const int GAMMA_NONE = Gamma.None.abi;
+export const int GAMMA_SRGB = Gamma.Srgb.abi;
+
+// TONEMAP_*
+export enum Tonemap: int {
+  Linear = 0, Filmic = 1, Hejl = 2, Aces = 3, Aces2 = 4, Neutral = 5, None = 6, Agx = 7, AgxPunchy = 8
+}
+export const int TONEMAP_LINEAR = Tonemap.Linear.abi;
+export const int TONEMAP_FILMIC = Tonemap.Filmic.abi;
+export const int TONEMAP_HEJL = Tonemap.Hejl.abi;
+export const int TONEMAP_ACES = Tonemap.Aces.abi;
+export const int TONEMAP_ACES2 = Tonemap.Aces2.abi;
+export const int TONEMAP_NEUTRAL = Tonemap.Neutral.abi;
+export const int TONEMAP_NONE = Tonemap.None.abi;
+export const int TONEMAP_AGX = Tonemap.Agx.abi;
+export const int TONEMAP_AGX_PUNCHY = Tonemap.AgxPunchy.abi;
+
+// SPECOCC_*
+export enum SpecularOcclusion: int { None = 0, Ao = 1, Glossdependent = 2 }
+export const int SPECOCC_NONE = SpecularOcclusion.None.abi;
+export const int SPECOCC_AO = SpecularOcclusion.Ao.abi;
+export const int SPECOCC_GLOSSDEPENDENT = SpecularOcclusion.Glossdependent.abi;
+
+// REFLECTIONSRC_*
+export enum ReflectionSource: int { None = 0, Envatlas = 1, Envatlashq = 2, Cubemap = 3, Spheremap = 4, Planar = 5 }
+export const string REFLECTIONSRC_NONE = "none";
+export const string REFLECTIONSRC_ENVATLAS = "envAtlas";
+export const string REFLECTIONSRC_ENVATLASHQ = "envAtlasHQ";
+export const string REFLECTIONSRC_CUBEMAP = "cubeMap";
+export const string REFLECTIONSRC_SPHEREMAP = "sphereMap";
+export const string REFLECTIONSRC_PLANAR = "planar";
+const string[] reflectionSourceNames = [
+  REFLECTIONSRC_NONE, REFLECTIONSRC_ENVATLAS, REFLECTIONSRC_ENVATLASHQ, REFLECTIONSRC_CUBEMAP,
+  REFLECTIONSRC_SPHEREMAP, REFLECTIONSRC_PLANAR
+];
+export string reflectionSourceAbi(ReflectionSource v) { return reflectionSourceNames[v.abi]; }
+export ReflectionSource? reflectionSourceFrom(string s) { return ReflectionSource.from(reflectionSourceNames.indexOf(s)); }
+
+// AMBIENTSRC_*
+export enum AmbientSource: int { Ambientsh = 0, Envalatlas = 1, Constant = 2 }
+export const string AMBIENTSRC_AMBIENTSH = "ambientSH";
+export const string AMBIENTSRC_ENVALATLAS = "envAtlas";
+export const string AMBIENTSRC_CONSTANT = "constant";
+const string[] ambientSourceNames = [AMBIENTSRC_AMBIENTSH, AMBIENTSRC_ENVALATLAS, AMBIENTSRC_CONSTANT];
+export string ambientSourceAbi(AmbientSource v) { return ambientSourceNames[v.abi]; }
+export AmbientSource? ambientSourceFrom(string s) { return AmbientSource.from(ambientSourceNames.indexOf(s)); }
+
+// SHADERDEF_*
+export flags enum ShaderDef: int {
+  Noshadow = 1, Skin = 2, Uv0 = 4, Uv1 = 8, Vcolor = 16, Instancing = 32, Lm = 64, Dirlm = 128, Screenspace = 256,
+  Tangents = 512, MorphPosition = 1024, MorphNormal = 2048, Lmambient = 4096, MorphTextureBasedInt = 8192,
+  Batch = 16384, Instanceindex = 32768, AffectDynamic = 65536, AffectLightmapped = 131072, Bake = 262144,
+  Uv2 = 524288, Uv3 = 1048576, Uv4 = 2097152, Uv5 = 4194304, Uv6 = 8388608, Uv7 = 16777216, Clip = 33554432
+}
+export const int SHADERDEF_NOSHADOW = ShaderDef.Noshadow.abi;
+export const int SHADERDEF_SKIN = ShaderDef.Skin.abi;
+export const int SHADERDEF_UV0 = ShaderDef.Uv0.abi;
+export const int SHADERDEF_UV1 = ShaderDef.Uv1.abi;
+export const int SHADERDEF_VCOLOR = ShaderDef.Vcolor.abi;
+export const int SHADERDEF_INSTANCING = ShaderDef.Instancing.abi;
+export const int SHADERDEF_LM = ShaderDef.Lm.abi;
+export const int SHADERDEF_DIRLM = ShaderDef.Dirlm.abi;
+export const int SHADERDEF_SCREENSPACE = ShaderDef.Screenspace.abi;
+export const int SHADERDEF_TANGENTS = ShaderDef.Tangents.abi;
+export const int SHADERDEF_MORPH_POSITION = ShaderDef.MorphPosition.abi;
+export const int SHADERDEF_MORPH_NORMAL = ShaderDef.MorphNormal.abi;
+export const int SHADERDEF_LMAMBIENT = ShaderDef.Lmambient.abi;
+export const int SHADERDEF_MORPH_TEXTURE_BASED_INT = ShaderDef.MorphTextureBasedInt.abi;
+export const int SHADERDEF_BATCH = ShaderDef.Batch.abi;
+export const int SHADERDEF_INSTANCEINDEX = ShaderDef.Instanceindex.abi;
+export const int SHADERDEF_AFFECT_DYNAMIC = ShaderDef.AffectDynamic.abi;
+export const int SHADERDEF_AFFECT_LIGHTMAPPED = ShaderDef.AffectLightmapped.abi;
+export const int SHADERDEF_BAKE = ShaderDef.Bake.abi;
+export const int SHADERDEF_UV2 = ShaderDef.Uv2.abi;
+export const int SHADERDEF_UV3 = ShaderDef.Uv3.abi;
+export const int SHADERDEF_UV4 = ShaderDef.Uv4.abi;
+export const int SHADERDEF_UV5 = ShaderDef.Uv5.abi;
+export const int SHADERDEF_UV6 = ShaderDef.Uv6.abi;
+export const int SHADERDEF_UV7 = ShaderDef.Uv7.abi;
+export const int SHADERDEF_CLIP = ShaderDef.Clip.abi;
+
+// SHADOWUPDATE_*
+export enum ShadowUpdate: int { None = 0, Thisframe = 1, Realtime = 2 }
+export const int SHADOWUPDATE_NONE = ShadowUpdate.None.abi;
+export const int SHADOWUPDATE_THISFRAME = ShadowUpdate.Thisframe.abi;
+export const int SHADOWUPDATE_REALTIME = ShadowUpdate.Realtime.abi;
+
+// MASK_*
+export enum LightMask: int { AffectDynamic = 1, AffectLightmapped = 2, Bake = 4, AffectRuntime = 3 }
+export const int MASK_AFFECT_DYNAMIC = LightMask.AffectDynamic.abi;
+export const int MASK_AFFECT_LIGHTMAPPED = LightMask.AffectLightmapped.abi;
+export const int MASK_BAKE = LightMask.Bake.abi;
+export const int MASK_AFFECT_RUNTIME = LightMask.AffectRuntime.abi;
+
+// SHADER_*
+export enum ShaderPassKind: int { Forward = 0, Prepass = 1, Shadow = 2, Pick = 3, DepthPick = 4 }
+export const int SHADER_FORWARD = ShaderPassKind.Forward.abi;
+export const int SHADER_PREPASS = ShaderPassKind.Prepass.abi;
+export const int SHADER_SHADOW = ShaderPassKind.Shadow.abi;
+export const int SHADER_PICK = ShaderPassKind.Pick.abi;
+export const int SHADER_DEPTH_PICK = ShaderPassKind.DepthPick.abi;
+
+// SHADERPASS_*
+export enum ShaderDebugPass: int {
+  Forward = 0, Albedo = 1, Worldnormal = 2, Opacity = 3, Specularity = 4, Gloss = 5, Metalness = 6, Ao = 7,
+  Emission = 8, Lighting = 9, Uv0 = 10
+}
+export const string SHADERPASS_FORWARD = "forward";
+export const string SHADERPASS_ALBEDO = "debug_albedo";
+export const string SHADERPASS_WORLDNORMAL = "debug_world_normal";
+export const string SHADERPASS_OPACITY = "debug_opacity";
+export const string SHADERPASS_SPECULARITY = "debug_specularity";
+export const string SHADERPASS_GLOSS = "debug_gloss";
+export const string SHADERPASS_METALNESS = "debug_metalness";
+export const string SHADERPASS_AO = "debug_ao";
+export const string SHADERPASS_EMISSION = "debug_emission";
+export const string SHADERPASS_LIGHTING = "debug_lighting";
+export const string SHADERPASS_UV0 = "debug_uv0";
+const string[] shaderDebugPassNames = [
+  SHADERPASS_FORWARD, SHADERPASS_ALBEDO, SHADERPASS_WORLDNORMAL, SHADERPASS_OPACITY, SHADERPASS_SPECULARITY,
+  SHADERPASS_GLOSS, SHADERPASS_METALNESS, SHADERPASS_AO, SHADERPASS_EMISSION, SHADERPASS_LIGHTING, SHADERPASS_UV0
+];
+export string shaderDebugPassAbi(ShaderDebugPass v) { return shaderDebugPassNames[v.abi]; }
+export ShaderDebugPass? shaderDebugPassFrom(string s) { return ShaderDebugPass.from(shaderDebugPassNames.indexOf(s)); }
+
+// SPRITE_RENDERMODE_*
+export enum SpriteRenderMode: int { Simple = 0, Sliced = 1, Tiled = 2 }
+export const int SPRITE_RENDERMODE_SIMPLE = SpriteRenderMode.Simple.abi;
+export const int SPRITE_RENDERMODE_SLICED = SpriteRenderMode.Sliced.abi;
+export const int SPRITE_RENDERMODE_TILED = SpriteRenderMode.Tiled.abi;
+
+// BAKE_*
+export enum BakeMode: int { Color = 0, Colordir = 1 }
+export const int BAKE_COLOR = BakeMode.Color.abi;
+export const int BAKE_COLORDIR = BakeMode.Colordir.abi;
+
+// VIEW_*
+export enum View: int { Center = 0, Left = 1, Right = 2 }
+export const int VIEW_CENTER = View.Center.abi;
+export const int VIEW_LEFT = View.Left.abi;
+export const int VIEW_RIGHT = View.Right.abi;
+
+// SORTMODE_*
+export enum SortMode: int { None = 0, Manual = 1, Materialmesh = 2, Back2front = 3, Front2back = 4, Custom = 5 }
+export const int SORTMODE_NONE = SortMode.None.abi;
+export const int SORTMODE_MANUAL = SortMode.Manual.abi;
+export const int SORTMODE_MATERIALMESH = SortMode.Materialmesh.abi;
+export const int SORTMODE_BACK2FRONT = SortMode.Back2front.abi;
+export const int SORTMODE_FRONT2BACK = SortMode.Front2back.abi;
+export const int SORTMODE_CUSTOM = SortMode.Custom.abi;
+
+// ASPECT_*
+export enum AspectMode: int { Auto = 0, Manual = 1 }
+export const int ASPECT_AUTO = AspectMode.Auto.abi;
+export const int ASPECT_MANUAL = AspectMode.Manual.abi;
+
+// ORIENTATION_*
+export enum Orientation: int { Horizontal = 0, Vertical = 1 }
+export const int ORIENTATION_HORIZONTAL = Orientation.Horizontal.abi;
+export const int ORIENTATION_VERTICAL = Orientation.Vertical.abi;
+
+// SKYTYPE_*
+export enum SkyType: int { Infinite = 0, Box = 1, Dome = 2 }
+export const string SKYTYPE_INFINITE = "infinite";
+export const string SKYTYPE_BOX = "box";
+export const string SKYTYPE_DOME = "dome";
+const string[] skyTypeNames = [SKYTYPE_INFINITE, SKYTYPE_BOX, SKYTYPE_DOME];
+export string skyTypeAbi(SkyType v) { return skyTypeNames[v.abi]; }
+export SkyType? skyTypeFrom(string s) { return SkyType.from(skyTypeNames.indexOf(s)); }
+
+// DITHER_*
+export enum DitherMode: int { None = 0, Bayer2 = 1, Bayer4 = 2, Bayer8 = 3, Bayer16 = 4, Bluenoise = 5, Ignnoise = 6 }
+export const string DITHER_NONE = "none";
+export const string DITHER_BAYER2 = "bayer2";
+export const string DITHER_BAYER4 = "bayer4";
+export const string DITHER_BAYER8 = "bayer8";
+export const string DITHER_BAYER16 = "bayer16";
+export const string DITHER_BLUENOISE = "bluenoise";
+export const string DITHER_IGNNOISE = "ignnoise";
+const string[] ditherModeNames = [
+  DITHER_NONE, DITHER_BAYER2, DITHER_BAYER4, DITHER_BAYER8, DITHER_BAYER16, DITHER_BLUENOISE, DITHER_IGNNOISE
+];
+export string ditherModeAbi(DitherMode v) { return ditherModeNames[v.abi]; }
+export DitherMode? ditherModeFrom(string s) { return DitherMode.from(ditherModeNames.indexOf(s)); }
+
+// PARALLAX_*
+export enum ParallaxMode: int { Offset = 0, Occlusion = 1 }
+export const string PARALLAX_OFFSET = "offset";
+export const string PARALLAX_OCCLUSION = "occlusion";
+const string[] parallaxModeNames = [PARALLAX_OFFSET, PARALLAX_OCCLUSION];
+export string parallaxModeAbi(ParallaxMode v) { return parallaxModeNames[v.abi]; }
+export ParallaxMode? parallaxModeFrom(string s) { return ParallaxMode.from(parallaxModeNames.indexOf(s)); }
+
+// EVENT_*
+export enum EventKind: int {
+  Prerender = 0, Postrender = 1, PrerenderLayer = 2, PostrenderLayer = 3, Precull = 4, Postcull = 5, CullEnd = 6
+}
+export const string EVENT_PRERENDER = "prerender";
+export const string EVENT_POSTRENDER = "postrender";
+export const string EVENT_PRERENDER_LAYER = "prerender:layer";
+export const string EVENT_POSTRENDER_LAYER = "postrender:layer";
+export const string EVENT_PRECULL = "precull";
+export const string EVENT_POSTCULL = "postcull";
+export const string EVENT_CULL_END = "cull:end";
+const string[] eventKindNames = [
+  EVENT_PRERENDER, EVENT_POSTRENDER, EVENT_PRERENDER_LAYER, EVENT_POSTRENDER_LAYER, EVENT_PRECULL, EVENT_POSTCULL,
+  EVENT_CULL_END
+];
+export string eventKindAbi(EventKind v) { return eventKindNames[v.abi]; }
+export EventKind? eventKindFrom(string s) { return EventKind.from(eventKindNames.indexOf(s)); }
+
+export const int GSPLAT_FORWARD = 1;
+export const int GSPLAT_SHADOW = 2;
+export const string GSPLAT_BUDGET_TARGET = "target";
+export const string GSPLAT_BUDGET_LIMIT = "limit";
+export const string GSPLAT_LODMODE_ERROR = "error";
+export const string GSPLAT_LODMODE_DISTANCE = "distance";
+export const string SHADOWCAMERA_NAME = "pcShadowCamera";
+// WORKBUFFER_*
+export enum WorkBufferMode: int { UpdateAuto = 0, UpdateOnce = 1, UpdateAlways = 2 }
+export const int WORKBUFFER_UPDATE_AUTO = WorkBufferMode.UpdateAuto.abi;
+export const int WORKBUFFER_UPDATE_ONCE = WorkBufferMode.UpdateOnce.abi;
+export const int WORKBUFFER_UPDATE_ALWAYS = WorkBufferMode.UpdateAlways.abi;
+
+// GSPLAT_STREAM_*
+export enum GsplatStream: int { Resource = 0, Instance = 1 }
+export const int GSPLAT_STREAM_RESOURCE = GsplatStream.Resource.abi;
+export const int GSPLAT_STREAM_INSTANCE = GsplatStream.Instance.abi;
+
+// GSPLATDATA_*
+export enum GsplatData: int { Large = 0, Compact = 1 }
+export const string GSPLATDATA_LARGE = "large";
+export const string GSPLATDATA_COMPACT = "compact";
+const string[] gsplatDataNames = [GSPLATDATA_LARGE, GSPLATDATA_COMPACT];
+export string gsplatDataAbi(GsplatData v) { return gsplatDataNames[v.abi]; }
+export GsplatData? gsplatDataFrom(string s) { return GsplatData.from(gsplatDataNames.indexOf(s)); }
+
+// GSPLAT_RENDERER_*
+export enum GsplatRenderer: int { Auto = 0, RasterCpuSort = 1, RasterGpuSort = 2, Compute = 3 }
+export const int GSPLAT_RENDERER_AUTO = GsplatRenderer.Auto.abi;
+export const int GSPLAT_RENDERER_RASTER_CPU_SORT = GsplatRenderer.RasterCpuSort.abi;
+export const int GSPLAT_RENDERER_RASTER_GPU_SORT = GsplatRenderer.RasterGpuSort.abi;
+export const int GSPLAT_RENDERER_COMPUTE = GsplatRenderer.Compute.abi;
+
+// GSPLAT_DEBUG_*
+export enum GsplatDebug: int { None = 0, Lod = 1, ShUpdate = 2, Heatmap = 3, Aabbs = 4, NodeAabbs = 5 }
+export const int GSPLAT_DEBUG_NONE = GsplatDebug.None.abi;
+export const int GSPLAT_DEBUG_LOD = GsplatDebug.Lod.abi;
+export const int GSPLAT_DEBUG_SH_UPDATE = GsplatDebug.ShUpdate.abi;
+export const int GSPLAT_DEBUG_HEATMAP = GsplatDebug.Heatmap.abi;
+export const int GSPLAT_DEBUG_AABBS = GsplatDebug.Aabbs.abi;
+export const int GSPLAT_DEBUG_NODE_AABBS = GsplatDebug.NodeAabbs.abi;
+
+// RADIX_*
+export enum Radix: int { SortAuto = 0, SortPortable = 1, SortOnesweep = 2 }
+export const int RADIX_SORT_AUTO = Radix.SortAuto.abi;
+export const int RADIX_SORT_PORTABLE = Radix.SortPortable.abi;
+export const int RADIX_SORT_ONESWEEP = Radix.SortOnesweep.abi;
+
+export const string SCENETEXTURE_DEPTH = "depth";
+JsValue idxObj(string[] vals) {
+  JsValue o = object {};
+  for (int i = 0; i < vals.length; i++) o[i] = vals[i];
+  return o;
+}
+
+export JsValue blendNames = idxObj([
+  "SUBTRACTIVE", "ADDITIVE", "NORMAL", "NONE", "PREMULTIPLIED",
+  "MULTIPLICATIVE", "ADDITIVEALPHA", "MULTIPLICATIVE2X", "SCREEN", "MIN", "MAX"
+]);
+export JsValue fresnelNames = idxObj(["NONE", "SCHLICK"]);
+export JsValue lightTypeNames = idxObj(["DIRECTIONAL", "OMNI", "SPOT"]);
+export JsValue lightShapeNames = idxObj(["PUNCTUAL", "RECT", "DISK", "SPHERE"]);
+export JsValue lightFalloffNames = idxObj(["LINEAR", "INVERSESQUARED"]);
+
+export JsValue shadowTypeInfo = new Map<int, JsValue>();
+void regShadow(int id, string name, string kind, int format, int flags) {
+  JsValue info = object { name: name, kind: kind, format: format };
+  if ((flags & 1) != 0) info.pcf = true;
+  if ((flags & 2) != 0) info.vsm = true;
+  if ((flags & 4) != 0) info.pcss = true;
+  shadowTypeInfo.set(id, info);
+}
+regShadow(SHADOW_PCF1_32F, "PCF1_32F", "PCF1", PIXELFORMAT_DEPTH, 1);
+regShadow(SHADOW_PCF3_32F, "PCF3_32F", "PCF3", PIXELFORMAT_DEPTH, 1);
+regShadow(SHADOW_PCF5_32F, "PCF5_32F", "PCF5", PIXELFORMAT_DEPTH, 1);
+regShadow(SHADOW_PCF1_16F, "PCF1_16F", "PCF1", PIXELFORMAT_DEPTH16, 1);
+regShadow(SHADOW_PCF3_16F, "PCF3_16F", "PCF3", PIXELFORMAT_DEPTH16, 1);
+regShadow(SHADOW_PCF5_16F, "PCF5_16F", "PCF5", PIXELFORMAT_DEPTH16, 1);
+regShadow(SHADOW_VSM_16F, "VSM_16F", "VSM", PIXELFORMAT_RGBA16F, 2);
+regShadow(SHADOW_VSM_32F, "VSM_32F", "VSM", PIXELFORMAT_RGBA32F, 2);
+regShadow(SHADOW_PCSS_32F, "PCSS_32F", "PCSS", PIXELFORMAT_R32F, 4);
+
+export JsValue cubemaProjectionNames = idxObj(["NONE", "BOX"]);
+export JsValue gammaNames = idxObj(["NONE", "SRGB"]);
+export string[] tonemapNames = ["LINEAR", "FILMIC", "HEJL", "ACES", "ACES2", "NEUTRAL", "NONE", "AGX", "AGX_PUNCHY"];
+export JsValue specularOcclusionNames = idxObj(["NONE", "AO", "GLOSSDEPENDENT"]);
+
+export JsValue reflectionSrcNames = object {
+  "none": "NONE",
+  "envAtlas": "ENVATLAS",
+  "envAtlasHQ": "ENVATLASHQ",
+  "cubeMap": "CUBEMAP",
+  "sphereMap": "SPHEREMAP",
+  "planar": "PLANAR"
+};
+
+export JsValue ambientSrcNames = object {
+  "ambientSH": "AMBIENTSH",
+  "envAtlas": "ENVALATLAS",
+  "constant": "CONSTANT"
+};
+
+export JsValue spriteRenderModeNames = idxObj(["SIMPLE", "SLICED", "TILED"]);
+
+export JsValue parallaxNames = object {
+  "offset": "OFFSET",
+  "occlusion": "OCCLUSION"
+};
+
+export JsValue ditherNames = object {
+  "none": "NONE",
+  "bayer2": "BAYER2",
+  "bayer4": "BAYER4",
+  "bayer8": "BAYER8",
+  "bayer16": "BAYER16",
+  "bluenoise": "BLUENOISE",
+  "ignnoise": "IGNNOISE"
+};
+
+export JsValue sceneTextureUniformNames = object { "depth": "uSceneDepthMap" };
+export string[] instanceLightmapUniformNames = ["instance_lightMap", "texture_dirLightMap"];

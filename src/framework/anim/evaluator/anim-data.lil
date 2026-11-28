@@ -1,0 +1,16 @@
+// Port of src/framework/anim/evaluator/anim-data.js: a flat keyframe array read `components` values at a time.
+import { getter } from "../../host.lil";
+
+export class AnimData {
+    int _components;
+    float[] | Float32Array _data;
+
+    init(int components, float[] | Float32Array data) {
+        this._components = components;
+        this._data = data;
+    }
+}
+export constructor AnimData;
+
+getter(AnimData as JsValue, "components", (this AnimData self) => self._components);
+getter(AnimData as JsValue, "data", (this AnimData self) => self._data);

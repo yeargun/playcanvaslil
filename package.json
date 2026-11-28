@@ -29,7 +29,10 @@
     "build:original": "node scripts/build-original.mjs",
     "build:dev": "node scripts/build.mjs --dev",
     "build:engine": "node scripts/build.mjs --engine",
-    "test:differential:legacy": "node src/shader-processing/shader-processor-glsl.differential.mjs && node src/shader-processing/shader-definition-utils.differential.mjs"
+    "test:differential:legacy": "node src/shader-processing/shader-processor-glsl.differential.mjs && node src/shader-processing/shader-definition-utils.differential.mjs",
+    "build:lane": "node scripts/build.mjs --lane",
+    "test:lane": "node scripts/test-upstream.mjs --lane",
+    "lane-entry": "node scripts/lane-entry.mjs"
   },
   "devDependencies": {
     "@rollup/plugin-strip": "3.0.4",

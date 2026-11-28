@@ -1,0 +1,451 @@
+// Back-to-front ordering of every splat placement in the unified gsplat world
+// (upstream scene/gsplat-unified/gsplat-unified-sort-worker.js, the body of
+// `UnifiedSortWorker`). The worker shell turns messages into these calls.
+//
+// State is flat: one centers buffer (xyz per splat) per resource id, the
+// active splat spans of every placement with their work-buffer pixel offsets,
+// the compact-index to pixel map built from them, and reused key and count
+// buffers. Sort parameters arrive as one Float64Array, PARAM_STRIDE numbers per
+// placement (see the PARAM_* offsets).
+//
+// Keys are either linear over 32 camera-weighted bins (orthographic or fisheye
+// depth), or spaced by log distance read from float bit patterns (radial
+// distance, perspective depth). A counting sort over the keys writes the order.
+// Float arithmetic keeps upstream's operation order, so keys and order are
+// bit-identical to upstream for the same inputs.
+
+import { SortBinWeights, cameraBin } from "./sort-bin-weights";
+
+extern class MathHost {
+  pure float log2(float value);
+}
+extern MathHost Math;
+
+const int NUM_BINS = 32;
+// Table entry read by distances outside the bins; its NaN makes their key 0.
+const int NO_BIN = NUM_BINS + 1;
+const float INFINITY = 1.0 / 0.0;
+const float NAN = 0.0 / 0.0;
+
+const int PARAM_DIR_X = 0;
+const int PARAM_DIR_Y = 1;
+const int PARAM_DIR_Z = 2;
+const int PARAM_POS_X = 3;
+const int PARAM_POS_Y = 4;
+const int PARAM_POS_Z = 5;
+const int PARAM_OFFSET = 6;
+const int PARAM_SCALE = 7;
+const int PARAM_MIN_X = 8;
+const int PARAM_MAX_X = 11;
+const int PARAM_STRIDE = 14;
+
+// Log-spaced keys use 16 bits whatever the splat count: a few thousand keys
+// for every doubling of distance, with a count table that stays in cache.
+const int LOG_KEY_BITS = 16;
+
+enum SortKeys: int {
+  // 32 camera-weighted linear bins over the depth range.
+  Binned = 0,
+  // Log-spaced signed depth along the camera direction.
+  LogDepth = 1,
+  // Log-spaced distance from the camera position.
+  LogRadial = 2
+}
+
+class UnifiedSplatSorter {
+  Map<int, Float32Array> centersById = new Map<int, Float32Array>();
+
+  // Layout of the active splats, set per world-state change. Placement p owns
+  // spans spanStart[p] .. spanStart[p + 1]; a span covers splats
+  // spanFirst .. spanEnd of its placement's centers.
+  Int32Array placementIds = new Int32Array(0);
+  Int32Array spanStart = new Int32Array(1);
+  Int32Array spanFirst = new Int32Array(0);
+  Int32Array spanEnd = new Int32Array(0);
+  Int32Array indexMap = new Int32Array(0);
+  int totalActiveSplats = 0;
+  int version = 0;
+
+  // Per-sort scratch, reused while the sizes hold. `keys` doubles as float
+  // distances (`distances` views the same memory) before they become keys.
+  Int32Array keys = new Int32Array(0);
+  Float32Array distances = new Float32Array(0);
+  Int32Array counts = new Int32Array(0);
+  // Two entries past the bins: bin 32, which a distance at the very end of
+  // the range can truncate to, and NO_BIN for distances outside the bins.
+  Float64Array binBase = new Float64Array(NO_BIN + 1);
+  Float64Array binDivider = new Float64Array(NO_BIN + 1);
+  SortBinWeights binWeights = new SortBinWeights();
+  Float32Array floatBits;
+  Int32Array floatBitsInt;
+
+  init() {
+    ArrayBuffer bitsBuffer = new ArrayBuffer(4);
+    this.floatBits = new Float32Array(bitsBuffer);
+    this.floatBitsInt = new Int32Array(bitsBuffer);
+  }
+
+  void addCenters(int id, Float32Array centers) {
+    this.centersById.set(id, centers);
+  }
+
+  void removeCenters(int id) {
+    this.centersById.delete(id);
+  }
+
+  // Sets the active layout and builds the compact-index to pixel map. For
+  // placement p, `intervals` holds [first, end) splat pairs at pair indices
+  // intervalStart[p] .. intervalStart[p + 1] (none: all its splats), and
+  // `pixelOffsets` its pixel offsets from pixelStart[p], one per pair (one for
+  // all its splats).
+  void setLayout(Int32Array ids, Int32Array intervalStart, Uint32Array intervals, Int32Array pixelStart,
+      Uint32Array pixelOffsets, int totalActiveSplats, int version) {
+    int numPlacements = ids.length;
+    int numSpans = 0;
+    for (int p = 0; p < numPlacements; p++) {
+      int pairs = intervalStart[p + 1] - intervalStart[p];
+      numSpans += if (pairs > 0) { pairs } else { 1 };
+    }
+    Int32Array spanStart = new Int32Array(numPlacements + 1);
+    Int32Array spanFirst = new Int32Array(numSpans);
+    Int32Array spanEnd = new Int32Array(numSpans);
+    if (this.indexMap.length < totalActiveSplats) this.indexMap = new Int32Array(totalActiveSplats);
+    Int32Array indexMap = this.indexMap;
+
+    int span = 0;
+    int compact = 0;
+    for (int p = 0; p < numPlacements; p++) {
+      spanStart[p] = span;
+      int pairFirst = intervalStart[p];
+      int pairs = intervalStart[p + 1] - pairFirst;
+      int pixels = pixelStart[p];
+      if (pairs == 0) {
+        Float32Array? centers = this.centersById.get(ids[p]);
+        spanFirst[span] = 0;
+        spanEnd[span] = if (centers == null) { 0 } else { centers.length / 3 };
+        pairs = 1;
+      } else {
+        for (int k = 0; k < pairs; k++) {
+          spanFirst[span + k] = intervals[(pairFirst + k) * 2];
+          spanEnd[span + k] = intervals[(pairFirst + k) * 2 + 1];
+        }
+      }
+      for (int k = 0; k < pairs; k++) {
+        int pixel = pixelOffsets[pixels + k];
+        int count = spanEnd[span + k] - spanFirst[span + k];
+        for (int j = 0; j < count; j++) indexMap[compact++] = pixel++;
+      }
+      span += pairs;
+    }
+    spanStart[numPlacements] = span;
+
+    this.placementIds = ids;
+    this.spanStart = spanStart;
+    this.spanFirst = spanFirst;
+    this.spanEnd = spanEnd;
+    this.totalActiveSplats = totalActiveSplats;
+    this.version = version;
+  }
+
+  // Writes the work-buffer pixel of every active splat into `order`, back to
+  // front, and returns how many splats had keys outside the key range (their
+  // order slots are left as they were). `params` holds PARAM_STRIDE numbers
+  // per placement, in layout order.
+  int sort(Float64Array params, bool radialSorting, float nearClip, bool logDepthKeys, Uint32Array order) {
+    SortKeys mode = sortKeysFor(radialSorting, logDepthKeys);
+    int numPlacements = params.length / PARAM_STRIDE;
+    float minDist = 0.0;
+    float maxDist = 0.0;
+    if (mode == SortKeys.LogRadial) {
+      maxDist = radialRangeMax(params, numPlacements);
+    } else {
+      minDist = INFINITY;
+      maxDist = -INFINITY;
+      for (int p = 0; p < numPlacements; p++) {
+        float lo = linearRangeEnd(params, p, false);
+        float hi = linearRangeEnd(params, p, true);
+        // A negative scale swaps the ends.
+        float localMin = lo.min(hi);
+        float localMax = lo.max(hi);
+        if (localMin < minDist) minDist = localMin;
+        if (localMax > maxDist) maxDist = localMax;
+      }
+      if (minDist == INFINITY) {
+        minDist = 0.0;
+        maxDist = 0.0;
+      }
+    }
+
+    int numSplats = this.totalActiveSplats;
+    int bits = if (mode == SortKeys.Binned) { binnedKeyBits(numSplats) } else { LOG_KEY_BITS };
+    int bucketCount = (1 << bits) + 1;
+    if (this.keys.length != numSplats) {
+      ArrayBuffer keyBuffer = new ArrayBuffer(numSplats * 4);
+      this.keys = new Int32Array(keyBuffer);
+      this.distances = new Float32Array(keyBuffer);
+    }
+    // One count past the keys collects the binned keys outside the key range.
+    if (this.counts.length != bucketCount + 1) {
+      this.counts = new Int32Array(bucketCount + 1);
+    } else {
+      this.counts.fill(0);
+    }
+
+    // Log keys start ten doublings inside the near clip, as splats closer than
+    // it are drawn too. A near clip at or below zero (orthographic) is replaced
+    // by a share of the range.
+    float near = if (nearClip > 0.0) { nearClip } else { maxDist * 0.000001 };
+    float nearDist = near / 1024.0;
+    int maxKey = bucketCount - 1;
+
+    int lost = 0;
+    if (mode == SortKeys.LogRadial) {
+      this.writeRadialDistances(params, numPlacements);
+      this.logKeys(nearDist * nearDist, maxDist * maxDist, maxKey);
+    } else if (mode == SortKeys.LogDepth) {
+      this.writeDepths(params, numPlacements);
+      this.signedLogKeys(nearDist, -minDist, maxDist, (maxKey + 1) >>> 4, maxKey);
+    } else {
+      float range = maxDist - minDist;
+      this.setBins(this.binWeights.compute(cameraBin(minDist, range), bucketCount));
+      lost = this.binnedKeys(params, numPlacements, minDist, range, bucketCount);
+    }
+
+    Int32Array counts = this.counts;
+    for (int i = 1; i < bucketCount; i++) counts[i] += counts[i - 1];
+    Int32Array keys = this.keys;
+    Int32Array indexMap = this.indexMap;
+    if (lost == 0) {
+      for (int i = 0; i < numSplats; i++) order[--counts[keys[i]]] = indexMap[i];
+    } else {
+      for (int i = 0; i < numSplats; i++) {
+        int key = keys[i];
+        if (key >= 0 && key < bucketCount) order[--counts[key]] = indexMap[i];
+      }
+    }
+    return lost;
+  }
+
+  void setBins(Float32Array weights) {
+    Float64Array base = this.binBase;
+    Float64Array divider = this.binDivider;
+    for (int i = 0; i < NUM_BINS; i++) {
+      base[i] = weights[i * 2];
+      divider[i] = weights[i * 2 + 1];
+    }
+    base[NUM_BINS] = base[NUM_BINS - 1] + divider[NUM_BINS - 1];
+    divider[NUM_BINS] = 0.0;
+    base[NO_BIN] = NAN;
+    divider[NO_BIN] = NAN;
+  }
+
+  // Linear bin keys, counted as they are written. Returns the number of keys
+  // outside 0 .. bucketCount - 1, which are stored but counted apart. Both
+  // range tests are selects, not branches, to keep the loop branch-free.
+  int binnedKeys(Float64Array params, int numPlacements, float minDist, float range, int bucketCount) {
+    Int32Array keys = this.keys;
+    Int32Array counts = this.counts;
+    Float64Array base = this.binBase;
+    Float64Array divider = this.binDivider;
+    float invBinRange = NUM_BINS / range;
+    int compact = 0;
+    for (int p = 0; p < numPlacements; p++) {
+      Float32Array centers = this.centersOf(p);
+      int o = p * PARAM_STRIDE;
+      float scale = params[o + PARAM_SCALE];
+      float sdx = params[o + PARAM_DIR_X] * scale;
+      float sdy = params[o + PARAM_DIR_Y] * scale;
+      float sdz = params[o + PARAM_DIR_Z] * scale;
+      float add = params[o + PARAM_OFFSET] - minDist;
+      for (int s = this.spanStart[p]; s < this.spanStart[p + 1]; s++) {
+        int end = this.spanEnd[s] * 3;
+        for (int c = this.spanFirst[s] * 3; c < end; c += 3) {
+          float d = (centers[c] * sdx + centers[c + 1] * sdy + centers[c + 2] * sdz + add) * invBinRange;
+          int bin = d.toInt();
+          int entry = if (bin >= 0 && bin <= NUM_BINS) { bin } else { NO_BIN };
+          int key = (base[entry] + divider[entry] * (d - bin)).toInt();
+          keys[compact++] = key;
+          counts[if (key >= 0 && key < bucketCount) { key } else { bucketCount }]++;
+        }
+      }
+    }
+    return counts[bucketCount];
+  }
+
+  // Squared world distance from the camera, written as floats over the keys.
+  void writeRadialDistances(Float64Array params, int numPlacements) {
+    Float32Array distances = this.distances;
+    int compact = 0;
+    for (int p = 0; p < numPlacements; p++) {
+      Float32Array centers = this.centersOf(p);
+      int o = p * PARAM_STRIDE;
+      float scale = params[o + PARAM_SCALE];
+      float scaleSq = scale * scale;
+      float cx = params[o + PARAM_POS_X];
+      float cy = params[o + PARAM_POS_Y];
+      float cz = params[o + PARAM_POS_Z];
+      for (int s = this.spanStart[p]; s < this.spanStart[p + 1]; s++) {
+        int end = this.spanEnd[s] * 3;
+        for (int c = this.spanFirst[s] * 3; c < end; c += 3) {
+          float dx = centers[c] - cx;
+          float dy = centers[c + 1] - cy;
+          float dz = centers[c + 2] - cz;
+          distances[compact++] = (dx * dx + dy * dy + dz * dz) * scaleSq;
+        }
+      }
+    }
+  }
+
+  // Signed depth in front of the camera, written as floats over the keys. The
+  // sort direction is the camera's +Z, which points backwards.
+  void writeDepths(Float64Array params, int numPlacements) {
+    Float32Array distances = this.distances;
+    int compact = 0;
+    for (int p = 0; p < numPlacements; p++) {
+      Float32Array centers = this.centersOf(p);
+      int o = p * PARAM_STRIDE;
+      float scale = params[o + PARAM_SCALE];
+      float sdx = params[o + PARAM_DIR_X] * scale;
+      float sdy = params[o + PARAM_DIR_Y] * scale;
+      float sdz = params[o + PARAM_DIR_Z] * scale;
+      float offset = params[o + PARAM_OFFSET];
+      for (int s = this.spanStart[p]; s < this.spanStart[p + 1]; s++) {
+        int end = this.spanEnd[s] * 3;
+        for (int c = this.spanFirst[s] * 3; c < end; c += 3) {
+          distances[compact++] = -(centers[c] * sdx + centers[c + 1] * sdy + centers[c + 2] * sdz + offset);
+        }
+      }
+    }
+  }
+
+  // Turns the positive float distances into keys spaced by log distance, in
+  // place, and counts them. A positive float's bit pattern grows almost
+  // exactly as its log2, so keys measured from the bits of `nearValue` give
+  // every doubling the same number of keys; they are inverted so that far
+  // splats sort first.
+  void logKeys(float nearValue, float farValue, int maxKey) {
+    float minBits = this.bitsOf(nearValue);
+    float bitsRange = this.bitsOf(farValue) - minBits;
+    float keyScale = keyScaleFor(maxKey, bitsRange);
+    Int32Array keys = this.keys;
+    Int32Array counts = this.counts;
+    for (int i = 0; i < keys.length; i++) {
+      // Read unsigned, as a NaN can carry the sign bit.
+      float bits = keys[i];
+      if (bits < 0.0) bits += 4294967296.0;
+      int key = clampKey((bits - minBits) * keyScale, maxKey);
+      int sortKey = maxKey - key;
+      keys[i] = sortKey;
+      counts[sortKey]++;
+    }
+  }
+
+  // logKeys for signed depths: those behind the camera (negative) take the
+  // last `behindKeys` keys, spaced the same way out to `behindValue`, so they
+  // sort after the rest in the order of their depth. The sign selects scale,
+  // limit and direction arithmetically, which is twice as fast as a branch
+  // when front and back splats interleave.
+  void signedLogKeys(float nearValue, float farValue, float behindValue, int behindKeys, int maxKey) {
+    float minBits = this.bitsOf(nearValue);
+    float bitsRange = this.bitsOf(farValue) - minBits;
+    float behindBitsRange = this.bitsOf(behindValue) - minBits;
+    int nearestKey = maxKey - behindKeys;
+    int lastBehindKey = behindKeys - 1;
+    float keyScale = keyScaleFor(nearestKey, bitsRange);
+    float behindKeyScale = keyScaleFor(lastBehindKey, behindBitsRange);
+    float behindScaleStep = behindKeyScale - keyScale;
+    int behindLimitStep = lastBehindKey - nearestKey;
+    Int32Array keys = this.keys;
+    Int32Array counts = this.counts;
+    for (int i = 0; i < keys.length; i++) {
+      int bits = keys[i];
+      // 1 behind the camera, 0 in front. Keys behind count up from the one
+      // after the nearest, keys in front count down from it.
+      int behind = bits >>> 31;
+      // In floats: the near value's bits can be negative, and the difference
+      // then leaves the int range.
+      float magnitude = bits & 0x7fffffff;
+      float keyFromNear = (magnitude - minBits) * (keyScale + behind * behindScaleStep);
+      int key = clampKey(keyFromNear, nearestKey + behind * behindLimitStep);
+      int sortKey = nearestKey + behind + (2 * behind - 1) * key;
+      keys[i] = sortKey;
+      counts[sortKey]++;
+    }
+  }
+
+  // The bit pattern of `value` as a float32, read as a signed int.
+  float bitsOf(float value) {
+    this.floatBits[0] = value;
+    return this.floatBitsInt[0];
+  }
+
+  Float32Array centersOf(int placement) {
+    return this.centersById.get(this.placementIds[placement]) ?? new Float32Array(0);
+  }
+}
+
+SortKeys sortKeysFor(bool radialSorting, bool logDepthKeys) {
+  if (radialSorting) return SortKeys.LogRadial;
+  if (logDepthKeys) return SortKeys.LogDepth;
+  return SortKeys.Binned;
+}
+
+// Keys per unit of float bits; 0 for an empty or inverted range.
+float keyScaleFor(int keys, float bitsRange) {
+  if (bitsRange > 0.0) return keys / bitsRange;
+  return 0.0;
+}
+
+// Offset of a placement's bound max (or min) x in its parameters.
+int boundSlot(bool max) {
+  if (max) return PARAM_MAX_X;
+  return PARAM_MIN_X;
+}
+
+// 0 .. limit, truncated.
+int clampKey(float keyFromNear, int limit) {
+  if (keyFromNear <= 0.0) return 0;
+  if (keyFromNear >= limit) return limit;
+  return keyFromNear.toInt();
+}
+
+// Bits of the binned keys: 10..20, about log2(splats / 4).
+int binnedKeyBits(int numSplats) {
+  float quarter = numSplats / 4.0;
+  return (10.0).max((20.0).min(Math.log2(quarter).round())).toInt();
+}
+
+// One end of placement p's projected local bound along its sort direction
+// (scaled, offset): for each axis take the bound's max or min, by the sign of
+// the direction.
+float linearRangeEnd(Float64Array params, int p, bool upper) {
+  int o = p * PARAM_STRIDE;
+  float dx = params[o + PARAM_DIR_X];
+  float dy = params[o + PARAM_DIR_Y];
+  float dz = params[o + PARAM_DIR_Z];
+  float px = params[o + boundSlot((dx >= 0.0) == upper)];
+  float py = params[o + boundSlot((dy >= 0.0) == upper) + 1];
+  float pz = params[o + boundSlot((dz >= 0.0) == upper) + 2];
+  return (px * dx + py * dy + pz * dz) * params[o + PARAM_SCALE] + params[o + PARAM_OFFSET];
+}
+
+// Largest scaled distance from each placement's local camera position to a
+// corner of its bound; never below 0.
+float radialRangeMax(Float64Array params, int numPlacements) {
+  float maxDist = -INFINITY;
+  for (int p = 0; p < numPlacements; p++) {
+    int o = p * PARAM_STRIDE;
+    float scale = params[o + PARAM_SCALE];
+    for (int i = 0; i < 8; i++) {
+      float dx = params[o + boundSlot((i & 1) != 0)] - params[o + PARAM_POS_X];
+      float dy = params[o + boundSlot((i & 2) != 0) + 1] - params[o + PARAM_POS_Y];
+      float dz = params[o + boundSlot((i & 4) != 0) + 2] - params[o + PARAM_POS_Z];
+      float dist = (dx * dx + dy * dy + dz * dz).sqrt() * scale;
+      if (dist > maxDist) maxDist = dist;
+    }
+  }
+  if (maxDist < 0.0) maxDist = 0.0;
+  return maxDist;
+}
+
+export constructor UnifiedSplatSorter;

@@ -1,0 +1,125 @@
+// Port of src/core/wasm-module.js (playcanvas v2.24.3).
+import { console, defMethod, globalThis } from "../host.lil";
+
+class WasmEntry {
+  JsValue config;
+  bool initializing;
+  JsValue instance;
+  JsValue[] callbacks;
+
+  init() {
+    this.config = null;
+    this.initializing = false;
+    this.instance = null;
+    this.callbacks = [];
+  }
+}
+
+Map<string, WasmEntry> modules = new Map();
+int wasmSupportState = -1; // -1 unknown, 0 false, 1 true
+
+bool wasmSupported() {
+  if (wasmSupportState != -1) return wasmSupportState == 1;
+  int res = 0;
+  try {
+    JsValue wa = globalThis.WebAssembly;
+    if (typeof wa === "object" && wa !== null && typeof wa.instantiate === "function") {
+      Uint8Array bytes = new Uint8Array(8);
+      bytes[0] = 0; bytes[1] = 0x61; bytes[2] = 0x73; bytes[3] = 0x6d; bytes[4] = 1;
+      JsValue modCtor = wa.Module;
+      JsValue instCtor = wa.Instance;
+      JsValue mod = new modCtor(bytes);
+      if (mod instanceof modCtor && (new instCtor(mod) instanceof instCtor)) res = 1;
+    }
+  } catch (JsValue e) {}
+  wasmSupportState = res;
+  return res == 1;
+}
+
+void loadScript(string url, func(JsValue)->void callback) {
+  JsValue doc = globalThis.document;
+  JsValue s = doc.createElement("script");
+  s.setAttribute("src", url);
+  s.onload = () => { callback(null); };
+  s.onerror = () => { callback("Failed to load script='" + url + "'"); };
+  doc.body.appendChild(s);
+}
+
+void loadWasm(string moduleName, JsValue config, func(JsValue, JsValue)->void callback) {
+  JsValue loadUrl = if (wasmSupported() && config.glueUrl.truthy() && config.wasmUrl.truthy()) { config.glueUrl } else { config.fallbackUrl };
+  if (loadUrl.truthy()) {
+    loadScript(loadUrl as string, (JsValue err) => {
+      if (err.truthy()) {
+        callback(err, null);
+      } else {
+        JsValue win = globalThis.window;
+        JsValue mod = win[moduleName];
+        win[moduleName] = undefined;
+        mod(object {
+          locateFile: () => config.wasmUrl,
+          onAbort: () => { callback("wasm module aborted.", null); }
+        }).then((JsValue instance) => { callback(null, instance); });
+      }
+    });
+  } else {
+    callback("No supported wasm modules found.", null);
+  }
+}
+
+WasmEntry getModule(string name) {
+  WasmEntry? existing = modules.get(name);
+  if (existing != null) return existing;
+  WasmEntry entry = new WasmEntry();
+  modules.set(name, entry);
+  return entry;
+}
+
+void initializeModule(string moduleName, WasmEntry mod) {
+  if (mod.initializing) return;
+  JsValue config = mod.config;
+  if (config.glueUrl.truthy() || config.wasmUrl.truthy() || config.fallbackUrl.truthy()) {
+    mod.initializing = true;
+    loadWasm(moduleName, config, (JsValue err, JsValue instance) => {
+      if (err.truthy()) {
+        if (config.errorHandler.truthy()) {
+          config.errorHandler(err);
+        } else {
+          console.error("failed to initialize module=" + moduleName + " error=" + err);
+        }
+      } else {
+        mod.instance = instance;
+        JsValue[] cbs = mod.callbacks;
+        for (int i = 0; i < cbs.length; i++) cbs[i](instance);
+      }
+    });
+  }
+}
+
+export void wasmSetConfig(string moduleName, JsValue config) {
+  WasmEntry mod = getModule(moduleName);
+  mod.config = config;
+  if (mod.callbacks.length > 0) initializeModule(moduleName, mod);
+}
+
+export JsValue wasmGetConfig(string moduleName) {
+  WasmEntry? mod = modules.get(moduleName);
+  return if (mod != null) { mod.config } else { undefined };
+}
+
+export void wasmGetInstance(string moduleName, JsValue callback) {
+  WasmEntry mod = getModule(moduleName);
+  if (mod.instance.truthy()) {
+    callback(mod.instance);
+  } else {
+    mod.callbacks.push(callback);
+    if (mod.config.truthy()) initializeModule(moduleName, mod);
+  }
+}
+
+export class WasmModule {}
+export constructor WasmModule;
+
+JsValue wasmCtor = WasmModule as JsValue;
+defMethod(wasmCtor, "setConfig", wasmSetConfig);
+defMethod(wasmCtor, "getConfig", wasmGetConfig);
+defMethod(wasmCtor, "getInstance", wasmGetInstance);

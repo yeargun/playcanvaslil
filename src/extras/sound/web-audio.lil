@@ -1,0 +1,68 @@
+// The Web Audio surface the sound group touches, typed as narrowly as upstream uses it. Every value here is
+// host-owned and may be a test double, so nothing is assumed beyond the members read or called. Nullable nodes
+// are held as `JsValue` and viewed through these types after the null check.
+export extern class AudioParam {
+  float value;
+}
+
+export extern class AudioBuffer {
+  float duration;
+}
+
+export extern class GainNode {
+  AudioParam gain;
+  void connect(JsValue destination);
+  void disconnect(JsValue destination);
+}
+
+export extern class PannerNode {
+  AudioParam positionX;
+  AudioParam positionY;
+  AudioParam positionZ;
+  JsValue maxDistance;
+  JsValue refDistance;
+  JsValue rolloffFactor;
+  JsValue distanceModel;
+  void setPosition(float x, float y, float z);
+  void connect(JsValue destination);
+}
+
+export extern class AudioBufferSourceNode {
+  JsValue buffer;
+  AudioParam playbackRate;
+  bool loop;
+  float loopStart;
+  float loopEnd;
+  JsValue onended;
+  void connect(JsValue destination);
+  void disconnect(JsValue destination);
+  // `start(when, offset)` and `start(when, offset, duration)` are distinct calls: the argument count is observable.
+  void start(float when, float... offsetAndDuration);
+  void stop(float when);
+}
+
+export extern class AudioContext {
+  string state;
+  float currentTime;
+  float sampleRate;
+  JsValue destination;
+  JsValue listener;
+  GainNode createGain();
+  PannerNode createPanner();
+  AudioBufferSourceNode createBufferSource();
+  JsValue createBuffer(int channels, int length, float sampleRate);
+  JsValue resume();
+  JsValue suspend();
+  JsValue close();
+}
+
+// The sound manager as instances and the listener see it: read through its public properties, because callers
+// (the upstream tests among them) may pass any event handler with `context`, `volume` and `suspended`.
+export extern class ManagerView {
+  JsValue context;
+  float volume;
+  bool suspended;
+  ManagerView on(string name, JsValue callback, JsValue scope);
+  ManagerView once(string name, JsValue callback, JsValue scope);
+  ManagerView off(string name, JsValue callback, JsValue scope);
+}

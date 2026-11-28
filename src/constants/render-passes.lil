@@ -1,0 +1,48 @@
+// Public constants of upstream `src/extras/render-passes/constants.js` (playcanvas ABI: names and values are upstream's).
+// Internal code uses the enums; the `const`s are the exported names. Bootstrapped by scripts/gen-constants.mjs.
+
+// SSAOTYPE_*
+export enum SsaoType: int { None = 0, Lighting = 1, Combine = 2 }
+export const string SSAOTYPE_NONE = "none";
+export const string SSAOTYPE_LIGHTING = "lighting";
+export const string SSAOTYPE_COMBINE = "combine";
+const string[] ssaoTypeNames = [SSAOTYPE_NONE, SSAOTYPE_LIGHTING, SSAOTYPE_COMBINE];
+export string ssaoTypeAbi(SsaoType v) { return ssaoTypeNames[v.abi]; }
+export SsaoType? ssaoTypeFrom(string s) { return SsaoType.from(ssaoTypeNames.indexOf(s)); }
+
+// COMPOSESLOT_*
+export enum ComposeSlot: int { Scene = 0, Hdr = 1, Ldr = 2, Output = 3 }
+export const string COMPOSESLOT_SCENE = "scene";
+export const string COMPOSESLOT_HDR = "hdr";
+export const string COMPOSESLOT_LDR = "ldr";
+export const string COMPOSESLOT_OUTPUT = "output";
+const string[] composeSlotNames = [COMPOSESLOT_SCENE, COMPOSESLOT_HDR, COMPOSESLOT_LDR, COMPOSESLOT_OUTPUT];
+export string composeSlotAbi(ComposeSlot v) { return composeSlotNames[v.abi]; }
+export ComposeSlot? composeSlotFrom(string s) { return ComposeSlot.from(composeSlotNames.indexOf(s)); }
+
+// FRAMERESOURCE_*
+export enum FrameResource: int {
+  Depth = 0, Prepassdepth = 1, Scenecolorhalf = 2, Scenecolorgrab = 3, Scenetarget = 4
+}
+export const string FRAMERESOURCE_DEPTH = "depth";
+export const string FRAMERESOURCE_PREPASSDEPTH = "prepassDepth";
+export const string FRAMERESOURCE_SCENECOLORHALF = "sceneColorHalf";
+export const string FRAMERESOURCE_SCENECOLORGRAB = "sceneColorGrab";
+export const string FRAMERESOURCE_SCENETARGET = "sceneTarget";
+const string[] frameResourceNames = [
+  FRAMERESOURCE_DEPTH, FRAMERESOURCE_PREPASSDEPTH, FRAMERESOURCE_SCENECOLORHALF, FRAMERESOURCE_SCENECOLORGRAB,
+  FRAMERESOURCE_SCENETARGET
+];
+export string frameResourceAbi(FrameResource v) { return frameResourceNames[v.abi]; }
+export FrameResource? frameResourceFrom(string s) { return FrameResource.from(frameResourceNames.indexOf(s)); }
+
+// CLOUDTYPE_*
+export enum CloudType: int { None = 0, Flat = 1, Volumetric = 2 }
+export const string CLOUDTYPE_NONE = "none";
+export const string CLOUDTYPE_FLAT = "flat";
+export const string CLOUDTYPE_VOLUMETRIC = "volumetric";
+const string[] cloudTypeNames = [CLOUDTYPE_NONE, CLOUDTYPE_FLAT, CLOUDTYPE_VOLUMETRIC];
+export string cloudTypeAbi(CloudType v) { return cloudTypeNames[v.abi]; }
+export CloudType? cloudTypeFrom(string s) { return CloudType.from(cloudTypeNames.indexOf(s)); }
+
+export string[] composeSlots = [COMPOSESLOT_SCENE, COMPOSESLOT_HDR, COMPOSESLOT_LDR, COMPOSESLOT_OUTPUT];

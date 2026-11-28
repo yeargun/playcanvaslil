@@ -1,0 +1,26 @@
+// Public constants of upstream `src/framework/script/constants.js` (playcanvas ABI: names and values are upstream's).
+// Internal code uses the enums; the `const`s are the exported names. Bootstrapped by scripts/gen-constants.mjs.
+
+// SCRIPT_*
+export enum ScriptMethod: int { Initialize = 0, PostInitialize = 1, Update = 2, PostUpdate = 3, Swap = 4 }
+export const string SCRIPT_INITIALIZE = "initialize";
+export const string SCRIPT_POST_INITIALIZE = "postInitialize";
+export const string SCRIPT_UPDATE = "update";
+export const string SCRIPT_POST_UPDATE = "postUpdate";
+export const string SCRIPT_SWAP = "swap";
+const string[] scriptMethodNames = [
+  SCRIPT_INITIALIZE, SCRIPT_POST_INITIALIZE, SCRIPT_UPDATE, SCRIPT_POST_UPDATE, SCRIPT_SWAP
+];
+export string scriptMethodAbi(ScriptMethod v) { return scriptMethodNames[v.abi]; }
+export ScriptMethod? scriptMethodFrom(string s) { return ScriptMethod.from(scriptMethodNames.indexOf(s)); }
+
+export Set<string> reservedScriptNames = new Set<string>([
+  "system", "entity", "create", "destroy", "swap", "move", "data",
+  "scripts", "_scripts", "_scriptsIndex", "_scriptsData", "_declarationOrder",
+  "enabled", "_oldState", "onEnable", "onDisable", "onPostStateChange",
+  "_onSetEnabled", "_checkState", "_onBeforeRemove",
+  "_onInitializeAttributes", "_onInitialize", "_onPostInitialize",
+  "_onUpdate", "_onPostUpdate",
+  "_callbacks", "_callbackActive", "has", "get", "on", "off", "fire", "once", "hasEvent",
+  "worker"
+]);

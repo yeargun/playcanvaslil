@@ -1,0 +1,31 @@
+// Host bindings and API-edge helpers shared by the framework lane.
+export extern JsValue Object;
+export extern JsValue Array;
+export extern float Infinity;
+export extern bool Boolean(JsValue value);
+export extern bool isFinite(float value);
+
+// Installs a read-only prototype accessor, as an upstream class body `get name() {}` does.
+export void getter<T, V>(JsValue cls, string key, func(this: T)->V get) {
+    Object.defineProperty(cls.prototype, key, object { get: get, configurable: true });
+}
+
+// Installs a prototype get/set pair, as an upstream class body `get`/`set` pair does.
+export void accessor<T, G, S>(JsValue cls, string key, func(this: T)->G get, func(this: T, S)->void set) {
+    Object.defineProperty(cls.prototype, key, object { get: get, set: set, configurable: true });
+}
+
+// Installs a write-only prototype accessor (upstream setters without a getter).
+export void setter<T, V>(JsValue cls, string key, func(this: T, V)->void set) {
+    Object.defineProperty(cls.prototype, key, object { set: set, configurable: true });
+}
+
+// JavaScript's `!!value` for a host value.
+export bool truthy(JsValue value) {
+    return Boolean(value);
+}
+
+// JavaScript's `value == null` for a host value.
+export bool isNullish(JsValue value) {
+    return value === null || value === undefined;
+}

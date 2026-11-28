@@ -1,0 +1,107 @@
+// Port of src/core/path.js (playcanvas v2.24.3).
+export JsValue path = object {
+  delimiter: "/"
+};
+
+export string pathJoin(JsValue... sections) {
+  JsValue result = sections[0];
+  string delim = (path as JsValue).delimiter as string;
+  int last = sections.length - 1;
+  for (int i = 0; i < last; i++) {
+    JsValue one = sections[i];
+    JsValue two = sections[i + 1];
+    string twoStr = two as string;
+    if (twoStr.length > 0 && twoStr.slice(0, 1) == delim) {
+      result = two;
+      continue;
+    }
+    if (one.truthy() && two.truthy()) {
+      string oneStr = one as string;
+      if (oneStr.slice(oneStr.length - 1) != delim && twoStr.slice(0, 1) != delim) {
+        result = (result as string) + delim + twoStr;
+        continue;
+      }
+    }
+    result = result + two;
+  }
+  return result as string;
+}
+
+export string pathNormalize(string pathname) {
+  string delim = (path as JsValue).delimiter as string;
+  bool lead = pathname.startsWith(delim);
+  bool trail = pathname.endsWith(delim);
+  string[] parts = pathname.split("/");
+  string[] cleaned = [];
+  for (int i = 0; i < parts.length; i++) {
+    string p = parts[i];
+    if (p == "" || p == ".") continue;
+    if (p == ".." && cleaned.length > 0) {
+      cleaned = cleaned.slice(0, cleaned.length - 2);
+      continue;
+    }
+    if (i > 0) cleaned.push(delim);
+    cleaned.push(p);
+  }
+  string result = cleaned.join("");
+  if (!lead && result.length > 0 && result.slice(0, 1) == delim) {
+    result = result.slice(1);
+  }
+  if (trail && (result.length == 0 || result.slice(result.length - 1) != delim)) {
+    result += delim;
+  }
+  return result;
+}
+
+export string[] pathSplit(string pathname) {
+  string delim = (path as JsValue).delimiter as string;
+  int idx = pathname.lastIndexOf(delim);
+  if (idx != -1) {
+    return [pathname.slice(0, idx), pathname.slice(idx + 1)];
+  }
+  return ["", pathname];
+}
+
+export string pathGetBasename(string pathname) {
+  return pathSplit(pathname)[1];
+}
+
+export string pathGetDirectory(string pathname) {
+  return pathSplit(pathname)[0];
+}
+
+export string pathGetExtension(string pathname) {
+  string q = pathname.split("?")[0];
+  string[] dots = q.split(".");
+  string ext = dots[dots.length - 1];
+  if (ext != pathname) return "." + ext;
+  return "";
+}
+
+export bool pathIsRelativePath(string pathname) {
+  return (pathname.length == 0 || pathname.codeUnitAt(0) != 47) && pathname.indexOf("://") == -1;
+}
+
+export string pathExtractPath(string pathname) {
+  string result = "";
+  string[] parts = pathname.split("/");
+  if (parts.length > 1) {
+    int n = parts.length - 1;
+    if (pathIsRelativePath(pathname) && parts[0] != "." && parts[0] != "..") {
+      result = ".";
+      for (int i = 0; i < n; i++) result += "/" + parts[i];
+    } else {
+      for (int i = 0; i < n; i++) result += if (i == 0) { parts[i] } else { "/" + parts[i] };
+    }
+  }
+  return result;
+}
+
+path.join = pathJoin;
+path.normalize = pathNormalize;
+path.split = pathSplit;
+path.getBasename = pathGetBasename;
+path.getDirectory = pathGetDirectory;
+path.getExtension = pathGetExtension;
+path.isRelativePath = pathIsRelativePath;
+path.extractPath = pathExtractPath;

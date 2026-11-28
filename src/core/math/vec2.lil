@@ -1,5 +1,5 @@
 // Port of src/core/math/vec2.js (playcanvas v2.24.2).
-import { Object } from "../../host.lil";
+import { defMethod, freeze } from "../../host.lil";
 
 export class Vec2 {
   float x;
@@ -19,7 +19,7 @@ export class Vec2 {
 
   JsValue clone() {
     JsValue cstr = (this as JsValue).constructor;
-    return new cstr(this.x, this.y);
+    return new cstr().copy(this);
   }
 
   Vec2 copy(Vec2 rhs) { this.x = rhs.x; this.y = rhs.y; return this; }
@@ -59,7 +59,7 @@ export class Vec2 {
   Vec2 mul(Vec2 rhs) { this.x *= rhs.x; this.y *= rhs.y; return this; }
   Vec2 mul2(Vec2 lhs, Vec2 rhs) { this.x = lhs.x * rhs.x; this.y = lhs.y * rhs.y; return this; }
   Vec2 mulScalar(float scalar) { this.x *= scalar; this.y *= scalar; return this; }
-  Vec2 scale(float scalar) { return this.mulScalar(scalar); }
+  Vec2 scale(float scalar) { this.x *= scalar; this.y *= scalar; return this; }
 
   Vec2 normalize(Vec2? src = null) {
     Vec2 s = src ?? this;
@@ -131,12 +131,11 @@ float angleRad(Vec2 lhs, Vec2 rhs) {
 }
 
 JsValue vec2Ctor = Vec2 as JsValue;
-// Upstream `static angleRad(lhs, rhs)`: a writable, non-enumerable, configurable method.
-Object.defineProperty(vec2Ctor, "angleRad", object { value: angleRad, writable: true, enumerable: false, configurable: true });
-vec2Ctor.ZERO = Object.freeze(new Vec2(0.0, 0.0));
-vec2Ctor.HALF = Object.freeze(new Vec2(0.5, 0.5));
-vec2Ctor.ONE = Object.freeze(new Vec2(1.0, 1.0));
-vec2Ctor.UP = Object.freeze(new Vec2(0.0, 1.0));
-vec2Ctor.DOWN = Object.freeze(new Vec2(0.0, -1.0));
-vec2Ctor.RIGHT = Object.freeze(new Vec2(1.0, 0.0));
-vec2Ctor.LEFT = Object.freeze(new Vec2(-1.0, 0.0));
+defMethod(vec2Ctor, "angleRad", angleRad);
+vec2Ctor.ZERO = freeze(new Vec2(0.0, 0.0));
+vec2Ctor.HALF = freeze(new Vec2(0.5, 0.5));
+vec2Ctor.ONE = freeze(new Vec2(1.0, 1.0));
+vec2Ctor.UP = freeze(new Vec2(0.0, 1.0));
+vec2Ctor.DOWN = freeze(new Vec2(0.0, -1.0));
+vec2Ctor.RIGHT = freeze(new Vec2(1.0, 0.0));
+vec2Ctor.LEFT = freeze(new Vec2(-1.0, 0.0));

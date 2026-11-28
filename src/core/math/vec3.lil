@@ -1,5 +1,5 @@
 // Port of src/core/math/vec3.js (playcanvas v2.24.2).
-import { Object } from "../../host.lil";
+import { freeze } from "../../host.lil";
 
 export class Vec3 {
   float x;
@@ -21,7 +21,7 @@ export class Vec3 {
 
   JsValue clone() {
     JsValue cstr = (this as JsValue).constructor;
-    return new cstr(this.x, this.y, this.z);
+    return new cstr().copy(this);
   }
 
   Vec3 copy(Vec3 rhs) { this.x = rhs.x; this.y = rhs.y; this.z = rhs.z; return this; }
@@ -76,7 +76,7 @@ export class Vec3 {
   Vec3 mul(Vec3 rhs) { this.x *= rhs.x; this.y *= rhs.y; this.z *= rhs.z; return this; }
   Vec3 mul2(Vec3 lhs, Vec3 rhs) { this.x = lhs.x * rhs.x; this.y = lhs.y * rhs.y; this.z = lhs.z * rhs.z; return this; }
   Vec3 mulScalar(float scalar) { this.x *= scalar; this.y *= scalar; this.z *= scalar; return this; }
-  Vec3 scale(float scalar) { return this.mulScalar(scalar); }
+  Vec3 scale(float scalar) { this.x *= scalar; this.y *= scalar; this.z *= scalar; return this; }
 
   Vec3 normalize(Vec3? src = null) {
     Vec3 s = src ?? this;
@@ -145,14 +145,13 @@ export class Vec3 {
 }
 export constructor Vec3;
 
-// Upstream `static NAME = Object.freeze(...)`: writable, enumerable, configurable data properties.
 JsValue vec3Ctor = Vec3 as JsValue;
-vec3Ctor.ZERO = Object.freeze(new Vec3(0.0, 0.0, 0.0));
-vec3Ctor.HALF = Object.freeze(new Vec3(0.5, 0.5, 0.5));
-vec3Ctor.ONE = Object.freeze(new Vec3(1.0, 1.0, 1.0));
-vec3Ctor.UP = Object.freeze(new Vec3(0.0, 1.0, 0.0));
-vec3Ctor.DOWN = Object.freeze(new Vec3(0.0, -1.0, 0.0));
-vec3Ctor.RIGHT = Object.freeze(new Vec3(1.0, 0.0, 0.0));
-vec3Ctor.LEFT = Object.freeze(new Vec3(-1.0, 0.0, 0.0));
-vec3Ctor.FORWARD = Object.freeze(new Vec3(0.0, 0.0, -1.0));
-vec3Ctor.BACK = Object.freeze(new Vec3(0.0, 0.0, 1.0));
+vec3Ctor.ZERO = freeze(new Vec3(0.0, 0.0, 0.0));
+vec3Ctor.HALF = freeze(new Vec3(0.5, 0.5, 0.5));
+vec3Ctor.ONE = freeze(new Vec3(1.0, 1.0, 1.0));
+vec3Ctor.UP = freeze(new Vec3(0.0, 1.0, 0.0));
+vec3Ctor.DOWN = freeze(new Vec3(0.0, -1.0, 0.0));
+vec3Ctor.RIGHT = freeze(new Vec3(1.0, 0.0, 0.0));
+vec3Ctor.LEFT = freeze(new Vec3(-1.0, 0.0, 0.0));
+vec3Ctor.FORWARD = freeze(new Vec3(0.0, 0.0, -1.0));
+vec3Ctor.BACK = freeze(new Vec3(0.0, 0.0, 1.0));

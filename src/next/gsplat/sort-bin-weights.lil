@@ -1,0 +1,72 @@
+// Camera-relative precision for gaussian-splat sort keys (upstream
+// scene/gsplat-unified/gsplat-sort-bin-weights.js).
+//
+// The distance range is split into 32 bins. Each bin gets a share of the key
+// space weighted by how close it is to the camera's bin, so splats near the
+// camera keep more distinct keys. The result is the interleaved
+// [base0, divider0, base1, divider1, ...] table the hybrid projector uploads
+// and the CPU sorter reads.
+
+const int SORT_BINS = 32;
+const float NAN = 0.0 / 0.0;
+
+// Key-space weight of a bin `distance` bins away from the camera's bin. A NaN
+// distance (a NaN camera bin) gives NaN, as upstream's table lookup does.
+float binWeight(float distance) {
+  if (distance != distance) return NAN;
+  if (distance <= 0.0) return 40.0;
+  if (distance <= 2.0) return 20.0;
+  if (distance <= 5.0) return 8.0;
+  if (distance <= 10.0) return 3.0;
+  return 1.0;
+}
+
+// The bin the camera falls in, clamped to 0..31; NaN when the range is
+// degenerate (0 / 0), which makes every weight NaN and every key 0.
+export float cameraBin(float minDist, float range) {
+  float binFloat = (-minDist / range) * SORT_BINS;
+  return (0.0).max((SORT_BINS - 1.0).min(binFloat.floor()));
+}
+
+class SortBinWeights {
+  // Interleaved base and divider per bin.
+  Float32Array weights = new Float32Array(SORT_BINS * 2);
+  Float32Array bitsPerBin = new Float32Array(SORT_BINS);
+  float lastCameraBin = -1.0;
+  int lastBucketCount = -1;
+
+  // Fills the table for `cameraBin` and `bucketCount` keys and returns it; a
+  // repeat of the last inputs returns the cached table.
+  Float32Array compute(float cameraBin, int bucketCount) {
+    Float32Array weights = this.weights;
+    if (cameraBin == this.lastCameraBin && bucketCount == this.lastBucketCount) return weights;
+    this.lastCameraBin = cameraBin;
+    this.lastBucketCount = bucketCount;
+
+    Float32Array bits = this.bitsPerBin;
+    float totalWeight = 0.0;
+    for (int i = 0; i < SORT_BINS; i++) {
+      bits[i] = binWeight((i - cameraBin).abs());
+      totalWeight += bits[i];
+    }
+
+    float buckets = bucketCount;
+    float accumulated = 0.0;
+    for (int i = 0; i < SORT_BINS; i++) {
+      float divider = (1.0).max((bits[i] / totalWeight * buckets).floor());
+      weights[i * 2] = accumulated;
+      weights[i * 2 + 1] = divider;
+      accumulated += divider;
+    }
+
+    // Trim the last bin so the bins fit the key space.
+    if (accumulated > buckets) {
+      int last = SORT_BINS * 2 - 1;
+      weights[last] = (1.0).max(weights[last] - (accumulated - buckets));
+    }
+    return weights;
+  }
+}
+
+export { SortBinWeights };
+export constructor SortBinWeights;

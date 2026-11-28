@@ -1,10 +1,7 @@
 // Port of src/core/event-handle.js and src/core/event-handler.js (playcanvas v2.24.2).
 // `_callbacks` / `_callbackActive` keep upstream's shape (Map of event name -> EventHandle[]): engine code,
 // user code and upstream tests read them. Calls between the two classes are static.
-import { Object } from "../host.lil";
-
-extern class ConsoleHost { void warn(string msg, JsValue extra); }
-extern ConsoleHost console;
+import { console, defAccessor } from "../host.lil";
 
 export class EventHandle {
   EventHandler handler;
@@ -44,11 +41,9 @@ export class EventHandle {
 }
 export constructor EventHandle;
 
-Object.defineProperty((EventHandle as JsValue).prototype, "removed", object {
-  get: (this EventHandle self) => self._removed,
-  set: (this EventHandle self, JsValue value) => { if (value.truthy()) self._removed = true; },
-  configurable: true
-});
+defAccessor((EventHandle as JsValue).prototype, "removed",
+  (this EventHandle self) => self._removed,
+  (this EventHandle self, JsValue value) => { if (value.truthy()) self._removed = true; });
 
 export class EventHandler {
   Map<string, EventHandle[]> _callbacks = new Map();
@@ -69,7 +64,7 @@ export class EventHandler {
     if (!this._callbacks.has(key)) this._callbacks.set(key, []);
     if (this._callbackActive.has(key)) {
       EventHandle[]? callbackActive = this._callbackActive.get(key);
-      if (callbackActive != null && callbackActive === this._callbacks.get(key)) {
+      if (callbackActive != null && callbackActive == this._callbacks.get(key)) {
         this._callbackActive.set(key, callbackActive.slice());
       }
     }
@@ -98,7 +93,7 @@ export class EventHandler {
       Map<string, EventHandle[]> all = this._callbacks;
       // Typed Map has no iteration yet (compiler issue 4): iterate through the host Map.
       (active as JsValue).forEach((EventHandle[] callbacks, string key) => {
-        if (all.has(key) && all.get(key) === callbacks) active.set(key, callbacks.slice());
+        if (all.has(key) && all.get(key) == callbacks) active.set(key, callbacks.slice());
       });
     }
 
@@ -192,6 +187,11 @@ export constructor EventHandler;
 void unshare(EventHandler h, string name) {
   if (h._callbackActive.has(name)) {
     EventHandle[]? active = h._callbackActive.get(name);
-    if (active != null && active === h._callbacks.get(name)) h._callbackActive.set(name, active.slice());
+    if (active != null && active == h._callbacks.get(name)) h._callbackActive.set(name, active.slice());
   }
+}
+
+// Internal typed dispatch helpers: keeps EventHandler.prototype.fire.length === 9 without passing 8 undefineds at every call site.
+export EventHandler emit(EventHandler h, string name, JsValue a1 = undefined, JsValue a2 = undefined, JsValue a3 = undefined, JsValue a4 = undefined) {
+  return h.fire(name, a1, a2, a3, a4, undefined, undefined, undefined, undefined);
 }
