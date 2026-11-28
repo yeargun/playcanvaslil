@@ -1,0 +1,313 @@
+# Lane `components`: framework/components in native LilScript
+
+Scope: upstream `src/framework/components/**` except `gsplat/`. That is **70 files, 1,256,235 bytes** at
+`playcanvas@2.24.2` (`node scripts/lanes/components/inventory.mjs`). LilScript dir: `src/components/`. Ledger:
+`docs/lanes/components.status.json`, written by `inventory.mjs --write`, which keeps existing statuses.
+
+Upstream tests that touch the lane: **31 files, 782 tests, all passing upstream**
+(`test/framework/components/**` minus gsplat). Biggest: text-element 123, script 104, image-element 52, collision
+46, layout-calculator 36.
+
+## Status
+
+Round 1 (2026-11-28) was design only: `main` has no lane scaffolding yet (`src/components/index.lil`, status
+folding, shared constant enums). Nothing is converted: 0 / 70 files.
+
+## What upstream looks like (v2.24.2 facts the design rests on)
+
+- **Base classes are already thin.**
+  - `Component` (6.9 KB) extends `EventHandler`. It relays `set(name, old, new)` → `set_<name>`, routes
+    `set_enabled` to `onEnable`/`onDisable`, and has `get data` → `system.store[guid].data`. The schema accessor
+    path (`Component._buildAccessors`, `system.schema`, `DataType`) is legacy-only; it exists for external add-ons
+    (playcanvas-spine) and is tested by `legacy-component.test.mjs`. Engine components keep private fields
+    behind setters.
+  - `ComponentSystem.addComponent`:
+    1. creates the component and its data;
+    2. writes `store[guid] = {entity, data}`, `entity[id]` and `entity.c[id]`;
+    3. runs `initializeComponentData`;
+    4. fires `add(entity, component)`.
+  - `removeComponent` fires `component beforeremove`, then `system beforeremove`, deletes the store entry, then
+    fires `system remove(entity, data)`.
+  - `ComponentSystemRegistry` is an event bus with typed id fields. Upstream's own frame order lives in
+    `app-base.js` (framework lane), not here: `update` → `animationUpdate` → `postUpdate`, with physics inside
+    the backend's `world.step`.
+- **Physics goes through a backend interface** (`framework/physics/physics-world.js`, ammo and null worlds;
+  framework lane). Components never touch `Ammo`, except the `typeof Ammo` probe in
+  `RigidBodyComponentSystem.onLibraryLoaded`. Body, shape and joint descriptors in that interface are
+  **string-typed** (`type: 'box'`, `'dynamic'`, motion `'free'`). The joint component passes *itself* as the
+  `settings` bag, so the backend reads its getters.
+- **The only outside runtime dependencies on lane files:**
+  - `framework/entity.js` imports every component class.
+  - `framework/application.js` imports every system.
+  - `framework/app-base.js` imports the registry.
+  - `deprecated.js` and `framework/physics/ammo/*` import the rigid-body/joint constants.
+  - `scene/batching/batch-manager.js` duck-reads private fields (see Internal API).
+  - Everything else (extras, element-input, pickers, anim-target-value) is a JSDoc `@import` only.
+- **System update loops** iterate `this.store` with `for…in`. Store keys are guids
+  (`xxxxxxxx-xxxx-4xxx-…`, never array-index-like), so the loop order is component insertion order.
+
+## Design
+
+### Rules applied lane-wide
+
+1. **Public strings become int enums at the setter.**
+   - The public setter takes the upstream string, maps it once with a `match` in one parse function per family,
+     and stores an `enum X: int`. The getter returns the upstream string from a `const string[]` indexed by
+     `ordinal`. Nothing inside dispatches on the string again.
+   - Unknown strings keep upstream behaviour per property. For example, `render.type` accepts any primitive
+     name: an unknown value maps to `RenderType.Unknown`, and the raw string is kept for the getter only.
+
+   | Family | Values (ABI string → enum) | Where |
+   | --- | --- | --- |
+   | `RenderType` / `ModelType` | asset, box, capsule, cone, cylinder, plane, sphere, torus | render, model |
+   | `CollisionType` | box, sphere, capsule, cylinder, cone, mesh, compound | collision (indexes the impl table) |
+   | `BodyType` | static, dynamic, kinematic | rigid-body |
+   | `JointType`, `JointMotion` | fixed/ball/hinge/slider/6dof; free/limited/locked | joint |
+   | `LightType` | directional, omni (+ alias `point`), spot | light |
+   | `CookieChannel` | r, g, b, a, rgb | light |
+   | `ElementType`, `FitMode` | group/image/text; stretch/contain/cover | element |
+   | `ScaleMode` | none, blend | screen |
+   | `SpriteType` | simple, animated | sprite |
+   | `DistanceModel` | linear, inverse, exponential | sound |
+   | `ButtonVisualState` | (internal only) default, hover, pressed, inactive | button |
+   | `DragAxis`, `Axis` | (internal only) none/x/y | drag helper, scroll view, scrollbar, layout |
+   | `ScriptMethod` | (internal only) initialize, postInitialize, update, postUpdate, swap | script |
+
+   Int families (`ORIENTATION_*`, `FITTING_*`, `BUTTON_TRANSITION_MODE_*`, `SCROLL_MODE_*`,
+   `SCROLLBAR_VISIBILITY_*`, `BODYGROUP_*`/`BODYMASK_*` as a `flags enum`, `PROJECTION_*`, `SHADOW_*`, …) come
+   from the integrator's shared constant modules. Upstream numeric values are kept as ABI.
+
+   **Crossing the physics interface.** Until the framework lane gives `PhysicsWorld` int descriptors, the
+   collision, rigid-body and joint code passes the ABI string (`enum.abi` / table lookup) to
+   `createShape`, `createBody` and `createJoint` at that single call. See the requests below.
+
+2. **Dense per-system lists instead of `for…in store`.**
+   - Each engine system keeps `components: XComponent[]` plus `int count`, and each component its `int slot`.
+   - Removal must preserve insertion order, because upstream's `for…in` order is observable through the order of
+     update side effects and events (sprite `end`/`loop`, sound, anim). So a removal outside a loop shifts the
+     tail down, and a removal during a loop tombstones the slot (`null`) and compacts after the loop, as
+     `SortedLoopArray` does.
+   - `system.store` stays populated for the public/legacy surface: user code reads `system.store[guid].data`, and
+     `Component.data` reads it.
+   - Benchmarked against `for…in` at 1k/10k components (see the plan below).
+
+3. **Event names are const strings.** `set_<name>` is built per set upstream. Each property gets a precomputed
+   `const string` (`"set_enabled"`), and the relay fires it only when `hasEvent` says someone listens.
+   `fire('set', …)` always happens: it is public. The same goes for `add:${id}` asset-registry names: they are
+   built once per bind, never per frame.
+4. **Small value state is scalar fields.** Tint tweens, scroll velocity, drag start points, anchor and margin
+   caches, and layout spacing are `float` fields, or `struct`s such as `struct Rect { float x, y, z, w; }`.
+   Public `Vec2`/`Vec3`/`Vec4`/`Color` objects returned by getters stay real objects (users mutate them, and
+   element-input mutates `screenCorners`/`worldCorners` in place), allocated once per component as upstream does.
+5. **Closures and string-keyed property access go away.** The things to remove:
+   - `this[name]` dispatch in button (`_setTint`, visual state → field name);
+   - axis/dimension name strings in scroll-view, scrollbar and the layout calculator;
+   - `'_' + name` writes in particle-system setters;
+   - `script[method](dt)` with a string method.
+
+   They become `match` on an int, or direct field access. The override points that stay dynamic are only the
+   ones users can override: `Script` methods (`initialize`, `postInitialize`, `update`, `postUpdate`, `swap`,
+   attribute events) and user `ComponentSystem` subclasses.
+
+### Per component
+
+- **element** (element, image-element, text-element, markup, drag helper, system: ~283 KB, the biggest and most
+  user-visible part).
+  - **Transform chain.** The `_sync` override that `ElementComponent` installs on its entity (`_sync`,
+    `setPosition`, `setLocalPosition`) stays an override: it is upstream's mechanism, and the scene lane's
+    GraphNode sync calls it. Inside, the chain anchor → size → local TRS → margin → screenToWorld → model → world
+    → pivot works on `Mat4` fields with scalar math, and has dirty flags as bools on the component.
+  - **Allocations.** `_parseUpToScreen` returns a struct, not an object literal. `getOffsetPosition` writes into
+    a scratch vector. The mask `StencilParameters` objects are created once per mask element and reused.
+  - **text-element.** Glyphs are `Int32Array` code points (surrogate pairs resolved once), not `string[]`
+    symbols. Per-glyph colour, outline and shadow indices are `Uint16Array`; palettes are `Float32Array` with
+    strides 4/5/6 (colour+alpha, outline, shadow). Per-page vertex data is written straight into reused
+    `Float32Array`s that grow by doubling. Line data (widths, gaps, starts) is `Float32Array`/`Int32Array`.
+    Font chars are resolved once per code point into an int-keyed cache, so there are no per-character regex
+    tests on the hot loop. The word-break and CJK classification tables become `const` code-point ranges.
+  - **markup.** Parses into flat tag arrays (tag kind enum, value index), and the resolved per-symbol styles
+    become int palette indices. Public `markup` results never leave the component.
+  - **Vertex output.** Vertex buffers, UVs and index order stay byte-identical to upstream. The differential
+    test compares the locked VB/IB bytes.
+- **screen.**
+  - Bound elements: `_elements` is an array and index, not a `Set` plus `forEach` closures.
+  - Draw-order sync stays queued per `prerender`. It walks children depth-first exactly as upstream, so the
+    numbering stays identical.
+- **button.**
+  - `ButtonVisualState` is an int enum. Tints are `float` fields, and the tween lerps them into one scratch
+    `Color`: no `new Color` per frame.
+  - Event order is kept: `hoverend`/`pressedend` before `hoverstart`/`pressedstart`, then the re-fired input
+    events.
+- **scroll-view, scrollbar.**
+  - Axis is int 0/1, and dimension reads go through a `match` (calculatedWidth/Height).
+  - `_syncScrollbarEnabledState` still writes `entity.enabled` every frame (observable: it fires state events
+    only on change upstream too).
+  - The mouse-wheel `Vec2` and the recursive input-disable closure are removed.
+- **layout-group / layout-calculator.**
+  - The calculator is rewritten on struct-of-arrays scratch buffers: `Float32Array` per field (min, max,
+    calculated, fit proportions, positions), sized once per group and regrown on demand.
+  - Lines are `Int32Array` start/end, and axis access is `[axis]` indexing on scalar pairs.
+  - The `reflow` event payload (`{bounds: Vec4}`) and the `element.calculatedWidth`/`calculatedHeight` writes and
+    `setLocalPosition` calls happen in the same order as upstream. Float operations keep upstream's order (the
+    differential test checks it bit-exactly).
+  - The reflow queue sorts by `graphDepth` with the same stable comparator.
+- **layout-child.** Seven scalar fields. `maxWidth`/`maxHeight` are `float?` (upstream allows null).
+- **render, model.**
+  - Type enum plus primitive cache lookup by enum.
+  - The `_properties` order, which matters upstream, becomes an explicit ordered list of setter calls in
+    `cloneComponent`/`initializeComponentData`, not a string loop.
+  - The layer-listener block shared by render, model, camera, light, sprite and particle is one module-level
+    helper struct (`LayerHooks`), not six copies.
+- **camera.** `system.cameras` is kept sorted by priority with the same stable sort. `PostEffectQueue` keeps its
+  render targets in arrays. The `onPostprocessing` closure is created once, as upstream.
+- **light.**
+  - Setters write straight through to the scene lane's `Light` with the same clamps.
+  - `refreshProperties` becomes an explicit ordered sequence of assignments in upstream's `_properties` order,
+    not `this[name] = this[name]`.
+  - `_properties` stays exported, as the upstream string list (it is public).
+- **sprite.** `SpriteAnimationClip` keeps time, fps and frame as floats/ints, and frames are resolved to int
+  indices once per sprite change. The order clip event → component event is kept.
+- **particle-system.**
+  - Properties carry a `flags enum ParticleSetterKind { ResetMaterial, Rebuild, Graph }` table indexed by
+    property id.
+  - Setters are generated as one small method each (no `'_' + name`).
+  - The system update is a dense loop with upstream's fixed-step substepping.
+- **script.** The hot loop calls `script.update(dt)` through a direct member call per `ScriptMethod` (`match`),
+  not `script[method]`. It keeps:
+  - the `SortedLoopArray` semantics (safe mutation while iterating) and `_executionOrder` sorting;
+  - the destroy deferral during loops;
+  - the exact event sequence (`create`, `create:name`, `enable`/`disable`, `state`, `destroy`, `destroy:name`,
+    `swap`, `move`);
+  - the debug-only try/catch → `error` event.
+
+  The `once('preInitialize')` closure is replaced by a per-component pending flag.
+- **anim, animation.**
+  - Component-side parameters are a dense array of `{type: AnimParamType(int), float/int/bool value}` structs,
+    plus a name → index map built at state-graph load. The public `getFloat(name)` etc. look up the index once.
+  - `_consumedTriggers` becomes an `Int32Array` list cleared each frame, with no `forEach` closure.
+  - The binder resolves property paths once at bind time into typed setters. The framework lane owns the
+    evaluator, controller and their string constants: the components lane consumes them.
+- **sound.** Slots are a dense array plus a name → index map. The public `slots` object stays a dict view. The
+  per-frame position update walks the dense list. The order slot event → component event is kept.
+- **collision, rigid-body, joint.**
+  - Contact processing keeps upstream's event order exactly (see the survey in round 1).
+  - `frameCollisions`/`collisions` become per-body int-id arrays with a generation counter, not a fresh `{}`
+    every step.
+  - `forwardContacts`/`reverseContacts` are reused scratch arrays.
+  - The pools stay `ObjectPool`-like, but typed.
+- **zone, audio-listener.** Trivial. Upstream's zone `_checkState` fires `enable` on both branches, and that is
+  public behaviour, so it is kept.
+
+### Conversion order (leaves first, import-closed slices)
+
+The import depth inside the lane comes from `inventory.mjs`:
+
+| Depth | Files | Bytes |
+| --- | ---: | ---: |
+| 0 | 21 | 139,041 |
+| 1 | 22 | 737,867 |
+| 2 | 20 | 273,596 |
+| 3 | 3 | 45,302 |
+| 4 | 2 | 54,737 |
+| 5 | 2 | 5,692 |
+
+Each slice is import-closed inside the lane. Files outside the lane are external imports of the upstream module.
+`framework/entity.js` ↔ components is an ESM cycle upstream too: our bundle imports upstream `entity.js`
+externally, and entity's imports of component paths are redirected back to our bundle.
+
+| Slice | Files | ~Bytes | Contents |
+| --- | ---: | ---: | --- |
+| A | 25 | ~110 KB | `component.js`, `system.js`, `registry.js`, the 9 `constants.js` (as imports of the shared enums), rigid-body contact/raycast results, zone, audio-listener, layout-child, `layout-calculator`, `markup`, `collision/trigger` |
+| B | 11 | ~405 KB | UI: element (component, image, text, drag helper, system), screen, button, scroll-view, scrollbar, layout-group (+ systems) |
+| C | 15 | ~350 KB | render, model, camera (+ post-effect-queue), light, sprite (+ clip), particle-system |
+| D | 19 | ~390 KB | script, anim (component, binder, layer, system), animation, sound (+ slot), collision, rigid-body, joint |
+
+UI comes first after the base because it is the most user-visible part, and it has the most tests (element
+family: 240 tests).
+
+## Internal API (what other lanes may call natively)
+
+Stable once slice A lands. Everything here is also reachable as upstream's JS surface.
+
+- `Component`, `ComponentSystem`, `ComponentSystemRegistry`: public classes with upstream's members.
+  Natively:
+  - `ComponentSystem.componentCount(): int` and `componentAt(int): Component`, the dense list for iteration
+    without `for…in`;
+  - `Component.slot: int`.
+- **For the framework lane** (entity, application, element-input):
+  - every component class and system class, under upstream names;
+  - `ElementComponent` natively exposes `screenCorners`/`worldCorners` (`Vec3[]`, mutable in place),
+    `maskedBy`, `drawOrder: int`, `layers: int[]`, `screen`, `useInput: bool`, plus
+    `isScreenSpace(): bool` and `screenScale(): float` (the values element-input reads through
+    `element.screen.screen.screenSpace` and `.scale`);
+  - `ButtonComponent.hitPadding: Vec4`.
+- **For the scene lane** (batch manager): `ElementComponent.textModel(): Model?`,
+  `imageMeshInstance(): MeshInstance?`, `imageUnmaskMeshInstance(): MeshInstance?`, and
+  `SpriteComponent.meshInstance(): MeshInstance?`. The upstream private names (`_text._model`,
+  `_image._renderable.meshInstance`, `sprite._meshInstance`) keep working too: the batch manager reads them
+  duck-typed until it switches to the native calls.
+- **For extras / framework graphics**: `CameraComponent.camera` (scene `Camera`), `LightComponent.light`
+  (scene `Light`), with upstream's public getters.
+- **Enums owned here**, exported from `src/components/index.lil`: `CollisionType`, `BodyType`, `JointType`,
+  `JointMotion`, `ElementType`, `FitMode`, `ScaleMode`, `SpriteType`, `RenderType`, `LightType`,
+  `CookieChannel`, each with `parseX(string): X` and `xName(X): string`. The physics backend (framework lane)
+  should switch its descriptors to `CollisionType`/`BodyType`/`JointType`/`JointMotion`.
+
+## Test, differential and benchmark plan
+
+- **Upstream tests.** `npm run test:upstream -- --lane components` (requested option) redirects the lane's
+  `converted` files. A file is `converted` when all 782 lane tests, plus every other upstream test, still match
+  the baseline.
+- **Differential tests** (`test/lanes/components/*.differential.mjs`; each runs upstream and ours on seeded
+  random input and compares bit-exactly):
+  - `layout-calculator`: random element sets, orientations, fittings, wrap and reverse. Compares calculated
+    sizes, local positions and the bounds Vec4.
+  - `text-element`: random strings (ASCII, CJK, emoji/surrogates, RTL markers, markup tags), fonts (msdf and
+    bitmap fixtures from upstream tests), widths, autoFit, wrapLines, maxLines and alignment. Compares
+    `textWidth`/`textHeight`, `lines`, and the VB/IB bytes per mesh.
+  - `markup`: random tag soups, comparing tag output and symbol styles.
+  - `element`: random anchor/pivot/margin/size trees under screen-space and world screens. Compares
+    `worldTransform`, `screenCorners`, `worldCorners`, `canvasCorners` and the `aabb` floats.
+  - `sprite-animation-clip`: random fps/loop/speed/dt sequences, comparing frame, time and the event trace.
+  - `button`: scripted hover/press sequences, comparing tint per frame (floats) and the event trace.
+  - `scroll-view`: scripted drags and wheel input, comparing the scroll Vec2 and velocity per frame.
+  - **Event traces**: a recorder wraps `EventHandler.fire` on every component and system and compares full
+    sequences (name + args identity) for add/remove/enable/disable/clone/destroy of every component type, and
+    rigid-body contact sequences through the null physics world plus scripted contact pairs.
+- **Rendering/UX** (headless Chrome, upstream vs ours, zero differing pixels + identical event traces after
+  scripted mouse/touch input). Examples: `user-interface/button-basic`, `button-sprite`, `scroll-view`,
+  `layout-group`, `text`, `text-auto-font-size`, `text-emojis`, `text-localization`, `text-typewriter`,
+  `world-ui`, `world-to-screen`, `particle-system`, `custom-shaders`. The upstream-vs-ours harness is the
+  integrator's; the lane adds scripted input sequences under `test/lanes/components/ux/`.
+- **Benchmarks** (`benchmarks/lanes/components/`, Node + jsdom, median of 15 runs, both warmed):
+  - system iteration (dense vs `for…in`) at 1k/10k components;
+  - element `_sync` on 10k screen-space elements;
+  - text layout of 10k chars (msdf, wrap);
+  - layout-group reflow of 1k children;
+  - script `update` dispatch for 10k script instances;
+  - button tween over 1k buttons;
+  - sprite clip update for 10k clips;
+  - component add/remove/clone churn (1k entities × 8 components);
+  - `set` event fire with and without listeners.
+
+## Requests to the integrator
+
+1. **Status file format.** This lane writes `docs/lanes/components.status.json` as
+   `{lane, upstream, files: {"src/framework/components/…js": {status, evidence[], bytes, depth}}}`. Tell me if
+   `npm run status` wants another shape.
+2. **Shared enums.** The 9 `framework/components/*/constants.js` files: brief job 1 says the integrator converts
+   every `constants.js`. Please keep the string-valued ones (`BODYTYPE_*`, `ELEMENTTYPE_*`, `FITMODE_*`,
+   `SCALEMODE_*`, `SPRITETYPE_*`, joint `MOTION_*`) exported as their public `const string`s, and add
+   `enum X: int` twins (ordinal order as in the table above) that the lane imports. If you prefer the lane to own
+   those enums, say so and I'll put them in `src/components/enums.lil`.
+3. **`--lane components`** in `scripts/test-upstream.mjs`, and a `config/lanes/components.toml` lane build.
+4. **Framework lane:** int-typed `PhysicsWorld` descriptors (shape, body type, joint type, motion). Until then
+   this lane passes ABI strings at that one call.
+
+## Compiler issues
+
+None yet (no code compiled this round).
+
+## Integrator notes
+
+_(empty)_
