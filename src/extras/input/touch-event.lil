@@ -1,0 +1,73 @@
+// Touch payloads. A TouchEvent and its Touch objects are built per DOM event, as upstream: listeners may keep them.
+
+// Read at each use: test fixtures replace the DOM globals between runs.
+extern JsValue HTMLElement;
+
+// The touch position relative to its target: page coordinates minus the offsets of the nearest HTML element and
+// its offset parents.
+export JsValue getTouchTargetCoords(JsValue touch) {
+  float totalOffsetX = 0;
+  float totalOffsetY = 0;
+  JsValue target = touch.target;
+  while (!(target instanceof HTMLElement) && bool(target)) {
+    target = target.parentNode;
+  }
+  while (bool(target)) {
+    totalOffsetX += (target.offsetLeft as float) - (target.scrollLeft as float);
+    totalOffsetY += (target.offsetTop as float) - (target.scrollTop as float);
+    target = target.offsetParent;
+  }
+  return object { x: (touch.pageX as float) - totalOffsetX, y: (touch.pageY as float) - totalOffsetY };
+}
+
+export class Touch {
+  float id;
+  float x;
+  float y;
+  JsValue target;
+  JsValue touch;
+
+  init(JsValue touch) {
+    JsValue coords = getTouchTargetCoords(touch);
+    this.id = touch.identifier as float;
+    this.x = coords.x as float;
+    this.y = coords.y as float;
+    this.target = touch.target;
+    this.touch = touch;
+  }
+}
+export constructor Touch;
+
+export class TouchEvent {
+  JsValue element;
+  JsValue event;
+  Touch[] touches;
+  Touch[] changedTouches;
+
+  init(JsValue device, JsValue event) {
+    this.element = event.target;
+    this.event = event;
+    this.touches = wrapTouches(event.touches);
+    this.changedTouches = wrapTouches(event.changedTouches);
+  }
+
+  Touch? getTouchById(float id, Touch[] list) {
+    for (Touch touch of list) {
+      if (touch.id == id) {
+        return touch;
+      }
+    }
+    return null;
+  }
+}
+export constructor TouchEvent;
+
+// A browser TouchList (or any array-like) as Touch objects, in list order.
+Touch[] wrapTouches(JsValue list) {
+  Touch[] touches = [];
+  float count = list.length;
+  for (int i = 0; i < count; i++) {
+    touches.push(new Touch(list[i]));
+  }
+  return touches;
+}

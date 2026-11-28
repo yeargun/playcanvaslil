@@ -371,6 +371,18 @@ function (which also calls the class without `new`), so `A.X` is undefined. Any 
 - No class `get`/`set` accessors (threelil issue 1).
 - `import extern` cannot back an `extern class` (C1).
 
+## Upstream version notes
+
+- v2.24.2 → v2.24.3 touches two files in this scope: `extras/gizmo/handle/handle-gizmo.js` (+20, `fillDepthBias`) and
+  `extras/gizmo/overlay/overlay-renderer.js` (+55/−5). Neither is ported yet; slice 5 ports them from v2.24.3
+  (`git -C upstream/engine show v2.24.3:src/<file>`).
+
+## Benchmarks (lane dev build, effort 4; median of 51 runs after 30 warm-ups)
+
+| Benchmark | Upstream | Lane | Speed-up |
+| --- | --- | --- | --- |
+| `Keyboard` dispatch + `isPressed`/`wasPressed`, 10k key events (`benchmarks/lanes/extras/keyboard.mjs`) | 7.8–9.0 ms | 2.1–2.8 ms | 2.8–4.4× |
+
 ## Integrator notes
 
 (none yet)

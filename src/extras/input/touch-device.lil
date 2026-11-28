@@ -1,0 +1,76 @@
+// Touch input on one element: each DOM touch event is re-fired as a TouchEvent.
+import { EventHandler } from "../host/core.lil";
+import { DomEventTarget } from "../host/dom.lil";
+import { TouchEvent } from "./touch-event.lil";
+
+void ignoreEvent(JsValue event) {}
+
+export class TouchDevice extends EventHandler {
+  JsValue _element;
+  func(JsValue)->void _startHandler = ignoreEvent;
+  func(JsValue)->void _endHandler = ignoreEvent;
+  func(JsValue)->void _moveHandler = ignoreEvent;
+  func(JsValue)->void _cancelHandler = ignoreEvent;
+  // The element's inline `touch-action` before this device set it, restored on detach.
+  JsValue _prevTouchAction;
+
+  init(JsValue element) {
+    super();
+    this._element = null;
+    this._prevTouchAction = "";
+    this._startHandler = (JsValue e) => dispatch(this, "touchstart", e);
+    this._endHandler = (JsValue e) => dispatch(this, "touchend", e);
+    this._moveHandler = (JsValue e) => {
+      // Once the browser has started a scroll the event is not cancelable, and preventDefault would only warn.
+      if (bool(e.cancelable)) {
+        e.preventDefault();
+      }
+      dispatch(this, "touchmove", e);
+    };
+    this._cancelHandler = (JsValue e) => dispatch(this, "touchcancel", e);
+    this.attach(element);
+  }
+
+  // `touch-action: none` keeps the browser from claiming a drag as a page scroll before the first touchmove.
+  void attach(JsValue element) {
+    if (bool(this._element)) {
+      this.detach();
+    }
+    this._element = element;
+    JsValue style = element.style;
+    if (bool(style)) {
+      this._prevTouchAction = style.touchAction;
+      style.touchAction = "none";
+    }
+    DomEventTarget target = element as DomEventTarget;
+    target.addEventListener("touchstart", this._startHandler, false);
+    target.addEventListener("touchend", this._endHandler, false);
+    target.addEventListener("touchmove", this._moveHandler, false);
+    target.addEventListener("touchcancel", this._cancelHandler, false);
+  }
+
+  void detach() {
+    if (bool(this._element)) {
+      DomEventTarget target = this._element as DomEventTarget;
+      target.removeEventListener("touchstart", this._startHandler, false);
+      target.removeEventListener("touchend", this._endHandler, false);
+      target.removeEventListener("touchmove", this._moveHandler, false);
+      target.removeEventListener("touchcancel", this._cancelHandler, false);
+      JsValue style = this._element.style;
+      if (bool(style)) {
+        style.touchAction = this._prevTouchAction;
+      }
+    }
+    this._element = null;
+  }
+}
+export constructor TouchDevice;
+
+(TouchDevice as JsValue).EVENT_TOUCHSTART = "touchstart";
+(TouchDevice as JsValue).EVENT_TOUCHEND = "touchend";
+(TouchDevice as JsValue).EVENT_TOUCHMOVE = "touchmove";
+(TouchDevice as JsValue).EVENT_TOUCHCANCEL = "touchcancel";
+
+void dispatch(TouchDevice device, string name, JsValue event) {
+  device.fire(name, new TouchEvent(device as JsValue, event) as JsValue);
+}

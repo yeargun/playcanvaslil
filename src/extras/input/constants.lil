@@ -1,0 +1,314 @@
+// Input constants. String families (`ACTION_*`, `AXIS_*`) are public names that Controller parses once; the
+// integer families are `enum: int` types whose ABI values are the upstream numbers, exported under the upstream
+// names.
+
+export const string ACTION_MOUSE = "mouse";
+export const string ACTION_KEYBOARD = "keyboard";
+export const string ACTION_GAMEPAD = "gamepad";
+export const string AXIS_MOUSE_X = "mousex";
+export const string AXIS_MOUSE_Y = "mousey";
+export const string AXIS_PAD_L_X = "padlx";
+export const string AXIS_PAD_L_Y = "padly";
+export const string AXIS_PAD_R_X = "padrx";
+export const string AXIS_PAD_R_Y = "padry";
+export const string AXIS_KEY = "key";
+
+// DOM `keyCode` values.
+export enum Key: int {
+  Backspace = 8,
+  Tab = 9,
+  Return = 13,
+  Shift = 16,
+  Control = 17,
+  Alt = 18,
+  Pause = 19,
+  CapsLock = 20,
+  Escape = 27,
+  Space = 32,
+  PageUp = 33,
+  PageDown = 34,
+  End = 35,
+  Home = 36,
+  Left = 37,
+  Up = 38,
+  Right = 39,
+  Down = 40,
+  PrintScreen = 44,
+  Insert = 45,
+  Delete = 46,
+  Digit0 = 48,
+  Digit1 = 49,
+  Digit2 = 50,
+  Digit3 = 51,
+  Digit4 = 52,
+  Digit5 = 53,
+  Digit6 = 54,
+  Digit7 = 55,
+  Digit8 = 56,
+  Digit9 = 57,
+  Semicolon = 59,
+  Equal = 61,
+  A = 65,
+  B = 66,
+  C = 67,
+  D = 68,
+  E = 69,
+  F = 70,
+  G = 71,
+  H = 72,
+  I = 73,
+  J = 74,
+  K = 75,
+  L = 76,
+  M = 77,
+  N = 78,
+  O = 79,
+  P = 80,
+  Q = 81,
+  R = 82,
+  S = 83,
+  T = 84,
+  U = 85,
+  V = 86,
+  W = 87,
+  X = 88,
+  Y = 89,
+  Z = 90,
+  Windows = 91,
+  ContextMenu = 93,
+  Numpad0 = 96,
+  Numpad1 = 97,
+  Numpad2 = 98,
+  Numpad3 = 99,
+  Numpad4 = 100,
+  Numpad5 = 101,
+  Numpad6 = 102,
+  Numpad7 = 103,
+  Numpad8 = 104,
+  Numpad9 = 105,
+  Multiply = 106,
+  Add = 107,
+  Separator = 108,
+  Subtract = 109,
+  Decimal = 110,
+  Divide = 111,
+  F1 = 112,
+  F2 = 113,
+  F3 = 114,
+  F4 = 115,
+  F5 = 116,
+  F6 = 117,
+  F7 = 118,
+  F8 = 119,
+  F9 = 120,
+  F10 = 121,
+  F11 = 122,
+  F12 = 123,
+  Comma = 188,
+  Period = 190,
+  Slash = 191,
+  OpenBracket = 219,
+  BackSlash = 220,
+  CloseBracket = 221,
+  Meta = 224
+}
+
+// DOM `MouseEvent.button` values; `None` marks an event without a button.
+export enum MouseButton: int {
+  None = -1,
+  Left = 0,
+  Middle = 1,
+  Right = 2
+}
+
+// The order index of a connected gamepad.
+export enum PadIndex: int {
+  Pad1 = 0,
+  Pad2 = 1,
+  Pad3 = 2,
+  Pad4 = 3
+}
+
+// Button slots of the standard gamepad mapping.
+export enum PadButton: int {
+  Face1 = 0,
+  Face2 = 1,
+  Face3 = 2,
+  Face4 = 3,
+  LShoulder1 = 4,
+  RShoulder1 = 5,
+  LShoulder2 = 6,
+  RShoulder2 = 7,
+  Select = 8,
+  Start = 9,
+  LStickButton = 10,
+  RStickButton = 11,
+  Up = 12,
+  Down = 13,
+  Left = 14,
+  Right = 15,
+  Vendor = 16
+}
+
+// Axis slots of the standard gamepad mapping.
+export enum PadAxis: int {
+  LStickX = 0,
+  LStickY = 1,
+  RStickX = 2,
+  RStickY = 3
+}
+
+// Button slots of the `xr-standard` mapping.
+export enum XrPadButton: int {
+  TouchpadButton = 2,
+  Trigger = 0,
+  Squeeze = 1,
+  StickButton = 3,
+  A = 4,
+  B = 5
+}
+
+// Axis slots of the `xr-standard` mapping.
+export enum XrPadAxis: int {
+  TouchpadX = 0,
+  TouchpadY = 1,
+  StickX = 2,
+  StickY = 3
+}
+
+export const Key KEY_BACKSPACE = Key.Backspace;
+export const Key KEY_TAB = Key.Tab;
+export const Key KEY_RETURN = Key.Return;
+export const Key KEY_ENTER = Key.Return;
+export const Key KEY_SHIFT = Key.Shift;
+export const Key KEY_CONTROL = Key.Control;
+export const Key KEY_ALT = Key.Alt;
+export const Key KEY_PAUSE = Key.Pause;
+export const Key KEY_CAPS_LOCK = Key.CapsLock;
+export const Key KEY_ESCAPE = Key.Escape;
+export const Key KEY_SPACE = Key.Space;
+export const Key KEY_PAGE_UP = Key.PageUp;
+export const Key KEY_PAGE_DOWN = Key.PageDown;
+export const Key KEY_END = Key.End;
+export const Key KEY_HOME = Key.Home;
+export const Key KEY_LEFT = Key.Left;
+export const Key KEY_UP = Key.Up;
+export const Key KEY_RIGHT = Key.Right;
+export const Key KEY_DOWN = Key.Down;
+export const Key KEY_PRINT_SCREEN = Key.PrintScreen;
+export const Key KEY_INSERT = Key.Insert;
+export const Key KEY_DELETE = Key.Delete;
+export const Key KEY_0 = Key.Digit0;
+export const Key KEY_1 = Key.Digit1;
+export const Key KEY_2 = Key.Digit2;
+export const Key KEY_3 = Key.Digit3;
+export const Key KEY_4 = Key.Digit4;
+export const Key KEY_5 = Key.Digit5;
+export const Key KEY_6 = Key.Digit6;
+export const Key KEY_7 = Key.Digit7;
+export const Key KEY_8 = Key.Digit8;
+export const Key KEY_9 = Key.Digit9;
+export const Key KEY_SEMICOLON = Key.Semicolon;
+export const Key KEY_EQUAL = Key.Equal;
+export const Key KEY_A = Key.A;
+export const Key KEY_B = Key.B;
+export const Key KEY_C = Key.C;
+export const Key KEY_D = Key.D;
+export const Key KEY_E = Key.E;
+export const Key KEY_F = Key.F;
+export const Key KEY_G = Key.G;
+export const Key KEY_H = Key.H;
+export const Key KEY_I = Key.I;
+export const Key KEY_J = Key.J;
+export const Key KEY_K = Key.K;
+export const Key KEY_L = Key.L;
+export const Key KEY_M = Key.M;
+export const Key KEY_N = Key.N;
+export const Key KEY_O = Key.O;
+export const Key KEY_P = Key.P;
+export const Key KEY_Q = Key.Q;
+export const Key KEY_R = Key.R;
+export const Key KEY_S = Key.S;
+export const Key KEY_T = Key.T;
+export const Key KEY_U = Key.U;
+export const Key KEY_V = Key.V;
+export const Key KEY_W = Key.W;
+export const Key KEY_X = Key.X;
+export const Key KEY_Y = Key.Y;
+export const Key KEY_Z = Key.Z;
+export const Key KEY_WINDOWS = Key.Windows;
+export const Key KEY_CONTEXT_MENU = Key.ContextMenu;
+export const Key KEY_NUMPAD_0 = Key.Numpad0;
+export const Key KEY_NUMPAD_1 = Key.Numpad1;
+export const Key KEY_NUMPAD_2 = Key.Numpad2;
+export const Key KEY_NUMPAD_3 = Key.Numpad3;
+export const Key KEY_NUMPAD_4 = Key.Numpad4;
+export const Key KEY_NUMPAD_5 = Key.Numpad5;
+export const Key KEY_NUMPAD_6 = Key.Numpad6;
+export const Key KEY_NUMPAD_7 = Key.Numpad7;
+export const Key KEY_NUMPAD_8 = Key.Numpad8;
+export const Key KEY_NUMPAD_9 = Key.Numpad9;
+export const Key KEY_MULTIPLY = Key.Multiply;
+export const Key KEY_ADD = Key.Add;
+export const Key KEY_SEPARATOR = Key.Separator;
+export const Key KEY_SUBTRACT = Key.Subtract;
+export const Key KEY_DECIMAL = Key.Decimal;
+export const Key KEY_DIVIDE = Key.Divide;
+export const Key KEY_F1 = Key.F1;
+export const Key KEY_F2 = Key.F2;
+export const Key KEY_F3 = Key.F3;
+export const Key KEY_F4 = Key.F4;
+export const Key KEY_F5 = Key.F5;
+export const Key KEY_F6 = Key.F6;
+export const Key KEY_F7 = Key.F7;
+export const Key KEY_F8 = Key.F8;
+export const Key KEY_F9 = Key.F9;
+export const Key KEY_F10 = Key.F10;
+export const Key KEY_F11 = Key.F11;
+export const Key KEY_F12 = Key.F12;
+export const Key KEY_COMMA = Key.Comma;
+export const Key KEY_PERIOD = Key.Period;
+export const Key KEY_SLASH = Key.Slash;
+export const Key KEY_OPEN_BRACKET = Key.OpenBracket;
+export const Key KEY_BACK_SLASH = Key.BackSlash;
+export const Key KEY_CLOSE_BRACKET = Key.CloseBracket;
+export const Key KEY_META = Key.Meta;
+export const MouseButton MOUSEBUTTON_NONE = MouseButton.None;
+export const MouseButton MOUSEBUTTON_LEFT = MouseButton.Left;
+export const MouseButton MOUSEBUTTON_MIDDLE = MouseButton.Middle;
+export const MouseButton MOUSEBUTTON_RIGHT = MouseButton.Right;
+export const PadIndex PAD_1 = PadIndex.Pad1;
+export const PadIndex PAD_2 = PadIndex.Pad2;
+export const PadIndex PAD_3 = PadIndex.Pad3;
+export const PadIndex PAD_4 = PadIndex.Pad4;
+export const PadButton PAD_FACE_1 = PadButton.Face1;
+export const PadButton PAD_FACE_2 = PadButton.Face2;
+export const PadButton PAD_FACE_3 = PadButton.Face3;
+export const PadButton PAD_FACE_4 = PadButton.Face4;
+export const PadButton PAD_L_SHOULDER_1 = PadButton.LShoulder1;
+export const PadButton PAD_R_SHOULDER_1 = PadButton.RShoulder1;
+export const PadButton PAD_L_SHOULDER_2 = PadButton.LShoulder2;
+export const PadButton PAD_R_SHOULDER_2 = PadButton.RShoulder2;
+export const PadButton PAD_SELECT = PadButton.Select;
+export const PadButton PAD_START = PadButton.Start;
+export const PadButton PAD_L_STICK_BUTTON = PadButton.LStickButton;
+export const PadButton PAD_R_STICK_BUTTON = PadButton.RStickButton;
+export const PadButton PAD_UP = PadButton.Up;
+export const PadButton PAD_DOWN = PadButton.Down;
+export const PadButton PAD_LEFT = PadButton.Left;
+export const PadButton PAD_RIGHT = PadButton.Right;
+export const PadButton PAD_VENDOR = PadButton.Vendor;
+export const PadAxis PAD_L_STICK_X = PadAxis.LStickX;
+export const PadAxis PAD_L_STICK_Y = PadAxis.LStickY;
+export const PadAxis PAD_R_STICK_X = PadAxis.RStickX;
+export const PadAxis PAD_R_STICK_Y = PadAxis.RStickY;
+export const XrPadAxis XRPAD_TOUCHPAD_X = XrPadAxis.TouchpadX;
+export const XrPadAxis XRPAD_TOUCHPAD_Y = XrPadAxis.TouchpadY;
+export const XrPadAxis XRPAD_STICK_X = XrPadAxis.StickX;
+export const XrPadAxis XRPAD_STICK_Y = XrPadAxis.StickY;
+export const XrPadButton XRPAD_TOUCHPAD_BUTTON = XrPadButton.TouchpadButton;
+export const XrPadButton XRPAD_TRIGGER = XrPadButton.Trigger;
+export const XrPadButton XRPAD_SQUEEZE = XrPadButton.Squeeze;
+export const XrPadButton XRPAD_STICK_BUTTON = XrPadButton.StickButton;
+export const XrPadButton XRPAD_A = XrPadButton.A;
+export const XrPadButton XRPAD_B = XrPadButton.B;

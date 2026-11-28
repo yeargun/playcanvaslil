@@ -12,5 +12,6 @@ export { platform } from '../../../upstream/engine/src/core/platform.js';
 export { path } from '../../../upstream/engine/src/core/path.js';
 export { now } from '../../../upstream/engine/src/core/time.js';
 export { extend } from '../../../upstream/engine/src/core/core.js';
+export { Debug } from '../../../upstream/engine/src/core/debug.js';
 
 globalThis.__pcUpstream = { EventHandler, Vec3, Mat4, URI };
