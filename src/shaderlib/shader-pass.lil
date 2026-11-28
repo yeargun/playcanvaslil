@@ -1,0 +1,125 @@
+// Port of upstream scene/shader-pass.js: the registry of shader passes per graphics device.
+//
+// A pass has an int index (the first five are the SHADER_* constants) and a name; the defines it
+// contributes to every shader generated for it are built once, when it is allocated.
+
+// external upstream modules first: a single-file build evaluates them before any initializer
+import { DeviceCache } from "./upstream";
+import { ShaderPassIndex, LightType, lightTypeNames, shadowTypeNames, isVsmShadow } from "./scene-constants";
+
+extern JsValue Object;
+
+export class ShaderPassInfo {
+  int index;
+  string name;
+  Map<string, string> defines;
+
+  // the options upstream reads; every other option is still assigned to the instance
+  bool isForward;
+  bool isShadow;
+  int? lightType;
+  int shadowType;
+
+  init(string name, int index, JsValue options = undefined) {
+    this.name = name;
+    this.index = index;
+    this.defines = new Map<string, string>();
+    this.isForward = false;
+    this.isShadow = false;
+    this.lightType = null;
+    this.shadowType = 0;
+    if (options !== undefined) {
+      // shadow passes allocated by the shadow renderer describe the light and shadow types
+      this.isForward = bool(options.isForward);
+      this.isShadow = bool(options.isShadow);
+      JsValue lightType = options.lightType;
+      if (lightType !== undefined) {
+        this.lightType = lightType as int;
+        this.shadowType = options.shadowType as int;
+      }
+      Object.assign(this as JsValue, options);
+    }
+    this.buildShaderDefines();
+  }
+
+  void buildShaderDefines() {
+    Map<string, string> defines = this.defines;
+    if (this.isShadow) {
+      // the light and shadow types let lit shaders, and custom shaders through the
+      // shadowCasterPS chunk, render the matching shadow
+      int? lightType = this.lightType;
+      if (lightType != null) {
+        // perspective depth for directional lights (no position) and for non-VSM spot lights
+        bool perspectiveDepth = lightType == LightType.Directional.abi ||
+          (!isVsmShadow(this.shadowType) && lightType == LightType.Spot.abi);
+        if (perspectiveDepth) defines.set("PERSPECTIVE_DEPTH", "");
+        defines.set("LIGHT_TYPE", lightTypeNames[lightType]);
+        defines.set("SHADOW_TYPE", shadowTypeNames[this.shadowType]);
+      }
+      defines.set("SHADOW_PASS", "");
+    } else if (this.isForward) {
+      defines.set("FORWARD_PASS", "");
+    } else if (this.index == ShaderPassIndex.Pick.abi) {
+      defines.set("PICK_PASS", "");
+    } else if (this.index == ShaderPassIndex.DepthPick.abi) {
+      // depth pick generates both PICK_PASS and DEPTH_PICK_PASS
+      defines.set("DEPTH_PICK_PASS", "");
+      defines.set("PICK_PASS", "");
+    }
+    defines.set(`${this.name.toUpperCase()}_PASS`, "");
+  }
+}
+export constructor ShaderPassInfo;
+
+// shader passes per device
+JsValue shaderPassDeviceCache = new DeviceCache();
+
+export class ShaderPass {
+  Map<string, ShaderPassInfo> passesNamed;
+  ShaderPassInfo[] passesIndexed;
+  int nextIndex;
+
+  init() {
+    this.passesNamed = new Map<string, ShaderPassInfo>();
+    this.passesIndexed = [];
+    this.nextIndex = 0;
+
+    // the default passes, in the order of their SHADER_* indices
+    this.allocate("forward", object { isForward: true });
+    this.allocate("prepass");
+    this.allocate("shadow");
+    this.allocate("pick");
+    this.allocate("depth_pick");
+  }
+
+  /** The pass with this name, allocated with the options when it does not exist yet. */
+  ShaderPassInfo allocate(string name, JsValue options = undefined) {
+    ShaderPassInfo? existing = this.passesNamed.get(name);
+    if (existing != null) return existing;
+    ShaderPassInfo info = new ShaderPassInfo(name, this.nextIndex, options);
+    this.passesNamed.set(info.name, info);
+    this.passesIndexed.push(info);
+    this.nextIndex = this.nextIndex + 1;
+    return info;
+  }
+
+  ShaderPassInfo getByIndex(int index) {
+    return this.passesIndexed[index];
+  }
+
+  // undefined, not null, for an unknown name, as upstream's Map lookup (needs absence = "unified")
+  ShaderPassInfo | undefined getByName(string name) {
+    return this.passesNamed.get(name);
+  }
+}
+export constructor ShaderPass;
+
+/** The shader passes of a graphics device, created on first use (public `ShaderPass.get`). */
+export ShaderPass shaderPassOf(JsValue device) {
+  return shaderPassDeviceCache.get(device, () => new ShaderPass() as JsValue) as ShaderPass;
+}
+
+void installStatics() {
+  (ShaderPass as JsValue).get = (JsValue device) => shaderPassOf(device);
+}
+installStatics();

@@ -1,0 +1,17 @@
+// Port of src/core/math/bit-packing.js (playcanvas v2.24.2). Internal: upstream's `BitPacking` object
+// becomes typed module functions (set/get/all/any).
+export int bitPackingSet(int storage, int value, int shift, int mask = 1) {
+  // clear the space
+  int data = storage & ((mask << shift) ^ -1); // `~` is not in the language: x ^ -1
+  // set the bits
+  return data | (value << shift);
+}
+
+export int bitPackingGet(int storage, int shift, int mask = 1) { return (storage >> shift) & mask; }
+
+export bool bitPackingAll(int storage, int shift, int mask = 1) {
+  int shifted = mask << shift;
+  return (storage & shifted) == shifted;
+}
+
+export bool bitPackingAny(int storage, int shift, int mask = 1) { return (storage & (mask << shift)) != 0; }

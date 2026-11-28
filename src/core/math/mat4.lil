@@ -1,0 +1,749 @@
+// Port of src/core/math/mat4.js (playcanvas v2.24.2). `data` stays the public Float32Array field.
+import { Math, Object } from "../../host.lil";
+import { Vec2 } from "./vec2.lil";
+import { Vec3 } from "./vec3.lil";
+import { Vec4 } from "./vec4.lil";
+import { Quat } from "./quat.lil";
+
+Vec2 _halfSize = new Vec2();
+Vec3 _x = new Vec3();
+Vec3 _y = new Vec3();
+Vec3 _z = new Vec3();
+Vec3 _scale = new Vec3();
+
+// Upstream `static _getPerspectiveHalfSize` (installed below as a non-enumerable static method).
+void getPerspectiveHalfSize(Vec2 halfSize, float fov, float aspect, float znear, JsValue fovIsHorizontal) {
+  if (fovIsHorizontal.truthy()) {
+    halfSize.x = znear * (fov * 3.141592653589793 / 360.0).tan();
+    halfSize.y = halfSize.x / aspect;
+  } else {
+    halfSize.y = znear * (fov * 3.141592653589793 / 360.0).tan();
+    halfSize.x = halfSize.y * aspect;
+  }
+}
+
+export class Mat4 {
+  Float32Array data;
+
+  init() {
+    this.data = new Float32Array(16);
+    this.data[0] = 1.0;
+    this.data[5] = 1.0;
+    this.data[10] = 1.0;
+    this.data[15] = 1.0;
+  }
+
+  Mat4 add2(Mat4 lhs, Mat4 rhs) {
+    Float32Array a = lhs.data;
+    Float32Array b = rhs.data;
+    Float32Array r = this.data;
+    r[0] = a[0] + b[0];
+    r[1] = a[1] + b[1];
+    r[2] = a[2] + b[2];
+    r[3] = a[3] + b[3];
+    r[4] = a[4] + b[4];
+    r[5] = a[5] + b[5];
+    r[6] = a[6] + b[6];
+    r[7] = a[7] + b[7];
+    r[8] = a[8] + b[8];
+    r[9] = a[9] + b[9];
+    r[10] = a[10] + b[10];
+    r[11] = a[11] + b[11];
+    r[12] = a[12] + b[12];
+    r[13] = a[13] + b[13];
+    r[14] = a[14] + b[14];
+    r[15] = a[15] + b[15];
+    return this;
+  }
+
+  Mat4 add(Mat4 rhs) { return this.add2(this, rhs); }
+
+  JsValue clone() {
+    JsValue cstr = (this as JsValue).constructor;
+    return new cstr().copy(this);
+  }
+
+  Mat4 copy(Mat4 rhs) {
+    Float32Array src = rhs.data;
+    Float32Array dst = this.data;
+    dst[0] = src[0];
+    dst[1] = src[1];
+    dst[2] = src[2];
+    dst[3] = src[3];
+    dst[4] = src[4];
+    dst[5] = src[5];
+    dst[6] = src[6];
+    dst[7] = src[7];
+    dst[8] = src[8];
+    dst[9] = src[9];
+    dst[10] = src[10];
+    dst[11] = src[11];
+    dst[12] = src[12];
+    dst[13] = src[13];
+    dst[14] = src[14];
+    dst[15] = src[15];
+    return this;
+  }
+
+  bool equals(Mat4 rhs) {
+    Float32Array l = this.data;
+    Float32Array r = rhs.data;
+    return l[0] == r[0] &&
+      l[1] == r[1] &&
+      l[2] == r[2] &&
+      l[3] == r[3] &&
+      l[4] == r[4] &&
+      l[5] == r[5] &&
+      l[6] == r[6] &&
+      l[7] == r[7] &&
+      l[8] == r[8] &&
+      l[9] == r[9] &&
+      l[10] == r[10] &&
+      l[11] == r[11] &&
+      l[12] == r[12] &&
+      l[13] == r[13] &&
+      l[14] == r[14] &&
+      l[15] == r[15];
+  }
+
+  bool isIdentity() {
+    Float32Array m = this.data;
+    return m[0] == 1.0 &&
+      m[1] == 0.0 &&
+      m[2] == 0.0 &&
+      m[3] == 0.0 &&
+      m[4] == 0.0 &&
+      m[5] == 1.0 &&
+      m[6] == 0.0 &&
+      m[7] == 0.0 &&
+      m[8] == 0.0 &&
+      m[9] == 0.0 &&
+      m[10] == 1.0 &&
+      m[11] == 0.0 &&
+      m[12] == 0.0 &&
+      m[13] == 0.0 &&
+      m[14] == 0.0 &&
+      m[15] == 1.0;
+  }
+
+  Mat4 mul2(Mat4 lhs, Mat4 rhs) {
+    Float32Array a = lhs.data;
+    Float32Array b = rhs.data;
+    Float32Array r = this.data;
+    float a00 = a[0];
+    float a01 = a[1];
+    float a02 = a[2];
+    float a03 = a[3];
+    float a10 = a[4];
+    float a11 = a[5];
+    float a12 = a[6];
+    float a13 = a[7];
+    float a20 = a[8];
+    float a21 = a[9];
+    float a22 = a[10];
+    float a23 = a[11];
+    float a30 = a[12];
+    float a31 = a[13];
+    float a32 = a[14];
+    float a33 = a[15];
+    float b0 = b[0];
+    float b1 = b[1];
+    float b2 = b[2];
+    float b3 = b[3];
+    r[0] = a00 * b0 + a10 * b1 + a20 * b2 + a30 * b3;
+    r[1] = a01 * b0 + a11 * b1 + a21 * b2 + a31 * b3;
+    r[2] = a02 * b0 + a12 * b1 + a22 * b2 + a32 * b3;
+    r[3] = a03 * b0 + a13 * b1 + a23 * b2 + a33 * b3;
+    b0 = b[4];
+    b1 = b[5];
+    b2 = b[6];
+    b3 = b[7];
+    r[4] = a00 * b0 + a10 * b1 + a20 * b2 + a30 * b3;
+    r[5] = a01 * b0 + a11 * b1 + a21 * b2 + a31 * b3;
+    r[6] = a02 * b0 + a12 * b1 + a22 * b2 + a32 * b3;
+    r[7] = a03 * b0 + a13 * b1 + a23 * b2 + a33 * b3;
+    b0 = b[8];
+    b1 = b[9];
+    b2 = b[10];
+    b3 = b[11];
+    r[8] = a00 * b0 + a10 * b1 + a20 * b2 + a30 * b3;
+    r[9] = a01 * b0 + a11 * b1 + a21 * b2 + a31 * b3;
+    r[10] = a02 * b0 + a12 * b1 + a22 * b2 + a32 * b3;
+    r[11] = a03 * b0 + a13 * b1 + a23 * b2 + a33 * b3;
+    b0 = b[12];
+    b1 = b[13];
+    b2 = b[14];
+    b3 = b[15];
+    r[12] = a00 * b0 + a10 * b1 + a20 * b2 + a30 * b3;
+    r[13] = a01 * b0 + a11 * b1 + a21 * b2 + a31 * b3;
+    r[14] = a02 * b0 + a12 * b1 + a22 * b2 + a32 * b3;
+    r[15] = a03 * b0 + a13 * b1 + a23 * b2 + a33 * b3;
+    return this;
+  }
+
+  Mat4 mulAffine2(Mat4 lhs, Mat4 rhs) {
+    Float32Array a = lhs.data;
+    Float32Array b = rhs.data;
+    Float32Array r = this.data;
+    float a00 = a[0];
+    float a01 = a[1];
+    float a02 = a[2];
+    float a10 = a[4];
+    float a11 = a[5];
+    float a12 = a[6];
+    float a20 = a[8];
+    float a21 = a[9];
+    float a22 = a[10];
+    float a30 = a[12];
+    float a31 = a[13];
+    float a32 = a[14];
+    float b0 = b[0];
+    float b1 = b[1];
+    float b2 = b[2];
+    r[0] = a00 * b0 + a10 * b1 + a20 * b2;
+    r[1] = a01 * b0 + a11 * b1 + a21 * b2;
+    r[2] = a02 * b0 + a12 * b1 + a22 * b2;
+    r[3] = 0.0;
+    b0 = b[4];
+    b1 = b[5];
+    b2 = b[6];
+    r[4] = a00 * b0 + a10 * b1 + a20 * b2;
+    r[5] = a01 * b0 + a11 * b1 + a21 * b2;
+    r[6] = a02 * b0 + a12 * b1 + a22 * b2;
+    r[7] = 0.0;
+    b0 = b[8];
+    b1 = b[9];
+    b2 = b[10];
+    r[8] = a00 * b0 + a10 * b1 + a20 * b2;
+    r[9] = a01 * b0 + a11 * b1 + a21 * b2;
+    r[10] = a02 * b0 + a12 * b1 + a22 * b2;
+    r[11] = 0.0;
+    b0 = b[12];
+    b1 = b[13];
+    b2 = b[14];
+    r[12] = a00 * b0 + a10 * b1 + a20 * b2 + a30;
+    r[13] = a01 * b0 + a11 * b1 + a21 * b2 + a31;
+    r[14] = a02 * b0 + a12 * b1 + a22 * b2 + a32;
+    r[15] = 1.0;
+    return this;
+  }
+
+  Mat4 mul(Mat4 rhs) { return this.mul2(this, rhs); }
+
+  Vec3 transformPoint(Vec3 vec, Vec3? res = null) {
+    Vec3 out = res ?? new Vec3();
+    Float32Array m = this.data;
+    float x = vec.x;
+    float y = vec.y;
+    float z = vec.z;
+    out.x = x * m[0] + y * m[4] + z * m[8] + m[12];
+    out.y = x * m[1] + y * m[5] + z * m[9] + m[13];
+    out.z = x * m[2] + y * m[6] + z * m[10] + m[14];
+    return out;
+  }
+
+  Vec3 transformVector(Vec3 vec, Vec3? res = null) {
+    Vec3 out = res ?? new Vec3();
+    Float32Array m = this.data;
+    float x = vec.x;
+    float y = vec.y;
+    float z = vec.z;
+    out.x = x * m[0] + y * m[4] + z * m[8];
+    out.y = x * m[1] + y * m[5] + z * m[9];
+    out.z = x * m[2] + y * m[6] + z * m[10];
+    return out;
+  }
+
+  Vec4 transformVec4(Vec4 vec, Vec4? res = null) {
+    Vec4 out = res ?? new Vec4();
+    Float32Array m = this.data;
+    float x = vec.x;
+    float y = vec.y;
+    float z = vec.z;
+    float w = vec.w;
+    out.x = x * m[0] + y * m[4] + z * m[8] + w * m[12];
+    out.y = x * m[1] + y * m[5] + z * m[9] + w * m[13];
+    out.z = x * m[2] + y * m[6] + z * m[10] + w * m[14];
+    out.w = x * m[3] + y * m[7] + z * m[11] + w * m[15];
+    return out;
+  }
+
+  Mat4 setLookAt(Vec3 position, Vec3 target, Vec3 up) {
+    _z.sub2(position, target).normalize();
+    _y.copy(up).normalize();
+    _x.cross(_y, _z).normalize();
+    _y.cross(_z, _x);
+    Float32Array r = this.data;
+    r[0] = _x.x;
+    r[1] = _x.y;
+    r[2] = _x.z;
+    r[3] = 0.0;
+    r[4] = _y.x;
+    r[5] = _y.y;
+    r[6] = _y.z;
+    r[7] = 0.0;
+    r[8] = _z.x;
+    r[9] = _z.y;
+    r[10] = _z.z;
+    r[11] = 0.0;
+    r[12] = position.x;
+    r[13] = position.y;
+    r[14] = position.z;
+    r[15] = 1.0;
+    return this;
+  }
+
+  Mat4 setFrustum(float left, float right, float bottom, float top, float znear, float zfar) {
+    float temp1 = 2.0 * znear;
+    float temp2 = right - left;
+    float temp3 = top - bottom;
+    float temp4 = zfar - znear;
+    Float32Array r = this.data;
+    r[0] = temp1 / temp2;
+    r[1] = 0.0;
+    r[2] = 0.0;
+    r[3] = 0.0;
+    r[4] = 0.0;
+    r[5] = temp1 / temp3;
+    r[6] = 0.0;
+    r[7] = 0.0;
+    r[8] = (right + left) / temp2;
+    r[9] = (top + bottom) / temp3;
+    r[10] = (-zfar - znear) / temp4;
+    r[11] = -1.0;
+    r[12] = 0.0;
+    r[13] = 0.0;
+    r[14] = (-temp1 * zfar) / temp4;
+    r[15] = 0.0;
+    return this;
+  }
+
+  Mat4 setPerspective(float fov, float aspect, float znear, float zfar, JsValue fovIsHorizontal) {
+    getPerspectiveHalfSize(_halfSize, fov, aspect, znear, fovIsHorizontal);
+    return this.setFrustum(-_halfSize.x, _halfSize.x, -_halfSize.y, _halfSize.y, znear, zfar);
+  }
+
+  Mat4 setOrtho(float left, float right, float bottom, float top, float near, float far) {
+    Float32Array r = this.data;
+    r[0] = 2.0 / (right - left);
+    r[1] = 0.0;
+    r[2] = 0.0;
+    r[3] = 0.0;
+    r[4] = 0.0;
+    r[5] = 2.0 / (top - bottom);
+    r[6] = 0.0;
+    r[7] = 0.0;
+    r[8] = 0.0;
+    r[9] = 0.0;
+    r[10] = -2.0 / (far - near);
+    r[11] = 0.0;
+    r[12] = -(right + left) / (right - left);
+    r[13] = -(top + bottom) / (top - bottom);
+    r[14] = -(far + near) / (far - near);
+    r[15] = 1.0;
+    return this;
+  }
+
+  Mat4 setFromAxisAngle(Vec3 axis, float angle) {
+    angle *= 3.141592653589793 / 180.0;
+    float x = axis.x;
+    float y = axis.y;
+    float z = axis.z;
+    float c = angle.cos();
+    float s = angle.sin();
+    float t = 1.0 - c;
+    float tx = t * x;
+    float ty = t * y;
+    Float32Array m = this.data;
+    m[0] = tx * x + c;
+    m[1] = tx * y + s * z;
+    m[2] = tx * z - s * y;
+    m[3] = 0.0;
+    m[4] = tx * y - s * z;
+    m[5] = ty * y + c;
+    m[6] = ty * z + s * x;
+    m[7] = 0.0;
+    m[8] = tx * z + s * y;
+    m[9] = ty * z - x * s;
+    m[10] = t * z * z + c;
+    m[11] = 0.0;
+    m[12] = 0.0;
+    m[13] = 0.0;
+    m[14] = 0.0;
+    m[15] = 1.0;
+    return this;
+  }
+
+  Mat4 setTranslate(float x, float y, float z) {
+    Float32Array m = this.data;
+    m[0] = 1.0;
+    m[1] = 0.0;
+    m[2] = 0.0;
+    m[3] = 0.0;
+    m[4] = 0.0;
+    m[5] = 1.0;
+    m[6] = 0.0;
+    m[7] = 0.0;
+    m[8] = 0.0;
+    m[9] = 0.0;
+    m[10] = 1.0;
+    m[11] = 0.0;
+    m[12] = x;
+    m[13] = y;
+    m[14] = z;
+    m[15] = 1.0;
+    return this;
+  }
+
+  Mat4 setScale(float x, float y, float z) {
+    Float32Array m = this.data;
+    m[0] = x;
+    m[1] = 0.0;
+    m[2] = 0.0;
+    m[3] = 0.0;
+    m[4] = 0.0;
+    m[5] = y;
+    m[6] = 0.0;
+    m[7] = 0.0;
+    m[8] = 0.0;
+    m[9] = 0.0;
+    m[10] = z;
+    m[11] = 0.0;
+    m[12] = 0.0;
+    m[13] = 0.0;
+    m[14] = 0.0;
+    m[15] = 1.0;
+    return this;
+  }
+
+  Mat4 setViewport(float x, float y, float width, float height) {
+    Float32Array m = this.data;
+    m[0] = width * 0.5;
+    m[1] = 0.0;
+    m[2] = 0.0;
+    m[3] = 0.0;
+    m[4] = 0.0;
+    m[5] = height * 0.5;
+    m[6] = 0.0;
+    m[7] = 0.0;
+    m[8] = 0.0;
+    m[9] = 0.0;
+    m[10] = 0.5;
+    m[11] = 0.0;
+    m[12] = x + width * 0.5;
+    m[13] = y + height * 0.5;
+    m[14] = 0.5;
+    m[15] = 1.0;
+    return this;
+  }
+
+  Mat4 setReflection(Vec3 normal, float distance) {
+    float a = normal.x;
+    float b = normal.y;
+    float c = normal.z;
+    Float32Array data = this.data;
+    data[0] = 1.0 - 2.0 * a * a;
+    data[1] = -2.0 * a * b;
+    data[2] = -2.0 * a * c;
+    data[3] = 0.0;
+    data[4] = -2.0 * a * b;
+    data[5] = 1.0 - 2.0 * b * b;
+    data[6] = -2.0 * b * c;
+    data[7] = 0.0;
+    data[8] = -2.0 * a * c;
+    data[9] = -2.0 * b * c;
+    data[10] = 1.0 - 2.0 * c * c;
+    data[11] = 0.0;
+    data[12] = -2.0 * a * distance;
+    data[13] = -2.0 * b * distance;
+    data[14] = -2.0 * c * distance;
+    data[15] = 1.0;
+    return this;
+  }
+
+  Mat4 invert(Mat4? src = null) {
+    Float32Array s = (src ?? this).data;
+    float a00 = s[0];
+    float a01 = s[1];
+    float a02 = s[2];
+    float a03 = s[3];
+    float a10 = s[4];
+    float a11 = s[5];
+    float a12 = s[6];
+    float a13 = s[7];
+    float a20 = s[8];
+    float a21 = s[9];
+    float a22 = s[10];
+    float a23 = s[11];
+    float a30 = s[12];
+    float a31 = s[13];
+    float a32 = s[14];
+    float a33 = s[15];
+    float b00 = a00 * a11 - a01 * a10;
+    float b01 = a00 * a12 - a02 * a10;
+    float b02 = a00 * a13 - a03 * a10;
+    float b03 = a01 * a12 - a02 * a11;
+    float b04 = a01 * a13 - a03 * a11;
+    float b05 = a02 * a13 - a03 * a12;
+    float b06 = a20 * a31 - a21 * a30;
+    float b07 = a20 * a32 - a22 * a30;
+    float b08 = a20 * a33 - a23 * a30;
+    float b09 = a21 * a32 - a22 * a31;
+    float b10 = a21 * a33 - a23 * a31;
+    float b11 = a22 * a33 - a23 * a32;
+    float det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+    if (det == 0.0) {
+      this.setIdentity();
+    } else {
+      float invDet = 1.0 / det;
+      Float32Array t = this.data;
+      t[0] = (a11 * b11 - a12 * b10 + a13 * b09) * invDet;
+      t[1] = (-a01 * b11 + a02 * b10 - a03 * b09) * invDet;
+      t[2] = (a31 * b05 - a32 * b04 + a33 * b03) * invDet;
+      t[3] = (-a21 * b05 + a22 * b04 - a23 * b03) * invDet;
+      t[4] = (-a10 * b11 + a12 * b08 - a13 * b07) * invDet;
+      t[5] = (a00 * b11 - a02 * b08 + a03 * b07) * invDet;
+      t[6] = (-a30 * b05 + a32 * b02 - a33 * b01) * invDet;
+      t[7] = (a20 * b05 - a22 * b02 + a23 * b01) * invDet;
+      t[8] = (a10 * b10 - a11 * b08 + a13 * b06) * invDet;
+      t[9] = (-a00 * b10 + a01 * b08 - a03 * b06) * invDet;
+      t[10] = (a30 * b04 - a31 * b02 + a33 * b00) * invDet;
+      t[11] = (-a20 * b04 + a21 * b02 - a23 * b00) * invDet;
+      t[12] = (-a10 * b09 + a11 * b07 - a12 * b06) * invDet;
+      t[13] = (a00 * b09 - a01 * b07 + a02 * b06) * invDet;
+      t[14] = (-a30 * b03 + a31 * b01 - a32 * b00) * invDet;
+      t[15] = (a20 * b03 - a21 * b01 + a22 * b00) * invDet;
+    }
+    return this;
+  }
+
+  // `src` is any indexable of 16 numbers, as upstream.
+  Mat4 set(JsValue src) {
+    Float32Array dst = this.data;
+    dst[0] = src[0] as float;
+    dst[1] = src[1] as float;
+    dst[2] = src[2] as float;
+    dst[3] = src[3] as float;
+    dst[4] = src[4] as float;
+    dst[5] = src[5] as float;
+    dst[6] = src[6] as float;
+    dst[7] = src[7] as float;
+    dst[8] = src[8] as float;
+    dst[9] = src[9] as float;
+    dst[10] = src[10] as float;
+    dst[11] = src[11] as float;
+    dst[12] = src[12] as float;
+    dst[13] = src[13] as float;
+    dst[14] = src[14] as float;
+    dst[15] = src[15] as float;
+    return this;
+  }
+
+  Mat4 setIdentity() {
+    Float32Array m = this.data;
+    m[0] = 1.0;
+    m[1] = 0.0;
+    m[2] = 0.0;
+    m[3] = 0.0;
+    m[4] = 0.0;
+    m[5] = 1.0;
+    m[6] = 0.0;
+    m[7] = 0.0;
+    m[8] = 0.0;
+    m[9] = 0.0;
+    m[10] = 1.0;
+    m[11] = 0.0;
+    m[12] = 0.0;
+    m[13] = 0.0;
+    m[14] = 0.0;
+    m[15] = 1.0;
+    return this;
+  }
+
+  Mat4 setTRS(Vec3 t, Quat r, Vec3 s) {
+    float qx = r.x;
+    float qy = r.y;
+    float qz = r.z;
+    float qw = r.w;
+    float sx = s.x;
+    float sy = s.y;
+    float sz = s.z;
+    float x2 = qx + qx;
+    float y2 = qy + qy;
+    float z2 = qz + qz;
+    float xx = qx * x2;
+    float xy = qx * y2;
+    float xz = qx * z2;
+    float yy = qy * y2;
+    float yz = qy * z2;
+    float zz = qz * z2;
+    float wx = qw * x2;
+    float wy = qw * y2;
+    float wz = qw * z2;
+    Float32Array m = this.data;
+    m[0] = (1.0 - (yy + zz)) * sx;
+    m[1] = (xy + wz) * sx;
+    m[2] = (xz - wy) * sx;
+    m[3] = 0.0;
+    m[4] = (xy - wz) * sy;
+    m[5] = (1.0 - (xx + zz)) * sy;
+    m[6] = (yz + wx) * sy;
+    m[7] = 0.0;
+    m[8] = (xz + wy) * sz;
+    m[9] = (yz - wx) * sz;
+    m[10] = (1.0 - (xx + yy)) * sz;
+    m[11] = 0.0;
+    m[12] = t.x;
+    m[13] = t.y;
+    m[14] = t.z;
+    m[15] = 1.0;
+    return this;
+  }
+
+  Mat4 transpose(Mat4? src = null) {
+    Float32Array s = (src ?? this).data;
+    Float32Array t = this.data;
+    if (s == t) {
+      float tmp = s[1];
+      t[1] = s[4];
+      t[4] = tmp;
+      tmp = s[2];
+      t[2] = s[8];
+      t[8] = tmp;
+      tmp = s[3];
+      t[3] = s[12];
+      t[12] = tmp;
+      tmp = s[6];
+      t[6] = s[9];
+      t[9] = tmp;
+      tmp = s[7];
+      t[7] = s[13];
+      t[13] = tmp;
+      tmp = s[11];
+      t[11] = s[14];
+      t[14] = tmp;
+    } else {
+      t[0] = s[0];
+      t[1] = s[4];
+      t[2] = s[8];
+      t[3] = s[12];
+      t[4] = s[1];
+      t[5] = s[5];
+      t[6] = s[9];
+      t[7] = s[13];
+      t[8] = s[2];
+      t[9] = s[6];
+      t[10] = s[10];
+      t[11] = s[14];
+      t[12] = s[3];
+      t[13] = s[7];
+      t[14] = s[11];
+      t[15] = s[15];
+    }
+    return this;
+  }
+
+  Vec3 getTranslation(Vec3? t = null) { return (t ?? new Vec3()).set(this.data[12], this.data[13], this.data[14]); }
+  Vec3 getX(Vec3? x = null) { return (x ?? new Vec3()).set(this.data[0], this.data[1], this.data[2]); }
+  Vec3 getY(Vec3? y = null) { return (y ?? new Vec3()).set(this.data[4], this.data[5], this.data[6]); }
+  Vec3 getZ(Vec3? z = null) { return (z ?? new Vec3()).set(this.data[8], this.data[9], this.data[10]); }
+
+  Vec3 getScale(Vec3? scale = null) {
+    Vec3 out = scale ?? new Vec3();
+    this.getX(_x);
+    this.getY(_y);
+    this.getZ(_z);
+    out.set(_x.length(), _y.length(), _z.length());
+    return out;
+  }
+
+  Mat4 setFromEulerAngles(float ex, float ey, float ez) {
+    ex *= 3.141592653589793 / 180.0;
+    ey *= 3.141592653589793 / 180.0;
+    ez *= 3.141592653589793 / 180.0;
+    float s1 = (-ex).sin();
+    float c1 = (-ex).cos();
+    float s2 = (-ey).sin();
+    float c2 = (-ey).cos();
+    float s3 = (-ez).sin();
+    float c3 = (-ez).cos();
+    Float32Array m = this.data;
+    m[0] = c2 * c3;
+    m[1] = -c2 * s3;
+    m[2] = s2;
+    m[3] = 0.0;
+    m[4] = c1 * s3 + c3 * s1 * s2;
+    m[5] = c1 * c3 - s1 * s2 * s3;
+    m[6] = -c2 * s1;
+    m[7] = 0.0;
+    m[8] = s1 * s3 - c1 * c3 * s2;
+    m[9] = c3 * s1 + c1 * s2 * s3;
+    m[10] = c1 * c2;
+    m[11] = 0.0;
+    m[12] = 0.0;
+    m[13] = 0.0;
+    m[14] = 0.0;
+    m[15] = 1.0;
+    return this;
+  }
+
+  Vec3 getEulerAngles(Vec3? eulers = null) {
+    Vec3 e = eulers ?? new Vec3();
+    this.getScale(_scale);
+    float sx = _scale.x;
+    float sy = _scale.y;
+    float sz = _scale.z;
+    if (sx == 0.0 || sy == 0.0 || sz == 0.0) {
+      return e.set(0.0, 0.0, 0.0);
+    }
+    Float32Array m = this.data;
+    float y = Math.asin(-m[2] / sx);
+    float halfPi = 3.141592653589793 * 0.5;
+    float x;
+    float z;
+    if (y < halfPi) {
+      if (y > -halfPi) {
+        x = (m[6] / sy).atan2(m[10] / sz);
+        z = (m[1] / sx).atan2(m[0] / sx);
+      } else {
+        z = 0.0;
+        x = -((m[4] / sy).atan2(m[5] / sy));
+      }
+    } else {
+      z = 0.0;
+      x = (m[4] / sy).atan2(m[5] / sy);
+    }
+    return e.set(x, y, z).mulScalar(180.0 / 3.141592653589793);
+  }
+
+  string toString() {
+    Float32Array d = this.data;
+    string s = "[";
+    for (int i = 0; i < d.length; i++) {
+      if (i > 0) s += ", ";
+      s += d[i];
+    }
+    return s + "]";
+  }
+}
+export constructor Mat4;
+
+// Upstream `get scaleSign()`.
+float scaleSign(Mat4 m) {
+  m.getX(_x);
+  m.getY(_y);
+  m.getZ(_z);
+  _x.cross(_x, _y);
+  return if (_x.dot(_z) < 0.0) { -1.0 } else { 1.0 };
+}
+
+JsValue mat4Ctor = Mat4 as JsValue;
+Object.defineProperty(mat4Ctor.prototype, "scaleSign", object { get: (this Mat4 self) => scaleSign(self), enumerable: false, configurable: true });
+Object.defineProperty(mat4Ctor, "_getPerspectiveHalfSize", object { value: getPerspectiveHalfSize, writable: true, enumerable: false, configurable: true });
+mat4Ctor.IDENTITY = Object.freeze(new Mat4());
+Mat4 mat4Zero = new Mat4();
+mat4Zero.data[0] = 0.0;
+mat4Zero.data[5] = 0.0;
+mat4Zero.data[10] = 0.0;
+mat4Zero.data[15] = 0.0;
+mat4Ctor.ZERO = Object.freeze(mat4Zero);

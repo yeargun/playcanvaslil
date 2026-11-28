@@ -1,0 +1,11 @@
+// Public constants of upstream `src/platform/sound/constants.js` (playcanvas ABI: names and values are upstream's).
+// Internal code uses the enums; the `const`s are the exported names. Bootstrapped by scripts/gen-constants.mjs.
+
+// DISTANCE_*
+export enum DistanceModel: int { Linear = 0, Inverse = 1, Exponential = 2 }
+export const string DISTANCE_LINEAR = "linear";
+export const string DISTANCE_INVERSE = "inverse";
+export const string DISTANCE_EXPONENTIAL = "exponential";
+const string[] distanceModelNames = [DISTANCE_LINEAR, DISTANCE_INVERSE, DISTANCE_EXPONENTIAL];
+export string distanceModelAbi(DistanceModel v) { return distanceModelNames[v.abi]; }
+export DistanceModel? distanceModelFrom(string s) { return DistanceModel.from(distanceModelNames.indexOf(s)); }

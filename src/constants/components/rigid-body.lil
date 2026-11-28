@@ -1,0 +1,42 @@
+// Public constants of upstream `src/framework/components/rigid-body/constants.js` (playcanvas ABI: names and values are upstream's).
+// Internal code uses the enums; the `const`s are the exported names. Bootstrapped by scripts/gen-constants.mjs.
+
+// BODYTYPE_*
+export enum BodyType: int { Static = 0, Dynamic = 1, Kinematic = 2 }
+export const string BODYTYPE_STATIC = "static";
+export const string BODYTYPE_DYNAMIC = "dynamic";
+export const string BODYTYPE_KINEMATIC = "kinematic";
+const string[] bodyTypeNames = [BODYTYPE_STATIC, BODYTYPE_DYNAMIC, BODYTYPE_KINEMATIC];
+export string bodyTypeAbi(BodyType v) { return bodyTypeNames[v.abi]; }
+export BodyType? bodyTypeFrom(string s) { return BodyType.from(bodyTypeNames.indexOf(s)); }
+
+// BODYGROUP_*
+export flags enum BodyGroup: int {
+  Default = 1, Static = 2, Kinematic = 4, Engine1 = 8, Trigger = 16, Engine2 = 32, Engine3 = 64, User1 = 128,
+  User2 = 256, User3 = 512, User4 = 1024, User5 = 2048, User6 = 4096, User7 = 8192, User8 = 16384
+}
+export const int BODYGROUP_NONE = 0;
+export const int BODYGROUP_DEFAULT = BodyGroup.Default.abi;
+export const int BODYGROUP_DYNAMIC = BodyGroup.Default.abi;
+export const int BODYGROUP_STATIC = BodyGroup.Static.abi;
+export const int BODYGROUP_KINEMATIC = BodyGroup.Kinematic.abi;
+export const int BODYGROUP_ENGINE_1 = BodyGroup.Engine1.abi;
+export const int BODYGROUP_TRIGGER = BodyGroup.Trigger.abi;
+export const int BODYGROUP_ENGINE_2 = BodyGroup.Engine2.abi;
+export const int BODYGROUP_ENGINE_3 = BodyGroup.Engine3.abi;
+export const int BODYGROUP_USER_1 = BodyGroup.User1.abi;
+export const int BODYGROUP_USER_2 = BodyGroup.User2.abi;
+export const int BODYGROUP_USER_3 = BodyGroup.User3.abi;
+export const int BODYGROUP_USER_4 = BodyGroup.User4.abi;
+export const int BODYGROUP_USER_5 = BodyGroup.User5.abi;
+export const int BODYGROUP_USER_6 = BodyGroup.User6.abi;
+export const int BODYGROUP_USER_7 = BodyGroup.User7.abi;
+export const int BODYGROUP_USER_8 = BodyGroup.User8.abi;
+
+// BODYMASK_*
+export enum BodyMask: int { None = 0, All = 65535, Static = 2 }
+export const int BODYMASK_NONE = BodyMask.None.abi;
+export const int BODYMASK_ALL = BodyMask.All.abi;
+export const int BODYMASK_STATIC = BodyMask.Static.abi;
+
+// Not yet here (tables, maps and functions; still upstream): BODYMASK_NOT_STATIC, BODYMASK_NOT_STATIC_KINEMATIC.

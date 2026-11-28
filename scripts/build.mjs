@@ -1,8 +1,70 @@
+// Builds the playcanvaslil package with the LilScript compiler.
+//   node scripts/build.mjs          published build: engine (lilscript.toml, effort 16) + legacy shader-processing profiles
+//   node scripts/build.mjs --dev    development build of the engine only into dist/playcanvaslil.mjs (no search; iteration)
+//   node scripts/build.mjs --engine published engine build only, written to dist/playcanvaslil.mjs (keeps other dist files)
+//   --entry <file.lil> --out <file.mjs>  with --dev/--engine: build another entry (e.g. a work-in-progress group) to <out>
+//   node scripts/build.mjs --lane <lane> [--release]  a lane's build: the whole package entry (core + every lane barrel
+//                                    on this checkout) into .tmp/lanes/<lane>.mjs; development mode unless --release.
+//                                    `npm run test:upstream -- --lane <lane>` tests that file.
+// The package entry's lane block is regenerated from src/<lane>/index.lil first (scripts/lane-entry.mjs).
+// A machine-wide lock keeps one compiler job at a time; parallel agents can call this freely.
 import {dirname, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
-import {execFileSync} from 'node:child_process'
-import {buildPackage} from './compiler-package.mjs'
+import {execFileSync, spawnSync} from 'node:child_process'
+import {copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
+import {buildPackage, compilerPath} from './compiler-package.mjs'
+import {acquire} from './lib/lock.mjs'
+import {updateEntry} from './lane-entry.mjs'
+import {LANES} from './lib/lanes.mjs'
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-await buildPackage({root,profiles:[{name:'public',config:'lilscript.toml'},{name:'development',config:'config/development.toml',mode:'development'},{name:'external-hosts',config:'config/external-hosts.toml',mode:'development'}]})
-// These two .official.js files are independent upstream test oracles, not package outputs.
-if (process.argv.includes('--upstream')) execFileSync(process.execPath,['scripts/build-upstream.mjs'],{cwd:root,stdio:'inherit'})
+const argv = process.argv.slice(2)
+const t0 = performance.now()
+const laneIdx = argv.indexOf('--lane')
+if (laneIdx >= 0) {
+  const lane = argv[laneIdx + 1]
+  if (!LANES.includes(lane)) { console.error(`unknown lane ${lane}; one of ${LANES.join(', ')}`); process.exit(2) }
+  argv.push(argv.includes('--release') ? '--engine' : '--dev')
+  if (!argv.includes('--out')) argv.push('--out', `.tmp/lanes/${lane}.mjs`)
+}
+updateEntry()
+let status = 0, waited = 0
+const compiler = await compilerPath(root)
+// The lanes' `lilc` wrapper takes the compiler lock per call; holding it here as well would deadlock.
+const lock = /eddocu-work\/playcanvaslil\/lilc$/.test(compiler) ? {waitedMs: 0, release() {}} : acquire('compiler')
+waited = lock.waitedMs
+try {
+  const revision = spawnSync('git', ['-C', resolve(compiler, '../../..'), 'rev-parse', 'HEAD'], {encoding:'utf8'}).stdout.trim()
+  if (argv.includes('--dev') || argv.includes('--engine')) {
+    const dev = argv.includes('--dev')
+    const opt = name => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : null }
+    const entry = opt('--entry'), target = resolve(root, opt('--out') ?? 'dist/playcanvaslil.mjs')
+    const out = resolve(root, '.tmp', `engine-${dev ? 'dev' : 'prod'}-${process.pid}`)
+    rmSync(out, {recursive:true, force:true})
+    let config = resolve(root, 'lilscript.toml')
+    if (entry) {
+      config = resolve(root, '.tmp', `entry-${process.pid}.toml`)
+      writeFileSync(config, readFileSync(resolve(root, 'lilscript.toml'), 'utf8').replace(/^public = ".*"$/m, `public = ${JSON.stringify(resolve(root, entry))}`))
+    }
+    const r = spawnSync(compiler, ['--config', config, '--target', 'js-module', '--mode', dev ? 'development' : 'production', '--out-dir', out],
+      {cwd:root, stdio:['ignore', 'inherit', 'pipe'], encoding:'utf8', maxBuffer:1 << 28})
+    status = r.status ?? 1
+    const err = (r.stderr ?? '').split('\n').filter(l => !(dev && /policy\.tactics/.test(l))).join('\n').trim()
+    if (err) console.error(err)
+    if (!status) { mkdirSync(dirname(target), {recursive:true}); copyFileSync(resolve(out, 'playcanvaslil.mjs'), target) }
+    rmSync(out, {recursive:true, force:true})
+    if (entry) rmSync(config, {force:true})
+  } else {
+    await buildPackage({root, profiles:[
+      {name:'public', config:'lilscript.toml'},
+      {name:'shader-legacy', config:'config/shader-legacy.toml'},
+      {name:'development', config:'config/development.toml', mode:'development'},
+      {name:'external-hosts', config:'config/external-hosts.toml', mode:'development'},
+    ]})
+    // These .official.js files are independent upstream test oracles for the legacy port, not package outputs.
+    if (argv.includes('--upstream')) execFileSync(process.execPath, ['scripts/build-upstream.mjs'], {cwd:root, stdio:'inherit'})
+    if (revision) writeFileSync(resolve(root, 'LILSCRIPT_REVISION'), revision + '\n')
+  }
+} catch (e) { console.error(e.message); status = 1 } finally { lock.release() }
+console.log(`${status ? "FAILED" : "built"} ${argv.includes("--out") ? argv[argv.indexOf("--out") + 1] : "dist/playcanvaslil.mjs"} in ${((performance.now() - t0 - waited) / 1000).toFixed(2)} s${waited > 500 ? ` (waited ${(waited / 1000).toFixed(1)} s for the compiler lock)` : ''}`)
+process.exit(status)

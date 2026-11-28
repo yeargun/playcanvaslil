@@ -1,0 +1,24 @@
+// Test entry for the shaderlib leaves converted before the lane is wired into the package entry.
+// shader-pass comes first: it reaches the external upstream imports, which a single-file build
+// must evaluate before any module initializer.
+import { ShaderPass, ShaderPassInfo } from "../../../src/shaderlib/shader-pass";
+import { ChunkUtils } from "../../../src/shaderlib/chunk-utils";
+import { CameraShaderParams } from "../../../src/shaderlib/camera-shader-params";
+import { ShaderChunks } from "../../../src/shaderlib/shader-chunks";
+import { getProgramLibrary, setProgramLibrary } from "../../../src/shaderlib/get-program-library";
+import { ShaderGenerator } from "../../../src/shaderlib/shader-generator";
+import { LitOptionsUtils } from "../../../src/shaderlib/lit-options-utils";
+import { LitShaderOptions } from "../../../src/shaderlib/lit-shader-options";
+
+export {
+  ChunkUtils, ShaderPass, ShaderPassInfo, CameraShaderParams, ShaderChunks, getProgramLibrary,
+  setProgramLibrary, ShaderGenerator, LitOptionsUtils, LitShaderOptions
+};
+export constructor ShaderPass;
+export constructor ShaderPassInfo;
+export constructor ChunkUtils;
+export constructor CameraShaderParams;
+export constructor ShaderChunks;
+export constructor ShaderGenerator;
+export constructor LitOptionsUtils;
+export constructor LitShaderOptions;

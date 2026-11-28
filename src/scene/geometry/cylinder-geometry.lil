@@ -1,0 +1,26 @@
+// Cylinder along the Y axis (upstream scene/geometry/cylinder-geometry.js).
+
+import { optFloat, optInt, optFlag } from "./geometry.lil";
+import { ConeBaseGeometry, buildCone } from "./cone-base-geometry.lil";
+
+// A cone whose base and peak radius are the same.
+export class CylinderGeometry extends ConeBaseGeometry {
+  init(JsValue opts = undefined) {
+    super();
+    float radius = 0.5;
+    float height = 1.0;
+    int heightSegments = 5;
+    int capSegments = 20;
+    bool tangents = false;
+    if (opts !== undefined) {
+      radius = optFloat(opts.radius, 0.5);
+      height = optFloat(opts.height, 1.0);
+      heightSegments = optInt(opts.heightSegments, 5);
+      capSegments = optInt(opts.capSegments, 20);
+      tangents = optFlag(opts.calculateTangents);
+    }
+    buildCone(this, radius, radius, height, heightSegments, capSegments, false);
+    if (tangents) this.calculateTangents();
+  }
+}
+export constructor CylinderGeometry;
