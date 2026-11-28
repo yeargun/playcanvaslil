@@ -10,8 +10,31 @@ Upstream tests that touch the lane: **31 files, 782 tests, all passing upstream*
 
 ## Status
 
-Round 1 (2026-11-28) was design only: `main` has no lane scaffolding yet (`src/components/index.lil`, status
-folding, shared constant enums). Nothing is converted: 0 / 70 files.
+Round 1 (2026-11-28) was design only. Round 2: `main` still has no lane scaffolding (`src/components/index.lil`,
+status folding, shared constant enums), so the lane converts leaves that need no cross-lane internals and keeps
+them out of the exports.
+
+Converted: 1 / 70 files (`layout-group/layout-calculator.js`, 11.8 KB upstream), as
+`src/components/layout-group/layout-solver.lil` (native, flat typed storage, int axes) plus
+`layout-calculator.lil` (the public `calculateLayout` JsValue edge). Lane-local constant enums live in
+`src/components/enums.lil` until the shared modules land; built with `scripts/lanes/components/kernel.toml`:
+
+    ~/eddocu-work/playcanvaslil/lilc src/components/layout-group/layout-calculator.lil \
+      --config scripts/lanes/components/kernel.toml --target js-module --out-dir .tmp/lane-components/r2
+
+(the out dir must sit three levels deep: externals are emitted with source-relative paths).
+
+| Layout (calculateLayout via the public API) | Children | Upstream µs | LilScript µs | Ratio |
+| --- | ---: | ---: | ---: | ---: |
+| row, stretch both, wrap | 10 | 9.95 | 0.89 | 0.090 |
+| row, stretch both, wrap | 100 | 85.51 | 6.41 | 0.075 |
+| row, stretch both, wrap | 1000 | 560.86 | 75.35 | 0.134 |
+| column, shrink, no wrap | 10 | 7.62 | 0.60 | 0.078 |
+| column, shrink, no wrap | 100 | 72.25 | 14.54 | 0.201 |
+| column, shrink, no wrap | 1000 | 939.19 | 75.93 | 0.081 |
+
+(`benchmarks/lanes/components/layout-calculator.bench.mjs`, Node 26, median of alternating runs; bundle
+8,041 B raw at effort 4, LilScript `2a3ed25d`.)
 
 ## What upstream looks like (v2.24.2 facts the design rests on)
 
@@ -301,12 +324,15 @@ Stable once slice A lands. Everything here is also reachable as upstream's JS su
    `enum X: int` twins (ordinal order as in the table above) that the lane imports. If you prefer the lane to own
    those enums, say so and I'll put them in `src/components/enums.lil`.
 3. **`--lane components`** in `scripts/test-upstream.mjs`, and a `config/lanes/components.toml` lane build.
-4. **Framework lane:** int-typed `PhysicsWorld` descriptors (shape, body type, joint type, motion). Until then
+4. **Shared test lock.** Upstream's `test/fixtures.mjs` listens on the fixed port 3210, so concurrent lane test
+   runs collide (`EADDRINUSE`). `scripts/lanes/components/test-lane.mjs` waits and retries meanwhile; a lock
+   (like `with-lock`) around `test-upstream` runs would remove the race for everyone.
+5. **Framework lane:** int-typed `PhysicsWorld` descriptors (shape, body type, joint type, motion). Until then
    this lane passes ABI strings at that one call.
 
 ## Compiler issues
 
-None yet (no code compiled this round).
+None yet.
 
 ## Integrator notes
 
