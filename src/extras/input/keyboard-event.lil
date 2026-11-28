@@ -1,0 +1,18 @@
+// The payload of Keyboard `keydown`/`keyup`/`keypress` events. Fields are public and untyped as upstream's.
+export class KeyboardEvent {
+  JsValue key;
+  JsValue element;
+  JsValue event;
+
+  init(JsValue keyboard, JsValue event) {
+    this.key = null;
+    this.element = null;
+    this.event = null;
+    if (bool(event)) {
+      this.key = event.keyCode;
+      this.element = event.target;
+      this.event = event;
+    }
+  }
+}
+export constructor KeyboardEvent;

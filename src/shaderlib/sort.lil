@@ -1,0 +1,15 @@
+// Sorting of name lists (typed arrays have no `sort` yet; lane doc, C7). The lists are short
+// (defines, option names) and built on cache misses only, so insertion sort is enough.
+
+/** Sorts `names` in place in code unit order, the default order of JavaScript's `sort`. */
+export void sortNames(string[] names) {
+  for (int i = 1; i < names.length; i++) {
+    string name = names[i];
+    int j = i - 1;
+    while (j >= 0 && names[j] > name) {
+      names[j + 1] = names[j];
+      j--;
+    }
+    names[j + 1] = name;
+  }
+}

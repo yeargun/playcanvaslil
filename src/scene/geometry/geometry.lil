@@ -1,0 +1,64 @@
+// Container for procedural or user geometry (upstream scene/geometry/geometry.js).
+// Fields are public, user-assignable array-likes and stay `undefined` until set,
+// as upstream's.
+
+import { calculateNormals, calculateTangents } from "./geometry-utils.lil";
+
+extern bool Boolean(JsValue value);
+extern JsValue TypeError;
+
+export class Geometry {
+  float[] | undefined positions;
+  float[] | undefined normals;
+  float[] | undefined colors;
+  float[] | undefined uvs;
+  float[] | undefined uvs1;
+  float[] | undefined blendIndices;
+  float[] | undefined blendWeights;
+  float[] | undefined tangents;
+  int[] | undefined indices;
+
+  init() { }
+
+  // Generates normals from positions and triangle indices.
+  void calculateNormals() {
+    float[] | undefined positions = this.positions;
+    int[] | undefined indices = this.indices;
+    if (positions == null || indices == null) throw new TypeError("Geometry must have positions and indices set");
+    this.normals = calculateNormals(positions, indices);
+  }
+
+  // Generates tangents from positions, normals, uvs and triangle indices.
+  void calculateTangents() {
+    float[] | undefined positions = this.positions;
+    float[] | undefined normals = this.normals;
+    float[] | undefined uvs = this.uvs;
+    int[] | undefined indices = this.indices;
+    if (positions == null || normals == null || uvs == null || indices == null) {
+      throw new TypeError("Geometry must have positions, normals, uvs and indices set");
+    }
+    this.tangents = calculateTangents(positions, normals, uvs, indices);
+  }
+}
+
+// Option-bag readers for the procedural geometry constructors (`opts.x ?? fallback`).
+// Constructors read `opts` only when it was passed, so the defaults match upstream's `opts = {}`.
+export float optFloat(JsValue v, float fallback) {
+  if (v === undefined || v === null) return fallback;
+  return v as float;
+}
+
+// Segment and cap counts are integers by contract; a fractional count is a precondition violation.
+export int optInt(JsValue v, int fallback) {
+  if (v === undefined || v === null) return fallback;
+  return v as int;
+}
+
+export bool optFlag(JsValue v) {
+  return Boolean(v);
+}
+
+// Padding of each face's cell in the 3x2 lightmap uv1 layout of box-like shapes.
+export const float UV1_PADDING = 8.0 / 64.0;
+export const float UV1_PADDING_SCALE = 1.0 - UV1_PADDING * 2.0;
+export constructor Geometry;

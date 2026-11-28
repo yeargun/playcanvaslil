@@ -1,0 +1,39 @@
+// Port of src/framework/anim/evaluator/anim-target.js: what the evaluator needs to write one target.
+import { truthy, getter } from "../../host.lil";
+
+export class AnimTarget {
+    JsValue _set;
+    JsValue _get;
+    string _type;           // public value: 'vector', 'quaternion' or 'number'
+    int _components;
+    string _targetPath;
+    bool _isTransform;
+    bool _isWeight;
+
+    init(JsValue fn, string type, int components, string targetPath) {
+        if (truthy(fn.set)) {
+            this._set = fn.set;
+            this._get = fn.get;
+        } else {
+            this._set = fn;
+            this._get = undefined;
+        }
+        this._type = type;
+        this._components = components;
+        this._targetPath = targetPath;
+        this._isTransform = targetPath.endsWith("localRotation") ||
+            targetPath.endsWith("localPosition") ||
+            targetPath.endsWith("localScale");
+        this._isWeight = targetPath.indexOf("weight.") != -1;
+    }
+}
+export constructor AnimTarget;
+
+getter(AnimTarget as JsValue, "set", (this AnimTarget self) => self._set);
+getter(AnimTarget as JsValue, "get", (this AnimTarget self) => self._get);
+getter(AnimTarget as JsValue, "type", (this AnimTarget self) => self._type);
+getter(AnimTarget as JsValue, "components", (this AnimTarget self) => self._components);
+getter(AnimTarget as JsValue, "targetPath", (this AnimTarget self) => self._targetPath);
+getter(AnimTarget as JsValue, "isTransform", (this AnimTarget self) => self._isTransform);
+getter(AnimTarget as JsValue, "isWeight", (this AnimTarget self) => self._isWeight);
+getter(AnimTarget as JsValue, "usesLayerBlending", (this AnimTarget self) => self._isTransform || self._isWeight);

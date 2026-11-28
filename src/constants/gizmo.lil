@@ -1,0 +1,26 @@
+// Public constants of upstream `src/extras/gizmo/constants.js` (playcanvas ABI: names and values are upstream's).
+// Internal code uses the enums; the `const`s are the exported names. Bootstrapped by scripts/gen-constants.mjs.
+
+// GIZMOSPACE_*
+export enum GizmoSpace: int { Local = 0, World = 1 }
+export const string GIZMOSPACE_LOCAL = "local";
+export const string GIZMOSPACE_WORLD = "world";
+const string[] gizmoSpaceNames = [GIZMOSPACE_LOCAL, GIZMOSPACE_WORLD];
+export string gizmoSpaceAbi(GizmoSpace v) { return gizmoSpaceNames[v.abi]; }
+export GizmoSpace? gizmoSpaceFrom(string s) { return GizmoSpace.from(gizmoSpaceNames.indexOf(s)); }
+
+// GIZMOAXIS_*
+export enum GizmoAxis: int { X = 0, Y = 1, Z = 2, Yz = 3, Xz = 4, Xy = 5, Xyz = 6, Face = 7 }
+export const string GIZMOAXIS_X = "x";
+export const string GIZMOAXIS_Y = "y";
+export const string GIZMOAXIS_Z = "z";
+export const string GIZMOAXIS_YZ = "yz";
+export const string GIZMOAXIS_XZ = "xz";
+export const string GIZMOAXIS_XY = "xy";
+export const string GIZMOAXIS_XYZ = "xyz";
+export const string GIZMOAXIS_FACE = "face";
+const string[] gizmoAxisNames = [
+  GIZMOAXIS_X, GIZMOAXIS_Y, GIZMOAXIS_Z, GIZMOAXIS_YZ, GIZMOAXIS_XZ, GIZMOAXIS_XY, GIZMOAXIS_XYZ, GIZMOAXIS_FACE
+];
+export string gizmoAxisAbi(GizmoAxis v) { return gizmoAxisNames[v.abi]; }
+export GizmoAxis? gizmoAxisFrom(string s) { return GizmoAxis.from(gizmoAxisNames.indexOf(s)); }

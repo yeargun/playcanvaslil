@@ -1,0 +1,206 @@
+// Port of src/framework/anim/evaluator/anim-target-value.js: the value of one animated property across
+// the layers of an AnimComponent (component lane; read through its public members).
+import { truthy, getter } from "../../host.lil";
+import { blendSet, blend } from "./anim-blend.lil";
+
+const string TYPE_QUAT = "quaternion";
+const string TYPE_VEC3 = "vector3";
+const float[] IDENTITY_QUAT = [0.0, 0.0, 0.0, 1.0];
+
+// Reused rows for the additive results (upstream's static quatArr / vecArr).
+float[] quatScratch = [0.0, 0.0, 0.0, 1.0];
+float[] vecScratch = [0.0, 0.0, 0.0];
+
+export class AnimTargetValue {
+    JsValue _component;
+    Int8Array mask;
+    Float32Array weights;
+    float totalWeight;
+    int counter;
+    int layerCounter;
+    JsValue valueType;      // TYPE_QUAT, TYPE_VEC3 or absent
+    bool dirty;
+    float[] value;
+    JsValue baseValue;
+    JsValue setter;
+    JsValue path;           // set by the evaluator on first output
+    bool _quat;
+
+    init(JsValue component, JsValue type) {
+        this._component = component;
+        int layers = (component.layers as JsValue[]).length;
+        this.mask = new Int8Array(layers);
+        this.weights = new Float32Array(layers);
+        this.totalWeight = 0.0;
+        this.counter = 0;
+        this.layerCounter = 0;
+        this.valueType = type;
+        this.dirty = true;
+        this._quat = type === TYPE_QUAT;
+        this.value = if (this._quat) { [0.0, 0.0, 0.0, 1.0] } else { [0.0, 0.0, 0.0] };
+        this.baseValue = null;
+        this.setter = null;
+        this.path = undefined;
+    }
+
+    float getWeight(int index) {
+        if (this.dirty) {
+            // a dynamic call: callers (and upstream's tests) may replace updateWeights per instance
+            (this as JsValue).updateWeights();
+        }
+        bool normalizeWeights = normalizesWeights(this);
+        if (normalizeWeights && this.totalWeight == 0.0 || this.mask[index] == 0) {
+            return 0.0;
+        } else if (normalizeWeights) {
+            return this.weights[index] / this.totalWeight;
+        }
+        float weight = this.weights[index];
+        if (weight >= 1.0) return 1.0;
+        if (weight <= 0.0) return 0.0;
+        return weight;
+    }
+
+    void setMask(int index, int value) {
+        this.mask[index] = value;
+        if (normalizesWeights(this)) {
+            if (layerBlendType(this, index) === "OVERWRITE") {
+                this.mask = this.mask.fill(0, 0, index);
+            }
+            this.dirty = true;
+        }
+    }
+
+    void updateWeights() {
+        this.totalWeight = 0.0;
+        JsValue layers = this._component.layers;
+        for (int i = 0; i < this.weights.length; i++) {
+            this.weights[i] = layers[i].weight as float;
+            this.totalWeight += this.mask[i] * this.weights[i];
+        }
+        this.dirty = false;
+    }
+
+    void updateValue(int index, float[] value) {
+        bool quat = this._quat;
+        // the first layer of a frame starts from identity (and from the base value unless normalized)
+        if (this.counter == 0) {
+            blendSet(this.value, IDENTITY_QUAT, quat);
+            if (!normalizesWeights(this)) {
+                blend(this.value, this.baseValue as float[], 1.0, quat, false);
+            }
+        }
+        if (this.mask[index] == 0 || this.getWeight(index) == 0.0) return;
+        if (layerBlendType(this, index) === "ADDITIVE" && !normalizesWeights(this)) {
+            float[] base = this.baseValue as float[];
+            if (quat) {
+                addQuat(this.value, base, value, this.getWeight(index));
+                blendSet(this.value, quatScratch, quat);
+            } else {
+                vecScratch[0] = value[0] - base[0];
+                vecScratch[1] = value[1] - base[1];
+                vecScratch[2] = value[2] - base[2];
+                blend(this.value, vecScratch, this.getWeight(index), quat, true);
+            }
+        } else {
+            blend(this.value, value, this.getWeight(index), quat, false);
+        }
+        if (truthy(this.setter)) {
+            (this as JsValue).setter(this.value);
+        }
+    }
+
+    void unbind() {
+        if (truthy(this.setter)) {
+            (this as JsValue).setter(this.baseValue);
+        }
+    }
+}
+export constructor AnimTargetValue;
+
+(AnimTargetValue as JsValue).TYPE_QUAT = TYPE_QUAT;
+(AnimTargetValue as JsValue).TYPE_VEC3 = TYPE_VEC3;
+getter(AnimTargetValue as JsValue, "_normalizeWeights", (this AnimTargetValue self) => normalizesWeights(self));
+
+bool normalizesWeights(AnimTargetValue target) {
+    return truthy(target._component.normalizeWeights);
+}
+
+JsValue layerBlendType(AnimTargetValue target, int index) {
+    return target._component.layers[index].blendType;
+}
+
+// quatScratch = current * slerp(IDENTITY, invert(base) * value, weight), with upstream Quat's operation
+// order (conjugate, normalize, mul, slerp, mul).
+void addQuat(float[] current, float[] base, float[] value, float weight) {
+    // invert(base): conjugate, then normalize
+    float bx = base[0] * -1.0;
+    float by = base[1] * -1.0;
+    float bz = base[2] * -1.0;
+    float bw = base[3];
+    float len = (bx * bx + by * by + bz * bz + bw * bw).sqrt();
+    if (len == 0.0) {
+        bx = 0.0;
+        by = 0.0;
+        bz = 0.0;
+        bw = 1.0;
+    } else {
+        len = 1.0 / len;
+        bx = bx * len;
+        by = by * len;
+        bz = bz * len;
+        bw = bw * len;
+    }
+    // additive = invert(base) * value
+    float vx = value[0];
+    float vy = value[1];
+    float vz = value[2];
+    float vw = value[3];
+    float ax = bw * vx + bx * vw + by * vz - bz * vy;
+    float ay = bw * vy + by * vw + bz * vx - bx * vz;
+    float az = bw * vz + bz * vw + bx * vy - by * vx;
+    float aw = bw * vw - bx * vx - by * vy - bz * vz;
+    // additive = slerp(IDENTITY, additive, weight)
+    float lx = 0.0;
+    float ly = 0.0;
+    float lz = 0.0;
+    float lw = 1.0;
+    float cosHalfTheta = lw * aw + lx * ax + ly * ay + lz * az;
+    if (cosHalfTheta < 0.0) {
+        aw = -aw;
+        ax = -ax;
+        ay = -ay;
+        az = -az;
+        cosHalfTheta = -cosHalfTheta;
+    }
+    if (cosHalfTheta.abs() >= 1.0) {
+        aw = lw;
+        ax = lx;
+        ay = ly;
+        az = lz;
+    } else {
+        float halfTheta = cosHalfTheta.acos();
+        float sinHalfTheta = (1.0 - cosHalfTheta * cosHalfTheta).sqrt();
+        if (sinHalfTheta.abs() < 0.001) {
+            aw = lw * 0.5 + aw * 0.5;
+            ax = lx * 0.5 + ax * 0.5;
+            ay = ly * 0.5 + ay * 0.5;
+            az = lz * 0.5 + az * 0.5;
+        } else {
+            float ratioA = ((1.0 - weight) * halfTheta).sin() / sinHalfTheta;
+            float ratioB = (weight * halfTheta).sin() / sinHalfTheta;
+            aw = lw * ratioA + aw * ratioB;
+            ax = lx * ratioA + ax * ratioB;
+            ay = ly * ratioA + ay * ratioB;
+            az = lz * ratioA + az * ratioB;
+        }
+    }
+    // current * additive
+    float cx = current[0];
+    float cy = current[1];
+    float cz = current[2];
+    float cw = current[3];
+    quatScratch[0] = cw * ax + cx * aw + cy * az - cz * ay;
+    quatScratch[1] = cw * ay + cy * aw + cz * ax - cx * az;
+    quatScratch[2] = cw * az + cz * aw + cx * ay - cy * ax;
+    quatScratch[3] = cw * aw - cx * ax - cy * ay - cz * az;
+}

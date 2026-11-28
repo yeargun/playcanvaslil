@@ -89,3 +89,30 @@ Each decision with the measurement behind it. Newest last.
   class-body form where the language allows.
 - **Compiler lock.** `scripts/build.mjs` takes `~/eddocu-work/playcanvaslil/compiler.lock`, the same lock as
   `with-lock` and the lanes' `lilc`, and treats a lock held by an ancestor (`with-lock npm run build`) as its own.
+
+## 2026-11-28 · Round 2 (cont.): lane scaffolding, shared constants, v2.24.3
+
+- **Upstream v2.24.3** (`2e89103f4`). Diff: 7 files, all lane-owned (gizmo `HandleGizmo`/overlay: extras;
+  gsplat GLSL/WGSL chunks: shaderlib). Baseline: 312 files, 4,818 tests, 4,774 pass / 0 fail / 44 pending.
+- **Lane barrels.** LilScript has no `export *` and no `export { } from` (probed on 2a3ed25d), so the package
+  entry must name every public name. `scripts/lane-entry.mjs` regenerates two marked blocks of
+  `src/playcanvaslil.lil` before every build: the lanes' barrels (`src/<lane>/index.lil`) and the shared
+  constants (public names only). Lanes never edit the entry.
+- **Lane builds** are one parametrized build (`build.mjs --lane <lane>`), not per-lane configs: every lane
+  builds the same entry with the same settings into `.tmp/lanes/<lane>.mjs`, so one copy of each converted class
+  exists in every lane test. `test-upstream.mjs --lane <lane>` redirects the integrator's converted files plus
+  the lane's. Locks (`scripts/lib/lock.mjs`): the compiler lock is the one `with-lock`/`lilc` use; a test lock
+  serializes mocha (fixed port 3210), and the runner also waits for the port, deletes the old report first and
+  fails when mocha crashes (measured why: a lane's mocha held 3210 and the runner read the previous report and
+  wrote a bogus baseline).
+- **Ownership** of every upstream file is a function (`scripts/lib/lanes.mjs`); `PORT_STATUS.md` has a lane
+  column and a per-lane table, and lane rows come from `docs/lanes/<lane>.status.json` as merged into `main`.
+- **Shared constants** (`src/constants/`, 26 modules, 874 scalars; 861 public, all `Object.is`-equal to
+  upstream). One `enum X: int` per family (bit sets `flags enum`); public names are `const`s defined from the
+  variant (`BLENDMODE_ONE = BlendMode.One.abi`, folded by the compiler: the probe emits the literal). String
+  families are int enums in declaration order with an ABI table and `xxxAbi`/`xxxFrom` for the API edge, never
+  `enum: string` (owner's rule). Aliases name the first variant with the value. Bootstrapped once by
+  `scripts/gen-constants.mjs`; the files are hand-edited source from now on (`--check` reports upstream drift).
+  Exported arrays are not `const` where upstream's are mutable (`const` arrays are frozen in the output).
+- **Size with constants:** the engine build is 66,846 raw / 21,869 gzip / 17,734 brotli for 876 exports (was
+  39,846 / 11,808 / 9,851 for 19).

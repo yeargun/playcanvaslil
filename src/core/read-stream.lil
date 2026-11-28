@@ -1,0 +1,68 @@
+// Port of src/core/read-stream.js (playcanvas v2.24.3).
+import { DataView, String, defAccessor } from "../host.lil";
+
+export class ReadStream {
+  JsValue arraybuffer;
+  JsValue dataView;
+  int offset;
+
+  init(JsValue arraybuffer) {
+    this.arraybuffer = arraybuffer;
+    this.dataView = new DataView(arraybuffer);
+    this.offset = 0;
+  }
+
+  void reset(int offset = 0) { this.offset = offset; }
+  void skip(int bytes) { this.offset += bytes; }
+  void align(int bytes) { this.offset = (this.offset + bytes - 1) & ((bytes - 1) ^ -1); }
+
+  int _inc(int amount) {
+    int prev = this.offset;
+    this.offset = prev + amount;
+    return prev;
+  }
+
+  string readChar() {
+    int off = this.offset;
+    this.offset = off + 1;
+    return String.fromCharCode(this.dataView.getUint8(off)) as string;
+  }
+
+  string readChars(int numChars) {
+    string result = "";
+    for (int i = 0; i < numChars; i++) result += this.readChar();
+    return result;
+  }
+
+  int readU8() {
+    int off = this.offset;
+    this.offset = off + 1;
+    return this.dataView.getUint8(off) as int;
+  }
+
+  int readU16() { return this.dataView.getUint16(this._inc(2), true) as int; }
+  float readU32() { return this.dataView.getUint32(this._inc(4), true) as float; }
+  float readU64() { return this.readU32() + 4294967296.0 * this.readU32(); }
+  float readU32be() { return this.dataView.getUint32(this._inc(4), false) as float; }
+
+  void readArray(JsValue result) {
+    int len = result["length"] as int;
+    for (int i = 0; i < len; i++) result[i] = this.readU8();
+  }
+
+  string readLine() {
+    JsValue view = this.dataView;
+    int byteLength = view.byteLength as int;
+    string result = "";
+    while (this.offset < byteLength) {
+      int b = this.readU8();
+      if (b == 10) break;
+      result += String.fromCharCode(b) as string;
+    }
+    return result;
+  }
+}
+export constructor ReadStream;
+
+defAccessor((ReadStream as JsValue).prototype, "remainingBytes",
+  (this ReadStream self) => (self.dataView.byteLength as int) - self.offset);

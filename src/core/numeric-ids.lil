@@ -1,0 +1,15 @@
+// Port of src/core/numeric-ids.js (playcanvas v2.24.3).
+export class NumericIds {
+  int _counter;
+
+  init() {
+    this._counter = 0;
+  }
+
+  int get() {
+    int id = this._counter;
+    this._counter = id + 1;
+    return id;
+  }
+}
+export constructor NumericIds;

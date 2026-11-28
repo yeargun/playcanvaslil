@@ -3,44 +3,37 @@
 //   node scripts/build.mjs --dev    development build of the engine only into dist/playcanvaslil.mjs (no search; iteration)
 //   node scripts/build.mjs --engine published engine build only, written to dist/playcanvaslil.mjs (keeps other dist files)
 //   --entry <file.lil> --out <file.mjs>  with --dev/--engine: build another entry (e.g. a work-in-progress group) to <out>
+//   node scripts/build.mjs --lane <lane> [--release]  a lane's build: the whole package entry (core + every lane barrel
+//                                    on this checkout) into .tmp/lanes/<lane>.mjs; development mode unless --release.
+//                                    `npm run test:upstream -- --lane <lane>` tests that file.
+// The package entry's lane block is regenerated from src/<lane>/index.lil first (scripts/lane-entry.mjs).
 // A machine-wide lock keeps one compiler job at a time; parallel agents can call this freely.
 import {dirname, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {execFileSync, spawnSync} from 'node:child_process'
-import {copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs'
-import {homedir, tmpdir} from 'node:os'
+import {copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {buildPackage, compilerPath} from './compiler-package.mjs'
+import {acquire} from './lib/lock.mjs'
+import {updateEntry} from './lane-entry.mjs'
+import {LANES} from './lib/lanes.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const argv = process.argv.slice(2)
-// Same lock as ~/eddocu-work/playcanvaslil/with-lock and the lanes' lilc wrapper (falls back to tmpdir elsewhere).
-const jobDir = resolve(homedir(), 'eddocu-work/playcanvaslil')
-const lock = existsSync(jobDir) ? resolve(jobDir, 'compiler.lock') : resolve(tmpdir(), 'playcanvaslil-compiler.lock')
-// A lock held by one of our ancestors (`with-lock npm run build`) is ours.
-const ancestors = new Set()
-for (let p = process.ppid; p > 1 && !ancestors.has(p);) {
-  ancestors.add(p)
-  p = Number(spawnSync('ps', ['-o', 'ppid=', '-p', String(p)], {encoding:'utf8'}).stdout.trim()) || 0
-}
-let ownLock = true
-const pause = new Int32Array(new SharedArrayBuffer(4))
 const t0 = performance.now()
-for (;;) {
-  try { mkdirSync(lock); writeFileSync(resolve(lock, 'pid'), String(process.pid)); break } catch {
-    let owner = 0
-    try { owner = Number(readFileSync(resolve(lock, 'pid'), 'utf8')) } catch {}
-    if (ancestors.has(owner)) { ownLock = false; break }
-    let alive = false
-    try { if (owner) { process.kill(owner, 0); alive = true } } catch {}
-    if (owner && !alive) { rmSync(lock, {recursive:true, force:true}); continue }
-    if (!owner) { try { if (Date.now() - statSync(lock).mtimeMs > 10000) rmSync(lock, {recursive:true, force:true}) } catch {} }
-    Atomics.wait(pause, 0, 0, 250)
-  }
+const laneIdx = argv.indexOf('--lane')
+if (laneIdx >= 0) {
+  const lane = argv[laneIdx + 1]
+  if (!LANES.includes(lane)) { console.error(`unknown lane ${lane}; one of ${LANES.join(', ')}`); process.exit(2) }
+  argv.push(argv.includes('--release') ? '--engine' : '--dev')
+  if (!argv.includes('--out')) argv.push('--out', `.tmp/lanes/${lane}.mjs`)
 }
-const waited = performance.now() - t0
-let status = 0
+updateEntry()
+let status = 0, waited = 0
+const compiler = await compilerPath(root)
+// The lanes' `lilc` wrapper takes the compiler lock per call; holding it here as well would deadlock.
+const lock = /eddocu-work\/playcanvaslil\/lilc$/.test(compiler) ? {waitedMs: 0, release() {}} : acquire('compiler')
+waited = lock.waitedMs
 try {
-  const compiler = await compilerPath(root)
   const revision = spawnSync('git', ['-C', resolve(compiler, '../../..'), 'rev-parse', 'HEAD'], {encoding:'utf8'}).stdout.trim()
   if (argv.includes('--dev') || argv.includes('--engine')) {
     const dev = argv.includes('--dev')
@@ -72,6 +65,6 @@ try {
     if (argv.includes('--upstream')) execFileSync(process.execPath, ['scripts/build-upstream.mjs'], {cwd:root, stdio:'inherit'})
     if (revision) writeFileSync(resolve(root, 'LILSCRIPT_REVISION'), revision + '\n')
   }
-} catch (e) { console.error(e.message); status = 1 } finally { if (ownLock) rmSync(lock, {recursive:true, force:true}) }
+} catch (e) { console.error(e.message); status = 1 } finally { lock.release() }
 console.log(`${status ? "FAILED" : "built"} ${argv.includes("--out") ? argv[argv.indexOf("--out") + 1] : "dist/playcanvaslil.mjs"} in ${((performance.now() - t0 - waited) / 1000).toFixed(2)} s${waited > 500 ? ` (waited ${(waited / 1000).toFixed(1)} s for the compiler lock)` : ''}`)
 process.exit(status)

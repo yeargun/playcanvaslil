@@ -1,0 +1,79 @@
+// Public constants of upstream `src/framework/xr/constants.js` (playcanvas ABI: names and values are upstream's).
+// Internal code uses the enums; the `const`s are the exported names. Bootstrapped by scripts/gen-constants.mjs.
+
+// XRTYPE_*
+export enum XrType: int { Inline = 0, Vr = 1, Ar = 2 }
+export const string XRTYPE_INLINE = "inline";
+export const string XRTYPE_VR = "immersive-vr";
+export const string XRTYPE_AR = "immersive-ar";
+const string[] xrTypeNames = [XRTYPE_INLINE, XRTYPE_VR, XRTYPE_AR];
+export string xrTypeAbi(XrType v) { return xrTypeNames[v.abi]; }
+export XrType? xrTypeFrom(string s) { return XrType.from(xrTypeNames.indexOf(s)); }
+
+// XRSPACE_*
+export enum XrSpace: int { Viewer = 0, Local = 1, Localfloor = 2, Boundedfloor = 3, Unbounded = 4 }
+export const string XRSPACE_VIEWER = "viewer";
+export const string XRSPACE_LOCAL = "local";
+export const string XRSPACE_LOCALFLOOR = "local-floor";
+export const string XRSPACE_BOUNDEDFLOOR = "bounded-floor";
+export const string XRSPACE_UNBOUNDED = "unbounded";
+const string[] xrSpaceNames = [
+  XRSPACE_VIEWER, XRSPACE_LOCAL, XRSPACE_LOCALFLOOR, XRSPACE_BOUNDEDFLOOR, XRSPACE_UNBOUNDED
+];
+export string xrSpaceAbi(XrSpace v) { return xrSpaceNames[v.abi]; }
+export XrSpace? xrSpaceFrom(string s) { return XrSpace.from(xrSpaceNames.indexOf(s)); }
+
+// XRTARGETRAY_*
+export enum XrTargetRay: int { Gaze = 0, Screen = 1, Pointer = 2 }
+export const string XRTARGETRAY_GAZE = "gaze";
+export const string XRTARGETRAY_SCREEN = "screen";
+export const string XRTARGETRAY_POINTER = "tracked-pointer";
+const string[] xrTargetRayNames = [XRTARGETRAY_GAZE, XRTARGETRAY_SCREEN, XRTARGETRAY_POINTER];
+export string xrTargetRayAbi(XrTargetRay v) { return xrTargetRayNames[v.abi]; }
+export XrTargetRay? xrTargetRayFrom(string s) { return XrTargetRay.from(xrTargetRayNames.indexOf(s)); }
+
+// XREYE_*
+export enum XrEye: int { None = 0, Left = 1, Right = 2 }
+export const string XREYE_NONE = "none";
+export const string XREYE_LEFT = "left";
+export const string XREYE_RIGHT = "right";
+const string[] xrEyeNames = [XREYE_NONE, XREYE_LEFT, XREYE_RIGHT];
+export string xrEyeAbi(XrEye v) { return xrEyeNames[v.abi]; }
+export XrEye? xrEyeFrom(string s) { return XrEye.from(xrEyeNames.indexOf(s)); }
+
+// XRHAND_*
+export enum XrHand: int { None = 0, Left = 1, Right = 2 }
+export const string XRHAND_NONE = "none";
+export const string XRHAND_LEFT = "left";
+export const string XRHAND_RIGHT = "right";
+const string[] xrHandNames = [XRHAND_NONE, XRHAND_LEFT, XRHAND_RIGHT];
+export string xrHandAbi(XrHand v) { return xrHandNames[v.abi]; }
+export XrHand? xrHandFrom(string s) { return XrHand.from(xrHandNames.indexOf(s)); }
+
+// XRTRACKABLE_*
+export enum XrTrackable: int { Point = 0, Plane = 1, Mesh = 2 }
+export const string XRTRACKABLE_POINT = "point";
+export const string XRTRACKABLE_PLANE = "plane";
+export const string XRTRACKABLE_MESH = "mesh";
+const string[] xrTrackableNames = [XRTRACKABLE_POINT, XRTRACKABLE_PLANE, XRTRACKABLE_MESH];
+export string xrTrackableAbi(XrTrackable v) { return xrTrackableNames[v.abi]; }
+export XrTrackable? xrTrackableFrom(string s) { return XrTrackable.from(xrTrackableNames.indexOf(s)); }
+
+// XRDEPTHSENSINGUSAGE_*
+export enum XrDepthSensingUsage: int { Cpu = 0, Gpu = 1 }
+export const string XRDEPTHSENSINGUSAGE_CPU = "cpu-optimized";
+export const string XRDEPTHSENSINGUSAGE_GPU = "gpu-optimized";
+const string[] xrDepthSensingUsageNames = [XRDEPTHSENSINGUSAGE_CPU, XRDEPTHSENSINGUSAGE_GPU];
+export string xrDepthSensingUsageAbi(XrDepthSensingUsage v) { return xrDepthSensingUsageNames[v.abi]; }
+export XrDepthSensingUsage? xrDepthSensingUsageFrom(string s) { return XrDepthSensingUsage.from(xrDepthSensingUsageNames.indexOf(s)); }
+
+// XRDEPTHSENSINGFORMAT_*
+export enum XrDepthSensingFormat: int { L8a8 = 0, R16u = 1, F32 = 2 }
+export const string XRDEPTHSENSINGFORMAT_L8A8 = "luminance-alpha";
+export const string XRDEPTHSENSINGFORMAT_R16U = "unsigned-short";
+export const string XRDEPTHSENSINGFORMAT_F32 = "float32";
+const string[] xrDepthSensingFormatNames = [
+  XRDEPTHSENSINGFORMAT_L8A8, XRDEPTHSENSINGFORMAT_R16U, XRDEPTHSENSINGFORMAT_F32
+];
+export string xrDepthSensingFormatAbi(XrDepthSensingFormat v) { return xrDepthSensingFormatNames[v.abi]; }
+export XrDepthSensingFormat? xrDepthSensingFormatFrom(string s) { return XrDepthSensingFormat.from(xrDepthSensingFormatNames.indexOf(s)); }

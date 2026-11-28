@@ -1,0 +1,10 @@
+// Public constants of upstream `src/framework/components/sprite/constants.js` (playcanvas ABI: names and values are upstream's).
+// Internal code uses the enums; the `const`s are the exported names. Bootstrapped by scripts/gen-constants.mjs.
+
+// SPRITETYPE_*
+export enum SpriteType: int { Simple = 0, Animated = 1 }
+export const string SPRITETYPE_SIMPLE = "simple";
+export const string SPRITETYPE_ANIMATED = "animated";
+const string[] spriteTypeNames = [SPRITETYPE_SIMPLE, SPRITETYPE_ANIMATED];
+export string spriteTypeAbi(SpriteType v) { return spriteTypeNames[v.abi]; }
+export SpriteType? spriteTypeFrom(string s) { return SpriteType.from(spriteTypeNames.indexOf(s)); }

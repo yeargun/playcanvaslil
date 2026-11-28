@@ -1,0 +1,10 @@
+// Public constants of upstream `src/framework/components/screen/constants.js` (playcanvas ABI: names and values are upstream's).
+// Internal code uses the enums; the `const`s are the exported names. Bootstrapped by scripts/gen-constants.mjs.
+
+// SCALEMODE_*
+export enum ScaleMode: int { None = 0, Blend = 1 }
+export const string SCALEMODE_NONE = "none";
+export const string SCALEMODE_BLEND = "blend";
+const string[] scaleModeNames = [SCALEMODE_NONE, SCALEMODE_BLEND];
+export string scaleModeAbi(ScaleMode v) { return scaleModeNames[v.abi]; }
+export ScaleMode? scaleModeFrom(string s) { return ScaleMode.from(scaleModeNames.indexOf(s)); }

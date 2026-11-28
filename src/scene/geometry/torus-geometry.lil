@@ -1,0 +1,79 @@
+// Torus in the XZ plane, optionally a partial ring (upstream scene/geometry/torus-geometry.js).
+
+import { Geometry, optFloat, optInt, optFlag } from "./geometry.lil";
+
+const float PI = 3.141592653589793;
+
+export class TorusGeometry extends Geometry {
+  init(JsValue opts = undefined) {
+    super();
+    float rc = 0.2;
+    float rt = 0.3;
+    float sectorDegrees = 360.0;
+    int segments = 30;
+    int sides = 20;
+    bool tangents = false;
+    if (opts !== undefined) {
+      rc = optFloat(opts.tubeRadius, 0.2);
+      rt = optFloat(opts.ringRadius, 0.3);
+      sectorDegrees = optFloat(opts.sectorAngle, 360.0);
+      segments = optInt(opts.segments, 30);
+      sides = optInt(opts.sides, 20);
+      tangents = optFlag(opts.calculateTangents);
+    }
+    // math.DEG_TO_RAD
+    float sectorAngle = sectorDegrees * (PI / 180.0);
+
+    float[] positions = [];
+    float[] normals = [];
+    float[] uvs = [];
+    int[] indices = [];
+
+    for (int i = 0; i <= sides; i++) {
+      for (int j = 0; j <= segments; j++) {
+        float ringAngle = sectorAngle * float(j) / float(segments);
+        float tubeAngle = 2.0 * PI * float(i) / float(sides);
+        float cosRing = ringAngle.cos();
+        float sinRing = ringAngle.sin();
+        float cosTube = tubeAngle.cos();
+        float sinTube = tubeAngle.sin();
+
+        float x = cosRing * (rt + rc * cosTube);
+        float y = sinTube * rc;
+        float z = sinRing * (rt + rc * cosTube);
+        float u = float(i) / float(sides);
+        float v = 1.0 - float(j) / float(segments);
+
+        positions.push(x);
+        positions.push(y);
+        positions.push(z);
+        normals.push(cosRing * cosTube);
+        normals.push(sinTube);
+        normals.push(sinRing * cosTube);
+        uvs.push(u);
+        uvs.push(1.0 - v);
+
+        if (i < sides && j < segments) {
+          int first = i * (segments + 1) + j;
+          int second = (i + 1) * (segments + 1) + j;
+          int third = i * (segments + 1) + (j + 1);
+          int fourth = (i + 1) * (segments + 1) + (j + 1);
+          indices.push(first);
+          indices.push(second);
+          indices.push(third);
+          indices.push(second);
+          indices.push(fourth);
+          indices.push(third);
+        }
+      }
+    }
+
+    this.positions = positions;
+    this.normals = normals;
+    this.uvs = uvs;
+    this.uvs1 = uvs; // uv1 shares uv0
+    this.indices = indices;
+    if (tangents) this.calculateTangents();
+  }
+}
+export constructor TorusGeometry;

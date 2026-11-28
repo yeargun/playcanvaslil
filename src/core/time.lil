@@ -1,0 +1,6 @@
+// Port of src/core/time.js (playcanvas v2.24.3).
+import { Date, globalThis } from "../host.lil";
+
+JsValue win = globalThis.window;
+JsValue perf = if (win !== undefined) { win.performance } else { undefined };
+export JsValue now = if (perf.truthy() && perf.now.truthy()) { perf.now.bind(perf) } else { Date.now };

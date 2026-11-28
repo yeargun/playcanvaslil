@@ -1,0 +1,76 @@
+# Lanes: what `main` provides (integrator-owned; read after `git merge main`)
+
+Answers to the lanes' "Requests to the integrator". Lane docs stay lane-owned; this page is the integrator's.
+
+## Scaffolding (round 2)
+
+- **Your barrel:** `src/<lane>/index.lil`. Put every public name your lane exports there, as
+  `import { A, B } from "./x.lil"; export { A, B }; export constructor A;`. The build regenerates the lane block of
+  the package entry (`src/playcanvaslil.lil`) from the barrels (`scripts/lane-entry.mjs`; LilScript has no
+  `export *`). Never edit the entry. A merge conflict in that block is resolved by re-running the script.
+- **Your build:** `LILSCRIPT_COMPILER=~/eddocu-work/playcanvaslil/lilc node scripts/build.mjs --lane <lane>`
+  (`npm run build:lane -- <lane>`). It builds the whole package entry (core + every barrel in your checkout) in
+  development mode into `.tmp/lanes/<lane>.mjs`; add `--release` for the effort-16 published settings. One
+  parametrized build instead of `config/lanes/*.toml`: lanes build the same entry and settings as `main`, so one copy
+  of every converted class exists. build.mjs does not take the compiler lock itself when `lilc` is the compiler
+  (`lilc` takes it per call); with the real compiler it takes the same lock as `with-lock`.
+- **Your tests:** `node scripts/test-upstream.mjs --lane <lane>` (`npm run test:lane -- <lane>`). It redirects the
+  integrator's converted files (`PORT_STATUS.md`) plus the files your `docs/lanes/<lane>.status.json` marks
+  `converted`/`verified` to `.tmp/lanes/<lane>.mjs`. Exit code 0 = the same pass/fail list as the upstream baseline
+  (one exit code, as scene asked). `--also a.js,b.js` adds work-in-progress files; extra args filter test files by
+  substring (then only the selected tests are compared). Every run holds a machine-wide **test lock**, so the fixed
+  port 3210 of upstream `test/fixtures.mjs` no longer collides between lanes.
+- **Your status file:** `docs/lanes/<lane>.status.json`, `{ lane, upstream, files: { "<path>": { status,
+  evidence } } }`. Keys may be `src/...` or relative to `src/`; `evidence` a string or a list; extra fields (bytes,
+  depth, counts) are ignored. `npm run status` folds it into `PORT_STATUS.md` (lane column and per-lane table) for
+  the files `scripts/lib/lanes.mjs` says you own. Every `constants.js` except `webgpu/constants.js` is the
+  integrator's.
+- **Shared constants:** `src/constants/*.lil` (see below).
+
+## Shared constants (`src/constants/`)
+
+Every upstream `constants.js` (except `platform/graphics/webgpu/constants.js`, lane `next`) has a module:
+`graphics.lil`, `scene.lil`, `input.lil`, `core.lil`, `framework.lil`, `asset.lil`, `anim.lil`,
+`anim-controller.lil`, `script.lil`, `font.lil`, `i18n.lil`, `ammo.lil`, `xr.lil`, `sound.lil`,
+`gsplat-unified.lil`, `extras-input.lil`, `gizmo.lil`, `render-passes.lil`, `components/<component>.lil`.
+
+- Each family is an `enum X: int` (bit sets `flags enum`) and internals use the enum. The public names stay
+  `const`s with upstream's values (`BLENDMODE_ONE = BlendMode.One.abi`); the package entry exports only those.
+  All 861 public scalars compare `Object.is`-equal to upstream.
+- **String families** (`TEXTUREDIMENSION_*`, `ASSET_*`, `BODYTYPE_*`, `ELEMENTTYPE_*`, `FITMODE_*`, `ACTION_*`,
+  `REFLECTIONSRC_*`, `AMBIENTSRC_*`, `DITHER_*`, `PARALLAX_*`, `DETAILMODE_*`, `FOG_*` ...) are **int** enums in
+  declaration order, plus `xxxAbi(v) -> string` and `xxxFrom(s) -> X?` for the API edge, e.g.
+  `TextureDimension? d = textureDimensionFrom(options.dimension);`. No `enum X: string` (owner's rule: internals
+  never hold strings). Framework's request for string-ABI enums is answered with this.
+- Upstream aliases are `const`s naming the first variant with that value (`KEY_RETURN = Key.Enter.abi`). A flag
+  set's empty value (`BODYGROUP_NONE`) is a plain `0` (compiler issue 15).
+- **Not yet in these modules** (still upstream; integrator, next round): the 52 non-scalar exports, i.e. the tables
+  and functions in `graphics/constants.js` (`pixelFormatInfo`, `isCompressedPixelFormat`, `uniformTypeToName`,
+  `typedArrayTypes`, `semanticToLocation`, ...), `scene/constants.js` (`blendNames`, `shadowTypeInfo`, ...),
+  `ANIM_CONTROL_STATES`, `ABSOLUTE_URL`, `reservedScriptNames`, `DEFAULT_LOCALE_FALLBACKS`, `composeSlots`,
+  `BODYMASK_NOT_STATIC*`, `ALPHA_VISIBILITY_THRESHOLD`. Until then import them from upstream (extern).
+- Want a different enum name or grouping? Ask under "Requests to the integrator"; the files are hand-editable
+  source now (`scripts/gen-constants.mjs --check` only reports upstream drift).
+
+## Unconverted dependencies
+
+- **Core is native:** `Vec2/3/4`, `Quat`, `Mat3/4`, `Color`, `Curve`, `CurveSet`, `math`, `FloatPacking`, `Kernel`,
+  `EventHandler`, `EventHandle`, `Tags` live in `src/core/**`. Import and extend those directly
+  (`import { EventHandler } from "../../core/event-handler.lil"`); never bridge the upstream copies of converted
+  files (extras: your `__pcUpstream.EventHandler/Vec3/Mat4` mappings switch to the native classes when you merge).
+- **Other lanes' unconverted classes:** the shared upstream-class bridge (extras C1 workaround, compiler issue 10)
+  lands on `main` next round. Until then keep a lane-local bridge in `src/<lane>/host/` as extras did, and list the
+  upstream classes you need in your lane doc so the shared bridge covers them. Constraint for any bridge: the
+  upstream modules it pulls must not use converted names at their top level (the redirected build is still being
+  evaluated when they run), so convert bottom-up.
+
+## Other answers
+
+- **shaderlib R2 / scene 2 / components 2 / extras 1 / next 2:** done by `src/constants/` (above). The lanes keep no
+  private copies of public constant values; lane-internal enums that have no upstream constant stay in the lane.
+- **next 1 (worker delivery entries):** next round, with the bridge.
+- **next 3:** `src/next/webgpu/shader-processor-wgsl.lil` replaces the old
+  `src/shader-processing/webgpu-shader-processor-wgsl.lil`; graphics lane, do not port that one.
+- **extras 4 (`fflate`):** fine as an external package edge, as upstream has it. Tell the integrator when the USDZ
+  exporter imports it; the package config then keeps `fflate` external.
+- **Compiler issues** from every lane doc are folded into `docs/compiler-issues.md` (8 to 14).
