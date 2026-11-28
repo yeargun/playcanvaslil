@@ -1,0 +1,344 @@
+# Lane `framework`
+
+Upstream scope: `src/framework/**` minus `components/`, `xr/`, `gsplat/` at `v2.24.2`: **171 files, 1,238,407
+bytes**. LilScript dir: `src/framework/`. Ledger: `docs/lanes/framework.status.json` (all `todo` as of round 1).
+Upstream tests in scope: 64 files, **905 passing, 2 pending (i18n), 0 failing** in `test/upstream-baseline.json`.
+
+| Area | Files | Bytes | Baseline tests |
+| --- | ---: | ---: | ---: |
+| root (app-base, application, entity, app-options, app-stats, scene-registry, template, globals, constants) | 11 | 168,844 | 131 |
+| asset | 7 | 90,860 | 76 |
+| handlers | 34 | 188,408 | 213 |
+| parsers (glb, texture, material, json-model, sprite-sheet, scene, draco, meshopt, ply/sog/lcc2) | 57 | 313,623 | 78 |
+| anim (binder, controller, evaluator, state-graph) | 25 | 124,501 | 172 |
+| script | 7 | 55,341 | 18 |
+| bundle, i18n, font | 9 | 55,729 | 67 |
+| lightmapper | 7 | 56,966 | 0 |
+| physics (+ammo, null) | 9 | 87,823 | 135 |
+| input (element-input) | 1 | 42,460 | 3 |
+| graphics (picker, primitive-cache, scene-depth-reader, render-pass-picker) | 4 | 53,852 | 12 |
+
+The gsplat parsers (`parsers/ply.js`, `sog.js`, `sog-bundle.js`, `gsplat-lcc2.js`, `gsplat-octree.js`,
+`handlers/gsplat.js`, `glb/extensions/khr-gaussian-splatting.js`, 7 files, ~69 KB) are in this lane by path and
+are phase 3. They are converted last and coordinated with lane `next`, which owns the gsplat resources they build.
+
+## Design principles for this lane
+
+The rules come from the owner's brief. In this lane they mean:
+
+- **The public surface stays exact; internals are native.** `AppBase`, `Application`, `Entity`, `Asset`,
+  `AssetRegistry`, `ResourceLoader`, every `*Handler`, `Script`, `ScriptType`, `ScriptRegistry`, `AnimEvaluator`
+  and its relatives, `I18n`, `Lightmapper`, `Picker`, `ElementInput` and the physics worlds remain exported classes,
+  with the same names, events (same names and the same order) and callable members. Private fields (`_foo`) are not
+  ABI, except where upstream tests or the editor read them; those are listed under "Observed privates" below.
+- **Strings are converted once, at the edge.** `asset.type`, handler type, script attribute type, anim parameter
+  type, predicates, interrupt sources, physics body, shape and joint types, and `fillMode`/`resolutionMode` arrive as
+  public strings. Each one is converted with `X.from(abi)` when it is set, and internals switch on the int.
+- **Override points are real dynamic calls; everything else is static.** See "Dispatch" below. This is the one place
+  in the lane where `JsValue` is justified.
+
+## Enums (all `enum X: int` or `flags enum`, in `src/framework/enums.lil` unless integrator constants exist)
+
+Where upstream's public value is a string, the enum has a string ABI (`enum X: string`) for the public
+getter/setter, and the internal field stores the enum. The compiler picks the representation of unreflected
+positions (language R8).
+
+| Enum | Values (upstream ABI) | Replaces |
+| --- | --- | --- |
+| `AssetType` | animation, animclip, animstategraph, audio, binary, bundle, container, css, cubemap, folder, font, gsplat, hierarchy, html, json, material, model, render, scene, scenesettings, script, shader, sprite, template, text, texture, textureatlas | `asset.type` string compares, `loader._handlers[type]` |
+| `FillMode` / `ResolutionMode` | NONE, FILL_WINDOW, KEEP_ASPECT / AUTO, FIXED | `app-base.js` string compares |
+| `ScriptAttrType` | boolean, number, string, json, asset, entity, rgb, rgba, vec2, vec3, vec4, curve | `script-attributes.js` switch; vec length comes from the enum, not `type.slice(3)` |
+| `ScriptMethod` | initialize, postInitialize, update, postUpdate, swap | name-keyed `script[method]` dispatch |
+| `TextureVariant` | pvr, dxt, etc2, etc1, basis | `asset.js` variant table |
+| `AssetChange` | file, data, resource, resources | `'change'` attribute strings in handlers (public event arg stays a string) |
+| `FontKind` | msdf, bitmap | `FONT_MSDF` / `FONT_BITMAP` |
+| `AnimValueKind` | number, vector, quaternion | the three disagreeing strings (`AnimTarget`, `AnimTargetValue`, `AnimBlend`). `AnimTargetValue` keeps upstream's vec3-for-weights quirk (NaN in lanes 1..2, never read) |
+| `AnimInterpolation` | STEP=0, LINEAR=1, CUBIC=2 | already int upstream |
+| `AnimParamType` | INTEGER, FLOAT, BOOLEAN, TRIGGER | `{type: string, value}` parameters |
+| `AnimPredicate` | GREATER_THAN, LESS_THAN, GREATER_THAN_EQUAL_TO, LESS_THAN_EQUAL_TO, EQUAL_TO, NOT_EQUAL_TO | condition `switch` |
+| `AnimInterrupt` | NONE, PREV_STATE, NEXT_STATE, PREV_STATE_NEXT_STATE, NEXT_STATE_PREV_STATE | string field |
+| `AnimBlendTreeKind` | 1D, 2D_DIRECTIONAL, 2D_CARTESIAN, DIRECT | `anim-state.js` string switch |
+| `AnimControlState` | START, END, ANY | name compares |
+| `AnimLayerBlend` | OVERWRITE, ADDITIVE | string |
+| `AnimBindTarget` | graph, entity, material | binder handler keys |
+| `GltfAccessorType` | SCALAR, VEC2, VEC3, VEC4, MAT2, MAT3, MAT4 | `gltf-accessor.js` switch |
+| `GltfAlphaMode`, `GltfInterp`, `GltfTransformPath` | OPAQUE/MASK/BLEND; STEP/LINEAR/CUBICSPLINE; translation/rotation/scale/weights | glb-parser switches |
+| `GltfExtension` | the ~25 `KHR_*`/`EXT_*` names | extension lookups (JSON keys stay strings; dispatch is by enum) |
+| `PhysicsBodyType`, `PhysicsShapeType`, `JointType`, `JointMotion` | static/dynamic/kinematic; box…compound, mesh; fixed…6dof; free/limited/locked | `shapeFactories[type]`, `jointImpls[type]` |
+| `ElementInputEvent` | mouseup … selectleave | event-name strings (public `fire` names stay strings) |
+| `PrimitiveShape` | box, capsule, cone, cylinder, plane, sphere, torus | `primitive-cache.js` switch |
+
+Flags: `AssetFlags` (`loaded`, `loading`, `preload`, `loadFromUrlError`), `ScriptFlags` (`enabled`,
+`initialized`, `postInitialized`, `destroyed`, `hasUpdate`, `hasPostUpdate`, `hasSwap`). The `has*` bits are computed
+once per class at registration and replace per-frame `typeof script.update === 'function'` checks.
+
+## Data layout
+
+### App and lifecycle
+
+The order is fixed. `start` fires `start`, then `systems.initialize`, `initialize`, `systems.postInitialize`,
+`systems.postPostInitialize`, `postinitialize`. `tick` fires `frameupdate`, then `update(dt)`, `framerender`,
+`render()`, `frameend`. `update` runs `systems.update | toolsUpdate`, then `animationUpdate`, `postUpdate`, app
+`update`, mouse, keyboard, gamepads. `render` runs `prerender`, then `syncHierarchy`, batcher, `renderComposition`,
+`postrender`. The `ComponentSystemRegistry` subscription order is lane `components`' business: this lane fires the
+same events in the same order, through the same `EventHandler`.
+
+- `tick` stays a replaceable instance field (an arrow function, as upstream). `_processTimestamp` and
+  `_preloadScripts` stay overridable (see Dispatch).
+- Frame stats: `AppStats` fields stay public objects (`stats.frame.*`), written by scalar stores. Nothing is
+  allocated per frame.
+- `_entityIndex` (guid → Entity) stays a `Map<string, Entity>`. Guids are user-facing strings; this map is an edge
+  index, not hot.
+
+### Assets
+
+- **Asset ids are ints.** `AssetRegistry` keeps a dense id-indexed column store for its internal indices:
+  `assetById: Asset?[]` (or a `Map<int, Asset>` when ids are sparse; to be decided by measurement, since editor ids
+  are large).
+  - Name → ids and url → id stay `Map<string, …>`, because names and urls are user data, so the maps live at the
+    edge. Tags use core `TagsCache`.
+  - Upstream's `Number(id)` coercion in `get` happens once at the API.
+- **Asset state**: the `AssetFlags` int plus the `AssetType` enum. Public getters `loaded`, `loading` and `type`
+  read the flags and enum.
+- **Events**: the string names (`load:${id}`, `add:url:${url}`, and the rest) are public, so they are built only
+  when the registry `hasEvent`s that prefix. Upstream builds them unconditionally. Removing the allocation is safe
+  only if the observable fire sequence is unchanged; a differential test asserts that. Both spellings
+  `load:${id}:start` and `load:start:${id}` are kept (a quirk; `BundleRegistry` listens to the second).
+- **Loader**:
+  - Handlers live in `handlers: ResourceHandler?[]` indexed by `AssetType`. Custom (non-enum) types fall back to a
+    `Map<string, ResourceHandler>` for `addHandler('mytype', h)`.
+  - The cache and in-flight requests stay keyed by `` `${url}-${type}` ``, which is an edge key. In-flight
+    callbacks are a flat array of `(callback, asset)` pairs.
+  - The parser is picked by an extension enum computed once per load. Upstream builds the context twice per load;
+    the port builds it once.
+
+### Scripts
+
+- `ScriptRegistry`: `Map<string, ScriptClass>` (names are user data) plus the public `_list` array. Each class gets
+  an int `scriptId` and a `ScriptFlags` mask of the methods it defines, computed at `add`.
+- Per component, the script order uses the components lane's sorted loop. The dispatch call per method is a direct
+  `JsValue` call guarded by the class's `has*` bit (see Dispatch).
+- `ScriptAttributes`: attribute definitions are kept per class as parallel arrays (`name`, `ScriptAttrType`, flags,
+  default). Accessors are still installed with `Object.defineProperty` on the prototype, because they are public and
+  observed. The setter builds `attr:${name}` only when listeners exist. Upstream always builds it; the setter keeps
+  its clone semantics.
+
+### Animation (benchmark: 1k characters)
+
+- **Curves**: `AnimData` keeps its public `data`, but the evaluator works on a per-track packed `Float32Array`
+  (inputs) plus `Float64Array` (outputs). Upstream evaluates in float64 from f32 or `number[]` sources. Outputs are
+  stored as f64 so the values match upstream's JS-number arithmetic exactly.
+  - Every curve is a row in struct-of-arrays columns: `inputIndex`, `outputIndex`, `components`, `interp`.
+  - The per-input key cache (`left`, `right`, `len`, `recip`, `p0`, `p1`, `t` and the 4 Hermite weights) is a
+    `Float64Array` row per input. Upstream allocates no objects here either, but uses polymorphic object fields.
+- **Float op order is upstream's, exactly**:
+  - lerp `a + (b - a) * clamp(t, 0, 1)`
+  - Hermite weights `p0w = (1+twot)*omt2`, `m0w = t*omt2`, `p1w = t2*(3-twot)`, `m1w = t2*(t-1)`
+  - sum `p0w*d[P0] + m0w*d[M0]*len + p1w*d[P1] + m1w*d[M1]*len`, left to right
+  - blendQuat: `it` first, then the sign flip, then `a*it + b*t`, then `normalize`
+  - additive quaternion: conjugate, normalize, mul, slerp(IDENTITY), mul, normalize
+- **Evaluator**:
+  - Targets are int slots in a `Float64Array` value pool (`valueOffset`, `components`, `AnimValueKind`,
+    `blendCounter`).
+  - Clip order is an `Int32Array` of clip indices, sorted with the same stable O(n²) swap sort as upstream, so ties
+    resolve identically.
+  - No `clips.map`, closures or `for…in` per frame.
+  - Setters are called once per target with scalar arguments (`setLocalPosition(x, y, z)`), instead of
+    `set(...value)`. The binder lane boundary is the `AnimBinder` override (below).
+- **Controller**:
+  - States and transitions are int ids, with names kept only for the public API (`findState`, `activeStateName`).
+  - Transition candidates are a precomputed `Int32Array` per state, sorted by priority. That replaces the per-frame
+    `[]` + 3×`concat` + `filter`.
+  - Conditions are flat rows (`paramId`, `AnimPredicate`, `value`). Parameters are a typed column (`AnimParamType`,
+    `Float64Array` value).
+  - `.previous.${i}` clip names are created once per transition, not per frame.
+  - `normalizedWeight` is computed once per update, removing upstream's O(n²) getter chain. Results are identical,
+    since it is the same arithmetic in the same order.
+- The 2D blend tree point cache uses int keys `i * n + j`. Upstream's `` `${i}${j}` `` keys collide (i=1, j=11 vs
+  i=11, j=1). This is a behaviour difference only in the collision case. **Decision**: reproduce the collision until
+  an upstream issue is filed and answered. Observable output wins.
+
+### glTF / GLB
+
+- **Pipeline**: the same stages and the same promise structure. Hook order (`options.*.preprocess/process/
+  postprocess`) is public behaviour, and the same awaits keep the same microtask ordering.
+- **Hot kernels as typed loops**: accessor flatten and sparse patch, dequantize (a `match` on component type instead
+  of a closure per element), the vertex buffer interleave copy, `generateNormals`, the quaternion neighbour flip,
+  instancing TRS → mat4.
+- Extensions dispatch by `GltfExtension` enum over a `const` table. `GlbResourceExtension` stays an internal
+  registry, with lane `next` as its client.
+- Draco and basis workers stay JS strings handed to `Blob` workers (they are worker source, not engine code). The
+  meshopt decoder stays a delivered host module.
+
+### Physics, input, graphics, lightmapper
+
+- Ammo stays a host global (`extern JsValue Ammo` in one file, typed wrapper functions). Scratch `bt*` objects
+  are reused exactly as upstream does. Mesh-shape vertex dedup uses a numeric hash of the float bits instead of
+  `` `${x}:${y}:${z}` `` strings. The dedup result is the same; the differential test compares the index buffers.
+- `ElementInput`:
+  - Per-camera hit-test arrays are sorted in place. The sort is stable and uses the same comparator, so the order is
+    the same.
+  - Hit corners go into scratch `Vec3`s, and the `touchedElements` bag becomes int-id arrays.
+  - Event objects stay `new Element*Event` (they are public and handed to user code).
+  - Upstream quirks kept: `wheel` returns NaN, and `buildHitCorners` mutates the corner arrays.
+- `Picker`: the readback `Uint8Array` is pooled. The decode is the same (`(a<<24|r<<16|g<<8|b)>>>0`,
+  `0xFFFFFFFF` = none). Upstream's id → mesh-instance `mapping` Map stays (ids are ints, so it is an int map).
+- `Lightmapper`: bake-time only. Port it faithfully, typed but without restructuring. Rendering parity is checked by
+  the lightmapper examples' screenshots.
+
+## Dispatch: where the lane needs real dynamic calls
+
+Probe (round 1, compiler `2a3ed25d`):
+- A `sealed class` with a `virtual` method that is exported via `export constructor` is dispatched statically, as a
+  closed tag switch over the LilScript subclasses. A **plain-JS subclass's override is never called**.
+- In the `--profile dev` probe, the whole call was even dropped, because the base body was empty (`hits 0`).
+- Calling through `(s as JsValue).update(dt)` dispatches correctly (`hits 0.5`), and `instanceof` and prototype
+  patches work on the exported constructor.
+
+So the lane uses `JsValue` calls exactly at the public override points, and nowhere else:
+
+| Override point | Why it must be dynamic |
+| --- | --- |
+| `Script` / `ScriptType` lifecycle (`initialize`, `postInitialize`, `update`, `postUpdate`, `swap`), guarded by the class's `ScriptFlags` | user subclasses in JS, `createScript` prototypes |
+| `ResourceHandler.load/open/patch/openBinary`, parser `canParse/load/open` | `app.loader.addHandler`, user handlers and parsers |
+| `AnimBinder.resolve/unresolve/update` | users may pass their own binder |
+| `AppBase._processTimestamp`, `_preloadScripts`, `Application.createDevice/addComponentSystems/addResourceHandles` | subclassing apps (editor, tests) |
+| `PhysicsWorld` backend methods | `AppOptions.physicsWorld` takes a user implementation |
+
+Everything else (handlers calling their own helpers, the evaluator, controller, registry indices) is module
+functions or non-overridden methods, so the compiler can inline and dissolve them in closed world. In closed world
+the compiler sees every `Script` subclass, so the request below matters for size and speed there.
+
+## Internal API (what other lanes may call natively)
+
+Stable from the first converted slice. All of it is in `src/framework/index.lil`.
+- `assetTypeFrom(string) -> AssetType?`, `AssetType.abi`; `Asset.typeId` (int), `Asset.id` (int), `assetFlags(a)`.
+- `AssetRegistry.getById(int) -> Asset?` (no `Number()` coercion), `registry.onLoad(int id, func(Asset)->void)`
+  (typed, no event-name string).
+- `ResourceLoader.handlerFor(AssetType) -> ResourceHandler?`.
+- `AnimEvaluator` slots: `addTargetSlot(AnimValueKind, int components) -> int`, `slotValues() -> Float64Array`
+  (lane `components`' `AnimComponentBinder` reads blended values without arrays).
+- `AnimTargetValue.updateLayer(int layer, Float64Array values, int offset)`.
+- `scriptFlagsOf(ScriptClass) -> ScriptFlags` and `callScriptMethod(Script, ScriptMethod, float dt)`, for
+  lane `components`' `ScriptComponent` loop. The try/catch and error events stay debug-only, as upstream.
+- `Entity` (lane `scene` owns `GraphNode`): `Entity` extends the converted `GraphNode` once it exists, until then the
+  upstream module.
+- `PrimitiveCache.get(PrimitiveShape, device)`.
+
+Dependencies on other lanes (imported from upstream modules until converted): `scene` (GraphNode, Mesh,
+MeshInstance, Model, Morph*, Skin*, Layer, LayerComposition, Scene, ForwardRenderer, FrameGraph, BatchManager,
+lighting), `shaderlib` (StandardMaterial and its parameter lists, ShaderChunks, ProgramLibrary), `graphics`
+(Texture, VertexBuffer/Format/Iterator, IndexBuffer, RenderTarget, RenderPass, device constants,
+WebglGraphicsDevice), `components` (ComponentSystemRegistry, every system, rigid-body/joint constants),
+`extras` (http, Mouse/Keyboard/Touch, SoundManager), integrator `core` (EventHandler, math, shape, path, Tags,
+Debug, now).
+
+## Conversion order (import levels within the lane, leaves first)
+
+Levels are from the in-lane import graph (`L0` imports nothing else in the lane).
+1. **Round A (leaves + anim evaluator, ~150 KB)**:
+   - constants (`constants.js`, `asset/constants.js`, `anim/**/constants.js`, `script/constants.js`,
+     `i18n/constants.js`, `font/constants.js`, `physics/ammo/constants.js`), `globals.js`
+   - `anim/evaluator/*`, `anim/binder/anim-binder.js`, `anim/state-graph`
+   - `i18n/*`, `bundle/bundle.js`, `asset/asset-file.js`, `scene-registry-item.js`, `script/script-types.js`
+   - parsers L0/L1 (json, text, binary, audio, sprite-sheet, i18n-parser, gltf-accessor, the small KHR material
+     extensions)
+2. **Round B (assets + handlers, ~300 KB)**: `handler.js`, `loader.js`, `asset.js`, `asset-registry.js`,
+   `asset-reference`, `asset-list-loader`, `asset-localized`, `bundle-registry`, all non-gsplat handlers, texture
+   parsers, `json-model`, `json-standard-material`, `scene.js`/`template` parsers, `font/*`.
+3. **Round C (scripts + app, ~200 KB)**: `script/*` (`script.js`, `script-type`, `script-attributes`,
+   `script-registry`, `script-create`), `template.js`, `scene-registry.js`, `app-options`, `app-stats`, `app-base`,
+   `application`, `entity` (needs `GraphNode` from lane `scene`, or upstream's).
+4. **Round D (anim controller + glTF, ~230 KB)**: `anim/controller/*`, `default-anim-binder`, `glb-parser`,
+   `glb-container-*`, `glb-model`, `glb-animation`, all `glb/extensions`, draco, meshopt.
+5. **Round E (rest, ~240 KB)**: physics (ammo, null), `input/element-input`, `graphics/*`, `lightmapper/*`.
+6. **Phase 3**: the gsplat parsers and handler, with lane `next`.
+
+## Test, differential and benchmark plan
+
+- **Upstream tests**: `node scripts/test-upstream.mjs --lane framework` (requested below) with every
+  converted file redirected. Pass list = baseline (905 passed, 2 pending).
+- **Differential tests** (`test/lanes/framework/*.differential.mjs`): upstream module vs port on seeded random
+  input, compared bit-exactly (`Object.is` per element, `Float64Array` byte compare).
+  - anim: curve eval over all interpolations and random times including out-of-range, clip blend, layer blend
+    including additive quaternions, 1k-character evaluator frames.
+  - controller: random parameter traces through state graphs, comparing the active state, weights and fired events
+    per frame.
+  - glTF: parse every upstream example `.glb`/`.gltf` and compare vertex and index buffers, material params, node
+    TRS, animation curves and hook call order.
+  - assets: scripted load/unload/remove sequences, comparing the full event-fire log (name + args).
+  - scripts: lifecycle logs (`initialize`/`postInitialize`/`update`/`postUpdate`/`enable`/`disable`/`state`/`attr`
+    order) for generated script sets.
+  - i18n: plural rules for every locale × n in [0, 200].
+  - element input: random pointer traces over a fixed UI, comparing the event log.
+- **Benchmarks** (`benchmarks/lanes/framework/`, median of ≥ 15 runs, both warmed, Node 26):
+  - `anim-1k`: 1k characters × 60 bones × 3 clips with blending, ms/frame
+  - `anim-controller`: transitions under parameter noise
+  - `gltf-parse`: the upstream example models, parse to resources, headless null device
+  - `asset-registry`: add/find/remove of 10k assets, plus the event-heavy load path
+  - `script-dispatch`: 10k scripts update/postUpdate
+  - `i18n-getText`
+- **Rendering/UX**: the integrator's example suite covers glTF, anim, picker, lightmapper, UI input. This lane adds
+  scripted input traces for `ElementInput` and a picker readback check.
+
+## Observed privates (tests or editor read them; keep the names)
+
+To be filled per slice from the upstream tests. Known so far: `ElementInput.buildHitCorners`,
+`calculateScaleToScreen`, `calculateScaleToWorld` (statics used by the editor), `AssetRegistry._loader`,
+`ResourceLoader._handlers`, `ScriptRegistry._list`, `Asset._i18n`, `AppBase._entityIndex`, `AppBase.tick`.
+
+## Requests to the integrator
+
+1. Scaffolding: `src/framework/index.lil`, re-exported from the package entry, and a lane build config
+   (`config/lanes/framework.toml`). The lane cannot convert until these exist.
+2. `scripts/test-upstream.mjs --lane framework`: redirect only the files that `docs/lanes/framework.status.json`
+   marks `converted`/`verified`.
+3. Shared enums: framework `constants.js` (FILLMODE_*, RESOLUTION_*), `asset/constants.js` (ASSET_*),
+   `anim/**/constants.js`, `script/constants.js`, `i18n/constants.js`, `font/constants.js` and
+   `physics/ammo/constants.js` are in this lane's scope. If the integrator converts every `constants.js` centrally,
+   please give them string-ABI enums (`enum AssetType: string { Animation = "animation", … }`) so the API edge
+   can use `AssetType.from`.
+4. Fold the compiler issue below into `docs/compiler-issues.md`.
+
+## Compiler issues
+
+### CI-framework-1: JS subclass overrides of an exported `sealed` class are never called
+
+Compiler `2a3ed25d`, `--target js-module --profile dev`:
+
+```lil
+export sealed class Script {
+    bool enabled;
+    init() {this.enabled=true;}
+    virtual void update(float dt) {}
+}
+export constructor Script;
+Script[] scripts=[];
+export void add(Script s) {scripts.push(s);}
+export int tick(float dt) {
+    int n=0;
+    for (Script s of scripts) {if (s.enabled) {s.update(dt);n++;}}
+    return n;
+}
+```
+
+```js
+import { Script, add, tick } from './lib.mjs';
+class Mine extends Script { constructor(){ super(); this.hits=0; } update(dt){ this.hits+=dt; } }
+const m = new Mine(); add(m); tick(0.5);
+console.log(m.hits); // 0: expected 0.5
+```
+
+- With a LilScript subclass `Spin extends Script` added, the call becomes a tag switch over the closed set; a JS
+  subclass still gets the base body.
+- **Expected**: when the constructor is published (`export constructor`), virtual calls on instances that can come
+  from the host dispatch through the prototype (`s.update(dt)`), as R8 says ("a prototype method where identity is
+  observed").
+- **Workaround in this lane**: `JsValue d = s as JsValue; d.update(dt);` at the override points listed under
+  Dispatch.
+- **Cost**: unmeasured until slice C. The closed world loses inlining of script methods that only LilScript
+  defines.
+
+## Integrator notes
+
+(none yet)
