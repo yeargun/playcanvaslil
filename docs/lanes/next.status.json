@@ -4,8 +4,8 @@
   "totalFiles": 104,
   "totalBytes": 1414896,
   "counts": {
-    "todo": 104,
-    "converted": 0,
+    "todo": 103,
+    "converted": 1,
     "verified": 0
   },
   "files": {
@@ -371,12 +371,21 @@
     "src/scene/gsplat-unified/gsplat-sort-bin-weights.js": {
       "bytes": 5706,
       "status": "todo",
-      "evidence": []
+      "evidence": [
+        "native src/next/gsplat/sort-bin-weights.lil, exercised bit-exact by the unified-sorter differential (binned keys)",
+        "not redirected: the hybrid projector (main thread) still imports upstream's class"
+      ]
     },
     "src/scene/gsplat-unified/gsplat-unified-sort-worker.js": {
       "bytes": 21979,
-      "status": "todo",
-      "evidence": []
+      "status": "converted",
+      "evidence": [
+        "kernel src/next/gsplat/unified-splat-sorter.lil (+ sort-bin-weights.lil), message shell test/lanes/next/unified-sort-worker-shell.mjs",
+        "upstream: 27 gsplat test files, 308/308 pass with this file redirected, same pass list as upstream (scripts/lanes/next/test-upstream-lane.mjs)",
+        "differential test/lanes/next/unified-sorter.differential.mjs: 480 sorts bit-identical (binned/log depth/radial, intervals, negative scale, NaN, overflow warnings)",
+        "benchmarks/lanes/next/unified-sort.bench.mjs: binned 0.96-0.98x, log depth 0.65-0.78x, radial 0.71x (1.75M) / 1.0x (175k)",
+        "shell is JS until the worker delivery entry exists (lane doc request 1)"
+      ]
     },
     "src/scene/gsplat-unified/gsplat-unified-sorter.js": {
       "bytes": 9054,

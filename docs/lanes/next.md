@@ -19,7 +19,7 @@ Public symbols from this scope (`src/index.js`):
 | Area | Files | Converted | Verified | Notes |
 | --- | --- | --- | --- | --- |
 | WebGPU | 30 | 0 | 0 | design below |
-| gsplat (scene, unified, framework, component) | 53 | 0 | 0 | sort kernel written, bit-exact and faster (below); not wired |
+| gsplat (scene, unified, framework, component) | 53 | 1 | 0 | both sort kernels bit-exact (below); unified sort worker converted |
 | XR | 21 | 0 | 0 | design below |
 
 Main has no lane scaffolding yet (no `src/next/index.lil`, no shared constant enums, no lane config), so nothing
@@ -49,6 +49,51 @@ zeroing of non-finite centers, the binary search's `Math.abs(~m)` result, and th
 
 Still to do: the worker entry (message edge; see "Workers" below) and `GSplatSorter`, then run
 `test/scene/gsplat-sorter.test.mjs` redirected.
+
+### Unified sort kernel (`src/next/gsplat/unified-splat-sorter.lil`, `sort-bin-weights.lil`)
+
+Native rewrite of upstream `UnifiedSortWorker` (`scene/gsplat-unified/gsplat-unified-sort-worker.js`) and
+`GSplatSortBinWeights`. `UnifiedSplatSorter` holds a `Map<int, Float32Array>` of centers per resource id (looked
+up once per placement per sort, never per splat), the layout as flat `Int32Array` spans (`spanStart` per
+placement, `spanFirst`/`spanEnd` per span, empty interval lists normalized to one whole span), the compact-index
+to pixel `indexMap`, and one `ArrayBuffer` per sort size viewed as `Int32Array` keys and `Float32Array`
+distances (upstream's in-place float-bits trick). Sort parameters cross as one `Float64Array`, 14 numbers per
+placement (direction, local camera position, offset, scale, AABB min/max). The key family is an
+`enum SortKeys: int { Binned, LogDepth, LogRadial }`; no closures (upstream passes a per-splat callback per
+placement), no per-sort objects.
+
+Exactness notes: upstream's out-of-range typed-array reads/writes are reproduced explicitly. A distance outside
+bins 0..32 reads a NaN table entry (`NO_BIN`), giving key 0 as upstream's `undefined` does; a key outside the key
+range is stored and counted in a trash slot one past the keys (upstream's no-op increment), and the counting
+sort then skips it, leaving its order slot untouched. Both are selects, not branches: the first version with
+`if/else` in the binned loop ran 1.35–1.5× upstream at 175k splats. Bit-pattern differences are taken in floats
+(a negative near value's bits otherwise overflow int32), and the radial path reads bits unsigned (a NaN can carry
+the sign bit).
+
+- Message shell `test/lanes/next/unified-sort-worker-shell.mjs` (upstream's `UnifiedSortWorker(myself)`
+  contract, flattens each message once; JS until the worker delivery entry exists, request 1).
+- Upstream tests (`scripts/lanes/next/test-upstream-lane.mjs`): every upstream test file mentioning gsplat (27
+  files), baseline vs `gsplat-unified-sort-worker.js` redirected to the shell: **308/308 pass both, same pass
+  list**. The redirect is live (a bogus kernel path fails the run).
+- Differential (`test/lanes/next/unified-sorter.differential.mjs`): 80 seeded worlds (1–3 resources of 1 to
+  20,000 splats; uniform, clustered with far outliers, thin slab; NaN centers; AABBs shrunk to force overflow;
+  1–4 placements with random intervals and pixel gaps; negative scales; near clips 0.1/0.01/0/−1/2), 6 sorts
+  each over all three key families. **480 sorts identical** (order buffers, count, version, warning text and
+  once-only warning).
+- Benchmark (`benchmarks/lanes/next/unified-sort.bench.mjs`, Node 26.13, same thread, whole message path incl.
+  the shell, 4 placements over 2 resources, a quarter culled into 64 intervals each, median of 21 alternating
+  runs after 10 warm-ups, effort-4 lane build; the Mac was shared and absolute times drifted up to 3×, so read
+  the ratios):
+
+  | Splats | Binned | Log depth | Radial |
+  | ---: | ---: | ---: | ---: |
+  | 174,976 | 0.98 | 0.73–0.78 | 1.01–1.03 |
+  | 1,749,952 | 0.96–1.00 | 0.65–0.68 | 0.71 |
+  | 5,249,984 | 0.94–0.99 | 0.45–0.71 | 0.67–0.69 |
+
+  Effort-16 build: 5,545 B vs 5,557 B at effort 4, same ratios within noise. Losses to work on: radial at 175k
+  is a tie, binned is only at parity (its loop is the same arithmetic as upstream's; next try is a per-placement
+  fast path when the placement's AABB provably bounds its keys, so no select is needed).
 
 ## Design rules for this lane
 
@@ -355,6 +400,10 @@ Nothing is wired yet. Planned, so other lanes can design against it:
    replaces `src/shader-processing/webgpu-shader-processor-wgsl.lil`.
 4. **Lane build config.** Until `config/lanes/next.toml` exists, this lane builds kernels with
    `scripts/lanes/next/kernel.toml` (effort 4) into `.tmp/lane-next/`.
+5. **`test-upstream` lane option.** Until `scripts/test-upstream.mjs` can redirect one lane's files, the lane runs
+   `scripts/lanes/next/test-upstream-lane.mjs` (baseline vs redirected, gsplat tests). Note for the option:
+   upstream's `test/fixtures.mjs` listens on port 3210, so two lanes running mocha at once fail with
+   `EADDRINUSE` (seen this round); the runner needs a lock like the compiler's.
 
 ## Compiler issues
 
@@ -363,6 +412,22 @@ Nothing is wired yet. Planned, so other lanes can design against it:
   function. Minimal repro: `float f(int i, float a, float b) { return ((i & 1) != 0 ? a : b) * 2.0; }`.
 - `Math.log2` is not in the catalog; declared through an `extern class MathHost { pure float log2(float); }`
   as nanoid's port does.
+
+- **No `?:` conditional at all** in the current compiler (`3cbdfd53`): `int a = p > 0 ? p : 1;` fails with
+  "expected `;` after statement"; expression-`if` works (`int a = if (p > 0) { p } else { 1 };`) and lowers to
+  `?:`. If `?:` is meant to be gone, `docs/language.md` should say so; it does not mention either.
+- **Statement `match` arms cannot be blocks**: `match (k) { K.A => { r = 1; } K.B => { r = 2; } }` fails with
+  "expected `:` after record key" (the block parses as a record literal). Worked around with an `if` chain.
+- **`.buffer` is typed `ArrayBuffer | SharedArrayBuffer`, which the typed-array constructors refuse**:
+  `Float32Array f = new Float32Array(1); Int32Array i = new Int32Array(f.buffer);` fails ("expects an `int`,
+  `ArrayBuffer`, or `SharedArrayBuffer`, found `ArrayBuffer | SharedArrayBuffer`"). Worked around by allocating
+  the `ArrayBuffer` first and viewing it twice.
+- **`int` has no `min`/`max`** (float has): `pairs.max(1)` fails with "int has no member `max`".
+- **Codegen: inlined constructor keeps field defaults next to the init values**: a `SortBinWeights` field
+  initialised by `new SortBinWeights()` emits `{weights:new Float32Array(0),…,lastBucketCount:0,weights:new
+  Float32Array(64),…}`, one dead allocation and the keys twice (≈80 raw bytes here).
+- **Codegen: `x + 0` index offsets are kept**: with `const int PARAM_DIR_X = 0;`, `params[o + PARAM_DIR_X]`
+  emits `b[n+0]`.
 
 ## Integrator notes
 
