@@ -1,0 +1,63 @@
+// Port of src/core/math/float-packing.js (playcanvas v2.24.2).
+import { Object } from "../../host.lil";
+import { Color } from "./color.lil";
+
+ArrayBuffer floatBuffer = new ArrayBuffer(4);
+Float32Array floatView = new Float32Array(floatBuffer);
+Int32Array int32View = new Int32Array(floatBuffer);
+
+export class FloatPacking {}
+export constructor FloatPacking;
+
+export int float2Half(float value) {
+  // based on https://esdiscuss.org/topic/float16array
+  floatView[0] = value;
+  int x = int32View[0];
+
+  int bits = (x >> 16) & 0x8000; // Get the sign
+  int m = (x >> 12) & 0x07ff; // Keep one extra bit for rounding
+  int e = (x >> 23) & 0xff;
+
+  // If zero, or denormal, or exponent underflows too much for a denormal half, return signed zero.
+  if (e < 103) {
+    // Between 2^-25 and 2^-24 round up to the smallest denormal; exactly 2^-25 ties to even (zero).
+    if (e == 102 && (x & 0x007fffff) != 0) bits |= 1;
+    return bits;
+  }
+
+  // If NaN, return NaN. If Inf or exponent overflow, return Inf.
+  if (e > 142) {
+    bits |= 0x7c00;
+    // exponent 0xff with a mantissa bit set is NaN, not Inf: keep one mantissa bit.
+    if (e == 255 && (x & 0x007fffff) != 0) bits |= 0x0200;
+    return bits;
+  }
+
+  // If exponent underflows but not too much, return a denormal
+  if (e < 113) {
+    m |= 0x0800;
+    // Extra rounding may overflow and set mantissa to 0 and exponent to 1, which is OK.
+    bits |= (m >> (114 - e)) + ((m >> (113 - e)) & 1);
+    return bits;
+  }
+
+  bits |= ((e - 112) << 10) | (m >> 1);
+
+  // Extra rounding. An overflow will set mantissa to 0 and increment the exponent, which is OK.
+  bits += m & 1;
+  return bits;
+}
+
+export void float2RGBA8(float value, Color data) {
+  floatView[0] = value;
+  int intBits = int32View[0];
+  data.r = ((intBits >> 24) & 0xFF) / 255.0;
+  data.g = ((intBits >> 16) & 0xFF) / 255.0;
+  data.b = ((intBits >> 8) & 0xFF) / 255.0;
+  data.a = (intBits & 0xFF) / 255.0;
+}
+
+// Upstream static methods: non-enumerable, writable, configurable.
+JsValue fpCtor = FloatPacking as JsValue;
+Object.defineProperty(fpCtor, "float2Half", object { value: float2Half, writable: true, configurable: true });
+Object.defineProperty(fpCtor, "float2RGBA8", object { value: float2RGBA8, writable: true, configurable: true });

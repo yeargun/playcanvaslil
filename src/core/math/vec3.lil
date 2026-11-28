@@ -1,0 +1,158 @@
+// Port of src/core/math/vec3.js (playcanvas v2.24.2).
+import { Object } from "../../host.lil";
+
+export class Vec3 {
+  float x;
+  float y;
+  float z;
+
+  // `x` may be a 3-element array, as upstream.
+  init(JsValue x = 0.0, float y = 0.0, float z = 0.0) {
+    if (x["length"] === 3) { z = x[2] as float; y = x[1] as float; x = x[0]; }
+    this.x = x as float;
+    this.y = y;
+    this.z = z;
+  }
+
+  Vec3 add(Vec3 rhs) { this.x += rhs.x; this.y += rhs.y; this.z += rhs.z; return this; }
+  Vec3 add2(Vec3 lhs, Vec3 rhs) { this.x = lhs.x + rhs.x; this.y = lhs.y + rhs.y; this.z = lhs.z + rhs.z; return this; }
+  Vec3 addScalar(float scalar) { this.x += scalar; this.y += scalar; this.z += scalar; return this; }
+  Vec3 addScaled(Vec3 rhs, float scalar) { this.x += rhs.x * scalar; this.y += rhs.y * scalar; this.z += rhs.z * scalar; return this; }
+
+  JsValue clone() {
+    JsValue cstr = (this as JsValue).constructor;
+    return new cstr(this.x, this.y, this.z);
+  }
+
+  Vec3 copy(Vec3 rhs) { this.x = rhs.x; this.y = rhs.y; this.z = rhs.z; return this; }
+
+  Vec3 cross(Vec3 lhs, Vec3 rhs) {
+    float lx = lhs.x;
+    float ly = lhs.y;
+    float lz = lhs.z;
+    float rx = rhs.x;
+    float ry = rhs.y;
+    float rz = rhs.z;
+    this.x = ly * rz - ry * lz;
+    this.y = lz * rx - rz * lx;
+    this.z = lx * ry - rx * ly;
+    return this;
+  }
+
+  float distance(Vec3 rhs) {
+    float x = this.x - rhs.x;
+    float y = this.y - rhs.y;
+    float z = this.z - rhs.z;
+    return (x * x + y * y + z * z).sqrt();
+  }
+
+  float distanceSq(Vec3 rhs) {
+    float x = this.x - rhs.x;
+    float y = this.y - rhs.y;
+    float z = this.z - rhs.z;
+    return x * x + y * y + z * z;
+  }
+
+  Vec3 div(Vec3 rhs) { this.x /= rhs.x; this.y /= rhs.y; this.z /= rhs.z; return this; }
+  Vec3 div2(Vec3 lhs, Vec3 rhs) { this.x = lhs.x / rhs.x; this.y = lhs.y / rhs.y; this.z = lhs.z / rhs.z; return this; }
+  Vec3 divScalar(float scalar) { this.x /= scalar; this.y /= scalar; this.z /= scalar; return this; }
+  float dot(Vec3 rhs) { return this.x * rhs.x + this.y * rhs.y + this.z * rhs.z; }
+  bool equals(Vec3 rhs) { return this.x == rhs.x && this.y == rhs.y && this.z == rhs.z; }
+
+  bool equalsApprox(Vec3 rhs, float epsilon = 1e-6) {
+    return (this.x - rhs.x).abs() < epsilon && (this.y - rhs.y).abs() < epsilon && (this.z - rhs.z).abs() < epsilon;
+  }
+
+  float length() { return (this.x * this.x + this.y * this.y + this.z * this.z).sqrt(); }
+  float lengthSq() { return this.x * this.x + this.y * this.y + this.z * this.z; }
+
+  Vec3 lerp(Vec3 lhs, Vec3 rhs, float alpha) {
+    this.x = lhs.x + alpha * (rhs.x - lhs.x);
+    this.y = lhs.y + alpha * (rhs.y - lhs.y);
+    this.z = lhs.z + alpha * (rhs.z - lhs.z);
+    return this;
+  }
+
+  Vec3 mul(Vec3 rhs) { this.x *= rhs.x; this.y *= rhs.y; this.z *= rhs.z; return this; }
+  Vec3 mul2(Vec3 lhs, Vec3 rhs) { this.x = lhs.x * rhs.x; this.y = lhs.y * rhs.y; this.z = lhs.z * rhs.z; return this; }
+  Vec3 mulScalar(float scalar) { this.x *= scalar; this.y *= scalar; this.z *= scalar; return this; }
+  Vec3 scale(float scalar) { return this.mulScalar(scalar); }
+
+  Vec3 normalize(Vec3? src = null) {
+    Vec3 s = src ?? this;
+    float lengthSq = s.x * s.x + s.y * s.y + s.z * s.z;
+    if (lengthSq > 0.0) {
+      float invLength = 1.0 / lengthSq.sqrt();
+      this.x = s.x * invLength;
+      this.y = s.y * invLength;
+      this.z = s.z * invLength;
+    }
+    return this;
+  }
+
+  Vec3 floor(Vec3? src = null) { Vec3 s = src ?? this; this.x = s.x.floor(); this.y = s.y.floor(); this.z = s.z.floor(); return this; }
+  Vec3 ceil(Vec3? src = null) { Vec3 s = src ?? this; this.x = s.x.ceil(); this.y = s.y.ceil(); this.z = s.z.ceil(); return this; }
+  Vec3 round(Vec3? src = null) { Vec3 s = src ?? this; this.x = s.x.round(); this.y = s.y.round(); this.z = s.z.round(); return this; }
+
+  Vec3 min(Vec3 rhs) {
+    if (rhs.x < this.x) this.x = rhs.x;
+    if (rhs.y < this.y) this.y = rhs.y;
+    if (rhs.z < this.z) this.z = rhs.z;
+    return this;
+  }
+
+  Vec3 max(Vec3 rhs) {
+    if (rhs.x > this.x) this.x = rhs.x;
+    if (rhs.y > this.y) this.y = rhs.y;
+    if (rhs.z > this.z) this.z = rhs.z;
+    return this;
+  }
+
+  Vec3 project(Vec3 rhs) {
+    float a_dot_b = this.x * rhs.x + this.y * rhs.y + this.z * rhs.z;
+    float b_dot_b = rhs.x * rhs.x + rhs.y * rhs.y + rhs.z * rhs.z;
+    float s = a_dot_b / b_dot_b;
+    this.x = rhs.x * s;
+    this.y = rhs.y * s;
+    this.z = rhs.z * s;
+    return this;
+  }
+
+  Vec3 set(float x, float y, float z) { this.x = x; this.y = y; this.z = z; return this; }
+  Vec3 sub(Vec3 rhs) { this.x -= rhs.x; this.y -= rhs.y; this.z -= rhs.z; return this; }
+  Vec3 sub2(Vec3 lhs, Vec3 rhs) { this.x = lhs.x - rhs.x; this.y = lhs.y - rhs.y; this.z = lhs.z - rhs.z; return this; }
+  Vec3 subScalar(float scalar) { this.x -= scalar; this.y -= scalar; this.z -= scalar; return this; }
+
+  Vec3 fromArray(JsValue arr, int offset = 0) {
+    JsValue v = arr[offset];
+    if (v != null) this.x = v as float;
+    v = arr[offset + 1];
+    if (v != null) this.y = v as float;
+    v = arr[offset + 2];
+    if (v != null) this.z = v as float;
+    return this;
+  }
+
+  string toString() { return "[" + this.x + ", " + this.y + ", " + this.z + "]"; }
+
+  JsValue toArray(JsValue arr = undefined, int offset = 0) {
+    if (arr === undefined) arr = [];
+    arr[offset] = this.x;
+    arr[offset + 1] = this.y;
+    arr[offset + 2] = this.z;
+    return arr;
+  }
+}
+export constructor Vec3;
+
+// Upstream `static NAME = Object.freeze(...)`: writable, enumerable, configurable data properties.
+JsValue vec3Ctor = Vec3 as JsValue;
+vec3Ctor.ZERO = Object.freeze(new Vec3(0.0, 0.0, 0.0));
+vec3Ctor.HALF = Object.freeze(new Vec3(0.5, 0.5, 0.5));
+vec3Ctor.ONE = Object.freeze(new Vec3(1.0, 1.0, 1.0));
+vec3Ctor.UP = Object.freeze(new Vec3(0.0, 1.0, 0.0));
+vec3Ctor.DOWN = Object.freeze(new Vec3(0.0, -1.0, 0.0));
+vec3Ctor.RIGHT = Object.freeze(new Vec3(1.0, 0.0, 0.0));
+vec3Ctor.LEFT = Object.freeze(new Vec3(-1.0, 0.0, 0.0));
+vec3Ctor.FORWARD = Object.freeze(new Vec3(0.0, 0.0, -1.0));
+vec3Ctor.BACK = Object.freeze(new Vec3(0.0, 0.0, 1.0));

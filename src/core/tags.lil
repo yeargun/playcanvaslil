@@ -1,0 +1,125 @@
+// Port of src/core/tags.js (playcanvas v2.24.2). `_index` stays a plain object: tag names are user strings
+// and upstream's lookups see inherited keys (`has('toString')`), which this port keeps exactly.
+import { Array, Object } from "../host.lil";
+import { EventHandler } from "./event-handler.lil";
+
+void emit(Tags t, string name, JsValue a, JsValue b) {
+  t.fire(name, a, b, undefined, undefined, undefined, undefined, undefined, undefined);
+}
+
+// Flat form: every string argument and every string inside array arguments.
+string[] flatTags(JsValue[] args) {
+  string[] tags = [];
+  for (int i = 0; i < args.length; i++) {
+    JsValue arg = args[i];
+    if (arg instanceof Array) {
+      int n = arg["length"] as int;
+      for (int t = 0; t < n; t++) {
+        JsValue v = arg[t];
+        if (typeof v === "string") tags.push(v as string);
+      }
+    } else if (typeof arg === "string") tags.push(arg as string);
+  }
+  return tags;
+}
+
+// Query form: each argument is one alternative; an array argument means all of its tags.
+string[][] queryTags(JsValue[] args) {
+  string[][] tags = [];
+  for (int i = 0; i < args.length; i++) {
+    JsValue arg = args[i];
+    if (arg instanceof Array) {
+      string[] tmp = [];
+      int n = arg["length"] as int;
+      for (int t = 0; t < n; t++) {
+        JsValue v = arg[t];
+        if (typeof v === "string") tmp.push(v as string);
+      }
+      if (tmp.length > 0) tags.push(tmp);
+    } else if (typeof arg === "string") tags.push([arg as string]);
+  }
+  return tags;
+}
+
+bool hasAny(Tags self, string[][] tags) {
+  if (self._list.length == 0 || tags.length == 0) return false;
+  for (int i = 0; i < tags.length; i++) {
+    string[] all = tags[i];
+    bool multiple = true;
+    for (int t = 0; t < all.length; t++) {
+      if (!self._index[all[t]].truthy()) { multiple = false; break; }
+    }
+    if (multiple) return true;
+  }
+  return false;
+}
+
+export class Tags extends EventHandler {
+  JsValue _index;
+  string[] _list;
+  JsValue _parent;
+
+  init(JsValue parent) {
+    super();
+    this._index = object {};
+    this._list = [];
+    this._parent = parent;
+  }
+
+  bool add(JsValue... args) {
+    bool changed = false;
+    string[] tags = flatTags(args);
+    for (int i = 0; i < tags.length; i++) {
+      string tag = tags[i];
+      if (this._index[tag].truthy()) continue;
+      changed = true;
+      this._index[tag] = true;
+      this._list.push(tag);
+      emit(this, "add", tag, this._parent);
+    }
+    if (changed) emit(this, "change", this._parent, undefined);
+    return changed;
+  }
+
+  bool remove(JsValue... args) {
+    bool changed = false;
+    if (this._list.length == 0) return changed;
+    string[] tags = flatTags(args);
+    for (int i = 0; i < tags.length; i++) {
+      string tag = tags[i];
+      if (!this._index[tag].truthy()) continue;
+      changed = true;
+      delete this._index[tag];
+      this._list.splice(this._list.indexOf(tag), 1);
+      emit(this, "remove", tag, this._parent);
+    }
+    if (changed) emit(this, "change", this._parent, undefined);
+    return changed;
+  }
+
+  void clear() {
+    if (this._list.length == 0) return;
+    string[] tags = this._list.slice(0);
+    this._list = [];
+    this._index = object {};
+    for (int i = 0; i < tags.length; i++) emit(this, "remove", tags[i], this._parent);
+    emit(this, "change", this._parent, undefined);
+  }
+
+  bool has(JsValue... query) {
+    if (this._list.length == 0) return false;
+    return hasAny(this, queryTags(query));
+  }
+
+  string[] list() { return this._list.slice(0); }
+}
+export constructor Tags;
+
+JsValue tagsCtor = Tags as JsValue;
+tagsCtor.EVENT_ADD = "add";
+tagsCtor.EVENT_REMOVE = "remove";
+tagsCtor.EVENT_CHANGE = "change";
+Object.defineProperty(tagsCtor.prototype, "size", object {
+  get: (this Tags self) => self._list.length,
+  configurable: true
+});
