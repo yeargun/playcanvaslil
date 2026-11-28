@@ -1,7 +1,7 @@
 # Lane `framework`
 
 Upstream scope: `src/framework/**` minus `components/`, `xr/`, `gsplat/` at `v2.24.2`: **171 files, 1,238,407
-bytes**. LilScript dir: `src/framework/`. Ledger: `docs/lanes/framework.status.json` (all `todo` as of round 1).
+bytes**. LilScript dir: `src/framework/`. Ledger: `docs/lanes/framework.status.json` (round 2: 12 / 171 files `converted`, 43,032 B).
 Upstream tests in scope: 64 files, **905 passing, 2 pending (i18n), 0 failing** in `test/upstream-baseline.json`.
 
 | Area | Files | Bytes | Baseline tests |
@@ -281,6 +281,38 @@ Levels are from the in-lane import graph (`L0` imports nothing else in the lane)
 - **Rendering/UX**: the integrator's example suite covers glTF, anim, picker, lightmapper, UI input. This lane adds
   scripted input traces for `ElementInput` and a picker readback check.
 
+## Progress
+
+### Round 2 (28 Nov): anim evaluator, slice A1, 12 files / 43,032 B `converted`
+
+`main` still had no lane scaffolding, so the slice is built from the lane's own entry `src/framework/lane.lil`
+(not wired into the package) with `scripts/lanes/framework/lane.dev.toml`:
+`lilc src/framework/lane.lil --config scripts/lanes/framework/lane.dev.toml --target js-module [--effort 16]`.
+
+- Files: `anim/constants.js` and all 11 `anim/evaluator/*.js` (`src/framework/anim/**`).
+- Design: `AnimCache` holds plain float/int fields; key search, interpolation and hermite weights run as scalar
+  loops. `AnimBlend`'s string `type` became `bool quat`, decided once at bind time (`TargetSlot.quat`).
+  `AnimEvaluator` keeps per-clip input rows and output slots in parallel arrays. Frame writes walk a
+  `TargetSlot[]` in insertion order; the `Map<string, TargetSlot>` is for bind-time lookup only. Clip order uses
+  upstream's stable exchange sort on a reused `int[]`. Quaternion additive blending is the inlined float
+  sequence of upstream `Quat.invert/mul/slerp`, in the same operation order.
+- Remaining API-edge strings: `AnimTarget.type` (public value, read by binders) and the anim component's
+  `layer.blendType` (`'OVERWRITE'`/`'ADDITIVE'`), read from the component lane's object. Both turn into int
+  enums when the components lane exposes `AnimComponentLayer` natively.
+- Dynamic calls: `AnimTargetValue.getWeight` calls `updateWeights` through the instance because upstream's
+  tests replace it per instance. The binder is a host value (users supply their own).
+- Tests: the full upstream `test/framework` run (109 files, 1,742 tests: 1,740 passed, 2 pending) matches the
+  baseline with the 12 files redirected (dev and effort-16 builds).
+  `test/lanes/framework/anim-evaluator.differential.mjs` is bit-exact over 300 seeds (532,794 checks: floats
+  by `Object.is`, event order and payloads).
+- Benchmark `benchmarks/lanes/framework/anim-1k.mjs` (1k characters × 60 bones × 3 clips, ms per frame):
+  - lane/upstream ratio 0.52–0.73 over 4 paired runs at effort 16; the machine was heavily loaded (upstream's
+    own time ranged 23–69 ms).
+  - Map vs slot-array frame loop: no difference beyond noise; the slot array costs +226 B raw.
+- Size: the 10 classes come to 13,621 B raw (effort 16). esbuild `--bundle --minify` of the same upstream
+  classes is 22,541 B raw / 7,148 gz / 6,413 br, against the lane's 13,395 / 4,639 / 4,210 (Map variant).
+  esbuild's bundle also pulls in Debug and math, so this is indicative only.
+
 ## Observed privates (tests or editor read them; keep the names)
 
 To be filled per slice from the upstream tests. Known so far: `ElementInput.buildHitCorners`,
@@ -299,6 +331,12 @@ To be filled per slice from the upstream tests. Known so far: `ElementInput.buil
    please give them string-ABI enums (`enum AssetType: string { Animation = "animation", … }`) so the API edge
    can use `AssetType.from`.
 4. Fold the compiler issue below into `docs/compiler-issues.md`.
+5. Upstream's `test/fixtures.mjs` server listens on the fixed port 3210, so concurrent lane test runs fail with
+   `EADDRINUSE`. `scripts/lanes/framework/test-upstream.mjs` now waits for the port and retries. A shared fix
+   (a lock in `scripts/test-upstream.mjs`, or a loader shim that picks a free port) would help every lane.
+6. When scaffolding lands: re-export `src/framework/lane.lil`'s names (`AnimData`, `AnimCurve`, `AnimCache`,
+   `AnimEvents`, `AnimSnapshot`, `AnimTrack`, `AnimClip`, `AnimTarget`, `AnimTargetValue`, `AnimEvaluator`,
+   `INTERPOLATION_*`) from `src/framework/index.lil`. The lane will do this itself once the file exists.
 
 ## Compiler issues
 

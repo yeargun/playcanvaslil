@@ -1,0 +1,31 @@
+// Port of src/framework/anim/evaluator/anim-snapshot.js: per-curve key caches and evaluation results of
+// one AnimTrack at one time. `_results` rows are the arrays the evaluator blends from.
+import { AnimCache } from "./anim-cache.lil";
+import { AnimCurve } from "./anim-curve.lil";
+import { AnimTrack } from "./anim-track.lil";
+
+export class AnimSnapshot {
+    string _name;
+    float _time;
+    AnimCache[] _cache;
+    float[][] _results;
+
+    init(AnimTrack animTrack) {
+        this._name = `${animTrack._name}Snapshot`;
+        this._time = -1.0;
+        this._cache = [];
+        this._results = [];
+        for (int i = 0; i < animTrack._inputs.length; ++i) {
+            this._cache.push(new AnimCache());
+        }
+        for (AnimCurve curve of animTrack._curves) {
+            int components = animTrack._outputs[curve._output]._components;
+            float[] storage = [];
+            for (int j = 0; j < components; ++j) {
+                storage.push(0.0);
+            }
+            this._results.push(storage);
+        }
+    }
+}
+export constructor AnimSnapshot;
