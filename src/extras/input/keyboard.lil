@@ -1,0 +1,173 @@
+// Keyboard state, indexed by DOM keyCode. Upstream keys its maps by identifier strings ("Enter", "U+0041"); an
+// identifier is a bijection of its code, so one byte per code and frame holds the same state.
+import { EventHandler } from "../host/core.lil";
+import { DomEventTarget, window, document } from "../host/dom.lil";
+import { KeyboardEvent } from "./keyboard-event.lil";
+
+// Codes outside 0..255 never stay pressed (no DOM key reports one as keyCode).
+const int KEY_TABLE_SIZE = 256;
+
+// DOM listeners are bound in the constructor; until then a field holds this placeholder.
+void ignoreEvent(JsValue event) {}
+
+// One event object is reused for every dispatch, as upstream does.
+KeyboardEvent sharedEvent = new KeyboardEvent(undefined, undefined);
+
+export class Keyboard extends EventHandler {
+  JsValue _element;
+  bool preventDefault;
+  bool stopPropagation;
+  Uint8Array down;
+  Uint8Array last;
+  func(JsValue)->void onKeyDown = ignoreEvent;
+  func(JsValue)->void onKeyUp = ignoreEvent;
+  func(JsValue)->void onKeyPress = ignoreEvent;
+  func(JsValue)->void onVisibilityChange = ignoreEvent;
+  func(JsValue)->void onWindowBlur = ignoreEvent;
+
+  init(JsValue element, JsValue options = undefined) {
+    super();
+    this._element = null;
+    this.preventDefault = false;
+    this.stopPropagation = false;
+    this.down = new Uint8Array(KEY_TABLE_SIZE);
+    this.last = new Uint8Array(KEY_TABLE_SIZE);
+    this.onKeyDown = (JsValue e) => handleKey(this, e, "keydown", 1);
+    this.onKeyUp = (JsValue e) => handleKey(this, e, "keyup", 0);
+    this.onKeyPress = (JsValue e) => dispatch(this, e, "keypress");
+    this.onVisibilityChange = (JsValue e) => {
+      if (document.visibilityState === "hidden") {
+        clearState(this);
+      }
+    };
+    this.onWindowBlur = (JsValue e) => clearState(this);
+    if (bool(element)) {
+      this.attach(element);
+    }
+    JsValue opts = options ?? object {};
+    this.preventDefault = bool(opts.preventDefault || false);
+    this.stopPropagation = bool(opts.stopPropagation || false);
+  }
+
+  void attach(JsValue element) {
+    if (bool(this._element)) {
+      this.detach();
+    }
+    this._element = element;
+    DomEventTarget target = element as DomEventTarget;
+    target.addEventListener("keydown", this.onKeyDown, false);
+    target.addEventListener("keypress", this.onKeyPress, false);
+    target.addEventListener("keyup", this.onKeyUp, false);
+    document.addEventListener("visibilitychange", this.onVisibilityChange, false);
+    window.addEventListener("blur", this.onWindowBlur, false);
+  }
+
+  void detach() {
+    if (!bool(this._element)) {
+      return;
+    }
+    DomEventTarget target = this._element as DomEventTarget;
+    target.removeEventListener("keydown", this.onKeyDown, false);
+    target.removeEventListener("keypress", this.onKeyPress, false);
+    target.removeEventListener("keyup", this.onKeyUp, false);
+    this._element = null;
+    document.removeEventListener("visibilitychange", this.onVisibilityChange, false);
+    window.removeEventListener("blur", this.onWindowBlur, false);
+    clearState(this);
+  }
+
+  string toKeyIdentifier(JsValue keyCode) {
+    return keyIdentifier(toKeyCode(keyCode));
+  }
+
+  void update() {
+    this.last.set(this.down);
+  }
+
+  bool isPressed(JsValue key) {
+    int code = toKeyCode(key);
+    return inTable(code) && this.down[code] != 0;
+  }
+
+  bool wasPressed(JsValue key) {
+    int code = toKeyCode(key);
+    return inTable(code) && this.down[code] != 0 && this.last[code] == 0;
+  }
+
+  bool wasReleased(JsValue key) {
+    int code = toKeyCode(key);
+    return inTable(code) && this.down[code] == 0 && this.last[code] != 0;
+  }
+}
+export constructor Keyboard;
+
+(Keyboard as JsValue).EVENT_KEYDOWN = "keydown";
+(Keyboard as JsValue).EVENT_KEYUP = "keyup";
+
+void handleKey(Keyboard keyboard, JsValue event, string name, int state) {
+  JsValue code = event.keyCode || event.charCode;
+  if (code === undefined) {
+    return;
+  }
+  int c = code as int;
+  if (inTable(c)) {
+    keyboard.down[c] = state;
+  }
+  dispatch(keyboard, event, name);
+}
+
+void dispatch(Keyboard keyboard, JsValue event, string name) {
+  sharedEvent.key = event.keyCode;
+  sharedEvent.element = event.target;
+  sharedEvent.event = event;
+  keyboard.fire(name, sharedEvent as JsValue);
+  if (keyboard.preventDefault) {
+    event.preventDefault();
+  }
+  if (keyboard.stopPropagation) {
+    event.stopPropagation();
+  }
+}
+
+void clearState(Keyboard keyboard) {
+  keyboard.down.fill(0);
+  keyboard.last.fill(0);
+}
+
+bool inTable(int code) {
+  return code >= 0 && code < KEY_TABLE_SIZE;
+}
+
+// A key given as a one-character string means its upper-case character code, as upstream.
+int toKeyCode(JsValue key) {
+  if (typeof key === "string") {
+    return (key as string).toUpperCase().codeUnitAt(0);
+  }
+  return key as int;
+}
+
+string keyIdentifier(int code) {
+  return match (code) {
+    9 => "Tab",
+    13 => "Enter",
+    16 => "Shift",
+    17 => "Control",
+    18 => "Alt",
+    27 => "Escape",
+    37 => "Left",
+    38 => "Up",
+    39 => "Right",
+    40 => "Down",
+    46 => "Delete",
+    91 => "Win",
+    _ => unicodeIdentifier(code)
+  };
+}
+
+string unicodeIdentifier(int code) {
+  string hex = code.toString(16).toUpperCase();
+  while (hex.length < 4) {
+    hex = "0" + hex;
+  }
+  return "U+" + hex;
+}
