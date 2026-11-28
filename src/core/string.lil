@@ -1,0 +1,145 @@
+// Port of src/core/string.js (playcanvas v2.24.3).
+// Native scalar code-point decoding (no per-char {code, long} object allocation!).
+import { String, TypeError } from "../host.lil";
+
+const string ASCII_LOWERCASE = "abcdefghijklmnopqrstuvwxyz";
+const string ASCII_UPPERCASE = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const string ASCII_LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+const int HIGH_SURROGATE_BEGIN = 0xD800;
+const int HIGH_SURROGATE_END = 0xDBFF;
+const int LOW_SURROGATE_BEGIN = 0xDC00;
+const int LOW_SURROGATE_END = 0xDFFF;
+const int ZERO_WIDTH_JOINER = 0x200D;
+const int REGIONAL_INDICATOR_BEGIN = 0x1F1E6;
+const int REGIONAL_INDICATOR_END = 0x1F1FF;
+const int FITZPATRICK_MODIFIER_BEGIN = 0x1F3FB;
+const int FITZPATRICK_MODIFIER_END = 0x1F3FF;
+const int DIACRITICAL_MARKS_BEGIN = 0x20D0;
+const int DIACRITICAL_MARKS_END = 0x20FF;
+const int VARIATION_MODIFIER_BEGIN = 0xFE00;
+const int VARIATION_MODIFIER_END = 0xFE0F;
+
+// Returns code point at index i, or -1 if out of bounds. Surrogate pairs are > 0xFFFF.
+int codePointAtIndex(string s, int i) {
+  int size = s.length;
+  if (i < 0 || i >= size) return -1;
+  int first = s.codeUnitAt(i);
+  if (size > 1 && first >= HIGH_SURROGATE_BEGIN && first <= HIGH_SURROGATE_END && i + 1 < size) {
+    int second = s.codeUnitAt(i + 1);
+    if (second >= LOW_SURROGATE_BEGIN && second <= LOW_SURROGATE_END) {
+      return (first - HIGH_SURROGATE_BEGIN) * 0x400 + second - LOW_SURROGATE_BEGIN + 0x10000;
+    }
+  }
+  return first;
+}
+
+bool isCodeBetweenAt(string s, int i, int begin, int end) {
+  int code = codePointAtIndex(s, i);
+  return code >= begin && code <= end;
+}
+
+int numCharsToTakeForNextSymbol(string s, int index) {
+  int len = s.length;
+  if (index >= len - 1) return 1;
+  int first = s.codeUnitAt(index);
+  if (first >= HIGH_SURROGATE_BEGIN && first <= HIGH_SURROGATE_END) {
+    int cp1 = codePointAtIndex(s, index);
+    int cp2 = codePointAtIndex(s, index + 2);
+    if ((cp2 >= FITZPATRICK_MODIFIER_BEGIN && cp2 <= FITZPATRICK_MODIFIER_END) ||
+        (cp1 >= REGIONAL_INDICATOR_BEGIN && cp1 <= REGIONAL_INDICATOR_END &&
+         cp2 >= REGIONAL_INDICATOR_BEGIN && cp2 <= REGIONAL_INDICATOR_END)) {
+      return 4;
+    }
+    if (cp2 >= VARIATION_MODIFIER_BEGIN && cp2 <= VARIATION_MODIFIER_END) return 3;
+    return 2;
+  }
+  if (isCodeBetweenAt(s, index + 1, VARIATION_MODIFIER_BEGIN, VARIATION_MODIFIER_END)) return 2;
+  return 1;
+}
+
+export string stringFormat(string s, JsValue... args) {
+  for (int i = 0; i < args.length; i++) {
+    s = (s as JsValue).replace("{" + i + "}", args[i]) as string;
+  }
+  return s;
+}
+
+export JsValue stringGetCodePoint(string s, int i = 0) {
+  int cp = codePointAtIndex(s, i);
+  if (cp < 0) return null;
+  return cp as JsValue;
+}
+
+export int[] stringGetCodePoints(JsValue s) {
+  if (typeof s !== "string") throw new TypeError("Not a string");
+  string str = s as string;
+  int len = str.length;
+  int[] arr = [];
+  int i = 0;
+  while (i < len) {
+    int cp = codePointAtIndex(str, i);
+    arr.push(cp);
+    i += if (cp > 0xFFFF) { 2 } else { 1 };
+  }
+  return arr;
+}
+
+export string[] stringGetSymbols(JsValue s) {
+  if (typeof s !== "string") throw new TypeError("Not a string");
+  string str = s as string;
+  int index = 0;
+  int length = str.length;
+  string[] output = [];
+  int take = 0;
+  while (index < length) {
+    take += numCharsToTakeForNextSymbol(str, index + take);
+    int nextIdx = index + take;
+    if (nextIdx < length) {
+      int chCode = str.codeUnitAt(nextIdx);
+      if (chCode >= DIACRITICAL_MARKS_BEGIN && chCode <= DIACRITICAL_MARKS_END) {
+        take++;
+        nextIdx = index + take;
+        chCode = if (nextIdx < length) { str.codeUnitAt(nextIdx) } else { -1 };
+      }
+      if (chCode >= VARIATION_MODIFIER_BEGIN && chCode <= VARIATION_MODIFIER_END) {
+        take++;
+        nextIdx = index + take;
+        chCode = if (nextIdx < length) { str.codeUnitAt(nextIdx) } else { -1 };
+      }
+      if (chCode == ZERO_WIDTH_JOINER) {
+        take++;
+        continue;
+      }
+    }
+    output.push(str.slice(index, index + take));
+    index += take;
+    take = 0;
+  }
+  return output;
+}
+
+export string stringFromCodePoint(int... args) {
+  string out = "";
+  for (int i = 0; i < args.length; i++) {
+    int cp = args[i];
+    if (cp > 0xFFFF) {
+      cp -= 0x10000;
+      out += (String.fromCharCode((cp >> 10) + 0xD800, (cp % 0x400) + 0xDC00) as string);
+    } else {
+      out += (String.fromCharCode(cp) as string);
+    }
+  }
+  return out;
+}
+
+export JsValue stringUtil = object {
+  ASCII_LOWERCASE: ASCII_LOWERCASE,
+  ASCII_UPPERCASE: ASCII_UPPERCASE,
+  ASCII_LETTERS: ASCII_LETTERS,
+  format: stringFormat,
+  getCodePoint: stringGetCodePoint,
+  getCodePoints: stringGetCodePoints,
+  getSymbols: stringGetSymbols,
+  fromCodePoint: stringFromCodePoint
+};

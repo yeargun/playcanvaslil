@@ -1,0 +1,22 @@
+// Port of src/core/string-ids.js (playcanvas v2.24.3).
+export class StringIds {
+  Map<string, int> map;
+  int id;
+
+  init() {
+    this.map = new Map();
+    this.id = 0;
+  }
+
+  int get(string name) {
+    int? value = this.map.get(name);
+    if (value == null) {
+      int next = this.id;
+      this.id = next + 1;
+      this.map.set(name, next);
+      return next;
+    }
+    return value;
+  }
+}
+export constructor StringIds;

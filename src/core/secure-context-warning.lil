@@ -1,0 +1,10 @@
+// Port of src/core/secure-context-warning.js (playcanvas v2.24.3).
+import { globalThis } from "../host.lil";
+import { debugWarnOnce } from "./debug.lil";
+
+export void warnInsecureContext(string feature) {
+  JsValue win = globalThis.window;
+  if (win === undefined) return;
+  if (win.isSecureContext !== false) return;
+  debugWarnOnce(feature + " requires a secure context (HTTPS or localhost). The page is served over an insecure origin; " + feature + " will be unavailable.");
+}

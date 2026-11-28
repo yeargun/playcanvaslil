@@ -1,15 +1,11 @@
 // Port of src/core/math/mat4.js (playcanvas v2.24.2). `data` stays the public Float32Array field.
-import { Math, Object } from "../../host.lil";
+import { Math, defAccessor, defMethod, freeze } from "../../host.lil";
 import { Vec2 } from "./vec2.lil";
 import { Vec3 } from "./vec3.lil";
 import { Vec4 } from "./vec4.lil";
 import { Quat } from "./quat.lil";
 
 Vec2 _halfSize = new Vec2();
-Vec3 _x = new Vec3();
-Vec3 _y = new Vec3();
-Vec3 _z = new Vec3();
-Vec3 _scale = new Vec3();
 
 // Upstream `static _getPerspectiveHalfSize` (installed below as a non-enumerable static method).
 void getPerspectiveHalfSize(Vec2 halfSize, float fov, float aspect, float znear, JsValue fovIsHorizontal) {
@@ -269,22 +265,40 @@ export class Mat4 {
   }
 
   Mat4 setLookAt(Vec3 position, Vec3 target, Vec3 up) {
-    _z.sub2(position, target).normalize();
-    _y.copy(up).normalize();
-    _x.cross(_y, _z).normalize();
-    _y.cross(_z, _x);
+    float zx = position.x - target.x;
+    float zy = position.y - target.y;
+    float zz = position.z - target.z;
+    float lenSq = zx * zx + zy * zy + zz * zz;
+    if (lenSq > 0.0) { float inv = 1.0 / lenSq.sqrt(); zx *= inv; zy *= inv; zz *= inv; }
+
+    float yx = up.x;
+    float yy = up.y;
+    float yz = up.z;
+    lenSq = yx * yx + yy * yy + yz * yz;
+    if (lenSq > 0.0) { float inv = 1.0 / lenSq.sqrt(); yx *= inv; yy *= inv; yz *= inv; }
+
+    float xx = yy * zz - zy * yz;
+    float xy = yz * zx - zz * yx;
+    float xz = yx * zy - zx * yy;
+    lenSq = xx * xx + xy * xy + xz * xz;
+    if (lenSq > 0.0) { float inv = 1.0 / lenSq.sqrt(); xx *= inv; xy *= inv; xz *= inv; }
+
+    yx = zy * xz - xy * zz;
+    yy = zz * xx - xz * zx;
+    yz = zx * xy - xx * zy;
+
     Float32Array r = this.data;
-    r[0] = _x.x;
-    r[1] = _x.y;
-    r[2] = _x.z;
+    r[0] = xx;
+    r[1] = xy;
+    r[2] = xz;
     r[3] = 0.0;
-    r[4] = _y.x;
-    r[5] = _y.y;
-    r[6] = _y.z;
+    r[4] = yx;
+    r[5] = yy;
+    r[6] = yz;
     r[7] = 0.0;
-    r[8] = _z.x;
-    r[9] = _z.y;
-    r[10] = _z.z;
+    r[8] = zx;
+    r[9] = zy;
+    r[10] = zz;
     r[11] = 0.0;
     r[12] = position.x;
     r[13] = position.y;
@@ -643,17 +657,17 @@ export class Mat4 {
     return this;
   }
 
-  Vec3 getTranslation(Vec3? t = null) { return (t ?? new Vec3()).set(this.data[12], this.data[13], this.data[14]); }
-  Vec3 getX(Vec3? x = null) { return (x ?? new Vec3()).set(this.data[0], this.data[1], this.data[2]); }
-  Vec3 getY(Vec3? y = null) { return (y ?? new Vec3()).set(this.data[4], this.data[5], this.data[6]); }
-  Vec3 getZ(Vec3? z = null) { return (z ?? new Vec3()).set(this.data[8], this.data[9], this.data[10]); }
+  Vec3 getTranslation(Vec3? t = null) { Vec3 o = t ?? new Vec3(); o.x = this.data[12]; o.y = this.data[13]; o.z = this.data[14]; return o; }
+  Vec3 getX(Vec3? x = null) { Vec3 o = x ?? new Vec3(); o.x = this.data[0]; o.y = this.data[1]; o.z = this.data[2]; return o; }
+  Vec3 getY(Vec3? y = null) { Vec3 o = y ?? new Vec3(); o.x = this.data[4]; o.y = this.data[5]; o.z = this.data[6]; return o; }
+  Vec3 getZ(Vec3? z = null) { Vec3 o = z ?? new Vec3(); o.x = this.data[8]; o.y = this.data[9]; o.z = this.data[10]; return o; }
 
   Vec3 getScale(Vec3? scale = null) {
     Vec3 out = scale ?? new Vec3();
-    this.getX(_x);
-    this.getY(_y);
-    this.getZ(_z);
-    out.set(_x.length(), _y.length(), _z.length());
+    Float32Array m = this.data;
+    out.x = (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt();
+    out.y = (m[4] * m[4] + m[5] * m[5] + m[6] * m[6]).sqrt();
+    out.z = (m[8] * m[8] + m[9] * m[9] + m[10] * m[10]).sqrt();
     return out;
   }
 
@@ -689,14 +703,16 @@ export class Mat4 {
 
   Vec3 getEulerAngles(Vec3? eulers = null) {
     Vec3 e = eulers ?? new Vec3();
-    this.getScale(_scale);
-    float sx = _scale.x;
-    float sy = _scale.y;
-    float sz = _scale.z;
-    if (sx == 0.0 || sy == 0.0 || sz == 0.0) {
-      return e.set(0.0, 0.0, 0.0);
-    }
     Float32Array m = this.data;
+    float sx = (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt();
+    float sy = (m[4] * m[4] + m[5] * m[5] + m[6] * m[6]).sqrt();
+    float sz = (m[8] * m[8] + m[9] * m[9] + m[10] * m[10]).sqrt();
+    if (sx == 0.0 || sy == 0.0 || sz == 0.0) {
+      e.x = 0.0;
+      e.y = 0.0;
+      e.z = 0.0;
+      return e;
+    }
     float y = Math.asin(-m[2] / sx);
     float halfPi = 3.141592653589793 * 0.5;
     float x;
@@ -713,7 +729,11 @@ export class Mat4 {
       z = 0.0;
       x = (m[4] / sy).atan2(m[5] / sy);
     }
-    return e.set(x, y, z).mulScalar(180.0 / 3.141592653589793);
+    float k = 180.0 / 3.141592653589793;
+    e.x = x * k;
+    e.y = y * k;
+    e.z = z * k;
+    return e;
   }
 
   string toString() {
@@ -730,20 +750,20 @@ export constructor Mat4;
 
 // Upstream `get scaleSign()`.
 float scaleSign(Mat4 m) {
-  m.getX(_x);
-  m.getY(_y);
-  m.getZ(_z);
-  _x.cross(_x, _y);
-  return if (_x.dot(_z) < 0.0) { -1.0 } else { 1.0 };
+  Float32Array d = m.data;
+  float cx = d[1] * d[6] - d[5] * d[2];
+  float cy = d[2] * d[4] - d[6] * d[0];
+  float cz = d[0] * d[5] - d[4] * d[1];
+  return if (cx * d[8] + cy * d[9] + cz * d[10] < 0.0) { -1.0 } else { 1.0 };
 }
 
 JsValue mat4Ctor = Mat4 as JsValue;
-Object.defineProperty(mat4Ctor.prototype, "scaleSign", object { get: (this Mat4 self) => scaleSign(self), enumerable: false, configurable: true });
-Object.defineProperty(mat4Ctor, "_getPerspectiveHalfSize", object { value: getPerspectiveHalfSize, writable: true, enumerable: false, configurable: true });
-mat4Ctor.IDENTITY = Object.freeze(new Mat4());
+defAccessor(mat4Ctor.prototype, "scaleSign", (this Mat4 self) => scaleSign(self));
+defMethod(mat4Ctor, "_getPerspectiveHalfSize", getPerspectiveHalfSize);
+mat4Ctor.IDENTITY = freeze(new Mat4());
 Mat4 mat4Zero = new Mat4();
 mat4Zero.data[0] = 0.0;
 mat4Zero.data[5] = 0.0;
 mat4Zero.data[10] = 0.0;
 mat4Zero.data[15] = 0.0;
-mat4Ctor.ZERO = Object.freeze(mat4Zero);
+mat4Ctor.ZERO = freeze(mat4Zero);

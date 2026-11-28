@@ -1,0 +1,35 @@
+// Port of src/core/ref-counted-cache.js (playcanvas v2.24.3).
+export class RefCountedCache {
+  JsValue cache;
+
+  init() {
+    this.cache = new Map<JsValue, int>();
+  }
+
+  void destroy() {
+    this.cache.forEach((JsValue refCount, JsValue obj) => { obj.destroy(); });
+    this.cache.clear();
+  }
+
+  void incRef(JsValue obj) {
+    JsValue prev = this.cache.get(obj);
+    int refCount = (if (prev.truthy()) { prev as int } else { 0 }) + 1;
+    this.cache.set(obj, refCount);
+  }
+
+  void decRef(JsValue obj) {
+    if (obj.truthy()) {
+      JsValue prev = this.cache.get(obj);
+      if (prev.truthy()) {
+        int refCount = (prev as int) - 1;
+        if (refCount == 0) {
+          this.cache.delete(obj);
+          obj.destroy();
+        } else {
+          this.cache.set(obj, refCount);
+        }
+      }
+    }
+  }
+}
+export constructor RefCountedCache;

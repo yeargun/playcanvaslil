@@ -28,4 +28,4 @@ const string[] assetTypeNames = [
 export string assetTypeAbi(AssetType v) { return assetTypeNames[v.abi]; }
 export AssetType? assetTypeFrom(string s) { return AssetType.from(assetTypeNames.indexOf(s)); }
 
-// Not yet here (tables, maps and functions; still upstream): ABSOLUTE_URL.
+export Regex ABSOLUTE_URL = new Regex("^\\s*(?:(?:[a-z]+[a-z0-9\\-+.]*:)?//|data:|blob:)", "i");

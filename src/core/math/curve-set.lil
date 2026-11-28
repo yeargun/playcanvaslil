@@ -1,5 +1,5 @@
 // Port of src/core/math/curve-set.js (playcanvas v2.24.2).
-import { Object } from "../../host.lil";
+import { defAccessor } from "../../host.lil";
 import { CurveType } from "./constants.lil";
 import { Curve } from "./curve.lil";
 import { CurveEvaluator } from "./curve-evaluator.lil";
@@ -97,15 +97,10 @@ export constructor CurveSet;
 
 // Upstream `get length()` and `get/set type()`: non-enumerable, configurable prototype accessors.
 JsValue curveSetProto = (CurveSet as JsValue).prototype;
-Object.defineProperty(curveSetProto, "length", object {
-  get: (this CurveSet self) => self.curves.length,
-  configurable: true
-});
-Object.defineProperty(curveSetProto, "type", object {
-  get: (this CurveSet self) => self._type,
-  set: (this CurveSet self, CurveType value) => {
+defAccessor(curveSetProto, "length", (this CurveSet self) => self.curves.length);
+defAccessor(curveSetProto, "type",
+  (this CurveSet self) => self._type,
+  (this CurveSet self, CurveType value) => {
     self._type = value;
     for (int i = 0; i < self.curves.length; i++) self.curves[i].type = value;
-  },
-  configurable: true
-});
+  });

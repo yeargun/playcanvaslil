@@ -1,5 +1,6 @@
 // Public constants of upstream `src/scene/constants.js` (playcanvas ABI: names and values are upstream's).
 // Internal code uses the enums; the `const`s are the exported names. Bootstrapped by scripts/gen-constants.mjs.
+import { PIXELFORMAT_DEPTH, PIXELFORMAT_DEPTH16, PIXELFORMAT_RGBA16F, PIXELFORMAT_RGBA32F, PIXELFORMAT_R32F } from "./graphics.lil";
 
 // BLEND_*
 export enum Blend: int {
@@ -415,4 +416,75 @@ export const int RADIX_SORT_PORTABLE = Radix.SortPortable.abi;
 export const int RADIX_SORT_ONESWEEP = Radix.SortOnesweep.abi;
 
 export const string SCENETEXTURE_DEPTH = "depth";
-// Not yet here (tables, maps and functions; still upstream): blendNames, fresnelNames, lightTypeNames, lightShapeNames, lightFalloffNames, shadowTypeInfo, cubemaProjectionNames, gammaNames, tonemapNames, specularOcclusionNames, reflectionSrcNames, ambientSrcNames, spriteRenderModeNames, parallaxNames, ditherNames, sceneTextureUniformNames, instanceLightmapUniformNames.
+JsValue idxObj(string[] vals) {
+  JsValue o = object {};
+  for (int i = 0; i < vals.length; i++) o[i] = vals[i];
+  return o;
+}
+
+export JsValue blendNames = idxObj([
+  "SUBTRACTIVE", "ADDITIVE", "NORMAL", "NONE", "PREMULTIPLIED",
+  "MULTIPLICATIVE", "ADDITIVEALPHA", "MULTIPLICATIVE2X", "SCREEN", "MIN", "MAX"
+]);
+export JsValue fresnelNames = idxObj(["NONE", "SCHLICK"]);
+export JsValue lightTypeNames = idxObj(["DIRECTIONAL", "OMNI", "SPOT"]);
+export JsValue lightShapeNames = idxObj(["PUNCTUAL", "RECT", "DISK", "SPHERE"]);
+export JsValue lightFalloffNames = idxObj(["LINEAR", "INVERSESQUARED"]);
+
+export JsValue shadowTypeInfo = new Map<int, JsValue>();
+void regShadow(int id, string name, string kind, int format, int flags) {
+  JsValue info = object { name: name, kind: kind, format: format };
+  if ((flags & 1) != 0) info.pcf = true;
+  if ((flags & 2) != 0) info.vsm = true;
+  if ((flags & 4) != 0) info.pcss = true;
+  shadowTypeInfo.set(id, info);
+}
+regShadow(SHADOW_PCF1_32F, "PCF1_32F", "PCF1", PIXELFORMAT_DEPTH, 1);
+regShadow(SHADOW_PCF3_32F, "PCF3_32F", "PCF3", PIXELFORMAT_DEPTH, 1);
+regShadow(SHADOW_PCF5_32F, "PCF5_32F", "PCF5", PIXELFORMAT_DEPTH, 1);
+regShadow(SHADOW_PCF1_16F, "PCF1_16F", "PCF1", PIXELFORMAT_DEPTH16, 1);
+regShadow(SHADOW_PCF3_16F, "PCF3_16F", "PCF3", PIXELFORMAT_DEPTH16, 1);
+regShadow(SHADOW_PCF5_16F, "PCF5_16F", "PCF5", PIXELFORMAT_DEPTH16, 1);
+regShadow(SHADOW_VSM_16F, "VSM_16F", "VSM", PIXELFORMAT_RGBA16F, 2);
+regShadow(SHADOW_VSM_32F, "VSM_32F", "VSM", PIXELFORMAT_RGBA32F, 2);
+regShadow(SHADOW_PCSS_32F, "PCSS_32F", "PCSS", PIXELFORMAT_R32F, 4);
+
+export JsValue cubemaProjectionNames = idxObj(["NONE", "BOX"]);
+export JsValue gammaNames = idxObj(["NONE", "SRGB"]);
+export string[] tonemapNames = ["LINEAR", "FILMIC", "HEJL", "ACES", "ACES2", "NEUTRAL", "NONE", "AGX", "AGX_PUNCHY"];
+export JsValue specularOcclusionNames = idxObj(["NONE", "AO", "GLOSSDEPENDENT"]);
+
+export JsValue reflectionSrcNames = object {
+  "none": "NONE",
+  "envAtlas": "ENVATLAS",
+  "envAtlasHQ": "ENVATLASHQ",
+  "cubeMap": "CUBEMAP",
+  "sphereMap": "SPHEREMAP",
+  "planar": "PLANAR"
+};
+
+export JsValue ambientSrcNames = object {
+  "ambientSH": "AMBIENTSH",
+  "envAtlas": "ENVALATLAS",
+  "constant": "CONSTANT"
+};
+
+export JsValue spriteRenderModeNames = idxObj(["SIMPLE", "SLICED", "TILED"]);
+
+export JsValue parallaxNames = object {
+  "offset": "OFFSET",
+  "occlusion": "OCCLUSION"
+};
+
+export JsValue ditherNames = object {
+  "none": "NONE",
+  "bayer2": "BAYER2",
+  "bayer4": "BAYER4",
+  "bayer8": "BAYER8",
+  "bayer16": "BAYER16",
+  "bluenoise": "BLUENOISE",
+  "ignnoise": "IGNNOISE"
+};
+
+export JsValue sceneTextureUniformNames = object { "depth": "uSceneDepthMap" };
+export string[] instanceLightmapUniformNames = ["instance_lightMap", "texture_dirLightMap"];

@@ -1,11 +1,7 @@
 // Port of src/core/tags.js (playcanvas v2.24.2). `_index` stays a plain object: tag names are user strings
 // and upstream's lookups see inherited keys (`has('toString')`), which this port keeps exactly.
-import { Array, Object } from "../host.lil";
-import { EventHandler } from "./event-handler.lil";
-
-void emit(Tags t, string name, JsValue a, JsValue b) {
-  t.fire(name, a, b, undefined, undefined, undefined, undefined, undefined, undefined);
-}
+import { Array, defAccessor } from "../host.lil";
+import { EventHandler, emit } from "./event-handler.lil";
 
 // Flat form: every string argument and every string inside array arguments.
 string[] flatTags(JsValue[] args) {
@@ -119,7 +115,4 @@ JsValue tagsCtor = Tags as JsValue;
 tagsCtor.EVENT_ADD = "add";
 tagsCtor.EVENT_REMOVE = "remove";
 tagsCtor.EVENT_CHANGE = "change";
-Object.defineProperty(tagsCtor.prototype, "size", object {
-  get: (this Tags self) => self._list.length,
-  configurable: true
-});
+defAccessor(tagsCtor.prototype, "size", (this Tags self) => self._list.length);
