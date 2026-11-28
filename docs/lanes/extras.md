@@ -1,0 +1,295 @@
+# Lane `extras`: design
+
+Scope (upstream `playcanvas@2.24.2`, `src/`): `extras/**`, `platform/input/**`, `platform/sound/**`,
+`platform/net/**`, `deprecated/**`. **225 files, 1,734,364 bytes**: 84 of those files (268,957 bytes) are GLSL/WGSL
+chunk strings. LilScript directory: `src/extras/`. Ledger: `docs/lanes/extras.status.json`. Import graph:
+`node scripts/lanes/extras/import-graph.mjs` (cross-lane edges grouped by owning lane, plus depth per file).
+
+| Group | Files | Bytes | Max intra depth | Public surface |
+| --- | ---: | ---: | ---: | --- |
+| `extras/effects` | 120 | 609,562 | 6 | 16 effect classes (+ `LensFlare`) |
+| `extras/gizmo` | 42 | 365,518 | 7 | `Gizmo` tree, `ViewCube`, `GIZMO*` |
+| `extras/render-passes` | 12 | 152,493 | 5 | `CameraFrame`, `CameraFrameEffect`, compose/up/down/prepass, constants |
+| `extras/renderers` | 6 | 138,446 | 2 | Outline/Texture/WideLine/Wire renderers, `LINE*` |
+| `platform/input` | 9 | 100,952 | 3 | Keyboard, Mouse, TouchDevice, GamePads, Controller, events, `KEY_*`… |
+| `extras/exporters` | 3 | 79,066 | 1 | `GltfExporter`, `UsdzExporter` |
+| `extras/mini-stats` | 7 | 66,233 | 1 | `MiniStats` |
+| `extras/input` | 14 | 64,126 | 2 | `Input*`, `Pose`, 5 sources, 3 controllers |
+| `platform/sound` | 6 | 51,673 | 4 | SoundManager, Sound, SoundInstance(3d), `DISTANCE_*` |
+| `extras/grid` | 2 | 31,982 | 1 | `Grid` |
+| `platform/net` | 1 | 30,674 | 0 | `http`, `Http` |
+| `extras/voxel` | 1 | 23,236 | 0 | `VoxelOccupancy` |
+| `deprecated` | 1 | 14,970 | 0 | ~64 constant aliases, 9 helpers, 3 class aliases, `shaderChunks` proxy |
+| `extras/index.js` | 1 | 5,433 | 8 | re-exports |
+
+Groups are independent of each other except `effects ⇄ render-passes` (44 + 11 edges: `CameraFrame` builds the
+11 built-in effects, and the effects extend `CameraFrameEffect` / use the passes).
+
+## Upstream tests in scope (baseline: all pass on upstream)
+
+29 files, **602 tests**, 0 failing and 0 pending upstream (`test/upstream-baseline.json`):
+render-passes 315 (compose-shader-snapshot 76, camera-frame-effect 86, frame-pass-camera-frame 70, dynamic-sky 35,
+auto-exposure 17, smaa 13, bloom 6, taa 5, downsample 3, compose 2, dof 2), renderers 96 (wire 51, texture 18,
+outline 17, wide-line 10), exporters 38, mini-stats 33, platform/input 61, net 25, voxel 17, sound 12,
+extras/input 3, gizmo 2. Files outside the scope also touch it (e.g. `framework/components/sound/slot`,
+`handlers/audio-handler`, `element-drag-helper`, `bundles/treeshake`, `type-tests/*`): they run in the full redirect.
+
+Nearly all gizmo, grid, view-cube, controller and effect behaviour is **not** covered upstream. The rendering/UX suite
+below is the real verification for them.
+
+## Data layout, enums, flags and structs
+
+Rule: public strings stay strings at the API edge (setter/getter, event payloads, entity names, DOM ids). They are
+parsed into int enums **once** in the setter. The internals see only ints. The `enum X: string` ABI form is not used
+(its storage is the string itself today, R8 status). We use `enum X: int` plus one `parseX(string) -> X` /
+`xName(X) -> string` pair per family, written as `match`.
+
+### Public constants (ABI, unchanged values)
+- String constants stay `export const` strings: `GIZMOSPACE_*`, `GIZMOAXIS_*`, `SSAOTYPE_*`, `CLOUDTYPE_*`,
+  `COMPOSESLOT_*`, `FRAMERESOURCE_*`, `DISTANCE_*`, `ACTION_*`, `AXIS_*`, deprecated `CHUNKAPI_*` / `EVENT_*`.
+- Int constants become `enum: int` members re-exported under the upstream names: `LINECAP_*`, `LINEJOIN_*`,
+  `LINEWIDTH_*`, `KEY_*` (DOM keyCodes), `MOUSEBUTTON_*` (-1..2), `PAD_*`, `XRPAD_*`, and SoundInstance `STATE_*`.
+  `platform/input/constants.js` alone has 146 exports. **Request:** these belong to the shared constants modules
+  the integrator is writing; this lane imports them from there.
+
+### Internal enums (all `enum: int` unless noted)
+- `GizmoAxis { None, X, Y, Z, YZ, XZ, XY, XYZ, Face }`. Face is spelled `'f'` in entity names and `'face'` in the
+  public `GIZMOAXIS_FACE`, which `setShapeEnabled` translates with a deprecation warning. Both spellings are kept
+  at the edge. `axisIsPlane`, `axisIsSingle` and `axisNormal` become `match` arms, replacing `axis.length`,
+  `includes` and `normal[axis] = 1`.
+- `GizmoSpace { Local, World }`, `GizmoDragMode { Show, Hide, Selected }`, `RotationMode { Absolute, Orbit }`,
+  `ArcShow { Sector, Ring, None }` (set every frame today, as strings), `GizmoShapeKind { Arc, Arrow, Box, BoxLine,
+  Capsule, Cone, Glyph, Plane, Sphere }`, `OverlayCone { Cone, Disk, Cylinder, Triangle, Frustum }`,
+  `OverlayIcon { Camera, Light, AudioListener, Sound, ParticleSystem, Anim, Animation, Script }`,
+  `HandleKind { Size, Radius, Height, NearClip, FarClip, Fov, OrthoHeight, Range, InnerCone, OuterCone, Width,
+  Depth }` (public `handle:*` events still pass the name string, from a const table), `GridPlane { XZ, XY, YZ }`.
+- `SsaoType`, `CloudType`, `ComposeSlot { Scene, Hdr, Ldr, Output }`.
+- `flags enum FrameResource { Depth, PrepassDepth, SceneColorHalf, SceneColorGrab, SceneTarget }`. It replaces
+  `requires.includes(...)` in `updateOptions`, `effectsRequire` and the compose `effects` setter. The public
+  `requires: string[]` getter is derived from it.
+- `ComposeDebug` (`scene`, `depth`, `depthmissing`, plus per-effect views), `TexSlotMode { Filtered, Unfilterable,
+  Depth, SceneDepth }`, `TexEncoding { Linear, Raw, RawSrgb, FromTexture }`.
+- Light type and other scene enums come from the scene lane's shared constants, compared as ints.
+- `HttpResponse { Text, ArrayBuffer, Json, Document, Blob }` internally. `_guessResponseType` maps an extension
+  to it, and the XHR `responseType` string is produced at the edge.
+- `GestureLayout`: 2 bits per side (joystick or touch). It replaces `startsWith`/`endsWith`.
+- `PointerKind { Mouse, Touch, Pen }`, parsed once per DOM event.
+
+### Structs and flat storage
+- **Picking** (`Gizmo._getSelection`, which runs on every pointer move): one `Float32Array` of 9 floats per
+  triangle for all of a gizmo's shapes, plus SoA `shapeTriStart`/`shapeTriCount`/`shapePriority`/`shapeAxis`
+  (`Int32Array`) and a per-shape local-to-world `Mat4` slot. The hit result is a struct `{ shape: int, dist:
+  float }`. No `best ?? []` and no `Tri` objects. The ray/triangle math keeps upstream's float operation order
+  (differential test).
+- **MeshLineBatch**: already 20 floats per line, SoA. It is kept, typed, and runs as int ranges.
+- **Hover**: an int bitmask of hovered shapes per axis, replacing a `new Set` and a closure per move.
+- **Input state**:
+  - Keyboard: `Uint8Array(256)` now/last, keyed by keyCode, replacing the `_keymap` object of identifier strings.
+    `toKeyIdentifier` is only called where the API returns one.
+  - Mouse: `Uint8Array(5)` now/last. Upstream grows a JS array for `button` 3 and 4, but only indices 0..2 are
+    observable.
+  - KeyboardMouseSource: `Int8Array` key/button tables.
+  - GamePad: `Float32Array` axes with capacity + count, and SoA buttons (value, pressed, touched, edges).
+  - `InputDelta`: `Float64Array`, with `read()` still returning a plain `number[]` as upstream does.
+- **Controller**: action/axis names are interned to int ids at `registerX`. Per-frame lookups index arrays.
+- **SoundInstance**: the state is already int.
+- **http**: the request is a class with typed fields. The option bag is read once at `request()`. Upstream
+  mutates the caller's bag (`postdata`, `callback`, `retries`, `retrying`), and that is observable, so the same
+  writes are kept.
+- **MiniStats**: typed timers (`Float64Array`). The graph history stays in the RGBA8 texture, as upstream. Render2d
+  keeps its `Float32Array`/`Uint32Array` alias and `Uint16Array` indices.
+- **Effects and compose**:
+  - The effect uniform `Map<string,{scopeId,value}>` becomes an array of slots, each resolved to a `ScopeId` once.
+  - The defines stay a `Map<string,string>`, because they are shader-edge strings and insertion order is part of
+    the variant hash.
+  - The compose variant key is computed from ints (tonemap, gamma, debug, depth key, effect id bitset, plus the
+    define-version counters). The upstream `uniqueName` string, which must match byte for byte, is built only on a
+    cache miss.
+  - The `CameraFrame` rebuild key becomes a struct compare (`uid`, `requires` mask, `buildKey` ints), replacing
+    string concatenation every frame.
+  - `sanitizeOptions` reuses one `CameraFrameOptions` instead of `Object.assign(new …)` every update.
+- **Wire and wide-line renderers**: already flat `Float32Array`s, written in place. Only the scalar loops are
+  tightened.
+- **Voxel**: the `Uint32Array` octree is kept. The `_decodeBlocks` stack becomes an `Int32Array` with 5 ints per
+  entry.
+
+### Allocations to remove (upstream allocates, and nothing public observes it)
+- Picking: `best ?? []` and the `[]` in `_onPointerUp`.
+- Hover: the `Set` and the closure per pointer move.
+- `MeshLine.draw` / `MeshSector.draw`: `color.toArray()`.
+- `ViewCube.update`: the `order` object array and the sort closure. The ordering must stay stable for equal `z`.
+- `IconGizmo._iconOf`: a loop over `ICON_GLYPHS` with string component lookups per node per frame. It becomes a
+  per-node cached `OverlayIcon` int, refreshed on component add/remove.
+- `CameraFrame.update`: `formats.slice()`, the template-string key, and the `arraysNotEqual` closure.
+- `OutlineRenderer.onPostRender`: three `scope.resolve` calls per frame, cached once.
+- `GamePad.getAxis`: goes through the allocating `axes` getter.
+- Allocations upstream **exposes**, which are kept: a new `MouseEvent`/`TouchEvent`/`Touch` per DOM event, the
+  `axes`/`buttons` array copies, the `rotation:update` Euler `Vec3`, and the `VirtualJoystick` 4-array (the event
+  payload). The single reused `KeyboardEvent` stays single.
+
+### Upstream quirks kept bit for bit (observable)
+- `gamepad-source.js:85`: button deltas are written onto the `InputDelta` object, so `read()` never sees them.
+- `OrbitController.zoomRange`: the getter reads the root pose and the setter writes the child pose.
+- `RotateGizmo._shapesLookAtCamera`: mutates the camera's cached `getPosition()` Vec3.
+- `TransformGizmo` fires a bare `pointer:up` (no arguments) on detach.
+- `Grid.plane` silently ignores unknown values.
+- `SoundInstance3d#velocity` warns on both get and set.
+
+## Class hierarchy and override points
+
+These stay real classes, because users subclass or patch them:
+- `Gizmo` and every subclass, including the protected template methods `_drawShapes`, `_startHandle`,
+  `_moveHandle`, `_screenToPoint`, `_createPlane`, `_drawGuideLines`, `_updatePosition`/`Rotation`/`Scale` and
+  `_requiresNodes`.
+- `CameraFrameEffect` and its overrides `createPasses`, `destroyPasses`, `buildKey`, `resolveScene`, `update`,
+  `frameUpdate`, `active`, `requires`, `cameraJitter`, `rendersSky`, `cameraExposureScale`. Upstream detects pass
+  ownership by prototype identity (`_ownsPasses`), so that check is kept.
+- `CameraFrame.createRenderPass`.
+- All `RenderPass*`/`FramePass*` subclasses (their bases belong to the graphics and scene lanes).
+- `InputSource`/`InputController`.
+- `CoreExporter`, which is not exported.
+
+The gizmo `Shape` family becomes one internal `final class GizmoShape` with a `GizmoShapeKind` and `match` in
+`update`/`hover`/`visible`, because nothing public subclasses shapes. Listener wiring keeps upstream's `this.on(...)`
+order in constructors.
+
+## Cross-lane dependencies (external upstream imports until the owner converts them)
+
+- **integrator (core)**: `event-handler`, `event-handle`, `debug`, `math/*` (Vec2/3/4, Quat, Mat3/4, Color,
+  math, float-packing, kernel, blue-noise), `shape/*` (BoundingBox/Sphere, OrientedBox, Plane, Ray, Tri), `hash`,
+  `platform`, `time`, `core`, `path`, `uri`.
+- **graphics**: `constants`, `texture`, `render-target`, `render-pass`, `frame-pass`, `vertex-buffer`,
+  `vertex-format`, `index-buffer`, `blend-state`, `blend-state-utils`, `depth-state`, `device-cache`, `shader`,
+  `scope-id`, `graphics-device`, `scene-color-map-handle`.
+- **scene**: `constants`, `layer`, `mesh`, `mesh-instance`, `graph-node`, `camera`, `light`, `skin-instance`,
+  `fog-params`, `geometry/*`, `graphics/{render-pass-shader-quad, frame-pass-color-grab, quad-render(-utils),
+  env-lighting, noise-textures}`, `renderer/{render-pass-forward, light-camera}`, `immediate/line-writer`,
+  `skybox/sky-geometry`, `animation/animation`.
+- **shaderlib**: `materials/{material, shader-material, standard-material}`, `shader-lib/{shader-chunks,
+  shader-utils, chunk-utils, programs/lit-shader-options, glsl|wgsl/collections/compose-chunks-*}`.
+- **components**: `camera/component`, `light/component`, `rigid-body/constants`.
+- **framework**: `app-base`, `app-stats`, `entity`, `globals`, `graphics/picker`, `physics/ammo/constants`.
+- **3rd party**: `fflate` (USDZ).
+
+`deprecated.js` imports constants and helpers from almost every lane (19 modules), so it is converted last.
+
+## Internal API (what other lanes may call natively)
+
+Nothing in this lane is consumed by other lanes' internals, except:
+- `platform/input` → **framework** (`app-base`, `ElementInput`, `element-drag-helper`) and **components**
+  (`ScrollViewComponent`, `ButtonComponent`): `Keyboard`, `Mouse`, `TouchDevice`, `GamePads`, the
+  `KeyboardEvent`/`MouseEvent`/`TouchEvent`/`Touch` classes, `getTouchTargetCoords`, and the `KEY_*`/
+  `MOUSEBUTTON_*` enums. Native API (planned): `keyboard.isPressedCode(int)`, `mouse.isPressedButton(int)`,
+  `touchTargetCoords(touch, out Vec2)` (no allocation).
+- `platform/sound` → **components** (`sound/slot`, `audiolistener`) and **framework** (`audio-handler`,
+  `app-base`): `SoundManager`, `Sound`, `SoundInstance(3d)`, `DistanceModel` enum, `soundManager.context`,
+  `listener`.
+- `platform/net` → **framework** (handlers, asset loading, bundles): `http.get/post/request`, plus a native
+  `httpRequest(method: HttpMethod, url, options: HttpOptions, callback)` taking a typed options struct (planned).
+
+Until a native form lands, other lanes import the upstream module paths as they do for everything else.
+
+## Conversion order (leaves first, import-closed slices)
+
+1. **Input, sound and net**, 16 files / 183 KB, 98 tests. Cross-lane deps are core only.
+   Order: `input/constants`, `sound/constants`, `sound/sound`, `keyboard-event`, `mouse-event`,
+   `touch-event`, `sound/listener` → `keyboard`, `mouse`, `touch-device`, `game-pads`, `sound/instance`,
+   `sound/manager`, `net/http` → `controller`, `sound/instance3d`.
+2. **extras/input + voxel + mini-stats**, 22 files / 154 KB, 53 tests. Order: `constants`, `math`, `utils`,
+   `pose`, `virtual-joystick`, `input` → the 5 sources → the 3 controllers. Mini-stats: timers, `graph`,
+   `word-atlas`, `render2d` → `mini-stats`.
+3. **Renderers + grid + exporters**, 11 files / 249 KB, 134 tests.
+4. **Render passes + effects**, 132 files / 762 KB, 315 tests. Order: `constants`, the chunk strings (as `const`
+   string modules registered exactly as upstream does), `camera-frame-effect`, `render-pass-{downsample, upsample,
+   prepass}`, the effect passes, the effects, `render-pass-compose`, `frame-pass-camera-frame`, `camera-frame`.
+   The compose shader snapshot (76 tests, SHA-1 of the preprocessed source) is the gate.
+5. **Gizmos**, 42 files / 366 KB, 2 tests plus the UX suite. Order: `constants`/`color`/`pool`/`shaders`/
+   `overlay/icon-glyphs`/`readout` → `shape/tri-data` → `shape/*` → `mesh/*` → `overlay/*` → `gizmo` →
+   `drag-gizmo` → `transform/*` → `handle/*` → `icon-gizmo`, `view-cube`.
+6. **deprecated.js** last, then `extras/index.lil` complete.
+
+## Test, differential and benchmark plan
+
+- **Upstream suite**: `scripts/test-upstream.mjs` with only this lane's files redirected (the integrator request
+  below). Gate: the 602 in-scope tests, plus the out-of-scope files that import these modules, must match the
+  baseline exactly.
+- **Differential** (`test/lanes/extras/`): random inputs fed to upstream and to our module in the same process,
+  with floats compared via `Object.is` on every component:
+  - voxel `raycast`/`readBlock` on random octrees;
+  - gizmo ray/triangle picking on random rays;
+  - `Pose` / orbit / fly / focus controller updates over scripted input frames;
+  - `InputDelta` accumulation;
+  - `http` retry delays and response selection under a fake XHR;
+  - wire-renderer segment buffers;
+  - wide-line instance buffers;
+  - every `CameraFrame` option combination, comparing compose `uniqueName` and the preprocessed shader source;
+  - glTF/USDZ exporter output bytes on fixture scenes.
+- **Rendering/UX** (headless Chrome, both builds side by side), scripted:
+  - Pointer drags on Translate/Rotate/Scale/Handle gizmos in local and world space, with snap. Compare the event
+    stream (names, args, order) and screenshots, expecting zero differing pixels.
+  - `ViewCube` clicks.
+  - The Orbit/Fly controllers under mouse, wheel, touch and keyboard input.
+  - MiniStats click/drag/wheel.
+  - Each `CameraFrame` effect on the upstream post-effects examples.
+  - Grid, outline and wide-line examples.
+- **Benchmarks** (`benchmarks/lanes/extras/`, median of runs, upstream vs ours):
+  - gizmo picking per pointer move (50 shapes);
+  - `Keyboard`/`Mouse` event dispatch (10k synthetic events);
+  - `Controller` action lookup;
+  - `GamePads.update` with 4 pads;
+  - `CameraFrame.update` steady state (no changes) and with an option toggle;
+  - compose variant key on a hit and on a miss;
+  - wire-renderer arcs and boxes (10k);
+  - wide-line rebuild (10k segments);
+  - voxel raycast (100k rays);
+  - MiniStats frame update;
+  - glTF export of a 1k-node scene.
+
+## Requests to the integrator
+
+1. **Shared constants**: `platform/input/constants.js` (`KEY_*`, `MOUSEBUTTON_*`, `PAD_*`, `XRPAD_*` as
+   `enum: int`; `ACTION_*`/`AXIS_*` strings), `platform/sound/constants.js`, and the string constant families
+   listed above, in the shared constants modules. This lane imports them from there.
+2. **Test redirect for one lane**: `scripts/test-upstream.mjs --lane extras`, which redirects only the files that
+   `docs/lanes/extras.status.json` marks `converted`/`verified`. The status file here uses
+   `{ schema: 1, lane, upstream, files: { "src/<path>": { bytes, status, evidence: [] } } }`. Adapt it to your
+   format, or tell me yours.
+3. **Upstream-class bridge** (see the compiler issue below): a generated `src/upstream-bridge.js` that imports the
+   upstream classes the lanes extend, plus `[host.javascript]` entries for them in the lane configs. Lanes can then
+   write `class Gizmo extends EventHandler` against the upstream class without a second copy.
+4. **`fflate`**: the USDZ exporter needs it as an external package edge, as upstream has it.
+
+## Compiler issues
+
+### C1. `import extern` cannot bind an `extern class`, so a lane cannot extend an upstream class
+`docs/modules-and-delivery.md:22` says every `import extern` local needs "a matching `extern` function, global, or
+class". The checker (`src/check/modules.rs:1081`, LilScript `2a3ed25d`) accepts only `Item::Extern` and
+`Item::ExternGlobal`. Repro:
+
+```lilscript
+import extern { EventHandler } from "./host.js";
+extern class EventHandler { init(); EventHandler fire(string name, JsValue arg); }
+class Gizmo extends EventHandler { init() { super(); } }
+export constructor Gizmo;
+```
+
+The checker reports `error: foreign import 'EventHandler' requires a matching extern value declaration`.
+
+This blocks every class in this lane that extends a class owned by another lane: the 21 `Gizmo` subclasses and
+`ViewCube` (`EventHandler`), the input devices and sound classes (`EventHandler`), all the effect passes
+(`RenderPass`, `FramePass`, `RenderPassShaderQuad`), and the `OutlineRenderer` internals.
+
+Workaround, verified on the same revision: a side-effect `import extern "./upstream-bridge.js";` whose module
+assigns the upstream classes to a global record, plus `[host.javascript] EventHandler =
+"__pcUpstream.EventHandler"`. It emits `class Gizmo extends __pcUpstream.EventHandler`, keeps a single copy of the
+class, and passes `on`/`fire` round trips. Cost: one global property read per use site, and a global name in the
+package.
+
+### C2. `.ordinal` on an `enum: int` with dense values 0..n emits a `match` helper instead of the identity
+In the same probe, `this.axis.ordinal` with `X = 0, Y = 1, Z = 2` emitted `function b(a){return a===0?0:a===1?1:2}`
+(under `--profile dev`). The max-effort build has not been checked yet. Workaround: don't use `.ordinal` where the
+ABI value is the int you need. Use the declared value instead.
+
+## Integrator notes
+
+(none yet)
