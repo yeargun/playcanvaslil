@@ -1,6 +1,49 @@
-import extern {createFacade} from "./webgpu-shader-processor-wgsl.factory.js";
-extern JsValue createFacade;
-import {getUniformShaderDeclaration as core_getUniformShaderDeclaration, processVaryings as core_processVaryings, generateFragmentOutputStruct as core_generateFragmentOutputStruct, processAttributes as core_processAttributes, run as core_run, runCompute as core_runCompute, extract as core_extract, renameUniformAccess as core_renameUniformAccess, mergeResources as core_mergeResources, buildResourceFormats as core_buildResourceFormats, getTextureShaderDeclaration as core_getTextureShaderDeclaration, floatAttributeToInt as core_floatAttributeToInt, copyInputs as core_copyInputs, cutOut as core_cutOut} from "./entry.lil";
-import {processResourcesHost as core_processResources, processUniformsHost as core_processUniforms} from "./webgpu-shader-processor-wgsl.lil";
-JsValue api = JS.call(createFacade, JS.undefined(), JS.object("processResources", core_processResources, "getUniformShaderDeclaration", core_getUniformShaderDeclaration, "processVaryings", core_processVaryings, "generateFragmentOutputStruct", core_generateFragmentOutputStruct, "processAttributes", core_processAttributes, "run", core_run, "runCompute", core_runCompute, "extract", core_extract, "processUniforms", core_processUniforms, "renameUniformAccess", core_renameUniformAccess, "mergeResources", core_mergeResources, "buildResourceFormats", core_buildResourceFormats, "getTextureShaderDeclaration", core_getTextureShaderDeclaration, "floatAttributeToInt", core_floatAttributeToInt, "copyInputs", core_copyInputs, "cutOut", core_cutOut));
-export JsValue WebgpuShaderProcessorWGSL = api["WebgpuShaderProcessorWGSL"];
+import { makeClass } from "./facade-helpers.lil";
+import {
+  getUniformShaderDeclaration,
+  processVaryings,
+  generateFragmentOutputStruct,
+  processAttributes,
+  processResources,
+  processUniforms,
+  run,
+  runCompute,
+  extract,
+  renameUniformAccess,
+  mergeResources,
+  buildResourceFormats,
+  getTextureShaderDeclaration,
+  floatAttributeToInt,
+  copyInputs,
+  cutOut
+} from "./entry.lil";
+import { bindGroupNames } from "./graphics-constants.lil";
+
+export JsValue WebgpuShaderProcessorWGSL = makeClass("WebgpuShaderProcessorWGSL", JS.object(
+  "run", run,
+  "runCompute", runCompute,
+  "extract", extract,
+  "processUniforms", processUniforms,
+  "renameUniformAccess", renameUniformAccess,
+  "mergeResources", mergeResources,
+  "buildResourceFormats", buildResourceFormats,
+  "processResources", (JsValue device, JsValue resources, JsValue processingOptions, JsValue shader, JsValue visibility = 3, JsValue bindGroupIndex = 1) => {
+    return processResources(JS.assume(device), JS.assume(resources), JS.assume(processingOptions), JS.assume(shader), JS.number(visibility).toInt(), JS.number(bindGroupIndex).toInt());
+  },
+  "getUniformShaderDeclaration", (JsValue format, JsValue bindGroup, JsValue bindIndex, JsValue name = bindGroupNames[JS.number(bindGroup).toInt()]) => {
+    return getUniformShaderDeclaration(JS.assume(format), JS.number(bindGroup).toInt(), JS.number(bindIndex).toInt(), JS.assume(name));
+  },
+  "getTextureShaderDeclaration", getTextureShaderDeclaration,
+  "processVaryings", (JsValue lines, JsValue map, JsValue vertex, JsValue device, JsValue source = "", JsValue inputName = "") => {
+    return processVaryings(JS.assume(lines), JS.assume(map), vertex.truthy(), JS.assume(device), JS.assume(source), JS.assume(inputName));
+  },
+  "generateFragmentOutputStruct", (JsValue source, JsValue targets, JsValue dualSource = false) => {
+    return generateFragmentOutputStruct(JS.assume(source), JS.assume(targets), dualSource.truthy());
+  },
+  "floatAttributeToInt", floatAttributeToInt,
+  "processAttributes", (JsValue lines, JsValue definitions = JS.object(), JsValue map = JS.undefined(), JsValue options = JS.undefined(), JsValue shader = JS.undefined(), JsValue device = JS.undefined(), JsValue source = "", JsValue inputName = "") => {
+    return processAttributes(JS.assume(lines), definitions, JS.assume(map), JS.assume(options), JS.assume(shader), JS.assume(device), JS.assume(source), JS.assume(inputName));
+  },
+  "copyInputs", copyInputs,
+  "cutOut", cutOut
+));

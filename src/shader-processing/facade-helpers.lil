@@ -1,0 +1,26 @@
+import extern { F } from "./graphics-formats.host.js";
+extern JsValue F;
+extern JsValue Object;
+
+void def(JsValue o, JsValue k, JsValue v, bool w) {
+  JsValue d = JS.object("value", v, "configurable", true);
+  if (w) d["writable"] = true;
+  JS.invoke(Object, "defineProperty", o, k, d);
+}
+
+export JsValue makeClass(string name, JsValue methods) {
+  JsValue target = F[7]();
+  def(target, "name", name, false);
+  JsValue keys = JS.invoke(Object, "keys", methods);
+  for (int i = 0; i < keys.length.toInt(); i++) {
+    JsValue k = keys[i];
+    JsValue v = methods[k];
+    def(v, "name", k, false);
+    def(target, k, v, true);
+  }
+  return target;
+}
+
+export JsValue makeUniformLine(JsValue parseFn) {
+  return F[8](parseFn);
+}

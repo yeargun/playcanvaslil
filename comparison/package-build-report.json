@@ -1,18 +1,18 @@
 {
   "schema": 3,
-  "compiler": "/home/azureuser/lilscript-rebuild-reports/2026-10-03-site-refresh/bin/lilscript",
-  "compilerSha256": "8ff44fabb92c949e68240ce6541038fd52e2f3c04d1a9ac470031e4238541c3a",
+  "compiler": "/Users/yeargun/lilscript/target/release/lilscript",
+  "compilerSha256": "53867299fb54d3d46cfeea0889b202050dac90f85224ed821031d048285465a1",
   "profiles": [
     {
       "name": "public",
       "config": "lilscript.toml",
-      "configSha256": "7e51e81b0ac5c074fb8ac272ba389a73aa3d537e8807e0f8c3d01b4c8d815d5b",
+      "configSha256": "b21ca8566b7f324afdd9ddfae646a2af9beeeb490152f2c9f42b50981fc46fd1",
       "mode": "production",
       "target": "js-module",
-      "sourceSha256": "11d9be81e4ff1fffdd848e28dd191dde84a4a16b6f6719cd220d89101f1410aa",
-      "manifestSha256": "4bb4579de2d4416eafef9e01abb919293fe4382fa177b125f718d0eedc1a099b",
+      "sourceSha256": "06115669a0c57c2f9e6251bdd3f34c71c608019f9dcd27ffc291407b8ea13180",
+      "manifestSha256": "209b4d2c5c4513f9cae36438122656326b243d39f175e77d0946783389c697f1",
       "resolvedPolicy": {
-        "config": "/home/azureuser/lilscript-rebuild-reports/2026-10-03-site-refresh/ports/playcanvaslil/lilscript.toml",
+        "config": "/Users/yeargun/playcanvaslil/lilscript.toml",
         "warnings": [],
         "request": {
           "logical_work": 40000000000,
@@ -33,7 +33,7 @@
           "mode": "Production",
           "target": "JsModule"
         },
-        "fingerprint": "fbbabb1df32c73f2d7b23623a69a5a60369b90212379e6ac2252b1bf6647c78b",
+        "fingerprint": "33531f4f9633277f15202de135edec140bfb5f17d977ddb4f2c46f89c29f53d4",
         "policy": {
           "schema": 3,
           "algorithm": 94,
@@ -65,7 +65,10 @@
             "keep_published_function_names": true,
             "pristine_builtins": true,
             "pure_property_reads": true,
-            "unconstructed_callbacks": false,
+            "unconstructed_callbacks": true,
+            "private_underscore_properties": false,
+            "no_document_all": false,
+            "no_proto_keys": false,
             "numeric_lengths": true,
             "strip_debug": true,
             "strip_console_calls": false,
@@ -79,6 +82,7 @@
               "format": "esm",
               "container": {
                 "annotations": "off",
+                "lazy_functions": false,
                 "source_maps": "off",
                 "sources_content": true,
                 "source_root": null,
@@ -121,10 +125,10 @@
             "retained_candidate_bytes": 16777216,
             "beam_width": 24,
             "walk": {
-              "version": 11,
+              "version": 13,
               "prefix": null,
               "exact": null,
-              "margin": 150,
+              "margin": 32,
               "passes": null,
               "starts": true
             },
@@ -553,8 +557,8 @@
             {
               "id": "property-mangling",
               "state": {
-                "permission": "off",
-                "enabled": false
+                "permission": "on",
+                "enabled": true
               },
               "available": true,
               "definition": {
@@ -587,7 +591,7 @@
             {
               "id": "string-pooling",
               "state": {
-                "permission": "auto",
+                "permission": "on",
                 "enabled": true
               },
               "available": true,
@@ -653,8 +657,8 @@
             {
               "id": "startup-reconstruction",
               "state": {
-                "permission": "auto",
-                "enabled": false
+                "permission": "on",
+                "enabled": true
               },
               "available": true,
               "definition": {
@@ -685,7 +689,7 @@
             {
               "id": "recurring-reconstruction",
               "state": {
-                "permission": "auto",
+                "permission": "off",
                 "enabled": false
               },
               "available": true,
@@ -1155,20 +1159,22 @@
             {
               "id": "property-mangling",
               "origin": "legacy-alias",
-              "status": "disabled",
+              "status": "enabled",
               "missing_prerequisites": [],
-              "permitted_risks": [],
+              "permitted_risks": [
+                "neutral"
+              ],
               "producers": [
                 {
                   "stage": "java-script-formation",
-                  "enabled": false,
+                  "enabled": true,
                   "prerequisites": [
                     "target-compaction"
                   ]
                 },
                 {
                   "stage": "output-families",
-                  "enabled": false,
+                  "enabled": true,
                   "prerequisites": [
                     "target-compaction"
                   ]
@@ -1177,7 +1183,7 @@
             },
             {
               "id": "string-pooling",
-              "origin": "default",
+              "origin": "legacy-alias",
               "status": "enabled",
               "missing_prerequisites": [],
               "permitted_risks": [
@@ -1218,14 +1224,17 @@
             },
             {
               "id": "startup-reconstruction",
-              "origin": "default",
-              "status": "automatic-off",
+              "origin": "policy",
+              "status": "enabled",
               "missing_prerequisites": [],
-              "permitted_risks": [],
+              "permitted_risks": [
+                "neutral",
+                "startup"
+              ],
               "producers": [
                 {
                   "stage": "java-script-formation",
-                  "enabled": false,
+                  "enabled": true,
                   "prerequisites": [
                     "target-compaction"
                   ]
@@ -1234,11 +1243,9 @@
             },
             {
               "id": "recurring-reconstruction",
-              "origin": "default",
-              "status": "prerequisite-disabled",
-              "missing_prerequisites": [
-                "startup-reconstruction"
-              ],
+              "origin": "policy",
+              "status": "disabled",
+              "missing_prerequisites": [],
               "permitted_risks": [],
               "producers": [
                 {
@@ -1367,7 +1374,10 @@
                   "keep_published_function_names": true,
                   "pristine_builtins": true,
                   "pure_property_reads": true,
-                  "unconstructed_callbacks": false,
+                  "unconstructed_callbacks": true,
+                  "private_underscore_properties": false,
+                  "no_document_all": false,
+                  "no_proto_keys": false,
                   "numeric_lengths": true,
                   "strip_debug": true,
                   "strip_console_calls": false,
@@ -1381,6 +1391,7 @@
                     "format": "esm",
                     "container": {
                       "annotations": "off",
+                      "lazy_functions": false,
                       "source_maps": "off",
                       "sources_content": true,
                       "source_root": null,
@@ -1423,10 +1434,10 @@
                   "retained_candidate_bytes": 16777216,
                   "beam_width": 24,
                   "walk": {
-                    "version": 11,
+                    "version": 13,
                     "prefix": null,
                     "exact": null,
-                    "margin": 150,
+                    "margin": 32,
                     "passes": null,
                     "starts": true
                   },
@@ -1855,8 +1866,8 @@
                   {
                     "id": "property-mangling",
                     "state": {
-                      "permission": "off",
-                      "enabled": false
+                      "permission": "on",
+                      "enabled": true
                     },
                     "available": true,
                     "definition": {
@@ -1889,7 +1900,7 @@
                   {
                     "id": "string-pooling",
                     "state": {
-                      "permission": "auto",
+                      "permission": "on",
                       "enabled": true
                     },
                     "available": true,
@@ -1955,8 +1966,8 @@
                   {
                     "id": "startup-reconstruction",
                     "state": {
-                      "permission": "auto",
-                      "enabled": false
+                      "permission": "on",
+                      "enabled": true
                     },
                     "available": true,
                     "definition": {
@@ -1987,7 +1998,7 @@
                   {
                     "id": "recurring-reconstruction",
                     "state": {
-                      "permission": "auto",
+                      "permission": "off",
                       "enabled": false
                     },
                     "available": true,
@@ -2176,10 +2187,10 @@
             "."
           ]
         ],
-        "primary_fingerprint": "eb1ac47db33aa3a59b4b23bb872843604dc40ca788fcfc0bd5e72f726eec3bc9",
+        "primary_fingerprint": "56d412b3ef93558b551a0ebaa97264260587a8dea6a3a0720101418a8e695648",
         "fingerprint_scope": "requested delivery and objective policies"
       },
-      "compileWallMs": 3999
+      "compileWallMs": 28575
     },
     {
       "name": "development",
@@ -2187,10 +2198,10 @@
       "configSha256": "21271a22a7afcdc4e4afd48a7def11bd2e62c12be07ad5d3a9cb7861dcbbc370",
       "mode": "development",
       "target": "js-module",
-      "sourceSha256": "a9eb40e174210becbe2c8da5bd55b937d5ba7586df5741e3a1bca735aae77d49",
-      "manifestSha256": "7e1382a3fde5bc96fd388bfdbc1e8a07b552dfd7dec9462c1d1e43f6fd37d23a",
+      "sourceSha256": "9dff774e9d561dfdcdc1d378bfb83fd21abe5b864fa9a904fdb43b16def0cf56",
+      "manifestSha256": "dffa8ddbcbd2727bccd5b1abd02108561dee262bd171975d98fcd5ab0ca1a017",
       "resolvedPolicy": {
-        "config": "/home/azureuser/lilscript-rebuild-reports/2026-10-03-site-refresh/ports/playcanvaslil/config/development.toml",
+        "config": "/Users/yeargun/playcanvaslil/config/development.toml",
         "warnings": [],
         "request": {
           "logical_work": 40000000000,
@@ -2211,7 +2222,7 @@
           "mode": "Development",
           "target": "JsModule"
         },
-        "fingerprint": "e15fd4c4ed50480f7e04dfa00a7e38a79868f4d881dc8459d1b514510327cbec",
+        "fingerprint": "3fefdd323a2bb91782a6bb41e2e94f8ec6a22d53581dcca02cc88c678af01258",
         "policy": {
           "schema": 3,
           "algorithm": 94,
@@ -2244,6 +2255,9 @@
             "pristine_builtins": false,
             "pure_property_reads": false,
             "unconstructed_callbacks": false,
+            "private_underscore_properties": false,
+            "no_document_all": false,
+            "no_proto_keys": false,
             "numeric_lengths": true,
             "strip_debug": false,
             "strip_console_calls": false,
@@ -2255,6 +2269,7 @@
               "format": "esm",
               "container": {
                 "annotations": "off",
+                "lazy_functions": false,
                 "source_maps": "off",
                 "sources_content": true,
                 "source_root": null,
@@ -2297,7 +2312,7 @@
             "retained_candidate_bytes": 786432,
             "beam_width": 10,
             "walk": {
-              "version": 11,
+              "version": 13,
               "prefix": 0,
               "exact": 0,
               "margin": 0,
@@ -2398,8 +2413,8 @@
             {
               "id": "inlining",
               "state": {
-                "permission": "auto",
-                "enabled": true
+                "permission": "off",
+                "enabled": false
               },
               "available": true,
               "definition": {
@@ -2434,8 +2449,8 @@
             {
               "id": "loop-unrolling",
               "state": {
-                "permission": "auto",
-                "enabled": true
+                "permission": "off",
+                "enabled": false
               },
               "available": true,
               "definition": {
@@ -2466,8 +2481,8 @@
             {
               "id": "scalar-replacement",
               "state": {
-                "permission": "auto",
-                "enabled": true
+                "permission": "off",
+                "enabled": false
               },
               "available": true,
               "definition": {
@@ -2502,8 +2517,8 @@
             {
               "id": "call-specialization",
               "state": {
-                "permission": "auto",
-                "enabled": true
+                "permission": "off",
+                "enabled": false
               },
               "available": true,
               "definition": {
@@ -2535,8 +2550,8 @@
             {
               "id": "helper-sharing",
               "state": {
-                "permission": "auto",
-                "enabled": true
+                "permission": "off",
+                "enabled": false
               },
               "available": true,
               "definition": {
@@ -2567,8 +2582,8 @@
             {
               "id": "target-compaction",
               "state": {
-                "permission": "auto",
-                "enabled": true
+                "permission": "off",
+                "enabled": false
               },
               "available": true,
               "definition": {
@@ -2601,7 +2616,7 @@
               "id": "statement-spellings",
               "state": {
                 "permission": "auto",
-                "enabled": true
+                "enabled": false
               },
               "available": true,
               "definition": {
@@ -2667,7 +2682,7 @@
               "id": "receiver-aliases",
               "state": {
                 "permission": "auto",
-                "enabled": true
+                "enabled": false
               },
               "available": true,
               "definition": {
@@ -2729,8 +2744,8 @@
             {
               "id": "property-mangling",
               "state": {
-                "permission": "auto",
-                "enabled": true
+                "permission": "off",
+                "enabled": false
               },
               "available": true,
               "definition": {
@@ -2763,8 +2778,8 @@
             {
               "id": "string-pooling",
               "state": {
-                "permission": "auto",
-                "enabled": true
+                "permission": "off",
+                "enabled": false
               },
               "available": true,
               "definition": {
@@ -2796,7 +2811,7 @@
             {
               "id": "string-array-packing",
               "state": {
-                "permission": "auto",
+                "permission": "off",
                 "enabled": false
               },
               "available": true,
@@ -2896,8 +2911,8 @@
             {
               "id": "naming-search",
               "state": {
-                "permission": "auto",
-                "enabled": true
+                "permission": "off",
+                "enabled": false
               },
               "available": true,
               "definition": {
@@ -2995,7 +3010,7 @@
               "id": "naming-alphabet",
               "state": {
                 "permission": "auto",
-                "enabled": true
+                "enabled": false
               },
               "available": true,
               "definition": {
@@ -3037,7 +3052,11 @@
             "max_performance_regression_percent": null
           }
         },
-        "diagnostics": [],
+        "diagnostics": [
+          "`policy.tactics.statement-spellings` is unavailable because required tactic `target-compaction` is disabled",
+          "`policy.tactics.receiver-aliases` is unavailable because required tactic `target-compaction` is disabled",
+          "`policy.tactics.naming-alphabet` is unavailable because required tactic `naming-search` is disabled"
+        ],
         "resolution": {
           "configuration_version": 3,
           "cache": {
@@ -3091,7 +3110,7 @@
                 },
                 {
                   "stage": "java-script-formation",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "target-compaction"
                   ]
@@ -3103,7 +3122,7 @@
                 },
                 {
                   "stage": "output-families",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "target-compaction"
                   ]
@@ -3112,35 +3131,33 @@
             },
             {
               "id": "inlining",
-              "origin": "preset",
-              "status": "enabled",
+              "origin": "policy",
+              "status": "disabled",
               "missing_prerequisites": [],
-              "permitted_risks": [
-                "neutral"
-              ],
+              "permitted_risks": [],
               "producers": [
                 {
                   "stage": "shared-rules",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "dead-code-elimination"
                   ]
                 },
                 {
                   "stage": "java-script-formation",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "target-compaction"
                   ]
                 },
                 {
                   "stage": "structural-search",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": []
                 },
                 {
                   "stage": "output-families",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "target-compaction"
                   ]
@@ -3149,37 +3166,33 @@
             },
             {
               "id": "loop-unrolling",
-              "origin": "default",
-              "status": "enabled",
+              "origin": "policy",
+              "status": "disabled",
               "missing_prerequisites": [],
-              "permitted_risks": [
-                "neutral"
-              ],
+              "permitted_risks": [],
               "producers": [
                 {
                   "stage": "shared-rules",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": []
                 }
               ]
             },
             {
               "id": "scalar-replacement",
-              "origin": "preset",
-              "status": "enabled",
+              "origin": "policy",
+              "status": "disabled",
               "missing_prerequisites": [],
-              "permitted_risks": [
-                "neutral"
-              ],
+              "permitted_risks": [],
               "producers": [
                 {
                   "stage": "shared-rules",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": []
                 },
                 {
                   "stage": "java-script-formation",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "target-compaction"
                   ]
@@ -3191,28 +3204,26 @@
                 },
                 {
                   "stage": "structural-search",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": []
                 }
               ]
             },
             {
               "id": "call-specialization",
-              "origin": "preset",
-              "status": "enabled",
+              "origin": "policy",
+              "status": "disabled",
               "missing_prerequisites": [],
-              "permitted_risks": [
-                "neutral"
-              ],
+              "permitted_risks": [],
               "producers": [
                 {
                   "stage": "structural-search",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": []
                 },
                 {
                   "stage": "output-families",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "target-compaction"
                   ]
@@ -3221,16 +3232,14 @@
             },
             {
               "id": "helper-sharing",
-              "origin": "preset",
-              "status": "enabled",
+              "origin": "policy",
+              "status": "disabled",
               "missing_prerequisites": [],
-              "permitted_risks": [
-                "neutral"
-              ],
+              "permitted_risks": [],
               "producers": [
                 {
                   "stage": "output-families",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "target-compaction"
                   ]
@@ -3239,21 +3248,19 @@
             },
             {
               "id": "target-compaction",
-              "origin": "default",
-              "status": "enabled",
+              "origin": "policy",
+              "status": "disabled",
               "missing_prerequisites": [],
-              "permitted_risks": [
-                "neutral"
-              ],
+              "permitted_risks": [],
               "producers": [
                 {
                   "stage": "java-script-formation",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": []
                 },
                 {
                   "stage": "output-families",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": []
                 }
               ]
@@ -3261,15 +3268,15 @@
             {
               "id": "statement-spellings",
               "origin": "default",
-              "status": "enabled",
-              "missing_prerequisites": [],
-              "permitted_risks": [
-                "neutral"
+              "status": "prerequisite-disabled",
+              "missing_prerequisites": [
+                "target-compaction"
               ],
+              "permitted_risks": [],
               "producers": [
                 {
                   "stage": "output-families",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "target-compaction"
                   ]
@@ -3279,8 +3286,10 @@
             {
               "id": "declaration-order",
               "origin": "default",
-              "status": "automatic-off",
-              "missing_prerequisites": [],
+              "status": "prerequisite-disabled",
+              "missing_prerequisites": [
+                "target-compaction"
+              ],
               "permitted_risks": [],
               "producers": [
                 {
@@ -3295,15 +3304,15 @@
             {
               "id": "receiver-aliases",
               "origin": "default",
-              "status": "enabled",
-              "missing_prerequisites": [],
-              "permitted_risks": [
-                "neutral"
+              "status": "prerequisite-disabled",
+              "missing_prerequisites": [
+                "target-compaction"
               ],
+              "permitted_risks": [],
               "producers": [
                 {
                   "stage": "output-families",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "target-compaction"
                   ]
@@ -3328,23 +3337,23 @@
             },
             {
               "id": "property-mangling",
-              "origin": "default",
-              "status": "enabled",
-              "missing_prerequisites": [],
-              "permitted_risks": [
-                "neutral"
+              "origin": "policy",
+              "status": "disabled",
+              "missing_prerequisites": [
+                "target-compaction"
               ],
+              "permitted_risks": [],
               "producers": [
                 {
                   "stage": "java-script-formation",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "target-compaction"
                   ]
                 },
                 {
                   "stage": "output-families",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "target-compaction"
                   ]
@@ -3353,23 +3362,21 @@
             },
             {
               "id": "string-pooling",
-              "origin": "default",
-              "status": "enabled",
+              "origin": "policy",
+              "status": "disabled",
               "missing_prerequisites": [],
-              "permitted_risks": [
-                "neutral"
-              ],
+              "permitted_risks": [],
               "producers": [
                 {
                   "stage": "structural-search",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "constant-folding"
                   ]
                 },
                 {
                   "stage": "output-families",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "target-compaction"
                   ]
@@ -3378,8 +3385,8 @@
             },
             {
               "id": "string-array-packing",
-              "origin": "default",
-              "status": "automatic-off",
+              "origin": "policy",
+              "status": "disabled",
               "missing_prerequisites": [],
               "permitted_risks": [],
               "producers": [
@@ -3428,16 +3435,14 @@
             },
             {
               "id": "naming-search",
-              "origin": "default",
-              "status": "enabled",
+              "origin": "policy",
+              "status": "disabled",
               "missing_prerequisites": [],
-              "permitted_risks": [
-                "neutral"
-              ],
+              "permitted_risks": [],
               "producers": [
                 {
                   "stage": "naming",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": []
                 }
               ]
@@ -3445,8 +3450,10 @@
             {
               "id": "naming-compaction",
               "origin": "default",
-              "status": "automatic-off",
-              "missing_prerequisites": [],
+              "status": "prerequisite-disabled",
+              "missing_prerequisites": [
+                "naming-search"
+              ],
               "permitted_risks": [],
               "producers": [
                 {
@@ -3459,8 +3466,10 @@
             {
               "id": "representation-joints",
               "origin": "default",
-              "status": "automatic-off",
-              "missing_prerequisites": [],
+              "status": "prerequisite-disabled",
+              "missing_prerequisites": [
+                "target-compaction"
+              ],
               "permitted_risks": [],
               "producers": [
                 {
@@ -3475,15 +3484,15 @@
             {
               "id": "naming-alphabet",
               "origin": "default",
-              "status": "enabled",
-              "missing_prerequisites": [],
-              "permitted_risks": [
-                "neutral"
+              "status": "prerequisite-disabled",
+              "missing_prerequisites": [
+                "naming-search"
               ],
+              "permitted_risks": [],
               "producers": [
                 {
                   "stage": "naming",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": []
                 }
               ]
@@ -3505,18 +3514,18 @@
           "resources": "service ceilings intersect TOML limits; the smaller value wins"
         }
       },
-      "compileWallMs": 30
+      "compileWallMs": 20
     },
     {
       "name": "external-hosts",
       "config": "config/external-hosts.toml",
-      "configSha256": "572051a09871b1e6b2028ccbe83fabbadd19fc6ebbdbee5c86ddf4a804a3e3aa",
+      "configSha256": "bff56bbf1da66ab789b187ad8945ff7643112c14e3808f9ec59f19aa0bd100dd",
       "mode": "development",
       "target": "js-module",
-      "sourceSha256": "b706d08314fc1a9e192c0f0944ba9a2ef9d7f816a493326b4c16c697d80954fd",
-      "manifestSha256": "be050399a58ab24a6a7882e689b7bf734286957abcdd7d9fe3aeb5561512da51",
+      "sourceSha256": "7166ba95843893d4a618a0a15c7d170e47d504cb0b8e7448c178eb82265a7d00",
+      "manifestSha256": "40f0841d09240931e8ac7ce8eb47503f4d97b5764c4898ca029bc90e39ed566a",
       "resolvedPolicy": {
-        "config": "/home/azureuser/lilscript-rebuild-reports/2026-10-03-site-refresh/ports/playcanvaslil/config/external-hosts.toml",
+        "config": "/Users/yeargun/playcanvaslil/config/external-hosts.toml",
         "warnings": [],
         "request": {
           "logical_work": 40000000000,
@@ -3537,7 +3546,7 @@
           "mode": "Development",
           "target": "JsModule"
         },
-        "fingerprint": "50bf1f9585329671b435b23bd70ed9c9ed8c0e24ad916fc03e63300b1e3ed58e",
+        "fingerprint": "da7d2e80fbc1e96c1e973cdd372768e73555b1abff70de8057e3c11b271807e9",
         "policy": {
           "schema": 3,
           "algorithm": 94,
@@ -3570,6 +3579,9 @@
             "pristine_builtins": false,
             "pure_property_reads": false,
             "unconstructed_callbacks": false,
+            "private_underscore_properties": false,
+            "no_document_all": false,
+            "no_proto_keys": false,
             "numeric_lengths": true,
             "strip_debug": true,
             "strip_console_calls": false,
@@ -3581,6 +3593,7 @@
               "format": "esm",
               "container": {
                 "annotations": "off",
+                "lazy_functions": false,
                 "source_maps": "off",
                 "sources_content": true,
                 "source_root": null,
@@ -3588,48 +3601,8 @@
                 "globals": [],
                 "external_specifiers": [
                   [
-                    "../../upstream/engine/src/core/debug.js",
-                    "../upstream/engine/src/core/debug.js"
-                  ],
-                  [
-                    "../../upstream/engine/src/platform/graphics/constants.js",
-                    "../upstream/engine/src/platform/graphics/constants.js"
-                  ],
-                  [
-                    "./closed-world.factory.js",
-                    "../src/shader-processing/closed-world.factory.js"
-                  ],
-                  [
-                    "./preprocessor.factory.js",
-                    "../src/shader-processing/preprocessor.factory.js"
-                  ],
-                  [
-                    "./shader-definition-utils.debug.js",
-                    "../src/shader-processing/shader-definition-utils.debug.js"
-                  ],
-                  [
-                    "./shader-definition-utils.factory.js",
-                    "../src/shader-processing/shader-definition-utils.factory.js"
-                  ],
-                  [
-                    "./shader-definition-utils.host.js",
-                    "../src/shader-processing/shader-definition-utils.host.js"
-                  ],
-                  [
-                    "./shader-processor-glsl.factory.js",
-                    "../src/shader-processing/shader-processor-glsl.factory.js"
-                  ],
-                  [
-                    "./shader-processor-glsl.host.js",
-                    "../src/shader-processing/shader-processor-glsl.host.js"
-                  ],
-                  [
-                    "./webgpu-shader-processor-wgsl.factory.js",
-                    "../src/shader-processing/webgpu-shader-processor-wgsl.factory.js"
-                  ],
-                  [
-                    "./webgpu-shader-processor-wgsl.host.js",
-                    "../src/shader-processing/webgpu-shader-processor-wgsl.host.js"
+                    "./graphics-formats.host.js",
+                    "../src/shader-processing/external-graphics-formats.host.js"
                   ]
                 ],
                 "global_binding": "var",
@@ -3668,7 +3641,7 @@
             "retained_candidate_bytes": 786432,
             "beam_width": 10,
             "walk": {
-              "version": 11,
+              "version": 13,
               "prefix": 0,
               "exact": 0,
               "margin": 0,
@@ -3769,8 +3742,8 @@
             {
               "id": "inlining",
               "state": {
-                "permission": "auto",
-                "enabled": true
+                "permission": "off",
+                "enabled": false
               },
               "available": true,
               "definition": {
@@ -3805,8 +3778,8 @@
             {
               "id": "loop-unrolling",
               "state": {
-                "permission": "auto",
-                "enabled": true
+                "permission": "off",
+                "enabled": false
               },
               "available": true,
               "definition": {
@@ -3837,8 +3810,8 @@
             {
               "id": "scalar-replacement",
               "state": {
-                "permission": "auto",
-                "enabled": true
+                "permission": "off",
+                "enabled": false
               },
               "available": true,
               "definition": {
@@ -3873,8 +3846,8 @@
             {
               "id": "call-specialization",
               "state": {
-                "permission": "auto",
-                "enabled": true
+                "permission": "off",
+                "enabled": false
               },
               "available": true,
               "definition": {
@@ -3906,8 +3879,8 @@
             {
               "id": "helper-sharing",
               "state": {
-                "permission": "auto",
-                "enabled": true
+                "permission": "off",
+                "enabled": false
               },
               "available": true,
               "definition": {
@@ -3938,8 +3911,8 @@
             {
               "id": "target-compaction",
               "state": {
-                "permission": "auto",
-                "enabled": true
+                "permission": "off",
+                "enabled": false
               },
               "available": true,
               "definition": {
@@ -3972,7 +3945,7 @@
               "id": "statement-spellings",
               "state": {
                 "permission": "auto",
-                "enabled": true
+                "enabled": false
               },
               "available": true,
               "definition": {
@@ -4038,7 +4011,7 @@
               "id": "receiver-aliases",
               "state": {
                 "permission": "auto",
-                "enabled": true
+                "enabled": false
               },
               "available": true,
               "definition": {
@@ -4100,8 +4073,8 @@
             {
               "id": "property-mangling",
               "state": {
-                "permission": "auto",
-                "enabled": true
+                "permission": "off",
+                "enabled": false
               },
               "available": true,
               "definition": {
@@ -4134,8 +4107,8 @@
             {
               "id": "string-pooling",
               "state": {
-                "permission": "auto",
-                "enabled": true
+                "permission": "off",
+                "enabled": false
               },
               "available": true,
               "definition": {
@@ -4167,7 +4140,7 @@
             {
               "id": "string-array-packing",
               "state": {
-                "permission": "auto",
+                "permission": "off",
                 "enabled": false
               },
               "available": true,
@@ -4267,8 +4240,8 @@
             {
               "id": "naming-search",
               "state": {
-                "permission": "auto",
-                "enabled": true
+                "permission": "off",
+                "enabled": false
               },
               "available": true,
               "definition": {
@@ -4366,7 +4339,7 @@
               "id": "naming-alphabet",
               "state": {
                 "permission": "auto",
-                "enabled": true
+                "enabled": false
               },
               "available": true,
               "definition": {
@@ -4408,7 +4381,11 @@
             "max_performance_regression_percent": null
           }
         },
-        "diagnostics": [],
+        "diagnostics": [
+          "`policy.tactics.statement-spellings` is unavailable because required tactic `target-compaction` is disabled",
+          "`policy.tactics.receiver-aliases` is unavailable because required tactic `target-compaction` is disabled",
+          "`policy.tactics.naming-alphabet` is unavailable because required tactic `naming-search` is disabled"
+        ],
         "resolution": {
           "configuration_version": 3,
           "cache": {
@@ -4462,7 +4439,7 @@
                 },
                 {
                   "stage": "java-script-formation",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "target-compaction"
                   ]
@@ -4474,7 +4451,7 @@
                 },
                 {
                   "stage": "output-families",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "target-compaction"
                   ]
@@ -4483,35 +4460,33 @@
             },
             {
               "id": "inlining",
-              "origin": "preset",
-              "status": "enabled",
+              "origin": "policy",
+              "status": "disabled",
               "missing_prerequisites": [],
-              "permitted_risks": [
-                "neutral"
-              ],
+              "permitted_risks": [],
               "producers": [
                 {
                   "stage": "shared-rules",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "dead-code-elimination"
                   ]
                 },
                 {
                   "stage": "java-script-formation",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "target-compaction"
                   ]
                 },
                 {
                   "stage": "structural-search",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": []
                 },
                 {
                   "stage": "output-families",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "target-compaction"
                   ]
@@ -4520,37 +4495,33 @@
             },
             {
               "id": "loop-unrolling",
-              "origin": "default",
-              "status": "enabled",
+              "origin": "policy",
+              "status": "disabled",
               "missing_prerequisites": [],
-              "permitted_risks": [
-                "neutral"
-              ],
+              "permitted_risks": [],
               "producers": [
                 {
                   "stage": "shared-rules",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": []
                 }
               ]
             },
             {
               "id": "scalar-replacement",
-              "origin": "preset",
-              "status": "enabled",
+              "origin": "policy",
+              "status": "disabled",
               "missing_prerequisites": [],
-              "permitted_risks": [
-                "neutral"
-              ],
+              "permitted_risks": [],
               "producers": [
                 {
                   "stage": "shared-rules",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": []
                 },
                 {
                   "stage": "java-script-formation",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "target-compaction"
                   ]
@@ -4562,28 +4533,26 @@
                 },
                 {
                   "stage": "structural-search",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": []
                 }
               ]
             },
             {
               "id": "call-specialization",
-              "origin": "preset",
-              "status": "enabled",
+              "origin": "policy",
+              "status": "disabled",
               "missing_prerequisites": [],
-              "permitted_risks": [
-                "neutral"
-              ],
+              "permitted_risks": [],
               "producers": [
                 {
                   "stage": "structural-search",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": []
                 },
                 {
                   "stage": "output-families",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "target-compaction"
                   ]
@@ -4592,16 +4561,14 @@
             },
             {
               "id": "helper-sharing",
-              "origin": "preset",
-              "status": "enabled",
+              "origin": "policy",
+              "status": "disabled",
               "missing_prerequisites": [],
-              "permitted_risks": [
-                "neutral"
-              ],
+              "permitted_risks": [],
               "producers": [
                 {
                   "stage": "output-families",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "target-compaction"
                   ]
@@ -4610,21 +4577,19 @@
             },
             {
               "id": "target-compaction",
-              "origin": "default",
-              "status": "enabled",
+              "origin": "policy",
+              "status": "disabled",
               "missing_prerequisites": [],
-              "permitted_risks": [
-                "neutral"
-              ],
+              "permitted_risks": [],
               "producers": [
                 {
                   "stage": "java-script-formation",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": []
                 },
                 {
                   "stage": "output-families",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": []
                 }
               ]
@@ -4632,15 +4597,15 @@
             {
               "id": "statement-spellings",
               "origin": "default",
-              "status": "enabled",
-              "missing_prerequisites": [],
-              "permitted_risks": [
-                "neutral"
+              "status": "prerequisite-disabled",
+              "missing_prerequisites": [
+                "target-compaction"
               ],
+              "permitted_risks": [],
               "producers": [
                 {
                   "stage": "output-families",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "target-compaction"
                   ]
@@ -4650,8 +4615,10 @@
             {
               "id": "declaration-order",
               "origin": "default",
-              "status": "automatic-off",
-              "missing_prerequisites": [],
+              "status": "prerequisite-disabled",
+              "missing_prerequisites": [
+                "target-compaction"
+              ],
               "permitted_risks": [],
               "producers": [
                 {
@@ -4666,15 +4633,15 @@
             {
               "id": "receiver-aliases",
               "origin": "default",
-              "status": "enabled",
-              "missing_prerequisites": [],
-              "permitted_risks": [
-                "neutral"
+              "status": "prerequisite-disabled",
+              "missing_prerequisites": [
+                "target-compaction"
               ],
+              "permitted_risks": [],
               "producers": [
                 {
                   "stage": "output-families",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "target-compaction"
                   ]
@@ -4699,23 +4666,23 @@
             },
             {
               "id": "property-mangling",
-              "origin": "default",
-              "status": "enabled",
-              "missing_prerequisites": [],
-              "permitted_risks": [
-                "neutral"
+              "origin": "policy",
+              "status": "disabled",
+              "missing_prerequisites": [
+                "target-compaction"
               ],
+              "permitted_risks": [],
               "producers": [
                 {
                   "stage": "java-script-formation",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "target-compaction"
                   ]
                 },
                 {
                   "stage": "output-families",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "target-compaction"
                   ]
@@ -4724,23 +4691,21 @@
             },
             {
               "id": "string-pooling",
-              "origin": "default",
-              "status": "enabled",
+              "origin": "policy",
+              "status": "disabled",
               "missing_prerequisites": [],
-              "permitted_risks": [
-                "neutral"
-              ],
+              "permitted_risks": [],
               "producers": [
                 {
                   "stage": "structural-search",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "constant-folding"
                   ]
                 },
                 {
                   "stage": "output-families",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": [
                     "target-compaction"
                   ]
@@ -4749,8 +4714,8 @@
             },
             {
               "id": "string-array-packing",
-              "origin": "default",
-              "status": "automatic-off",
+              "origin": "policy",
+              "status": "disabled",
               "missing_prerequisites": [],
               "permitted_risks": [],
               "producers": [
@@ -4799,16 +4764,14 @@
             },
             {
               "id": "naming-search",
-              "origin": "default",
-              "status": "enabled",
+              "origin": "policy",
+              "status": "disabled",
               "missing_prerequisites": [],
-              "permitted_risks": [
-                "neutral"
-              ],
+              "permitted_risks": [],
               "producers": [
                 {
                   "stage": "naming",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": []
                 }
               ]
@@ -4816,8 +4779,10 @@
             {
               "id": "naming-compaction",
               "origin": "default",
-              "status": "automatic-off",
-              "missing_prerequisites": [],
+              "status": "prerequisite-disabled",
+              "missing_prerequisites": [
+                "naming-search"
+              ],
               "permitted_risks": [],
               "producers": [
                 {
@@ -4830,8 +4795,10 @@
             {
               "id": "representation-joints",
               "origin": "default",
-              "status": "automatic-off",
-              "missing_prerequisites": [],
+              "status": "prerequisite-disabled",
+              "missing_prerequisites": [
+                "target-compaction"
+              ],
               "permitted_risks": [],
               "producers": [
                 {
@@ -4846,15 +4813,15 @@
             {
               "id": "naming-alphabet",
               "origin": "default",
-              "status": "enabled",
-              "missing_prerequisites": [],
-              "permitted_risks": [
-                "neutral"
+              "status": "prerequisite-disabled",
+              "missing_prerequisites": [
+                "naming-search"
               ],
+              "permitted_risks": [],
               "producers": [
                 {
                   "stage": "naming",
-                  "enabled": true,
+                  "enabled": false,
                   "prerequisites": []
                 }
               ]
@@ -4876,172 +4843,172 @@
           "resources": "service ceilings intersect TOML limits; the smaller value wins"
         }
       },
-      "compileWallMs": 481
+      "compileWallMs": 86
     }
   ],
   "artifacts": {
     "shader-processing.js": {
-      "sha256": "36e8c9eafa5222f7cbc88c95282303f0a589434cec4c6bcdd4313ccc8a9f9f1b",
-      "raw": 112004,
+      "sha256": "ffb6cd8d368e768596d4cb102e23e67631499f6910306a9d71cd342202f5c05e",
+      "raw": 42078,
       "codec": "brotli",
-      "codecBytes": 22767,
+      "codecBytes": 12300,
       "output": "public/primary",
       "policyFingerprint": [
-        235,
-        26,
-        196,
-        125,
+        86,
+        212,
+        18,
         179,
-        58,
-        163,
-        165,
-        155,
-        75,
-        35,
-        187,
-        135,
-        40,
-        67,
-        96,
-        77,
-        196,
-        12,
-        167,
-        136,
-        252,
-        252,
-        11,
-        213,
-        231,
-        47,
+        239,
+        147,
+        85,
+        139,
+        85,
+        26,
+        14,
+        186,
+        169,
         114,
-        110,
-        236,
-        59,
-        201
+        100,
+        38,
+        5,
+        135,
+        168,
+        222,
+        166,
+        163,
+        160,
+        114,
+        1,
+        1,
+        65,
+        138,
+        142,
+        105,
+        86,
+        72
       ]
     },
     "shader-processing.closed.js": {
-      "sha256": "17fb99b8c8470c83386cad09e50d0e58870d4aacda0cf7a2b39146d66f613676",
-      "raw": 110017,
+      "sha256": "59736f28d3f9272d92db3da5f3a7e9f476e7c7c4c15c9f43456c6aa8aa25d1e4",
+      "raw": 40054,
       "codec": "brotli",
-      "codecBytes": 22336,
+      "codecBytes": 11585,
       "output": "public/closed",
       "policyFingerprint": [
-        87,
-        166,
-        162,
-        2,
-        31,
-        66,
-        146,
-        24,
-        200,
-        223,
-        97,
-        202,
-        114,
-        35,
-        22,
-        36,
-        225,
-        184,
-        80,
-        214,
-        127,
+        188,
+        131,
+        175,
+        93,
+        106,
         61,
-        88,
-        161,
-        169,
-        179,
-        219,
-        69,
-        11,
-        147,
-        96,
+        78,
+        68,
+        180,
+        73,
+        192,
+        143,
+        138,
+        201,
+        57,
+        149,
+        53,
+        212,
+        146,
+        25,
+        191,
+        21,
+        236,
+        124,
+        172,
+        164,
+        138,
+        120,
+        58,
+        80,
+        149,
         124
       ]
     },
     "shader-definition-utils.development.js": {
-      "sha256": "a52693ff1600322253f4cd68443649fef3d70d62cf7ffe9ba216202f28931eeb",
-      "raw": 59359,
+      "sha256": "76df35df20ede870d29bdd402b79a409287caaa2ac035c9cfe23e65bde5122cb",
+      "raw": 24419,
       "codec": "raw",
-      "codecBytes": 59359,
+      "codecBytes": 24419,
       "output": "development/primary",
       "policyFingerprint": [
-        225,
-        95,
-        212,
-        196,
-        237,
-        80,
-        72,
-        15,
-        126,
-        4,
-        223,
+        63,
+        239,
+        221,
+        50,
+        58,
+        43,
+        185,
+        23,
+        130,
+        166,
+        187,
+        65,
+        226,
+        233,
+        79,
+        142,
+        198,
+        162,
+        45,
+        83,
+        88,
+        29,
+        204,
         160,
-        10,
-        126,
-        56,
-        167,
-        152,
-        104,
-        244,
-        216,
-        129,
-        220,
-        132,
-        89,
-        209,
-        181,
-        20,
-        81,
-        3,
-        39,
-        203,
-        236
+        44,
+        200,
+        140,
+        103,
+        138,
+        240,
+        18,
+        88
       ]
     },
     "shader-processing.external.js": {
-      "sha256": "6e9cb55b1a76621b24708b428d2907ad1b85b96fb0800ec7775305127a2654a9",
-      "raw": 30634,
+      "sha256": "b2844b93592293ff0d2f48b4775483fffb58d7962dea122fbb45755e630a8b37",
+      "raw": 72536,
       "codec": "raw",
-      "codecBytes": 30634,
+      "codecBytes": 72536,
       "output": "external-hosts/primary",
       "policyFingerprint": [
-        80,
-        191,
-        31,
-        149,
-        133,
-        50,
-        150,
-        113,
-        180,
-        53,
-        178,
-        59,
-        215,
-        14,
-        217,
-        201,
-        237,
-        140,
-        14,
-        36,
-        173,
-        145,
-        111,
-        192,
-        62,
-        99,
-        48,
-        11,
+        218,
+        125,
+        46,
+        128,
+        251,
+        193,
+        233,
+        108,
         30,
-        62,
-        213,
-        142
+        151,
+        60,
+        221,
+        55,
+        39,
+        104,
+        231,
+        53,
+        85,
+        177,
+        171,
+        255,
+        112,
+        222,
+        128,
+        87,
+        227,
+        193,
+        27,
+        39,
+        24,
+        7,
+        233
       ]
     }
   },
@@ -5053,5 +5020,5 @@
     "dist/shader-processing.external.js": "compiler"
   },
   "dependencyLockSha256": "13fdb98e3c388b8944c7156a8aff8314d03a430ae6d40a4b00197c52180bb048",
-  "manifestSha256": "e7065296230c61c91779b86633138ed5c488c76d6ec07b3742182aa054bdf9f5"
+  "manifestSha256": "cbdfe6ac0882ceb40c3cbb40456fd3e6924376d4711082d72ac8966bcbc68647"
 }

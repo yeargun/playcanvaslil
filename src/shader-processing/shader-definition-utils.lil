@@ -1,30 +1,9 @@
-import extern {
-  SEMANTIC_BLENDINDICES,
-  SEMANTIC_BLENDWEIGHT,
-  SEMANTIC_COLOR,
-  SEMANTIC_NORMAL,
-  SEMANTIC_POSITION,
-  SEMANTIC_TANGENT,
-  SEMANTIC_TEXCOORD0,
-  SEMANTIC_TEXCOORD1,
-  SEMANTIC_TEXCOORD2,
-  SEMANTIC_TEXCOORD3,
-  SEMANTIC_TEXCOORD4,
-  SEMANTIC_TEXCOORD5,
-  SEMANTIC_TEXCOORD6,
-  SEMANTIC_TEXCOORD7,
+import {
   SHADERLANGUAGE_GLSL,
   SHADERLANGUAGE_WGSL,
   primitiveGlslToWgslTypeMap
-} from "../../upstream/engine/src/platform/graphics/constants.js";
-import extern {
-  debugDefinitionOptions,
-  debugDuplicateAttribute,
-  debugFragmentCode,
-  debugOutputType,
-  debugVertexCode
-} from "./shader-definition-utils.debug.js";
-import extern {
+} from "./graphics-constants.lil";
+import {
   gles3FS,
   gles3VS,
   halfTypes,
@@ -34,39 +13,55 @@ import extern {
   webgpuVS,
   wgslFS,
   wgslVS
-} from "./shader-definition-utils.host.js";
+} from "./shader-chunks.lil";
 
-extern string SEMANTIC_BLENDINDICES;
-extern string SEMANTIC_BLENDWEIGHT;
-extern string SEMANTIC_COLOR;
-extern string SEMANTIC_NORMAL;
-extern string SEMANTIC_POSITION;
-extern string SEMANTIC_TANGENT;
-extern string SEMANTIC_TEXCOORD0;
-extern string SEMANTIC_TEXCOORD1;
-extern string SEMANTIC_TEXCOORD2;
-extern string SEMANTIC_TEXCOORD3;
-extern string SEMANTIC_TEXCOORD4;
-extern string SEMANTIC_TEXCOORD5;
-extern string SEMANTIC_TEXCOORD6;
-extern string SEMANTIC_TEXCOORD7;
-extern string SHADERLANGUAGE_GLSL;
-extern string SHADERLANGUAGE_WGSL;
-extern JsValue primitiveGlslToWgslTypeMap;
-extern string gles3FS;
-extern string gles3VS;
-extern string halfTypes;
-extern string sharedGLSL;
-extern string sharedWGSL;
-extern string webgpuFS;
-extern string webgpuVS;
-extern string wgslFS;
-extern string wgslVS;
-debug extern void debugDefinitionOptions(JsValue options, JsValue device);
-debug extern void debugDuplicateAttribute(string attribName, string vsCode);
-debug extern void debugFragmentCode(JsValue options);
-debug extern void debugOutputType(JsValue wgslOutType, string glslOutType);
-debug extern void debugVertexCode(JsValue options);
+extern JsValue Map;
+extern JsValue console;
+
+debug void debugAssert0(bool ok) {
+  if (!ok) JS.invoke(console, "error", "ASSERT FAILED: ");
+}
+
+debug void debugAssert1(bool ok, string message) {
+  if (!ok) JS.invoke(console, "error", "ASSERT FAILED: ", message);
+}
+
+bool isMapOrFalsy(JsValue value) {
+  return !value.truthy() || JS.invoke(Map["prototype"], "isPrototypeOf", value).truthy();
+}
+
+debug void debugDefinitionOptions(JsValue options, JsValue device) {
+  debugAssert0(options.truthy());
+  debugAssert0(isMapOrFalsy(options["vertexDefines"]));
+  debugAssert0(isMapOrFalsy(options["vertexIncludes"]));
+  debugAssert0(isMapOrFalsy(options["fragmentDefines"]));
+  debugAssert0(isMapOrFalsy(options["fragmentIncludes"]));
+  debugAssert1(
+    !options["useDualSourceBlending"].truthy() || device["supportsDualSourceBlending"].truthy(),
+    "Dual-source blending is not supported by this graphics device."
+  );
+}
+
+debug void debugOutputType(JsValue wgslOutType, string glslOutType) {
+  debugAssert1(wgslOutType.truthy(), "Unknown output type translation: " + glslOutType + " -> " + wgslOutType);
+}
+
+debug void debugVertexCode(JsValue options) {
+  debugAssert0(options["vertexCode"].truthy());
+}
+
+debug void debugFragmentCode(JsValue options) {
+  debugAssert0(options["fragmentCode"].truthy());
+}
+
+debug void debugDuplicateAttribute(string attribName, string vsCode) {
+  JS.invoke(
+    console,
+    "warn",
+    "Attribute [" + attribName + "] already exists when extracting the attributes from the vertex shader, ignoring.",
+    JS.object("vsCode", vsCode)
+  );
+}
 
 extern class GraphicsDeviceHost {
   bool isWebGPU;
@@ -114,26 +109,21 @@ extern class ShaderDefinitionUtilsHost {
   string precisionCode(GraphicsDeviceHost device, JsValue forcePrecision);
 }
 
-JsValue attrib2Semantic = JS.object(
-  "vertex_position", SEMANTIC_POSITION,
-  "vertex_normal", SEMANTIC_NORMAL,
-  "vertex_tangent", SEMANTIC_TANGENT,
-  "vertex_texCoord0", SEMANTIC_TEXCOORD0,
-  "vertex_texCoord1", SEMANTIC_TEXCOORD1,
-  "vertex_texCoord2", SEMANTIC_TEXCOORD2,
-  "vertex_texCoord3", SEMANTIC_TEXCOORD3,
-  "vertex_texCoord4", SEMANTIC_TEXCOORD4,
-  "vertex_texCoord5", SEMANTIC_TEXCOORD5,
-  "vertex_texCoord6", SEMANTIC_TEXCOORD6,
-  "vertex_texCoord7", SEMANTIC_TEXCOORD7,
-  "vertex_color", SEMANTIC_COLOR,
-  "vertex_boneIndices", SEMANTIC_BLENDINDICES,
-  "vertex_boneWeights", SEMANTIC_BLENDWEIGHT
-);
-
-string substring(string value, int start, int end) {
-  return JS.string(JS.invoke(value, "substring", start, end));
+JsValue buildAttribMap() {
+  JsValue m = JS.object(
+    "vertex_position", "POSITION",
+    "vertex_normal", "NORMAL",
+    "vertex_tangent", "TANGENT",
+    "vertex_color", "COLOR",
+    "vertex_boneIndices", "BLENDINDICES",
+    "vertex_boneWeights", "BLENDWEIGHT"
+  );
+  for (int i = 0; i < 8; i++) m["vertex_texCoord" + i] = "TEXCOORD" + i;
+  return m;
 }
+JsValue attrib2Semantic = buildAttribMap();
+
+string pad = "\n                ";
 
 JsValue normalizedOutputTypes(ShaderDefinitionOptionsHost options) {
   JsValue outputTypes = options.fragmentOutputTypes;
@@ -219,43 +209,22 @@ export JsValue createDefinition(
   string fragCode = "";
 
   if (wgsl) {
-    vertCode = "\n                " + getDefinesWgsl(processor, device, true, options) +
-      "\n                " + vertexDefinesCode +
-      "\n                " + halfTypes +
-      "\n                " + wgslVS +
-      "\n                " + sharedWGSL +
-      "\n                " + JS.string(options.vertexCode) +
-      "\n            ";
-
-    fragCode = "\n                " + getDefinesWgsl(processor, device, false, options) +
-      "\n                " + fragmentDefinesCode +
-      "\n                " + halfTypes +
-      "\n                " + wgslFS +
-      "\n                " + sharedWGSL +
-      "\n                " + JS.string(options.fragmentCode) +
-      "\n            ";
+    vertCode = pad + getDefinesWgsl(processor, device, true, options) +
+      pad + vertexDefinesCode + pad + halfTypes + pad + wgslVS + pad + sharedWGSL + pad + JS.string(options.vertexCode) + "\n            ";
+    fragCode = pad + getDefinesWgsl(processor, device, false, options) +
+      pad + fragmentDefinesCode + pad + halfTypes + pad + wgslFS + pad + sharedWGSL + pad + JS.string(options.fragmentCode) + "\n            ";
   } else {
     debugVertexCode(JS.assume(options));
-    vertCode = processor.versionCode(device) +
-      getDefines(device, webgpuVS, gles3VS, true, options) +
-      vertexDefinesCode +
-      JS.string(JS.invoke(JS.assume(processor), "precisionCode", device)) +
-      "\n                " + sharedGLSL +
-      "\n                " + processor.getShaderNameCode(name) +
-      "\n                " + JS.string(options.vertexCode);
+    vertCode = processor.versionCode(device) + getDefines(device, webgpuVS, gles3VS, true, options) + vertexDefinesCode +
+      JS.string(JS.invoke(JS.assume(processor), "precisionCode", device)) + pad + sharedGLSL + pad +
+      processor.getShaderNameCode(name) + pad + JS.string(options.vertexCode);
 
     debugFragmentCode(JS.assume(options));
     JsValue preamble = options.fragmentPreamble;
-    string fragmentPreamble = "";
-    if (preamble.truthy()) fragmentPreamble = JS.string(preamble);
-    fragCode = fragmentPreamble +
-      processor.versionCode(device) +
-      getDefines(device, webgpuFS, gles3FS, false, options) +
-      fragmentDefinesCode +
-      JS.string(JS.invoke(JS.assume(processor), "precisionCode", device)) +
-      "\n                " + sharedGLSL +
-      "\n                " + processor.getShaderNameCode(name) +
-      "\n                " + JS.string(options.fragmentCode);
+    string fragmentPreamble = if (preamble.truthy()) { JS.string(preamble) } else { "" };
+    fragCode = fragmentPreamble + processor.versionCode(device) + getDefines(device, webgpuFS, gles3FS, false, options) + fragmentDefinesCode +
+      JS.string(JS.invoke(JS.assume(processor), "precisionCode", device)) + pad + sharedGLSL + pad +
+      processor.getShaderNameCode(name) + pad + JS.string(options.fragmentCode);
   }
 
   JsValue shaderLanguage = options.shaderLanguage;
@@ -277,35 +246,25 @@ export JsValue createDefinition(
   );
 }
 
+string[] wgslDirectives = "supportsShaderF16,enable f16,supportsSubgroups,enable subgroups,supportsSubgroupId,requires subgroup_id,supportsUnrestrictedPointerParameters,requires unrestricted_pointer_parameters,supportsPointerCompositeAccess,requires pointer_composite_access,supportsPacked4x8IntegerDotProduct,requires packed_4x8_integer_dot_product,supportsTextureAndSamplerLet,requires texture_and_sampler_let".split(",");
+
 export string getWGSLEnables(
   GraphicsDeviceHost device,
   string shaderType,
   bool useDualSourceBlending
 ) {
+  JsValue d = JS.assume(device);
   string code = "";
   if (device.supportsShaderF16) code += "enable f16;\n";
-  if (shaderType == "fragment" && device.supportsPrimitiveIndex) {
-    code += "enable primitive_index;\n";
+  if (shaderType == "fragment") {
+    if (device.supportsPrimitiveIndex) code += "enable primitive_index;\n";
+    if (useDualSourceBlending) code += "enable dual_source_blending;\n";
   }
-  if (shaderType == "fragment" && useDualSourceBlending) {
-    code += "enable dual_source_blending;\n";
-  }
-  if (device.supportsSubgroups) code += "enable subgroups;\n";
-  if (device.supportsSubgroupId) code += "requires subgroup_id;\n";
-  if (shaderType == "compute" && device.supportsLinearIndexing) {
-    code += "requires linear_indexing;\n";
-  }
-  if (device.supportsUnrestrictedPointerParameters) {
-    code += "requires unrestricted_pointer_parameters;\n";
-  }
-  if (device.supportsPointerCompositeAccess) {
-    code += "requires pointer_composite_access;\n";
-  }
-  if (device.supportsPacked4x8IntegerDotProduct) {
-    code += "requires packed_4x8_integer_dot_product;\n";
-  }
-  if (device.supportsTextureAndSamplerLet) {
-    code += "requires texture_and_sampler_let;\n";
+  for (int i = 2; i < wgslDirectives.length; i += 2) {
+    if (i == 6 && shaderType == "compute" && device.supportsLinearIndexing) {
+      code += "requires linear_indexing;\n";
+    }
+    if (d[wgslDirectives[i]].truthy()) code += wgslDirectives[i + 1] + ";\n";
   }
   return code;
 }
@@ -317,10 +276,8 @@ export string getDefinesCode(GraphicsDeviceHost device, JsValue defines) {
   };
   JS.invoke(device.capsDefines, "forEach", appendDefine);
   code += "\n";
-
   if (!JS.isNullish(defines)) JS.invoke(defines, "forEach", appendDefine);
-  code += "\n";
-  return code;
+  return code + "\n";
 }
 
 export string getShaderNameCode(string name) {
@@ -328,8 +285,7 @@ export string getShaderNameCode(string name) {
 }
 
 export string versionCode(GraphicsDeviceHost device) {
-  if (device.isWebGPU) return "#version 450\n";
-  return "#version 300 es\n";
+  return if (device.isWebGPU) { "#version 450\n" } else { "#version 300 es\n" };
 }
 
 export string precisionCode(GraphicsDeviceHost device, JsValue forcePrecision) {
@@ -343,24 +299,17 @@ export string precisionCode(GraphicsDeviceHost device, JsValue forcePrecision) {
   }
 
   if (forcePrecision.truthy()) {
-    if (JS.strictEqual(forcePrecision, "highp") && device.maxPrecision != "highp") {
-      forcePrecision = "mediump";
-    }
-    if (JS.strictEqual(forcePrecision, "mediump") && device.maxPrecision == "lowp") {
-      forcePrecision = "lowp";
-    }
+    if (JS.strictEqual(forcePrecision, "highp") && device.maxPrecision != "highp") forcePrecision = "mediump";
+    if (JS.strictEqual(forcePrecision, "mediump") && device.maxPrecision == "lowp") forcePrecision = "lowp";
   }
 
-  string precision = device.precision;
-  if (forcePrecision.truthy()) precision = JS.string(forcePrecision);
-  return "\n            precision " + precision + " float;\n" +
-    "            precision " + precision + " int;\n" +
-    "            precision " + precision + " usampler2D;\n" +
-    "            precision " + precision + " isampler2D;\n" +
-    "            precision " + precision + " sampler2DShadow;\n" +
-    "            precision " + precision + " samplerCubeShadow;\n" +
-    "            precision " + precision + " sampler2DArray;\n" +
-    "        ";
+  string precision = if (forcePrecision.truthy()) { JS.string(forcePrecision) } else { device.precision };
+  string out = "\n";
+  string[] types = "float,int,usampler2D,isampler2D,sampler2DShadow,samplerCubeShadow,sampler2DArray".split(",");
+  for (int i = 0; i < types.length; i++) {
+    out += "            precision " + precision + " " + types[i] + ";\n";
+  }
+  return out + "        ";
 }
 
 export JsValue collectAttributes(string vsCode) {
@@ -374,19 +323,14 @@ export JsValue collectAttributes(string vsCode) {
     bool ignore = false;
     if (found > 0) {
       int startOfLine = vsCode.lastIndexOf("\n", found);
-      if (startOfLine != -1) {
-        startOfLine++;
-      } else {
-        startOfLine = 0;
-      }
-      string lineStartString = substring(vsCode, startOfLine, found);
-      if (lineStartString.includes("#")) ignore = true;
+      startOfLine = if (startOfLine != -1) { startOfLine + 1 } else { 0 };
+      if (vsCode.slice(startOfLine, found).includes("#")) ignore = true;
     }
 
     if (!ignore) {
       int endOfLine = vsCode.indexOf(";", found);
       int startOfAttribName = vsCode.lastIndexOf(" ", endOfLine);
-      string attribName = substring(vsCode, startOfAttribName + 1, endOfLine);
+      string attribName = vsCode.slice(startOfAttribName + 1, endOfLine);
 
       if (attribs[attribName].truthy()) {
         debugDuplicateAttribute(attribName, vsCode);

@@ -1,6 +1,47 @@
-import extern {createFacade} from "./preprocessor.factory.js";
-extern JsValue createFacade;
-import {preprocessorInjectDefines as core_preprocessorInjectDefines, preprocessorPreprocess as core_preprocessorPreprocess, preprocessorProcessArraySize as core_preprocessorProcessArraySize, preprocessorRemoveEmptyLines as core_preprocessorRemoveEmptyLines, preprocessorRun as core_preprocessorRun, preprocessorSetSourceName as core_preprocessorSetSourceName, preprocessorStripComments as core_preprocessorStripComments, preprocessorStripUnusedColorAttachments as core_preprocessorStripUnusedColorAttachments} from "./entry.lil";
-import {evaluateHost as core_preprocessorEvaluate, evaluateAtomicExpressionHost as core_preprocessorEvaluateAtomicExpression, keepHost as core_preprocessorKeep, processParenthesesHost as core_preprocessorProcessParentheses} from "./preprocessor.lil";
-JsValue api = JS.call(createFacade, JS.undefined(), JS.object("preprocessorEvaluate", core_preprocessorEvaluate, "preprocessorEvaluateAtomicExpression", core_preprocessorEvaluateAtomicExpression, "preprocessorInjectDefines", core_preprocessorInjectDefines, "preprocessorKeep", core_preprocessorKeep, "preprocessorPreprocess", core_preprocessorPreprocess, "preprocessorProcessArraySize", core_preprocessorProcessArraySize, "preprocessorProcessParentheses", core_preprocessorProcessParentheses, "preprocessorRemoveEmptyLines", core_preprocessorRemoveEmptyLines, "preprocessorRun", core_preprocessorRun, "preprocessorSetSourceName", core_preprocessorSetSourceName, "preprocessorStripComments", core_preprocessorStripComments, "preprocessorStripUnusedColorAttachments", core_preprocessorStripUnusedColorAttachments));
-export JsValue Preprocessor = api["Preprocessor"];
+extern JsValue Map;
+import { makeClass } from "./facade-helpers.lil";
+import {
+  preprocessorEvaluate,
+  preprocessorEvaluateAtomicExpression,
+  preprocessorInjectDefines,
+  preprocessorKeep,
+  preprocessorPreprocess,
+  preprocessorProcessArraySize,
+  preprocessorProcessParentheses,
+  preprocessorRemoveEmptyLines,
+  preprocessorRun,
+  preprocessorSetSourceName,
+  preprocessorStripComments,
+  preprocessorStripUnusedColorAttachments
+} from "./entry.lil";
+
+JsValue cls = JS.undefined();
+
+JsValue runFn = (JsValue source, JsValue includes = JS.construct(Map), JsValue options = JS.object()) => {
+  JsValue sn = options["sourceName"];
+  cls["sourceName"] = sn;
+  preprocessorSetSourceName(sn);
+  return preprocessorRun(JS.assume(source), JS.assume(includes), options);
+};
+
+JsValue preprocessFn = (JsValue source, JsValue defines = JS.construct(Map), JsValue injectDefines = JS.undefined(), JsValue includes = JS.undefined(), JsValue stripDefines = JS.undefined()) => {
+  preprocessorSetSourceName(cls["sourceName"]);
+  return preprocessorPreprocess(JS.assume(source), JS.assume(defines), JS.assume(injectDefines), JS.assume(includes), stripDefines.truthy());
+};
+
+cls = makeClass("Preprocessor", JS.object(
+  "run", runFn,
+  "stripUnusedColorAttachments", preprocessorStripUnusedColorAttachments,
+  "stripComments", preprocessorStripComments,
+  "processArraySize", preprocessorProcessArraySize,
+  "injectDefines", preprocessorInjectDefines,
+  "RemoveEmptyLines", preprocessorRemoveEmptyLines,
+  "_preprocess", preprocessFn,
+  "_keep", preprocessorKeep,
+  "evaluateAtomicExpression", preprocessorEvaluateAtomicExpression,
+  "processParentheses", preprocessorProcessParentheses,
+  "evaluate", preprocessorEvaluate
+));
+cls["sourceName"] = JS.undefined();
+
+export JsValue Preprocessor = cls;

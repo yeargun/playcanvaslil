@@ -1,6 +1,9 @@
 # Compiler-owned delivery; no JavaScript post-minifier or export rewriting.
 [policy]
 version = 3
+[policy.tactics]
+startup-reconstruction = "on"
+recurring-reconstruction = "off"
 [javascript]
 # Debug declarations identify optional port instrumentation; arguments keep their effects.
 strip_debug = true
@@ -9,6 +12,8 @@ priority = "size-first"
 assume_pristine_builtins = true
 # Plain-data reads must not run getters; disable for effectful accessor integrations.
 assume_pure_property_reads = true
+# Callbacks handed to the host are only called, never constructed.
+assume_unconstructed_callbacks = true
 
 # Preserved effort setting. 13 favors size; 14/15 allow more expensive marginal searches.
 [effort]
@@ -19,7 +24,8 @@ level = 15
 codecs = "brotli"
 [mangle]
 identifiers = true
-properties = false
+properties = true
+pool_strings = true
 
 [delivery]
 mode = "single"

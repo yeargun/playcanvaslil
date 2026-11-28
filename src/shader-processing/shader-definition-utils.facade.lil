@@ -1,5 +1,28 @@
-import extern {createFacade} from "./shader-definition-utils.factory.js";
-extern JsValue createFacade;
-import {createDefinition as core_createDefinition, getWGSLEnables as core_getWGSLEnables, getDefinesCode as core_getDefinesCode, getShaderNameCode as core_getShaderNameCode, versionCode as core_versionCode, precisionCode as core_precisionCode, collectAttributes as core_collectAttributes} from "./shader-definition-utils.lil";
-JsValue api = JS.call(createFacade, JS.undefined(), JS.object("createDefinition", core_createDefinition, "getWGSLEnables", core_getWGSLEnables, "getDefinesCode", core_getDefinesCode, "getShaderNameCode", core_getShaderNameCode, "versionCode", core_versionCode, "precisionCode", core_precisionCode, "collectAttributes", core_collectAttributes));
-export JsValue ShaderDefinitionUtils = api["ShaderDefinitionUtils"];
+import { makeClass } from "./facade-helpers.lil";
+import {
+  createDefinition,
+  getWGSLEnables,
+  getDefinesCode,
+  getShaderNameCode,
+  versionCode,
+  precisionCode,
+  collectAttributes
+} from "./shader-definition-utils.lil";
+
+JsValue cls = JS.undefined();
+
+cls = makeClass("ShaderDefinitionUtils", JS.object(
+  "createDefinition", (JsValue device, JsValue options) => {
+    return createDefinition(JS.assume(cls), JS.assume(device), JS.assume(options));
+  },
+  "getWGSLEnables", (JsValue device, JsValue shaderType, JsValue dualSource = false) => {
+    return getWGSLEnables(JS.assume(device), JS.assume(shaderType), dualSource.truthy());
+  },
+  "getDefinesCode", getDefinesCode,
+  "getShaderNameCode", getShaderNameCode,
+  "versionCode", versionCode,
+  "precisionCode", precisionCode,
+  "collectAttributes", collectAttributes
+));
+
+export JsValue ShaderDefinitionUtils = cls;

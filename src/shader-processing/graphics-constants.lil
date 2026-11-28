@@ -1,0 +1,59 @@
+extern JsValue Map;
+
+export string SHADERLANGUAGE_GLSL = "glsl";
+export string SHADERLANGUAGE_WGSL = "wgsl";
+
+Map<string, string> buildGlslToWgsl() {
+  Map<string, string> m = new Map<string, string>();
+  string[] p = "float,f32,vec2,vec2f,vec3,vec3f,vec4,vec4f,int,i32,ivec2,vec2i,ivec3,vec3i,ivec4,vec4i,uint,u32,uvec2,vec2u,uvec3,vec3u,uvec4,vec4u".split(",");
+  for (int i = 0; i < p.length; i += 2) m.set(p[i], p[i + 1]);
+  return m;
+}
+export JsValue primitiveGlslToWgslTypeMap = JS.assume(buildGlslToWgsl());
+
+export JsValue[] bindGroupNames = ["view", "mesh", "mesh_ub"];
+
+string[] semNames = "POSITION,NORMAL,BLENDWEIGHT,BLENDINDICES,COLOR,TEXCOORD0,TEXCOORD1,TEXCOORD2,TEXCOORD3,TEXCOORD4,TEXCOORD5,TEXCOORD6,TEXCOORD7,TANGENT".split(",");
+JsValue buildSemMap() {
+  JsValue o = JS.object();
+  for (int i = 0; i < 16; i++) {
+    if (i < semNames.length) o[semNames[i]] = i;
+    o["ATTR" + i] = i;
+  }
+  return o;
+}
+export JsValue semanticToLocation = buildSemMap();
+
+export JsValue[] uniformTypeToName = JS.assume(
+  "bool,int,float,vec2,vec3,vec4,ivec2,ivec3,ivec4,bvec2,bvec3,bvec4,mat2,mat3,mat4,sampler2D,samplerCube,,sampler2DShadow,samplerCubeShadow,sampler3D,,,,,sampler2DArray,uint,uvec2,uvec3,uvec4,,,,,,,,,,,,,isampler2D,usampler2D,isamplerCube,usamplerCube,isampler3D,usampler3D,isampler2DArray,usampler2DArray".split(",")
+);
+
+string[] uniformTypeFirstWGSL = "bool,i32,f32,vec2f,vec3f,vec4f,vec2i,vec3i,vec4i,vec2<bool>,vec3<bool>,vec4<bool>,mat2x2f,mat3x3f,mat4x4f,texture_2d<f32>,texture_cube<f32>,array<f32>,texture_depth_2d,texture_depth_cube,texture_3d<f32>,array<vec2<f32>>,array<vec3<f32>>,array<vec4<f32>>,array<mat4x4<f32>>,texture_2d_array<f32>,u32,vec2u,vec3u,vec4u,array<i32>,array<u32>,array<bool>,array<vec2i>,array<vec2u>,array<vec2b>,array<vec3i>,array<vec3u>,array<vec3b>,array<vec4i>,array<vec4u>,array<vec4b>,texture_2d<i32>,texture_2d<u32>,texture_cube<i32>,texture_cube<u32>,texture_3d<i32>,texture_3d<u32>,texture_2d_array<i32>,texture_2d_array<u32>".split(",");
+
+Regex shortVec = new Regex("((?:vec|mat\\dx)[234])([fiub])");
+JsValue suffixMap = JS.object("f", "f32", "i", "i32", "u", "u32", "b", "bool");
+
+Map<string, int> buildWgslTypeMap() {
+  Map<string, int> m = new Map<string, int>();
+  for (int i = 0; i < uniformTypeFirstWGSL.length; i++) {
+    string t = uniformTypeFirstWGSL[i];
+    m.set(t, i);
+    JsValue hit = shortVec.exec(t);
+    if (!JS.isNullish(hit)) {
+      string alt = t.replace(shortVec, JS.string(hit[1]) + "<" + JS.string(suffixMap[hit[2]]) + ">");
+      m.set(alt, i);
+    }
+  }
+  return m;
+}
+
+export Map<string, int> uniformTypeToNameMapWGSL = buildWgslTypeMap();
+
+export JsValue uniformTypeName(int type) {
+  if (type >= 0 && type < uniformTypeFirstWGSL.length) {
+    return uniformTypeFirstWGSL[type];
+  }
+  return null;
+}
+
+export string[] gpuTextureFormats = ",,,,,,rgba8unorm,rgba8unorm,bc1-rgba-unorm,bc2-rgba-unorm,bc3-rgba-unorm,,rgba16float,,rgba32float,r32float,depth32float,depth24plus-stencil8,rg11b10ufloat,,rgba8unorm-srgb,,etc2-rgb8unorm,etc2-rgba8unorm,,,,,astc-4x4-unorm,,,bgra8unorm,r8sint,r8uint,r16sint,r16uint,r32sint,r32uint,rg8sint,rg8uint,rg16sint,rg16uint,rg32sint,rg32uint,rgba8sint,rgba8uint,rgba16sint,rgba16uint,rgba32sint,rgba32uint,r16float,rg16float,r8unorm,rg8unorm,bc1-rgba-unorm-srgb,bc2-rgba-unorm-srgb,bc3-rgba-unorm-srgb,,,,,etc2-rgb8unorm-srgb,etc2-rgba8unorm-srgb,astc-4x4-unorm-srgb,bgra8unorm-srgb,bc6h-rgb-float,bc6h-rgb-ufloat,bc7-rgba-unorm,bc7-rgba-unorm-srgb,depth16unorm,rg32float,rgb9e5ufloat,rg8snorm,rgba8snorm,rgb10a2unorm,rgb10a2uint".split(",");

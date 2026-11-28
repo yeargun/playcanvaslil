@@ -1,0 +1,41 @@
+# Compiler-owned delivery; no JavaScript post-minifier or export rewriting.
+[policy]
+version = 3
+[policy.tactics]
+startup-reconstruction = "on"
+recurring-reconstruction = "off"
+[javascript]
+# Debug declarations identify optional port instrumentation; arguments keep their effects.
+strip_debug = true
+priority = "size-first"
+# Assumes unpatched platform builtins; disable when consumers replace them.
+assume_pristine_builtins = true
+# Plain-data reads must not run getters; disable for effectful accessor integrations.
+assume_pure_property_reads = true
+# Callbacks handed to the host are only called, never constructed.
+assume_unconstructed_callbacks = true
+
+# Preserved effort setting. 13 favors size; 14/15 allow more expensive marginal searches.
+[effort]
+level = 15
+
+# Optimize the delivered files for this codec, independently of raw/gzip objectives.
+[objective]
+codecs = "brotli"
+[mangle]
+identifiers = true
+properties = true
+pool_strings = true
+
+[policy.resources]
+logical_work = 2000000000
+
+[execution]
+jobs = 1
+
+[delivery]
+mode = "single"
+host_modules = "embed"
+entry_names = "index.mjs"
+[delivery.entries]
+index = "../../src/shader-processing/package-closed.lil"
