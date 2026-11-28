@@ -5,11 +5,10 @@
 // below. Event listeners are module-level functions with the clip as receiver, so each one has a single identity
 // and `off(name, fn, clip)` finds the function `on` registered, as upstream's prototype methods do.
 
-import extern { Asset as HostAsset } from "../../../upstream/engine/src/framework/asset/asset.js";
-extern JsValue HostAsset;
-
-import { Object, publishNames } from "../../host.lil";
-import { EventHandler } from "../../core/event-handler.lil";
+import { upstreamAsset } from "../upstream.lil";
+import { defAccessor } from "../../host.lil";
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { SPRITE_RENDERMODE_SIMPLE } from "../../constants/scene.lil";
 
 extern class EventHandleHost { void off(); }
 
@@ -65,8 +64,6 @@ extern class SpriteComponentHost {
   void fire(string name, JsValue clip);
 }
 
-// Sprite render mode SPRITE_RENDERMODE_SIMPLE (scene/constants.js).
-const int RENDERMODE_SIMPLE = 0;
 const float MIN_VALUE = 5e-324;
 
 // `x` as a JavaScript condition: false for 0 and NaN.
@@ -78,10 +75,6 @@ bool truthy(float x) {
 float frameRate(SpriteAnimationClip clip) {
   if (truthy(clip.fps)) return clip.fps;
   return MIN_VALUE;
-}
-
-void emit(EventHandler target, string name) {
-  target.fire(name, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined);
 }
 
 // Listeners, invoked by the host EventHandlers with the clip as `this`.
@@ -97,6 +90,7 @@ JsValue onSpriteAssetLoad = (this SpriteAnimationClip self, AssetHost asset) => 
 // The atlas arrived: retry the sprite asset.
 JsValue onTextureAtlasLoad = (this SpriteAnimationClip self, JsValue atlasAsset) => {
   JsValue spriteAsset = self._spriteAsset;
+  JsValue HostAsset = upstreamAsset();
   if (spriteAsset instanceof HostAsset) self._onSpriteAssetLoad(spriteAsset as AssetHost);
   else {
     AssetHost? asset = self._component.system.app.assets.get(spriteAsset);
@@ -118,7 +112,7 @@ JsValue onSpriteMeshesChange = (this SpriteAnimationClip self) => {
 JsValue onSpritePpuChanged = (this SpriteAnimationClip self) => {
   if (self._component.currentClip !== self as JsValue) return;
   SpriteHost? sprite = self._sprite;
-  if (sprite != null && sprite.renderMode != RENDERMODE_SIMPLE) self._component._showFrame(self._frame);
+  if (sprite != null && sprite.renderMode != SPRITE_RENDERMODE_SIMPLE) self._component._showFrame(self._frame);
 };
 
 export class SpriteAnimationClip extends EventHandler {
@@ -130,7 +124,7 @@ export class SpriteAnimationClip extends EventHandler {
   bool _playing = false;
   bool _paused = false;
   float _time = 0.0;
-  JsValue name;
+  JsValue name = undefined;
   float fps = 0.0;
   bool loop = false;
 
@@ -351,6 +345,7 @@ void setSprite(SpriteAnimationClip clip, SpriteHost? value) {
 void setSpriteAsset(SpriteAnimationClip clip, JsValue value) {
   AssetRegistryHost assets = clip._component.system.app.assets;
   JsValue id = value;
+  JsValue HostAsset = upstreamAsset();
   if (value instanceof HostAsset) id = value.id;
   if (clip._spriteAsset === id) return;
 
@@ -381,36 +376,18 @@ clipCtor.EVENT_END = "end";
 clipCtor.EVENT_LOOP = "loop";
 
 JsValue clipProto = clipCtor.prototype;
-Object.defineProperty(clipProto, "duration", object {
-  get: (this SpriteAnimationClip self) => clipDuration(self),
-  configurable: true
-});
-Object.defineProperty(clipProto, "frame", object {
-  get: (this SpriteAnimationClip self) => self._frame,
-  set: (this SpriteAnimationClip self, float value) => { setFrameAndTime(self, value); },
-  configurable: true
-});
-Object.defineProperty(clipProto, "isPaused", object {
-  get: (this SpriteAnimationClip self) => self._paused,
-  configurable: true
-});
-Object.defineProperty(clipProto, "isPlaying", object {
-  get: (this SpriteAnimationClip self) => self._playing,
-  configurable: true
-});
-Object.defineProperty(clipProto, "sprite", object {
-  get: (this SpriteAnimationClip self) => self._sprite,
-  set: (this SpriteAnimationClip self, SpriteHost? value) => { setSprite(self, value); },
-  configurable: true
-});
-Object.defineProperty(clipProto, "spriteAsset", object {
-  get: (this SpriteAnimationClip self) => self._spriteAsset,
-  set: (this SpriteAnimationClip self, JsValue value) => { setSpriteAsset(self, value); },
-  configurable: true
-});
-Object.defineProperty(clipProto, "time", object {
-  get: (this SpriteAnimationClip self) => self._time,
-  set: (this SpriteAnimationClip self, float value) => { setTimeAndFrame(self, value); },
-  configurable: true
-});
-publishNames(clipProto);
+defAccessor(clipProto, "duration", (this SpriteAnimationClip self) => clipDuration(self));
+defAccessor(clipProto, "frame",
+  (this SpriteAnimationClip self) => self._frame,
+  (this SpriteAnimationClip self, float value) => { setFrameAndTime(self, value); });
+defAccessor(clipProto, "isPaused", (this SpriteAnimationClip self) => self._paused);
+defAccessor(clipProto, "isPlaying", (this SpriteAnimationClip self) => self._playing);
+defAccessor(clipProto, "sprite",
+  (this SpriteAnimationClip self) => self._sprite,
+  (this SpriteAnimationClip self, SpriteHost? value) => { setSprite(self, value); });
+defAccessor(clipProto, "spriteAsset",
+  (this SpriteAnimationClip self) => self._spriteAsset,
+  (this SpriteAnimationClip self, JsValue value) => { setSpriteAsset(self, value); });
+defAccessor(clipProto, "time",
+  (this SpriteAnimationClip self) => self._time,
+  (this SpriteAnimationClip self, float value) => { setTimeAndFrame(self, value); });

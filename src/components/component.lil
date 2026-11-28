@@ -1,0 +1,101 @@
+// Port of src/framework/components/component.js (playcanvas v2.24.3).
+import { Object, defMethod, defAccessor } from "../host.lil";
+import { EventHandler, emit } from "../core/event-handler.lil";
+
+// Precomputed const event names to avoid per-set string allocations on hot properties.
+const string EVT_SET = "set";
+const string EVT_SET_ENABLED = "set_enabled";
+
+JsValue onComponentSet = (this Component self, JsValue name, JsValue oldValue, JsValue newValue) => {
+  string ev = if (name === "enabled") { EVT_SET_ENABLED } else { "set_" + name };
+  if (self.hasEvent(ev)) {
+    emit(self, ev, name, oldValue, newValue);
+  }
+};
+
+void defineSchemaAccessor(JsValue obj, string name) {
+  Object.defineProperty(obj, name, object {
+    get: (this JsValue self) => self.data[name],
+    set: (this JsValue self, JsValue value) => {
+      JsValue data = self.data;
+      JsValue oldValue = data[name];
+      data[name] = value;
+      self.fire(EVT_SET, name, oldValue, value);
+    },
+    configurable: true
+  });
+}
+
+void buildAccessorsStatic(JsValue obj, JsValue schema) {
+  int len = (schema["length"] as float).toInt();
+  for (int i = 0; i < len; i++) {
+    JsValue descriptor = schema[i];
+    string name = if (typeof descriptor === "object") { descriptor.name as string } else { descriptor as string };
+    defineSchemaAccessor(obj, name);
+  }
+  obj._accessorsBuilt = true;
+}
+
+export sealed class Component extends EventHandler {
+  JsValue system;
+  JsValue entity;
+  bool _enabled = true;
+  // Dense per-system slot index (-1 when not registered in a ComponentSystem).
+  int slot = -1;
+
+  init(JsValue system, JsValue entity) {
+    super();
+    this.system = system;
+    this.entity = entity;
+
+    // Legacy path for external components (e.g. playcanvas-spine) that define a schema on their system.
+    JsValue schema = if (system.truthy()) { system.schema } else { null };
+    if (schema.truthy() && (schema["length"] as float) > 0.0 && !(this as JsValue)._accessorsBuilt.truthy()) {
+      (this as JsValue).buildAccessors(schema);
+    }
+
+    this.on(EVT_SET, onComponentSet, this as JsValue);
+    this.on(EVT_SET_ENABLED, (this as JsValue).onSetEnabled, this as JsValue);
+  }
+
+  void buildAccessors(JsValue schema) {
+    buildAccessorsStatic(this as JsValue, schema);
+  }
+
+  virtual void onSetEnabled(JsValue name, JsValue oldValue, JsValue newValue) {
+    if (oldValue !== newValue) {
+      if (this.entity.enabled.truthy()) {
+        if (newValue.truthy()) {
+          (this as JsValue).onEnable();
+        } else {
+          (this as JsValue).onDisable();
+        }
+      }
+    }
+  }
+
+  virtual void onEnable() {}
+
+  virtual void onDisable() {}
+
+  virtual void onPostStateChange() {}
+}
+export constructor Component;
+
+JsValue compCtor = Component as JsValue;
+compCtor.order = 0;
+defMethod(compCtor, "_buildAccessors", buildAccessorsStatic);
+
+JsValue compProto = compCtor.prototype;
+defAccessor(compProto, "data",
+  (this Component self) => {
+    JsValue rec = self.system.store[self.entity.guid];
+    return if (rec.truthy()) { rec.data } else { null };
+  });
+defAccessor(compProto, "enabled",
+  (this Component self) => self._enabled,
+  (this Component self, JsValue value) => {
+    bool oldValue = self._enabled;
+    self._enabled = value as bool;
+    emit(self, EVT_SET, "enabled", oldValue, value);
+  });

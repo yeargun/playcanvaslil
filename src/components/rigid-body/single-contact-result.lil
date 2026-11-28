@@ -1,0 +1,36 @@
+// Port of src/framework/components/rigid-body/single-contact-result.js (playcanvas v2.24.3).
+import { Vec3 } from "../../core/math/vec3.lil";
+
+export class SingleContactResult {
+  JsValue a;
+  JsValue b;
+  float impulse;
+  Vec3 localPointA;
+  Vec3 localPointB;
+  Vec3 pointA;
+  Vec3 pointB;
+  Vec3 normal;
+
+  init(JsValue a = undefined, JsValue b = undefined, JsValue contactPoint = undefined) {
+    if (a !== undefined || b !== undefined || contactPoint !== undefined) {
+      this.a = a;
+      this.b = b;
+      this.impulse = contactPoint.impulse as float;
+      this.localPointA = contactPoint.localPoint as Vec3;
+      this.localPointB = contactPoint.localPointOther as Vec3;
+      this.pointA = contactPoint.point as Vec3;
+      this.pointB = contactPoint.pointOther as Vec3;
+      this.normal = contactPoint.normal as Vec3;
+    } else {
+      this.a = null;
+      this.b = null;
+      this.impulse = 0.0;
+      this.localPointA = new Vec3();
+      this.localPointB = new Vec3();
+      this.pointA = new Vec3();
+      this.pointB = new Vec3();
+      this.normal = new Vec3();
+    }
+  }
+}
+export constructor SingleContactResult;
