@@ -122,8 +122,15 @@
       "depth": 0
     },
     "src/framework/components/sprite/sprite-animation-clip.js": {
-      "status": "todo",
-      "evidence": [],
+      "status": "converted",
+      "evidence": [
+        "upstream: full suite (311 files, 4815 tests: 4771 passed, 44 pending) matches baseline with core/event-handler.js, core/event-handle.js and sprite-animation-clip.js redirected (scripts/lanes/components/test-lane.mjs, build test/lanes/components/entries/sprite-clip.lil)",
+        "differential: test/lanes/components/sprite-animation-clip.differential.mjs, 30000 seeded cases / 1034831 ops identical (state via Object.is, listener counts, component call and event traces)",
+        "bench: benchmarks/lanes/components/sprite-animation-clip.bench.mjs, ratios 0.77-0.81 (process-isolated)",
+        "size loss: 1656 vs 1424 B brotli (compiler issue L3: accessor ABI)",
+        "verified pending: sprite rendering/UX check with the sprite component",
+        "not yet exported from src/components/index.lil (scaffolding not on main)"
+      ],
       "bytes": 15576,
       "depth": 0
     },

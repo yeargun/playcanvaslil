@@ -1,0 +1,416 @@
+// The public SpriteAnimationClip (upstream framework/components/sprite/sprite-animation-clip.js).
+//
+// Clip state is scalar (float time and frame, bool flags). The sprite, its atlas, the owning SpriteComponent and
+// the asset registry belong to other lanes and are still upstream objects, reached through the extern classes
+// below. Event listeners are module-level functions with the clip as receiver, so each one has a single identity
+// and `off(name, fn, clip)` finds the function `on` registered, as upstream's prototype methods do.
+
+import extern { Asset as HostAsset } from "../../../upstream/engine/src/framework/asset/asset.js";
+extern JsValue HostAsset;
+
+import { Object, publishNames } from "../../host.lil";
+import { EventHandler } from "../../core/event-handler.lil";
+
+extern class EventHandleHost { void off(); }
+
+extern class TextureAtlasHost {
+  JsValue texture;
+  void on(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+}
+
+extern class SpriteHost {
+  JsValue[] frameKeys;
+  TextureAtlasHost? atlas;
+  int renderMode;
+  EventHandleHost on(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+}
+
+extern class AssetHost {
+  JsValue id;
+  SpriteHost? resource;
+  JsValue data;
+  void on(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+}
+
+extern class AssetRegistryHost {
+  AssetHost? get(JsValue id);
+  void load(AssetHost asset);
+  void on(string name, JsValue callback, JsValue scope);
+  void once(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+}
+
+extern class AppHost { AssetRegistryHost assets; }
+extern class SystemHost { AppHost app; }
+extern class EntityHost { bool enabled; }
+
+extern class MeshInstanceHost {
+  void setParameter(string name, JsValue data);
+  void deleteParameter(string name);
+}
+
+extern class SpriteComponentHost {
+  JsValue currentClip;
+  MeshInstanceHost? _meshInstance;
+  float speed;
+  bool enabled;
+  EntityHost entity;
+  SystemHost system;
+  void addToLayers();
+  void removeFromLayers();
+  void _showFrame(float frame);
+  void fire(string name, JsValue clip);
+}
+
+// Sprite render mode SPRITE_RENDERMODE_SIMPLE (scene/constants.js).
+const int RENDERMODE_SIMPLE = 0;
+const float MIN_VALUE = 5e-324;
+
+// `x` as a JavaScript condition: false for 0 and NaN.
+bool truthy(float x) {
+  return x != 0.0 && x == x;
+}
+
+// Upstream's `fps || Number.MIN_VALUE`: the divisor that turns a frame into a time.
+float frameRate(SpriteAnimationClip clip) {
+  if (truthy(clip.fps)) return clip.fps;
+  return MIN_VALUE;
+}
+
+void emit(EventHandler target, string name) {
+  target.fire(name, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined);
+}
+
+// Listeners, invoked by the host EventHandlers with the clip as `this`.
+JsValue onSpriteAssetAdded = (this SpriteAnimationClip self, AssetHost asset) => {
+  self._component.system.app.assets.off("add:" + asset.id, onSpriteAssetAdded, self as JsValue);
+  if (self._spriteAsset === asset.id) self._bindSpriteAsset(asset);
+};
+
+JsValue onSpriteAssetLoad = (this SpriteAnimationClip self, AssetHost asset) => {
+  self._onSpriteAssetLoad(asset);
+};
+
+// The atlas arrived: retry the sprite asset.
+JsValue onTextureAtlasLoad = (this SpriteAnimationClip self, JsValue atlasAsset) => {
+  JsValue spriteAsset = self._spriteAsset;
+  if (spriteAsset instanceof HostAsset) self._onSpriteAssetLoad(spriteAsset as AssetHost);
+  else {
+    AssetHost? asset = self._component.system.app.assets.get(spriteAsset);
+    if (asset != null) self._onSpriteAssetLoad(asset);
+    else (asset as JsValue).resource; // dereferences the missing asset: upstream's TypeError
+  }
+};
+
+JsValue onSpriteAssetRemove = (this SpriteAnimationClip self, JsValue asset) => {
+  setSprite(self, null);
+};
+
+// Re-created meshes: show the current frame again.
+JsValue onSpriteMeshesChange = (this SpriteAnimationClip self) => {
+  if (self._component.currentClip === self as JsValue) self._component._showFrame(self._frame);
+};
+
+// A changed pixels-per-unit only matters to 9-sliced sprites.
+JsValue onSpritePpuChanged = (this SpriteAnimationClip self) => {
+  if (self._component.currentClip !== self as JsValue) return;
+  SpriteHost? sprite = self._sprite;
+  if (sprite != null && sprite.renderMode != RENDERMODE_SIMPLE) self._component._showFrame(self._frame);
+};
+
+export class SpriteAnimationClip extends EventHandler {
+  EventHandleHost? _evtSetMeshes = null;
+  SpriteComponentHost _component;
+  float _frame = 0.0;
+  SpriteHost? _sprite = null;
+  JsValue _spriteAsset = null;
+  bool _playing = false;
+  bool _paused = false;
+  float _time = 0.0;
+  JsValue name;
+  float fps = 0.0;
+  bool loop = false;
+
+  init(SpriteComponentHost component, JsValue data) {
+    super();
+    this._component = component;
+    JsValue fps = data.fps;
+    if (fps.truthy()) this.fps = fps as float;
+    this.loop = data.loop.truthy();
+    this.name = data.name;
+    setSpriteAsset(this, data.spriteAsset);
+  }
+
+  void _bindSpriteAsset(AssetHost asset) {
+    JsValue self = this as JsValue;
+    asset.on("load", onSpriteAssetLoad, self);
+    asset.on("remove", onSpriteAssetRemove, self);
+    if (asset.resource != null) this._onSpriteAssetLoad(asset);
+    else this._component.system.app.assets.load(asset);
+  }
+
+  void _unbindSpriteAsset(AssetHost? asset) {
+    if (asset == null) return;
+    JsValue self = this as JsValue;
+    asset.off("load", onSpriteAssetLoad, self);
+    asset.off("remove", onSpriteAssetRemove, self);
+    SpriteHost? sprite = asset.resource;
+    if (sprite != null && sprite.atlas == null) {
+      this._component.system.app.assets.off("load:" + asset.data.textureAtlasAsset, onTextureAtlasLoad, self);
+    }
+  }
+
+  // A loaded sprite needs its texture atlas: set it now, or wait for the atlas asset to load first.
+  void _onSpriteAssetLoad(AssetHost asset) {
+    SpriteHost? sprite = asset.resource;
+    if (sprite == null) {
+      setSprite(this, null);
+    } else if (sprite.atlas == null) {
+      string event = "load:" + asset.data.textureAtlasAsset;
+      AssetRegistryHost assets = this._component.system.app.assets;
+      JsValue self = this as JsValue;
+      assets.off(event, onTextureAtlasLoad, self);
+      assets.once(event, onTextureAtlasLoad, self);
+    } else {
+      setSprite(this, sprite);
+    }
+  }
+
+  void _update(float dt) {
+    if (this.fps == 0.0) return;
+    if (!this._playing || this._paused || this._sprite == null) return;
+    float dir = 1.0;
+    if (this.fps < 0.0) dir = -1.0;
+    float time = this._time + dt * this._component.speed * dir;
+    float duration = clipDuration(this);
+    bool end = time > duration || time < 0.0;
+    this._setTime(time);
+    SpriteHost? sprite = this._sprite;
+    float frame = 0.0;
+    if (sprite != null) frame = (sprite.frameKeys.length * this._time / duration).floor();
+    if (frame !== this._frame) this._setFrame(frame);
+    if (!end) return;
+    if (this.loop) {
+      emit(this, "loop");
+      this._component.fire("loop", this as JsValue);
+    } else {
+      this._playing = false;
+      this._paused = false;
+      emit(this, "end");
+      this._component.fire("end", this as JsValue);
+    }
+  }
+
+  // Sets the time, wrapping it into [0, duration] when looping and clamping it otherwise.
+  void _setTime(float value) {
+    this._time = value;
+    float duration = clipDuration(this);
+    if (this._time < 0.0) {
+      if (this.loop) this._time = this._time % duration + duration;
+      else this._time = 0.0;
+    } else if (this._time > duration) {
+      if (this.loop) this._time = this._time % duration;
+      else this._time = duration;
+    }
+  }
+
+  void _setFrame(float value) {
+    SpriteHost? sprite = this._sprite;
+    float frame = value;
+    if (sprite != null) {
+      // math.clamp to the sprite's frames, in its comparison order (NaN stays NaN).
+      float last = sprite.frameKeys.length - 1;
+      if (frame >= last) frame = last;
+      else if (frame <= 0.0) frame = 0.0;
+    }
+    this._frame = frame;
+    if (this._component.currentClip === this as JsValue) this._component._showFrame(this._frame);
+  }
+
+  void _destroy() {
+    if (this._spriteAsset.truthy()) {
+      this._unbindSpriteAsset(this._component.system.app.assets.get(this._spriteAsset));
+    }
+    if (this._sprite != null) setSprite(this, null);
+    if (this._spriteAsset.truthy()) setSpriteAsset(this, null);
+  }
+
+  void play() {
+    if (this._playing) return;
+    this._playing = true;
+    this._paused = false;
+    setFrameAndTime(this, 0.0);
+    emit(this, "play");
+    this._component.fire("play", this as JsValue);
+  }
+
+  void pause() {
+    if (!this._playing || this._paused) return;
+    this._paused = true;
+    emit(this, "pause");
+    this._component.fire("pause", this as JsValue);
+  }
+
+  void resume() {
+    if (!this._paused) return;
+    this._paused = false;
+    emit(this, "resume");
+    this._component.fire("resume", this as JsValue);
+  }
+
+  void stop() {
+    if (!this._playing) return;
+    this._playing = false;
+    this._paused = false;
+    this._time = 0.0;
+    setFrameAndTime(this, 0.0);
+    emit(this, "stop");
+    this._component.fire("stop", this as JsValue);
+  }
+}
+export constructor SpriteAnimationClip;
+
+float clipDuration(SpriteAnimationClip clip) {
+  SpriteHost? sprite = clip._sprite;
+  if (sprite == null) return 0.0;
+  float fps = frameRate(clip);
+  return sprite.frameKeys.length / fps.abs();
+}
+
+// The `frame` setter: show the frame, then move time to its start.
+void setFrameAndTime(SpriteAnimationClip clip, float value) {
+  clip._setFrame(value);
+  clip._setTime(clip._frame / frameRate(clip));
+}
+
+// The `time` setter: set the time, then show the frame it falls in.
+void setTimeAndFrame(SpriteAnimationClip clip, float value) {
+  clip._setTime(value);
+  SpriteHost? sprite = clip._sprite;
+  if (sprite != null) {
+    float last = sprite.frameKeys.length - 1;
+    setFrameAndTime(clip, last.min((clip._time * clip.fps.abs()).floor()));
+  } else {
+    setFrameAndTime(clip, 0.0);
+  }
+}
+
+void setSprite(SpriteAnimationClip clip, SpriteHost? value) {
+  SpriteHost? old = clip._sprite;
+  JsValue self = clip as JsValue;
+  if (old != null) {
+    EventHandleHost? handle = clip._evtSetMeshes;
+    if (handle != null) handle.off();
+    clip._evtSetMeshes = null;
+    old.off("set:pixelsPerUnit", onSpritePpuChanged, self);
+    old.off("set:atlas", onSpriteMeshesChange, self);
+    TextureAtlasHost? atlas = old.atlas;
+    if (atlas != null) atlas.off("set:texture", onSpriteMeshesChange, self);
+  }
+
+  clip._sprite = value;
+  if (value != null) {
+    clip._evtSetMeshes = value.on("set:meshes", onSpriteMeshesChange, self);
+    value.on("set:pixelsPerUnit", onSpritePpuChanged, self);
+    value.on("set:atlas", onSpriteMeshesChange, self);
+    TextureAtlasHost? atlas = value.atlas;
+    if (atlas != null) atlas.on("set:texture", onSpriteMeshesChange, self);
+  }
+
+  SpriteComponentHost component = clip._component;
+  if (component.currentClip !== self) return;
+  TextureAtlasHost? atlas = null;
+  if (value != null) atlas = value.atlas;
+  if (atlas == null) {
+    // Clearing the sprite: drop the old texture parameters and hide the component.
+    MeshInstanceHost? mi = component._meshInstance;
+    if (mi != null) {
+      mi.deleteParameter("texture_emissiveMap");
+      mi.deleteParameter("texture_opacityMap");
+    }
+    component.removeFromLayers();
+    return;
+  }
+  JsValue texture = atlas.texture;
+  if (texture.truthy()) {
+    MeshInstanceHost? mi = component._meshInstance;
+    if (mi != null) {
+      mi.setParameter("texture_emissiveMap", texture);
+      mi.setParameter("texture_opacityMap", texture);
+    }
+    if (component.enabled && component.entity.enabled) component.addToLayers();
+  }
+  // Re-derive the frame from the time when there is one (fps 0 would make the time Infinity), else re-show it.
+  if (truthy(clip._time) && truthy(clip.fps)) setTimeAndFrame(clip, clip._time);
+  else setFrameAndTime(clip, clip._frame);
+}
+
+void setSpriteAsset(SpriteAnimationClip clip, JsValue value) {
+  AssetRegistryHost assets = clip._component.system.app.assets;
+  JsValue id = value;
+  if (value instanceof HostAsset) id = value.id;
+  if (clip._spriteAsset === id) return;
+
+  if (clip._spriteAsset.truthy()) {
+    AssetHost? prev = assets.get(clip._spriteAsset);
+    if (prev != null) clip._unbindSpriteAsset(prev);
+  }
+  clip._spriteAsset = id;
+  if (!id.truthy()) {
+    setSprite(clip, null);
+    return;
+  }
+  AssetHost? asset = assets.get(id);
+  if (asset == null) {
+    setSprite(clip, null);
+    assets.on("add:" + id, onSpriteAssetAdded, clip as JsValue);
+  } else {
+    clip._bindSpriteAsset(asset);
+  }
+}
+
+JsValue clipCtor = SpriteAnimationClip as JsValue;
+clipCtor.EVENT_PLAY = "play";
+clipCtor.EVENT_PAUSE = "pause";
+clipCtor.EVENT_RESUME = "resume";
+clipCtor.EVENT_STOP = "stop";
+clipCtor.EVENT_END = "end";
+clipCtor.EVENT_LOOP = "loop";
+
+JsValue clipProto = clipCtor.prototype;
+Object.defineProperty(clipProto, "duration", object {
+  get: (this SpriteAnimationClip self) => clipDuration(self),
+  configurable: true
+});
+Object.defineProperty(clipProto, "frame", object {
+  get: (this SpriteAnimationClip self) => self._frame,
+  set: (this SpriteAnimationClip self, float value) => { setFrameAndTime(self, value); },
+  configurable: true
+});
+Object.defineProperty(clipProto, "isPaused", object {
+  get: (this SpriteAnimationClip self) => self._paused,
+  configurable: true
+});
+Object.defineProperty(clipProto, "isPlaying", object {
+  get: (this SpriteAnimationClip self) => self._playing,
+  configurable: true
+});
+Object.defineProperty(clipProto, "sprite", object {
+  get: (this SpriteAnimationClip self) => self._sprite,
+  set: (this SpriteAnimationClip self, SpriteHost? value) => { setSprite(self, value); },
+  configurable: true
+});
+Object.defineProperty(clipProto, "spriteAsset", object {
+  get: (this SpriteAnimationClip self) => self._spriteAsset,
+  set: (this SpriteAnimationClip self, JsValue value) => { setSpriteAsset(self, value); },
+  configurable: true
+});
+Object.defineProperty(clipProto, "time", object {
+  get: (this SpriteAnimationClip self) => self._time,
+  set: (this SpriteAnimationClip self, float value) => { setTimeAndFrame(self, value); },
+  configurable: true
+});
+publishNames(clipProto);
