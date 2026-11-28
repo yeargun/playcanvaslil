@@ -41,6 +41,11 @@ const suite = 'upstream suite matches baseline with the file redirected (leaves.
 const ported = {
     'scene/shader-lib/chunk-utils.js': ['verified', `src/shaderlib/chunk-utils.lil; differential: every encoding, equal results; ${suite}`],
     'scene/shader-pass.js': ['verified', `src/shaderlib/shader-pass.lil; differential: pass tables, defines in order, per-device cache, user options; ${suite}`],
+    'scene/shader-lib/shader-chunks.js': ['verified', `src/shaderlib/shader-chunks.lil (maps are upstream's ShaderChunkMap, C6); differential: per-device/language maps, 60 random edit sequences of key/useWGSL/isDirty/version/entries, copy, registerValidation; ${suite}`],
+    'scene/shader-lib/get-program-library.js': ['verified', `src/shaderlib/get-program-library.lil; differential: unset device throws as upstream, first library kept; ${suite}`],
+    'scene/shader-lib/programs/shader-generator.js': ['verified', `src/shaderlib/shader-generator.lil; differential: definesHash of 400 random define maps (mixed value types, escapes) equal; ${suite}`],
+    'scene/shader-lib/programs/lit-options-utils.js': ['verified', `src/shaderlib/lit-options-utils.lil; differential: generateKey/generateLightsKey of 300 randomly edited options (sparse lights, chunk keys, user props) equal; ${suite}`],
+    'scene/shader-lib/programs/lit-shader-options.js': ['verified', `src/shaderlib/lit-shader-options.lil; differential: own keys in order, every default value and type equal; ${suite}`],
     'scene/camera-shader-params.js': ['converted', `src/shaderlib/camera-shader-params.lil; differential: 20 runs x 300 random setters, defines/getters/markDirty calls equal, hash equality classes equal (hash value is internal and differs); ${suite}`]
 };
 

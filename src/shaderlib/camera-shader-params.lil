@@ -8,6 +8,7 @@
 // `markDirty` through the instance, as upstream does, so a patched `markDirty` observes every
 // invalidation.
 
+import { hashStep, hashText } from "./hash";
 import { FogType, Gamma, Tonemap, fogDefineNames, fogFromName, gammaNames, tonemapNames } from "./scene-constants";
 
 extern JsValue Object;
@@ -23,16 +24,6 @@ flags enum CameraFlags: int {
 
 // the empty set (a flag enum has no spelling for it yet; lane doc, compiler issue C5)
 const CameraFlags noCameraFlags = CameraFlags.SrgbRenderTarget ^ CameraFlags.SrgbRenderTarget;
-
-// one step of upstream's string hash (`core/hash.js` hashCode), on an int
-int hashStep(int hash, int value) {
-  return ((hash << 5) - hash + value) | 0;
-}
-
-int hashString(int hash, string text) {
-  for (int i = 0; i < text.length; i++) hash = hashStep(hash, text.charCodeAt(i));
-  return hash;
-}
 
 export class CameraShaderParams {
   int gamma;
@@ -76,8 +67,8 @@ export class CameraShaderParams {
       // the scalar parameters packed into disjoint bits (GAMMA_* and TONEMAP_* fit 8 bits each),
       // so they never collide with each other; the names are hashed on top
       int hash = (this.gamma & 255) | ((this.tonemap & 255) << 8) | (this.fogType.abi << 16) | (this.flags.abi << 19);
-      if (this.fogType == FogType.Custom) hash = hashString(hash, this.fogName);
-      for (string name of this.sceneTextureNames) hash = hashString(hashStep(hash, 45), name); // '-' separates
+      if (this.fogType == FogType.Custom) hash = hashText(hash, this.fogName);
+      for (string name of this.sceneTextureNames) hash = hashText(hashStep(hash, 45), name); // '-' separates
       this.hashValue = hash;
       this.hashValid = true;
     }

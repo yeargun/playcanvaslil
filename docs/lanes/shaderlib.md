@@ -9,7 +9,9 @@ Ledger: `docs/lanes/shaderlib.status.json`, written by `node scripts/lanes/shade
 | GLSL/WGSL chunks + 8 collections | 532 | 948,208 | generated from v2.24.3; byte-identical differential; redirect pending scaffolding |
 | `chunk-validation.js` (dev-only) | 1 | ~6 K | todo, ported with `ShaderChunks` |
 | `chunk-utils.js` | 1 | 686 | verified (differential + upstream suite redirected) |
-| program generators, library, utils (`shader-lib/*.js`, `programs/*`) | 13 | ~103 K | todo (design below) |
+| `shader-chunks`, `get-program-library`, `programs/{shader-generator,lit-options-utils,lit-shader-options}` | 5 | 14,919 | verified (differential + upstream suite redirected), round 3 |
+| `shader-chunk-map.js` | 1 | 5,034 | todo: blocked on C6 (a LilScript class cannot extend the host `Map`); imported from upstream |
+| program generators, library, utils (rest of `shader-lib/*.js`, `programs/*`) | 7 | ~83 K | todo (design below) |
 | materials | 16 | 265,149 | todo (design below) |
 | `shader-pass.js` | 1 | 6,178 | verified (differential + upstream suite redirected) |
 | `camera-shader-params.js` | 1 | 10,402 | converted (suite redirected; differential equal except the internal hash value, see below) |
@@ -24,8 +26,9 @@ Ledger: `docs/lanes/shaderlib.status.json`, written by `node scripts/lanes/shade
   [--effort N] [--no-suite]` builds `test/lanes/shaderlib/leaves.entry.lil` (the hand-written ports not
   yet wired into the package), runs the differential against upstream, then the unchanged upstream suite
   with those files redirected (`test/redirect-loader.mjs`) and compares every test with
-  `test/upstream-baseline.json`. Last run (round 2): 4,167 differential checks equal, 1,540 hash classes
-  equal; suite 4,815 tests, 0 failed, 44 pending, identical to the baseline (184 s).
+  `test/upstream-baseline.json`. Last run (round 3, 8 files redirected): 5,717 differential checks
+  equal, 1,540 hash classes equal; suite 4,815 tests, 0 failed, 44 pending, identical to the baseline
+  (117 s). The leaves build at `--effort 16` is 9,104 B raw, 3,456 B gzip.
 
 - `node scripts/lanes/shaderlib/gen-chunks.mjs [--check]` regenerates `src/shaderlib/chunks/**` from the
   upstream submodule. It imports every upstream chunk module in Node, so the strings are upstream's exact
@@ -166,6 +169,13 @@ Stable now:
 - `src/shaderlib/chunks/{glsl,wgsl}/collections.lil`: `shaderChunkNames{GLSL,WGSL}` /
   `shaderChunkCode{GLSL,WGSL}`, and the same pairs for `compose`, `particle`, `gsplat`. The framework
   lane's `AppBase` registers defaults by iterating these (replaces `ShaderChunks.get(...).add(obj)`).
+- `shader-chunks.lil`: `chunksOf(device, language?)` (= `ShaderChunks.get`), `registerValidation`.
+- `get-program-library.lil`: `getProgramLibrary(device)`, `setProgramLibrary(device, library)`.
+- `shader-generator.lil`: `definesHash(Map<string, JsValue>) -> int`, upstream's value exactly.
+- `lit-options-utils.lil`: `generateKey(options)`, `generateLightsKey(options)` (string keys; the int
+  key path replaces them on the common path later).
+- `hash.lil`: `hashCode(string?)`, `hashText(hash, text)`, `hashStep(hash, word)` (core's `hashCode`
+  until the integrator converts `core/hash.js`).
 
 Planned (signatures fixed when converted; other lanes import from `src/shaderlib/index.lil`):
 - `Material`: `getShaderVariant(params)`, `prepareForRender(device, scene)`, `setParameters(device,
@@ -188,9 +198,9 @@ copies.
 ## Conversion order (leaves first)
 
 1. Chunks + collections (done, generated).
-2. `chunk-utils`, `shader-pass`, `camera-shader-params`, `shader-chunk-map`, `shader-chunks`,
-   `get-program-library`, `lit-shader-options`, `lit-options-utils`, `shader-generator`
-   (+ `chunk-validation`). All leaves over core/graphics.
+2. Done (rounds 2–3): `chunk-utils`, `shader-pass`, `camera-shader-params`, `shader-chunks`,
+   `get-program-library`, `lit-shader-options`, `lit-options-utils`, `shader-generator`. Pending:
+   `shader-chunk-map` (C6), `chunk-validation` (dev-only).
 3. `program-library`, `shader-utils`, `material-property`, `material-uniform-buffer-layout`,
    `standard-material-options`, `lit-material-options`, `shader-generator-shader`.
 4. `lit-shader`, `lit`, `particle`, `standard` (programs).
@@ -250,6 +260,32 @@ Workarounds for C3–C5 are in the converted leaves; each goes away when the lan
   CameraFlags.SrgbRenderTarget ^ CameraFlags.SrgbRenderTarget;` is the workaround (language docs say zero
   is valid, but there is no `CameraFlags.none`/`CameraFlags()` literal, and `.from(0)` is optional-typed).
 
+- **C6. A class cannot extend the host `Map`.** `ShaderChunkMap extends Map` is public (users call
+  `set`/`get`, iterate, test `instanceof Map`). `extern class Map { init(); ... }` is shadowed by the
+  builtin generic (`type Map expects 2 type arguments`), `extern class Map<K, V>` and
+  `extends Map<string, string>` give "`extends` requires a class type", and an extern class cannot take
+  another host name. Overriding `set`/`delete`/`clear` also needs `super.set(...)`, which does not parse
+  ("expected `(` after `super`"). Repro:
+  ```
+  export class M extends Map<string, string> {
+    init() { super(); }
+    M set(string k, string v) { super.set(k, v); return this; }
+  }
+  ```
+  Workaround: `shader-chunk-map.js` stays upstream (external import in `src/shaderlib/upstream.lil`);
+  `ShaderChunks` constructs it as a `JsValue`.
+- **C7. `T[]` has no `sort`.** `string[] names; names.sort(cmp)` gives "array has no member `sort`".
+  Workaround: `src/shaderlib/sort.lil` (insertion sort; only short name lists on cache misses).
+- **C8. A `string?` class field initialized to `null` is not an own property.** `export class O {
+  string? e = null; }` emits no `e` property, so `Object.keys(new O())` lacks it, while upstream's
+  `reflectionEncoding = null` is an own property that the lit variant key walks. Workaround: those
+  three `LitShaderOptions` fields are `JsValue = null`. (Possibly intended by the unified-absence
+  rule; then the contract needs a spelling for "own property holding null".)
+- **C9. R12 forms that do not parse or check yet:** `int(v)` on a `JsValue` ("expected expression";
+  R12 lists `T(v)` as the explicit conversion), `v.a?.b` on a `JsValue` ("optional access requires a
+  nullable receiver"), and `v.length as int` ("view it as `JsValue` first"; `length` is still typed
+  `float`). Workarounds: `as int` views, explicit `!= null` tests, a `float` loop bound.
+
 ## Requests to the integrator
 
 - **R0 (scaffolding)**: per-lane redirect in `scripts/test-upstream.mjs` that reads
@@ -265,9 +301,11 @@ Workarounds for C3–C5 are in the converted leaves; each goes away when the lan
   `TONEMAP_*`, `FOG_*`, `lightTypeNames`, `gammaNames`, `tonemapNames`, `shadowTypeInfo` names/vsm).
 - **R3**: the round prompt asks lanes to start with `node scripts/agent/whereami.mjs` per `AGENTS.md`;
   neither exists on `main` yet.
+- **R1c**: fold C6–C9 into `docs/compiler-issues.md`.
 - **R4**: when wiring `src/shaderlib/index.lil`, export `ChunkUtils`, `ShaderPass`, `ShaderPassInfo`,
-  `CameraShaderParams` (with `export constructor`) and add `scene/shader-lib/chunk-utils.js`,
-  `scene/shader-pass.js`, `scene/camera-shader-params.js` to the package redirect. Until then
+  `CameraShaderParams`, `ShaderChunks`, `ShaderGenerator`, `LitOptionsUtils`, `LitShaderOptions`
+  (with `export constructor`) and `getProgramLibrary`/`setProgramLibrary`, and add their upstream files
+  (the list `REDIRECTED` in `test/lanes/shaderlib/leaves.test.mjs`) to the package redirect. Until then
   `test/lanes/shaderlib/leaves.entry.lil` is the lane's entry.
 
 ## Requests to other lanes

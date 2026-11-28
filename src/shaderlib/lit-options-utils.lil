@@ -1,0 +1,65 @@
+// Port of upstream scene/shader-lib/programs/lit-options-utils.js: the cache key of a set of lit
+// shader options.
+//
+// The key is over every own enumerable property, because `onUpdateShader` callbacks may add their
+// own to the options, so it reads the options dynamically. The program generators build it only on
+// a variant cache miss.
+
+import { LightType } from "./scene-constants";
+import { sortNames } from "./sort";
+
+extern JsValue Object;
+
+/** The key of the lights in their slots, as upstream (`lights:` then `slot:key,` per light). */
+export string generateLightsKey(JsValue options) {
+  // a light's slot is part of the shader it generates (light<N>_ names), and the lights array is
+  // sparse, so the slot goes into the key
+  JsValue lights = options.lights;
+  bool clustered = options.clusteredLightingEnabled.truthy();
+  string key = "lights:";
+  float count = lights.length;
+  for (int i = 0; i < count; i++) {
+    JsValue light = lights[i];
+    if (light.truthy() && (!clustered || light._type === LightType.Directional.abi)) {
+      key += `${i}:${light.key as string},`;
+    }
+  }
+  return key;
+}
+
+/** `lit` and one line per option, in property-name order. */
+export string generateKey(JsValue options) {
+  string[] names = Object.keys(options) as string[];
+  sortNames(names);
+  string key = "lit";
+  for (int i = 0; i < names.length; i++) {
+    string name = names[i];
+    if (i > 0) key += "\n";
+    if (name == "shaderChunks") {
+      // `shaderChunks?.key ?? ''`
+      JsValue chunks = options.shaderChunks;
+      if (chunks != null) {
+        JsValue chunksKey = chunks.key;
+        if (chunksKey != null) key += chunksKey as string;
+      }
+    } else if (name == "lights") {
+      key += generateLightsKey(options);
+    } else {
+      key += (name as JsValue + options[name]) as string;
+    }
+  }
+  return key;
+}
+
+// public shape: upstream exports a plain object with the two functions
+export class LitOptionsUtils {
+  init() {}
+}
+export constructor LitOptionsUtils;
+
+void installStatics() {
+  JsValue utils = LitOptionsUtils as JsValue;
+  utils.generateKey = (JsValue options) => generateKey(options);
+  utils.generateLightsKey = (JsValue options) => generateLightsKey(options);
+}
+installStatics();

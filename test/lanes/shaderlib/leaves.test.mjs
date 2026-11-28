@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// Lane test for the converted shaderlib leaves (chunk-utils, shader-pass, camera-shader-params):
+// Lane test for the converted shaderlib leaves (chunk-utils, shader-pass, camera-shader-params,
+// shader-chunks, get-program-library, shader-generator, lit-options-utils, lit-shader-options):
 //   1. builds test/lanes/shaderlib/leaves.entry.lil;
 //   2. differential: the same inputs through upstream and through the build give equal results
 //      (defines in insertion order, getters, pass tables; hash equality classes);
-//   3. the upstream suite, unchanged, with the three upstream files redirected to the build, must
+//   3. the upstream suite, unchanged, with those upstream files redirected to the build, must
 //      give the pass list of test/upstream-baseline.json.
 //
 // Usage: LILSCRIPT_COMPILER=~/eddocu-work/playcanvaslil/lilc node test/lanes/shaderlib/leaves.test.mjs [--effort N] [--no-suite]
@@ -22,6 +23,11 @@ const effortArg = process.argv.indexOf('--effort');
 const profile = effortArg > 0 ? ['--effort', process.argv[effortArg + 1]] : ['--profile', 'dev'];
 
 export const REDIRECTED = [
+    'src/scene/shader-lib/shader-chunks.js',
+    'src/scene/shader-lib/get-program-library.js',
+    'src/scene/shader-lib/programs/shader-generator.js',
+    'src/scene/shader-lib/programs/lit-options-utils.js',
+    'src/scene/shader-lib/programs/lit-shader-options.js',
     'src/scene/shader-lib/chunk-utils.js',
     'src/scene/shader-pass.js',
     'src/scene/camera-shader-params.js'
@@ -40,7 +46,12 @@ const ours = await import(pathToFileURL(build).href);
 const up = {
     ...(await import(pathToFileURL(path.join(engine, 'src/scene/shader-lib/chunk-utils.js')).href)),
     ...(await import(pathToFileURL(path.join(engine, 'src/scene/shader-pass.js')).href)),
-    ...(await import(pathToFileURL(path.join(engine, 'src/scene/camera-shader-params.js')).href))
+    ...(await import(pathToFileURL(path.join(engine, 'src/scene/camera-shader-params.js')).href)),
+    ...(await import(pathToFileURL(path.join(engine, 'src/scene/shader-lib/shader-chunks.js')).href)),
+    ...(await import(pathToFileURL(path.join(engine, 'src/scene/shader-lib/get-program-library.js')).href)),
+    ...(await import(pathToFileURL(path.join(engine, 'src/scene/shader-lib/programs/shader-generator.js')).href)),
+    ...(await import(pathToFileURL(path.join(engine, 'src/scene/shader-lib/programs/lit-options-utils.js')).href)),
+    ...(await import(pathToFileURL(path.join(engine, 'src/scene/shader-lib/programs/lit-shader-options.js')).href))
 };
 
 const failures = [];
@@ -130,6 +141,99 @@ for (let run = 0; run < 20; run++) {
             ourHashToUp.set(hl, hu);
         }
     }
+}
+
+// ---- ShaderGenerator.definesHash: random define maps (insertion order shuffled, mixed value types)
+{
+    const names = ['A', 'B', 'SCENE_TEXTURE_X', '{SCENE_TEXTURE_X_SLOT}', 'a', 'Z_1', 'é', 'LIT_"Q"', 'x\ny', '', 'TONEMAP', 'GAMMA', 'FOG'];
+    const values = ['', '1', 'NONE', 'with "quotes"', 'line\nbreak', 'ü ', 0, 1, -2.5, 1e21, NaN, true, false, undefined];
+    for (let n = 0; n < 400; n++) {
+        const m = new Map();
+        const count = rand(names.length + 1);
+        for (let i = 0; i < count; i++) m.set(pick(names), pick(values));
+        same(`definesHash #${n}`, up.ShaderGenerator.definesHash(m), ours.ShaderGenerator.definesHash(m));
+    }
+    same('ShaderGenerator subclassable', typeof class extends ours.ShaderGenerator {}, 'function');
+}
+
+// ---- LitShaderOptions defaults, LitOptionsUtils keys over random option edits
+{
+    const a = new up.LitShaderOptions(), b = new ours.LitShaderOptions();
+    same('LitShaderOptions keys', Object.keys(a), Object.keys(b));
+    for (const k of Object.keys(a)) same(`LitShaderOptions.${k}`, [typeof a[k], a[k]], [typeof b[k], b[k]]);
+    same('LitShaderOptions userAttributes prototype', Object.getPrototypeOf(a.userAttributes) === Object.prototype, Object.getPrototypeOf(b.userAttributes) === Object.prototype);
+    same('LitShaderOptions fresh lights', a.lights !== new up.LitShaderOptions().lights, b.lights !== new ours.LitShaderOptions().lights);
+
+    const keys = Object.keys(a);
+    const light = (type, key) => ({ _type: type, key });
+    const valueFor = (k) => {
+        const v = a[k];
+        if (typeof v === 'boolean') return rand(2) === 0;
+        if (typeof v === 'number') return pick([0, 1, 2, 3, -1, 7, 0.5]);
+        if (k === 'lights') {
+            const l = [];
+            for (let i = rand(5); i > 0; i--) l[rand(6)] = pick([light(0, 11), light(1, 22), light(2, 33), light(0, 'k'), null]);
+            return l;
+        }
+        if (k === 'shaderChunks') return pick([null, undefined, { key: 'GLSL:a=1|WGSL:|API:' }, { key: undefined }, {}]);
+        if (k === 'userAttributes') return pick([{}, { vertex_a: 'ATTR8' }]);
+        return pick([null, 'none', 'linear', 'srgb', 'constant', 'envAtlasHQ']);
+    };
+    for (let n = 0; n < 300; n++) {
+        const pu = new up.LitShaderOptions(), pl = new ours.LitShaderOptions();
+        for (let i = rand(12); i > 0; i--) {
+            const k = pick(keys), v = valueFor(k);
+            pu[k] = v; pl[k] = v;
+        }
+        if (rand(4) === 0) { pu.userProp = n; pl.userProp = n; } // onUpdateShader may add its own
+        same(`generateKey #${n}`, up.LitOptionsUtils.generateKey(pu), ours.LitOptionsUtils.generateKey(pl));
+        same(`generateLightsKey #${n}`, up.LitOptionsUtils.generateLightsKey(pu), ours.LitOptionsUtils.generateLightsKey(pl));
+    }
+}
+
+// ---- ShaderChunks: per-device maps, keys, dirty state and copy (both over upstream's ShaderChunkMap)
+{
+    const du = device(), dl = device();
+    for (const lang of [undefined, 'glsl', 'wgsl']) {
+        const mu = up.ShaderChunks.get(du, lang), ml = ours.ShaderChunks.get(dl, lang);
+        same(`ShaderChunks.get(${lang}) cached`, mu === up.ShaderChunks.get(du, lang), ml === ours.ShaderChunks.get(dl, lang));
+        same(`ShaderChunks.get(${lang}) is a Map`, mu instanceof Map, ml instanceof Map);
+    }
+    same('ShaderChunks glsl != wgsl', up.ShaderChunks.get(du) !== up.ShaderChunks.get(du, 'wgsl'), ours.ShaderChunks.get(dl) !== ours.ShaderChunks.get(dl, 'wgsl'));
+    const observe = c => [c.key, c.useWGSL, c.isDirty(), c.version, [...c.glsl], [...c.wgsl]];
+    for (let n = 0; n < 60; n++) {
+        const cu = new up.ShaderChunks(), cl = new ours.ShaderChunks();
+        same(`ShaderChunks fields #${n}`, Object.keys(cu), Object.keys(cl));
+        for (let i = rand(10); i > 0; i--) {
+            const op = rand(6), lang = pick(['glsl', 'wgsl']), name = pick(['litMainPS', 'diffusePS', 'aVS', 'zPS']), code = pick(['', 'void main() {}', 'x', '// y']);
+            if (op <= 2) { cu[lang].set(name, code); cl[lang].set(name, code); }
+            else if (op === 3) { cu[lang].delete(name); cl[lang].delete(name); }
+            else if (op === 4) { cu.resetDirty(); cl.resetDirty(); }
+            else { cu.version = '2.24'; cl.version = '2.24'; }
+            same(`ShaderChunks #${n}.${i}`, observe(cu), observe(cl));
+        }
+        const tu = new up.ShaderChunks(), tl = new ours.ShaderChunks();
+        tu.glsl.set('old', 'x'); tl.glsl.set('old', 'x');
+        same(`ShaderChunks.copy returns this #${n}`, tu.copy(cu) === tu, tl.copy(cl) === tl);
+        same(`ShaderChunks.copy #${n}`, observe(tu), observe(tl));
+    }
+    const log = [];
+    up.ShaderChunks.registerValidation('validatedPS', { callback: (name) => log.push(`up:${name}`) });
+    ours.ShaderChunks.registerValidation('validatedPS', { callback: (name) => log.push(`ours:${name}`) });
+    new up.ShaderChunks().glsl.set('validatedPS', 'custom');
+    new ours.ShaderChunks().glsl.set('validatedPS', 'custom');
+    same('ShaderChunks.registerValidation runs on set', log, ['up:validatedPS', 'ours:validatedPS']);
+}
+
+// ---- getProgramLibrary / setProgramLibrary: the first library a device gets stays
+{
+    const du = device(), dl = device();
+    const thrown = (f) => { try { f(); return null; } catch (e) { return e.constructor.name; } };
+    same('getProgramLibrary before set', thrown(() => up.getProgramLibrary(du)), thrown(() => ours.getProgramLibrary(dl)));
+    const l1 = { id: 1 }, l2 = { id: 2 };
+    up.setProgramLibrary(du, l1); ours.setProgramLibrary(dl, l1);
+    up.setProgramLibrary(du, l2); ours.setProgramLibrary(dl, l2);
+    same('getProgramLibrary keeps first', up.getProgramLibrary(du) === l1, ours.getProgramLibrary(dl) === l1);
 }
 
 console.log(`leaves: ${checks} differential checks, ${upHashToOurs.size} hash classes; build ${(buildMs / 1000).toFixed(1)} s (${profile.join(' ')}), ${fs.statSync(build).size} bytes`);
