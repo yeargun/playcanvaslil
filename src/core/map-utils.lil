@@ -1,0 +1,22 @@
+// Port of src/core/map-utils.js (playcanvas v2.24.3).
+import { defMethod } from "../host.lil";
+
+export JsValue mapMerge(JsValue... maps) {
+  JsValue first = maps[0];
+  JsValue result = new Map<JsValue, JsValue>();
+  if (first.truthy()) {
+    first.forEach((JsValue v, JsValue k) => { result.set(k, v); });
+  }
+  for (int i = 1; i < maps.length; i++) {
+    JsValue m = maps[i];
+    if (m.truthy()) {
+      m.forEach((JsValue v, JsValue k) => { result.set(k, v); });
+    }
+  }
+  return result;
+}
+
+export class MapUtils {}
+export constructor MapUtils;
+
+defMethod(MapUtils as JsValue, "merge", mapMerge);

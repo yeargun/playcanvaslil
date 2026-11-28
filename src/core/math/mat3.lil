@@ -1,5 +1,5 @@
 // Port of src/core/math/mat3.js (playcanvas v2.24.2). `data` stays the public Float32Array field.
-import { Object } from "../../host.lil";
+import { freeze } from "../../host.lil";
 import { Vec3 } from "./vec3.lil";
 import { Quat } from "./quat.lil";
 import { Mat4 } from "./mat4.lil";
@@ -49,9 +49,9 @@ export class Mat3 {
     return this;
   }
 
-  Vec3 getX(Vec3? x = null) { return (x ?? new Vec3()).set(this.data[0], this.data[1], this.data[2]); }
-  Vec3 getY(Vec3? y = null) { return (y ?? new Vec3()).set(this.data[3], this.data[4], this.data[5]); }
-  Vec3 getZ(Vec3? z = null) { return (z ?? new Vec3()).set(this.data[6], this.data[7], this.data[8]); }
+  Vec3 getX(Vec3? x = null) { Vec3 o = x ?? new Vec3(); o.x = this.data[0]; o.y = this.data[1]; o.z = this.data[2]; return o; }
+  Vec3 getY(Vec3? y = null) { Vec3 o = y ?? new Vec3(); o.x = this.data[3]; o.y = this.data[4]; o.z = this.data[5]; return o; }
+  Vec3 getZ(Vec3? z = null) { Vec3 o = z ?? new Vec3(); o.x = this.data[6]; o.y = this.data[7]; o.z = this.data[8]; return o; }
 
   bool equals(Mat3 rhs) {
     Float32Array l = this.data;
@@ -224,9 +224,9 @@ export class Mat3 {
 export constructor Mat3;
 
 JsValue mat3Ctor = Mat3 as JsValue;
-mat3Ctor.IDENTITY = Object.freeze(new Mat3());
+mat3Ctor.IDENTITY = freeze(new Mat3());
 Mat3 mat3Zero = new Mat3();
 mat3Zero.data[0] = 0.0;
 mat3Zero.data[4] = 0.0;
 mat3Zero.data[8] = 0.0;
-mat3Ctor.ZERO = Object.freeze(mat3Zero);
+mat3Ctor.ZERO = freeze(mat3Zero);

@@ -20,7 +20,7 @@ export function barrelExports(source) {
   for (const m of code.matchAll(/\bexport\s*\{([^}]*)\}\s*;/g))
     for (const n of m[1].split(',').map((s) => s.trim()).filter(Boolean)) names.add(n.split(/\s+as\s+/).pop());
   for (const m of code.matchAll(/\bexport\s+constructor\s+([A-Za-z_$][\w$]*)\s*;/g)) ctors.add(m[1]);
-  for (const m of code.matchAll(/\bexport\s+(?:(?:sealed|abstract|flags)\s+)*(?:class|enum|const\s+[\w<>\[\]?]+|[\w<>\[\]?]+)\s+([A-Za-z_$][\w$]*)\s*[({=;<:]/g))
+  for (const m of code.matchAll(/\bexport\s+(?:(?:sealed|abstract|flags)\s+)*(?:class|enum|const\s+[\w<>\[\]?]+|[\w\[\]?]+(?:<[^>()=;]+>)?)\s+([A-Za-z_$][\w$]*)\s*[({=;<:]/g))
     if (!['constructor', 'extern'].includes(m[1])) names.add(m[1]);
   return { names: [...names].sort(), ctors: [...ctors].sort() };
 }

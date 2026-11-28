@@ -1,0 +1,116 @@
+// Port of src/core/tags-cache.js (playcanvas v2.24.3).
+import { Array } from "../host.lil";
+
+export class TagsCache {
+  JsValue _index;
+  JsValue _key;
+
+  init(JsValue key = null) {
+    this._index = object {};
+    this._key = key;
+  }
+
+  void addItem(JsValue item) {
+    string[] tags = item.tags._list as string[];
+    for (int i = 0; i < tags.length; i++) this.add(tags[i], item);
+  }
+
+  void removeItem(JsValue item) {
+    string[] tags = item.tags._list as string[];
+    for (int i = 0; i < tags.length; i++) this.remove(tags[i], item);
+  }
+
+  void add(string tag, JsValue item) {
+    JsValue entry = this._index[tag];
+    if (entry.truthy() && ((entry.list as JsValue[]).indexOf(item) != -1)) return;
+    if (!entry.truthy()) {
+      entry = object { list: [] };
+      if (this._key.truthy()) entry.keys = object {};
+      this._index[tag] = entry;
+    }
+    (entry.list as JsValue[]).push(item);
+    if (this._key.truthy()) {
+      entry.keys[item[this._key]] = item;
+    }
+  }
+
+  void remove(string tag, JsValue item) {
+    JsValue entry = this._index[tag];
+    if (!entry.truthy()) return;
+    if (this._key.truthy() && !entry.keys[item[this._key]].truthy()) return;
+    JsValue[] list = entry.list as JsValue[];
+    int ind = list.indexOf(item);
+    if (ind == -1) return;
+    list.splice(ind, 1);
+    if (this._key.truthy()) delete entry.keys[item[this._key]];
+    if (list.length == 0) delete this._index[tag];
+  }
+
+  JsValue[] find(JsValue args) {
+    JsValue index = object {};
+    JsValue[] items = [];
+    JsValue idxMap = this._index;
+    JsValue keyProp = this._key;
+    int argsLen = args["length"] as int;
+
+    for (int i = 0; i < argsLen; i++) {
+      JsValue tag = args[i];
+      if (tag instanceof Array) {
+        int tlen = tag["length"] as int;
+        if (tlen == 0) continue;
+        if (tlen == 1) {
+          tag = tag[0];
+        } else {
+          bool missingIndex = false;
+          for (int t = 0; t < tlen; t++) {
+            if (!idxMap[tag[t]].truthy()) { missingIndex = true; break; }
+          }
+          if (missingIndex) continue;
+
+          // Copy and insertion-sort tag strings by shortest bucket length (zero closure allocation).
+          string[] tags = [];
+          for (int t = 0; t < tlen; t++) tags.push(tag[t] as string);
+          for (int a = 1; a < tags.length; a++) {
+            string cur = tags[a];
+            int curLen = idxMap[cur].list["length"] as int;
+            int b = a - 1;
+            while (b >= 0 && (idxMap[tags[b]].list["length"] as int) > curLen) {
+              tags[b + 1] = tags[b];
+              b--;
+            }
+            tags[b + 1] = cur;
+          }
+
+          JsValue tagsRest = if (tags.length == 2) { tags[1] as JsValue } else { tags.slice(1) as JsValue };
+          JsValue[] bucket = idxMap[tags[0]].list as JsValue[];
+          for (int n = 0; n < bucket.length; n++) {
+            JsValue item = bucket[n];
+            bool notSeen = if (keyProp.truthy()) { !index[item[keyProp]].truthy() } else { items.indexOf(item) == -1 };
+            if (notSeen && item.tags.has(tagsRest).truthy()) {
+              if (keyProp.truthy()) index[item[keyProp]] = true;
+              items.push(item);
+            }
+          }
+          continue;
+        }
+      }
+
+      if (tag.truthy() && typeof tag === "string" && idxMap[tag].truthy()) {
+        JsValue[] bucket = idxMap[tag].list as JsValue[];
+        for (int n = 0; n < bucket.length; n++) {
+          JsValue item = bucket[n];
+          if (keyProp.truthy()) {
+            if (!index[item[keyProp]].truthy()) {
+              index[item[keyProp]] = true;
+              items.push(item);
+            }
+          } else if (items.indexOf(item) == -1) {
+            items.push(item);
+          }
+        }
+      }
+    }
+    return items;
+  }
+}
+export constructor TagsCache;

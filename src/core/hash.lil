@@ -1,0 +1,26 @@
+// Port of src/core/hash.js (playcanvas v2.24.3).
+import { Math } from "../host.lil";
+
+export int hashCode(JsValue str) {
+  if (str === null || str === undefined) return 0;
+  string s = str as string;
+  int hash = 0;
+  int len = s.length;
+  for (int i = 0; i < len; i++) {
+    hash = ((hash << 5) - hash) + s.codeUnitAt(i);
+  }
+  return hash;
+}
+
+export float hash32Fnv1a(JsValue array) {
+  int prime = 16777619;
+  int hash = -2128831035; // 2166136261 as int32
+  int len = array["length"] as int;
+  for (int i = 0; i < len; i++) {
+    hash ^= array[i] as int;
+    hash = Math.imul(hash, prime);
+  }
+  float u = hash;
+  if (u < 0.0) u += 4294967296.0;
+  return u;
+}

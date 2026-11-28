@@ -11,39 +11,39 @@ Statuses: `todo` (upstream JS), `converted` (LilScript, upstream tests redirecte
 
 | Phase | verified (files / bytes) | converted | todo | total |
 | --- | ---: | ---: | ---: | ---: |
-| 1 | 0 / 0 | 17 / 242,659 | 1167 / 7,814,084 | 1184 / 8,056,743 |
+| 1 | 7 / 21,783 | 108 / 749,559 | 1069 / 7,285,401 | 1184 / 8,056,743 |
 | 2 | 0 / 0 | 0 / 0 | 30 / 382,338 | 30 / 382,338 |
-| 3 | 0 / 0 | 0 / 0 | 177 / 1,258,613 | 177 / 1,258,613 |
-| total | 0 / 0 | 17 / 242,659 | 1374 / 9,455,035 | 1391 / 9,697,694 |
+| 3 | 0 / 0 | 4 / 40,170 | 173 / 1,218,443 | 177 / 1,258,613 |
+| total | 7 / 21,783 | 112 / 789,729 | 1272 / 8,886,182 | 1391 / 9,697,694 |
 
 Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<lane>.status.json` on `main`):
 
 | Lane | verified | converted | todo | total |
 | --- | ---: | ---: | ---: | ---: |
 | graphics | 0 / 0 | 0 / 0 | 96 / 945,956 | 96 / 945,956 |
-| shaderlib | 0 / 0 | 0 / 0 | 564 / 1,343,570 | 564 / 1,343,570 |
-| scene | 0 / 0 | 0 / 0 | 103 / 1,229,493 | 103 / 1,229,493 |
-| components | 0 / 0 | 0 / 0 | 62 / 1,250,286 | 62 / 1,250,286 |
-| framework | 0 / 0 | 0 / 0 | 163 / 1,228,493 | 163 / 1,228,493 |
-| extras | 0 / 0 | 0 / 0 | 220 / 1,715,523 | 220 / 1,715,523 |
-| next | 0 / 0 | 0 / 0 | 102 / 1,408,567 | 102 / 1,408,567 |
-| integrator | 0 / 0 | 17 / 242,659 | 64 / 333,147 | 81 / 575,806 |
+| shaderlib | 7 / 21,783 | 1 / 10,402 | 556 / 1,311,385 | 564 / 1,343,570 |
+| scene | 0 / 0 | 13 / 65,643 | 90 / 1,163,850 | 103 / 1,229,493 |
+| components | 0 / 0 | 2 / 42,184 | 60 / 1,208,102 | 62 / 1,250,286 |
+| framework | 0 / 0 | 11 / 42,705 | 152 / 1,185,788 | 163 / 1,228,493 |
+| extras | 0 / 0 | 3 / 44,423 | 217 / 1,671,100 | 220 / 1,715,523 |
+| next | 0 / 0 | 2 / 33,841 | 100 / 1,374,726 | 102 / 1,408,567 |
+| integrator | 0 / 0 | 80 / 550,531 | 1 / 25,275 | 81 / 575,806 |
 
 | Upstream file | Phase | Source bytes | Status | Evidence | Lane |
 | --- | ---: | ---: | --- | --- | --- |
-| `src/core/array-utils.js` | 1 | 370 | todo |  | integrator |
-| `src/core/block-allocator.js` | 1 | 24,558 | todo |  | integrator |
-| `src/core/constants.js` | 1 | 3,574 | todo |  | integrator |
-| `src/core/core.js` | 1 | 1,213 | todo |  | integrator |
-| `src/core/debug.js` | 1 | 6,159 | todo |  | integrator |
+| `src/core/array-utils.js` | 1 | 370 | converted | internal; core upstream suite 829/829 | integrator |
+| `src/core/block-allocator.js` | 1 | 24,558 | converted | internal; core upstream suite 829/829 | integrator |
+| `src/core/constants.js` | 1 | 3,574 | converted | upstream suite (redirected) | integrator |
+| `src/core/core.js` | 1 | 1,213 | converted | internal; core upstream suite 829/829 | integrator |
+| `src/core/debug.js` | 1 | 6,159 | converted | internal; core upstream suite 829/829 | integrator |
 | `src/core/event-handle.js` | 1 | 3,206 | converted | upstream suite; diff events+tags 249,489 checks | integrator |
 | `src/core/event-handler.js` | 1 | 13,156 | converted | upstream suite; diff events+tags 249,489 checks | integrator |
-| `src/core/guid.js` | 1 | 608 | todo |  | integrator |
-| `src/core/hash.js` | 1 | 1,304 | todo |  | integrator |
-| `src/core/indexed-list.js` | 1 | 2,499 | todo |  | integrator |
-| `src/core/map-utils.js` | 1 | 1,185 | todo |  | integrator |
-| `src/core/math/bit-packing.js` | 1 | 2,164 | todo | LilScript written (src/core/math/bit-packing.lil); internal, wired when its importer converts | integrator |
-| `src/core/math/blue-noise.js` | 1 | 6,608 | todo | LilScript written (src/core/math/blue-noise.lil, diff 94,657 checks on an internal build); internal, wired when its importer converts | integrator |
+| `src/core/guid.js` | 1 | 608 | converted | upstream suite (redirected) | integrator |
+| `src/core/hash.js` | 1 | 1,304 | converted | internal; core upstream suite 829/829 | integrator |
+| `src/core/indexed-list.js` | 1 | 2,499 | converted | upstream suite (redirected) | integrator |
+| `src/core/map-utils.js` | 1 | 1,185 | converted | internal; core upstream suite 829/829 | integrator |
+| `src/core/math/bit-packing.js` | 1 | 2,164 | converted | internal; core upstream suite 829/829 | integrator |
+| `src/core/math/blue-noise.js` | 1 | 6,608 | converted | internal; core upstream suite 829/829 | integrator |
 | `src/core/math/color.js` | 1 | 14,848 | converted | upstream suite; diff 60,130 checks | integrator |
 | `src/core/math/constants.js` | 1 | 479 | converted | upstream suite; diff via curve | integrator |
 | `src/core/math/curve-evaluator.js` | 1 | 6,732 | converted | internal; diff via curve+curve-set | integrator |
@@ -55,38 +55,38 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/core/math/mat4.js` | 1 | 41,217 | converted | upstream suite; diff 66,085 checks | integrator |
 | `src/core/math/math.js` | 1 | 11,617 | converted | upstream suite (redirected); diff vec3+math 58,859 checks | integrator |
 | `src/core/math/quat.js` | 1 | 30,746 | converted | upstream suite; diff 60,072 checks | integrator |
-| `src/core/math/random.js` | 1 | 4,453 | todo | LilScript written (src/core/math/random.lil); internal, wired when its importer converts | integrator |
+| `src/core/math/random.js` | 1 | 4,453 | converted | internal; core upstream suite 829/829 | integrator |
 | `src/core/math/vec2.js` | 1 | 25,753 | converted | upstream suite; diff 45,110 checks | integrator |
 | `src/core/math/vec3.js` | 1 | 27,006 | converted | upstream suite (redirected); diff vec3+math 58,859 checks | integrator |
 | `src/core/math/vec4.js` | 1 | 24,185 | converted | upstream suite; diff 40,087 checks | integrator |
-| `src/core/numeric-ids.js` | 1 | 411 | todo |  | integrator |
-| `src/core/object-pool.js` | 1 | 1,864 | todo |  | integrator |
-| `src/core/path.js` | 1 | 6,887 | todo |  | integrator |
-| `src/core/platform.js` | 1 | 4,273 | todo |  | integrator |
+| `src/core/numeric-ids.js` | 1 | 411 | converted | internal; core upstream suite 829/829 | integrator |
+| `src/core/object-pool.js` | 1 | 1,864 | converted | internal; core upstream suite 829/829 | integrator |
+| `src/core/path.js` | 1 | 6,887 | converted | upstream suite; diff shapes-core | integrator |
+| `src/core/platform.js` | 1 | 4,273 | converted | upstream suite (redirected) | integrator |
 | `src/core/preprocessor.js` | 1 | 30,000 | todo |  | graphics |
-| `src/core/read-stream.js` | 1 | 3,834 | todo |  | integrator |
-| `src/core/ref-counted-cache.js` | 1 | 1,660 | todo |  | integrator |
-| `src/core/ref-counted-key-cache.js` | 1 | 2,855 | todo |  | integrator |
-| `src/core/ref-counted-object.js` | 1 | 557 | todo |  | integrator |
-| `src/core/secure-context-warning.js` | 1 | 824 | todo |  | integrator |
-| `src/core/set-utils.js` | 1 | 741 | todo |  | integrator |
-| `src/core/shape/bounding-box.js` | 1 | 17,828 | todo |  | integrator |
-| `src/core/shape/bounding-sphere.js` | 1 | 4,663 | todo |  | integrator |
-| `src/core/shape/frustum.js` | 1 | 13,461 | todo |  | integrator |
-| `src/core/shape/oriented-box.js` | 1 | 4,658 | todo |  | integrator |
-| `src/core/shape/plane.js` | 1 | 5,045 | todo |  | integrator |
-| `src/core/shape/ray.js` | 1 | 2,794 | todo |  | integrator |
-| `src/core/shape/tri.js` | 1 | 4,254 | todo |  | integrator |
-| `src/core/sort.js` | 1 | 550 | todo |  | integrator |
-| `src/core/sorted-loop-array.js` | 1 | 4,427 | todo |  | integrator |
-| `src/core/string-ids.js` | 1 | 655 | todo |  | integrator |
-| `src/core/string.js` | 1 | 7,579 | todo |  | integrator |
-| `src/core/tags-cache.js` | 1 | 4,406 | todo |  | integrator |
+| `src/core/read-stream.js` | 1 | 3,834 | converted | internal; core upstream suite 829/829 | integrator |
+| `src/core/ref-counted-cache.js` | 1 | 1,660 | converted | internal; core upstream suite 829/829 | integrator |
+| `src/core/ref-counted-key-cache.js` | 1 | 2,855 | converted | internal; core upstream suite 829/829 | integrator |
+| `src/core/ref-counted-object.js` | 1 | 557 | converted | internal; core upstream suite 829/829 | integrator |
+| `src/core/secure-context-warning.js` | 1 | 824 | converted | internal; core upstream suite 829/829 | integrator |
+| `src/core/set-utils.js` | 1 | 741 | converted | internal; core upstream suite 829/829 | integrator |
+| `src/core/shape/bounding-box.js` | 1 | 17,828 | converted | upstream suite; diff shapes-core 6,482 checks | integrator |
+| `src/core/shape/bounding-sphere.js` | 1 | 4,663 | converted | upstream suite; diff shapes-core 6,482 checks | integrator |
+| `src/core/shape/frustum.js` | 1 | 13,461 | converted | upstream suite; diff shapes-core 6,482 checks | integrator |
+| `src/core/shape/oriented-box.js` | 1 | 4,658 | converted | upstream suite; diff shapes-core 6,482 checks | integrator |
+| `src/core/shape/plane.js` | 1 | 5,045 | converted | upstream suite; diff shapes-core 6,482 checks | integrator |
+| `src/core/shape/ray.js` | 1 | 2,794 | converted | upstream suite; diff shapes-core 6,482 checks | integrator |
+| `src/core/shape/tri.js` | 1 | 4,254 | converted | upstream suite; diff shapes-core 6,482 checks | integrator |
+| `src/core/sort.js` | 1 | 550 | converted | internal; core upstream suite 829/829 | integrator |
+| `src/core/sorted-loop-array.js` | 1 | 4,427 | converted | internal; core upstream suite 829/829 | integrator |
+| `src/core/string-ids.js` | 1 | 655 | converted | internal; core upstream suite 829/829 | integrator |
+| `src/core/string.js` | 1 | 7,579 | converted | upstream suite; diff shapes-core | integrator |
+| `src/core/tags-cache.js` | 1 | 4,406 | converted | internal; core upstream suite 829/829 | integrator |
 | `src/core/tags.js` | 1 | 7,742 | converted | upstream suite; diff events+tags 249,489 checks | integrator |
-| `src/core/time.js` | 1 | 359 | todo |  | integrator |
-| `src/core/tracing.js` | 1 | 2,315 | todo |  | integrator |
-| `src/core/uri.js` | 1 | 4,883 | todo |  | integrator |
-| `src/core/wasm-module.js` | 1 | 7,035 | todo |  | integrator |
+| `src/core/time.js` | 1 | 359 | converted | internal; core upstream suite 829/829 | integrator |
+| `src/core/tracing.js` | 1 | 2,315 | converted | upstream suite (redirected) | integrator |
+| `src/core/uri.js` | 1 | 4,883 | converted | upstream suite; diff shapes-core | integrator |
+| `src/core/wasm-module.js` | 1 | 7,035 | converted | internal; core upstream suite 829/829 | integrator |
 | `src/deprecated/deprecated.js` | 1 | 14,970 | todo |  | extras |
 | `src/extras/effects/auto-exposure/auto-exposure-effect.js` | 1 | 15,100 | todo |  | extras |
 | `src/extras/effects/auto-exposure/auto-exposure-metering.js` | 1 | 1,518 | todo |  | extras |
@@ -212,7 +212,7 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/extras/exporters/gltf-exporter.js` | 1 | 49,236 | todo |  | extras |
 | `src/extras/exporters/usdz-exporter.js` | 1 | 21,380 | todo |  | extras |
 | `src/extras/gizmo/color.js` | 1 | 901 | todo |  | extras |
-| `src/extras/gizmo/constants.js` | 1 | 2,509 | todo |  | integrator |
+| `src/extras/gizmo/constants.js` | 1 | 2,509 | converted | upstream suite (redirected) | integrator |
 | `src/extras/gizmo/drag-gizmo.js` | 1 | 4,489 | todo |  | extras |
 | `src/extras/gizmo/gizmo.js` | 1 | 24,239 | todo |  | extras |
 | `src/extras/gizmo/handle/bounding-box-gizmo.js` | 1 | 10,921 | todo |  | extras |
@@ -256,7 +256,7 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/extras/grid/grid.js` | 1 | 17,289 | todo |  | extras |
 | `src/extras/grid/shaders.js` | 1 | 14,693 | todo |  | extras |
 | `src/extras/index.js` | 1 | 5,433 | todo |  | extras |
-| `src/extras/input/constants.js` | 1 | 108 | todo |  | integrator |
+| `src/extras/input/constants.js` | 1 | 108 | converted | upstream suite (redirected) | integrator |
 | `src/extras/input/controllers/fly-controller.js` | 1 | 3,172 | todo |  | extras |
 | `src/extras/input/controllers/focus-controller.js` | 1 | 3,138 | todo |  | extras |
 | `src/extras/input/controllers/orbit-controller.js` | 1 | 5,238 | todo |  | extras |
@@ -279,7 +279,7 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/extras/mini-stats/word-atlas.js` | 1 | 5,029 | todo |  | extras |
 | `src/extras/render-passes/camera-frame-effect.js` | 1 | 32,009 | todo |  | extras |
 | `src/extras/render-passes/camera-frame.js` | 1 | 26,723 | todo |  | extras |
-| `src/extras/render-passes/constants.js` | 1 | 4,896 | todo |  | integrator |
+| `src/extras/render-passes/constants.js` | 1 | 4,896 | converted | upstream suite (redirected) | integrator |
 | `src/extras/render-passes/frame-pass-camera-frame.js` | 1 | 46,571 | todo |  | extras |
 | `src/extras/render-passes/glsl/downsample-ps.js` | 1 | 2,740 | todo |  | extras |
 | `src/extras/render-passes/glsl/upsample-ps.js` | 1 | 1,081 | todo |  | extras |
@@ -298,7 +298,7 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/extras/voxel/voxel-occupancy.js` | 1 | 23,236 | todo |  | extras |
 | `src/framework/anim/binder/anim-binder.js` | 1 | 3,371 | todo |  | framework |
 | `src/framework/anim/binder/default-anim-binder.js` | 1 | 10,064 | todo |  | framework |
-| `src/framework/anim/constants.js` | 1 | 327 | todo |  | integrator |
+| `src/framework/anim/constants.js` | 1 | 327 | converted | upstream suite (redirected) | integrator |
 | `src/framework/anim/controller/anim-blend-tree-1d.js` | 1 | 3,695 | todo |  | framework |
 | `src/framework/anim/controller/anim-blend-tree-2d-cartesian.js` | 1 | 2,576 | todo |  | framework |
 | `src/framework/anim/controller/anim-blend-tree-2d-directional.js` | 1 | 3,051 | todo |  | framework |
@@ -308,18 +308,18 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/anim/controller/anim-node.js` | 1 | 3,025 | todo |  | framework |
 | `src/framework/anim/controller/anim-state.js` | 1 | 6,562 | todo |  | framework |
 | `src/framework/anim/controller/anim-transition.js` | 1 | 3,686 | todo |  | framework |
-| `src/framework/anim/controller/constants.js` | 1 | 3,718 | todo |  | integrator |
-| `src/framework/anim/evaluator/anim-blend.js` | 1 | 2,269 | todo |  | framework |
-| `src/framework/anim/evaluator/anim-cache.js` | 1 | 5,178 | todo |  | framework |
-| `src/framework/anim/evaluator/anim-clip.js` | 1 | 8,100 | todo |  | framework |
-| `src/framework/anim/evaluator/anim-curve.js` | 1 | 2,550 | todo |  | framework |
-| `src/framework/anim/evaluator/anim-data.js` | 1 | 1,156 | todo |  | framework |
-| `src/framework/anim/evaluator/anim-evaluator.js` | 1 | 9,937 | todo |  | framework |
-| `src/framework/anim/evaluator/anim-events.js` | 1 | 1,231 | todo |  | framework |
-| `src/framework/anim/evaluator/anim-snapshot.js` | 1 | 1,231 | todo |  | framework |
-| `src/framework/anim/evaluator/anim-target-value.js` | 1 | 4,868 | todo |  | framework |
-| `src/framework/anim/evaluator/anim-target.js` | 1 | 2,183 | todo |  | framework |
-| `src/framework/anim/evaluator/anim-track.js` | 1 | 4,002 | todo |  | framework |
+| `src/framework/anim/controller/constants.js` | 1 | 3,718 | converted | upstream suite (redirected) | integrator |
+| `src/framework/anim/evaluator/anim-blend.js` | 1 | 2,269 | converted | upstream test/framework/anim + test/framework/components/anim: 196/196 as baseline with the file redirected; test/lanes/framework/anim-evaluator.differential.mjs bit-exact (300 seeds, 532,794 checks) | framework |
+| `src/framework/anim/evaluator/anim-cache.js` | 1 | 5,178 | converted | upstream test/framework/anim + test/framework/components/anim: 196/196 as baseline with the file redirected; test/lanes/framework/anim-evaluator.differential.mjs bit-exact (300 seeds, 532,794 checks) | framework |
+| `src/framework/anim/evaluator/anim-clip.js` | 1 | 8,100 | converted | upstream test/framework/anim + test/framework/components/anim: 196/196 as baseline with the file redirected; test/lanes/framework/anim-evaluator.differential.mjs bit-exact (300 seeds, 532,794 checks) | framework |
+| `src/framework/anim/evaluator/anim-curve.js` | 1 | 2,550 | converted | upstream test/framework/anim + test/framework/components/anim: 196/196 as baseline with the file redirected; test/lanes/framework/anim-evaluator.differential.mjs bit-exact (300 seeds, 532,794 checks) | framework |
+| `src/framework/anim/evaluator/anim-data.js` | 1 | 1,156 | converted | upstream test/framework/anim + test/framework/components/anim: 196/196 as baseline with the file redirected; test/lanes/framework/anim-evaluator.differential.mjs bit-exact (300 seeds, 532,794 checks) | framework |
+| `src/framework/anim/evaluator/anim-evaluator.js` | 1 | 9,937 | converted | upstream test/framework/anim + test/framework/components/anim: 196/196 as baseline with the file redirected; test/lanes/framework/anim-evaluator.differential.mjs bit-exact (300 seeds, 532,794 checks) | framework |
+| `src/framework/anim/evaluator/anim-events.js` | 1 | 1,231 | converted | upstream test/framework/anim + test/framework/components/anim: 196/196 as baseline with the file redirected; test/lanes/framework/anim-evaluator.differential.mjs bit-exact (300 seeds, 532,794 checks) | framework |
+| `src/framework/anim/evaluator/anim-snapshot.js` | 1 | 1,231 | converted | upstream test/framework/anim + test/framework/components/anim: 196/196 as baseline with the file redirected; test/lanes/framework/anim-evaluator.differential.mjs bit-exact (300 seeds, 532,794 checks) | framework |
+| `src/framework/anim/evaluator/anim-target-value.js` | 1 | 4,868 | converted | upstream test/framework/anim + test/framework/components/anim: 196/196 as baseline with the file redirected; test/lanes/framework/anim-evaluator.differential.mjs bit-exact (300 seeds, 532,794 checks) | framework |
+| `src/framework/anim/evaluator/anim-target.js` | 1 | 2,183 | converted | upstream test/framework/anim + test/framework/components/anim: 196/196 as baseline with the file redirected; test/lanes/framework/anim-evaluator.differential.mjs bit-exact (300 seeds, 532,794 checks) | framework |
+| `src/framework/anim/evaluator/anim-track.js` | 1 | 4,002 | converted | upstream test/framework/anim + test/framework/components/anim: 196/196 as baseline with the file redirected; test/lanes/framework/anim-evaluator.differential.mjs bit-exact (300 seeds, 532,794 checks) | framework |
 | `src/framework/anim/state-graph/anim-state-graph.js` | 1 | 5,716 | todo |  | framework |
 | `src/framework/app-base.js` | 1 | 79,380 | todo |  | framework |
 | `src/framework/app-options.js` | 1 | 4,084 | todo |  | framework |
@@ -331,7 +331,7 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/asset/asset-reference.js` | 1 | 6,744 | todo |  | framework |
 | `src/framework/asset/asset-registry.js` | 1 | 34,785 | todo |  | framework |
 | `src/framework/asset/asset.js` | 1 | 30,871 | todo |  | framework |
-| `src/framework/asset/constants.js` | 1 | 2,790 | todo |  | integrator |
+| `src/framework/asset/constants.js` | 1 | 2,790 | converted | upstream suite (redirected) | integrator |
 | `src/framework/bundle/bundle-registry.js` | 1 | 12,095 | todo |  | framework |
 | `src/framework/bundle/bundle.js` | 1 | 2,641 | todo |  | framework |
 | `src/framework/components/anim/component-binder.js` | 1 | 11,053 | todo |  | components |
@@ -343,7 +343,7 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/components/audio-listener/component.js` | 1 | 1,641 | todo |  | components |
 | `src/framework/components/audio-listener/system.js` | 1 | 1,653 | todo |  | components |
 | `src/framework/components/button/component.js` | 1 | 35,604 | todo |  | components |
-| `src/framework/components/button/constants.js` | 1 | 334 | todo |  | integrator |
+| `src/framework/components/button/constants.js` | 1 | 334 | converted | upstream suite (redirected) | integrator |
 | `src/framework/components/button/system.js` | 1 | 3,234 | todo |  | components |
 | `src/framework/components/camera/component.js` | 1 | 58,180 | todo |  | components |
 | `src/framework/components/camera/post-effect-queue.js` | 1 | 13,241 | todo |  | components |
@@ -353,23 +353,23 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/components/collision/trigger.js` | 1 | 2,696 | todo |  | components |
 | `src/framework/components/component.js` | 1 | 6,885 | todo |  | components |
 | `src/framework/components/element/component.js` | 1 | 92,556 | todo |  | components |
-| `src/framework/components/element/constants.js` | 1 | 905 | todo |  | integrator |
+| `src/framework/components/element/constants.js` | 1 | 905 | converted | upstream suite (redirected) | integrator |
 | `src/framework/components/element/element-drag-helper.js` | 1 | 10,155 | todo |  | components |
 | `src/framework/components/element/image-element.js` | 1 | 47,172 | todo |  | components |
-| `src/framework/components/element/markup.js` | 1 | 15,018 | todo |  | components |
+| `src/framework/components/element/markup.js` | 1 | 15,018 | converted | upstream: full suite (311 files, 4815 tests: 4771 passed, 44 pending) matches baseline with markup.js redirected (scripts/lanes/components/test-lane.mjs); differential: test/lanes/components/markup.differential.mjs, 200000 seeded cases identical (symbols, style JSON with key order, style sharing, input identity, warnings); bench: benchmarks/lanes/components/markup.bench.mjs, ratios 0.125-0.384; not yet exported from src/components/index.lil (scaffolding not on main) | components |
 | `src/framework/components/element/system.js` | 1 | 29,670 | todo |  | components |
 | `src/framework/components/element/text-element.js` | 1 | 89,045 | todo |  | components |
 | `src/framework/components/gsplat/component.js` | 3 | 34,675 | todo |  | next |
 | `src/framework/components/gsplat/gsplat-asset-loader.js` | 3 | 12,908 | todo |  | next |
 | `src/framework/components/gsplat/system.js` | 3 | 12,185 | todo |  | next |
 | `src/framework/components/joint/component.js` | 1 | 44,235 | todo |  | components |
-| `src/framework/components/joint/constants.js` | 1 | 1,506 | todo |  | integrator |
+| `src/framework/components/joint/constants.js` | 1 | 1,506 | converted | upstream suite (redirected) | integrator |
 | `src/framework/components/joint/system.js` | 1 | 4,234 | todo |  | components |
 | `src/framework/components/layout-child/component.js` | 1 | 5,361 | todo |  | components |
 | `src/framework/components/layout-child/system.js` | 1 | 2,265 | todo |  | components |
 | `src/framework/components/layout-group/component.js` | 1 | 14,666 | todo |  | components |
-| `src/framework/components/layout-group/constants.js` | 1 | 492 | todo |  | integrator |
-| `src/framework/components/layout-group/layout-calculator.js` | 1 | 27,166 | todo |  | components |
+| `src/framework/components/layout-group/constants.js` | 1 | 492 | converted | upstream suite (redirected) | integrator |
+| `src/framework/components/layout-group/layout-calculator.js` | 1 | 27,166 | converted | upstream: test/framework (109 files, 1742 tests) match baseline with layout-calculator.js redirected (scripts/lanes/components/test-lane.mjs); differential: test/lanes/components/layout-calculator.differential.mjs, 20000 seeded cases, 444636 writes + 2243 throws identical (Object.is); not yet exported from src/components/index.lil (scaffolding not on main) | components |
 | `src/framework/components/layout-group/system.js` | 1 | 5,477 | todo |  | components |
 | `src/framework/components/light/component.js` | 1 | 45,427 | todo |  | components |
 | `src/framework/components/light/system.js` | 1 | 3,904 | todo |  | components |
@@ -381,19 +381,19 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/components/render/component.js` | 1 | 42,299 | todo |  | components |
 | `src/framework/components/render/system.js` | 1 | 4,547 | todo |  | components |
 | `src/framework/components/rigid-body/component.js` | 1 | 42,743 | todo |  | components |
-| `src/framework/components/rigid-body/constants.js` | 1 | 1,325 | todo |  | integrator |
+| `src/framework/components/rigid-body/constants.js` | 1 | 1,325 | converted | upstream suite (redirected) | integrator |
 | `src/framework/components/rigid-body/contact-point.js` | 1 | 4,317 | todo |  | components |
 | `src/framework/components/rigid-body/contact-result.js` | 1 | 2,110 | todo |  | components |
 | `src/framework/components/rigid-body/raycast-result.js` | 1 | 1,932 | todo |  | components |
 | `src/framework/components/rigid-body/single-contact-result.js` | 1 | 3,446 | todo |  | components |
 | `src/framework/components/rigid-body/system.js` | 1 | 44,203 | todo |  | components |
 | `src/framework/components/screen/component.js` | 1 | 11,795 | todo |  | components |
-| `src/framework/components/screen/constants.js` | 1 | 386 | todo |  | integrator |
+| `src/framework/components/screen/constants.js` | 1 | 386 | converted | upstream suite (redirected) | integrator |
 | `src/framework/components/screen/system.js` | 1 | 5,824 | todo |  | components |
 | `src/framework/components/script/component.js` | 1 | 44,105 | todo |  | components |
 | `src/framework/components/script/system.js` | 1 | 9,689 | todo |  | components |
 | `src/framework/components/scroll-view/component.js` | 1 | 42,560 | todo |  | components |
-| `src/framework/components/scroll-view/constants.js` | 1 | 704 | todo |  | integrator |
+| `src/framework/components/scroll-view/constants.js` | 1 | 704 | converted | upstream suite (redirected) | integrator |
 | `src/framework/components/scroll-view/system.js` | 1 | 3,886 | todo |  | components |
 | `src/framework/components/scrollbar/component.js` | 1 | 12,177 | todo |  | components |
 | `src/framework/components/scrollbar/system.js` | 1 | 1,806 | todo |  | components |
@@ -401,16 +401,16 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/components/sound/slot.js` | 1 | 23,724 | todo |  | components |
 | `src/framework/components/sound/system.js` | 1 | 5,425 | todo |  | components |
 | `src/framework/components/sprite/component.js` | 1 | 33,287 | todo |  | components |
-| `src/framework/components/sprite/constants.js` | 1 | 297 | todo |  | integrator |
+| `src/framework/components/sprite/constants.js` | 1 | 297 | converted | upstream suite (redirected) | integrator |
 | `src/framework/components/sprite/sprite-animation-clip.js` | 1 | 15,576 | todo |  | components |
 | `src/framework/components/sprite/system.js` | 1 | 9,319 | todo |  | components |
 | `src/framework/components/system.js` | 1 | 12,047 | todo |  | components |
 | `src/framework/components/zone/component.js` | 1 | 3,487 | todo |  | components |
 | `src/framework/components/zone/system.js` | 1 | 1,412 | todo |  | components |
-| `src/framework/constants.js` | 1 | 817 | todo |  | integrator |
+| `src/framework/constants.js` | 1 | 817 | converted | upstream suite (redirected) | integrator |
 | `src/framework/entity.js` | 1 | 33,062 | todo |  | framework |
 | `src/framework/font/canvas-font.js` | 1 | 17,167 | todo |  | framework |
-| `src/framework/font/constants.js` | 1 | 70 | todo |  | integrator |
+| `src/framework/font/constants.js` | 1 | 70 | converted | upstream suite (redirected) | integrator |
 | `src/framework/font/font.js` | 1 | 2,925 | todo |  | framework |
 | `src/framework/globals.js` | 1 | 202 | todo |  | framework |
 | `src/framework/graphics/picker.js` | 1 | 21,287 | todo |  | framework |
@@ -452,7 +452,7 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/handlers/texture-atlas.js` | 1 | 14,305 | todo |  | framework |
 | `src/framework/handlers/texture.js` | 1 | 11,789 | todo |  | framework |
 | `src/framework/handlers/untar.js` | 1 | 4,564 | todo |  | framework |
-| `src/framework/i18n/constants.js` | 1 | 541 | todo |  | integrator |
+| `src/framework/i18n/constants.js` | 1 | 541 | converted | upstream suite (redirected) | integrator |
 | `src/framework/i18n/i18n-parser.js` | 1 | 1,464 | todo |  | framework |
 | `src/framework/i18n/i18n.js` | 1 | 14,565 | todo |  | framework |
 | `src/framework/i18n/utils.js` | 1 | 4,261 | todo |  | framework |
@@ -525,7 +525,7 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/physics/ammo/ammo-physics-joint.js` | 1 | 15,646 | todo |  | framework |
 | `src/framework/physics/ammo/ammo-physics-shape.js` | 1 | 15,493 | todo |  | framework |
 | `src/framework/physics/ammo/ammo-physics-world.js` | 1 | 21,980 | todo |  | framework |
-| `src/framework/physics/ammo/constants.js` | 1 | 560 | todo |  | integrator |
+| `src/framework/physics/ammo/constants.js` | 1 | 560 | converted | upstream suite (redirected) | integrator |
 | `src/framework/physics/null/null-physics-world.js` | 1 | 781 | todo |  | framework |
 | `src/framework/physics/physics-body.js` | 1 | 5,476 | todo |  | framework |
 | `src/framework/physics/physics-joint.js` | 1 | 2,069 | todo |  | framework |
@@ -533,7 +533,7 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/scene-registry-item.js` | 1 | 1,028 | todo |  | framework |
 | `src/framework/scene-registry.js` | 1 | 16,531 | todo |  | framework |
 | `src/framework/script.js` | 1 | 1,729 | todo |  | framework |
-| `src/framework/script/constants.js` | 1 | 1,091 | todo |  | integrator |
+| `src/framework/script/constants.js` | 1 | 1,091 | converted | upstream suite (redirected) | integrator |
 | `src/framework/script/script-attributes.js` | 1 | 15,781 | todo |  | framework |
 | `src/framework/script/script-create.js` | 1 | 6,858 | todo |  | framework |
 | `src/framework/script/script-registry.js` | 1 | 11,450 | todo |  | framework |
@@ -541,7 +541,7 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/script/script-types.js` | 1 | 141 | todo |  | framework |
 | `src/framework/script/script.js` | 1 | 16,297 | todo |  | framework |
 | `src/framework/template.js` | 1 | 1,433 | todo |  | framework |
-| `src/framework/xr/constants.js` | 3 | 5,964 | todo |  | integrator |
+| `src/framework/xr/constants.js` | 3 | 5,964 | converted | upstream suite (redirected) | integrator |
 | `src/framework/xr/xr-anchor.js` | 3 | 7,515 | todo |  | next |
 | `src/framework/xr/xr-anchors.js` | 3 | 15,144 | todo |  | next |
 | `src/framework/xr/xr-dom-overlay.js` | 3 | 3,556 | todo |  | next |
@@ -571,7 +571,7 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/platform/graphics/built-in-textures.js` | 1 | 1,509 | todo |  | graphics |
 | `src/platform/graphics/compute-pass.js` | 1 | 6,351 | todo |  | graphics |
 | `src/platform/graphics/compute.js` | 1 | 28,241 | todo |  | graphics |
-| `src/platform/graphics/constants.js` | 1 | 66,553 | todo |  | integrator |
+| `src/platform/graphics/constants.js` | 1 | 66,553 | converted | upstream suite; diff shapes-core (pixelFormatInfo + tables) | integrator |
 | `src/platform/graphics/debug-graphics.js` | 1 | 1,539 | todo |  | graphics |
 | `src/platform/graphics/depth-state.js` | 1 | 7,291 | todo |  | graphics |
 | `src/platform/graphics/device-cache.js` | 1 | 1,631 | todo |  | graphics |
@@ -689,17 +689,17 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/platform/graphics/webgpu/webgpu-vertex-buffer.js` | 2 | 595 | todo |  | next |
 | `src/platform/graphics/webgpu/webgpu-xr-bridge.js` | 2 | 17,916 | todo |  | next |
 | `src/platform/graphics/xr-bridge.js` | 1 | 6,082 | todo |  | graphics |
-| `src/platform/input/constants.js` | 1 | 12,558 | todo |  | integrator |
+| `src/platform/input/constants.js` | 1 | 12,558 | converted | upstream suite (redirected) | integrator |
 | `src/platform/input/controller.js` | 1 | 12,939 | todo |  | extras |
 | `src/platform/input/game-pads.js` | 1 | 32,967 | todo |  | extras |
-| `src/platform/input/keyboard-event.js` | 1 | 1,445 | todo |  | extras |
-| `src/platform/input/keyboard.js` | 1 | 12,304 | todo |  | extras |
+| `src/platform/input/keyboard-event.js` | 1 | 1,445 | converted | test/platform/input/keyboard.test.mjs; test/extras/input/sources/keyboard-mouse-source.test.mjs; test/framework/application.test.mjs; surface:input | extras |
+| `src/platform/input/keyboard.js` | 1 | 12,304 | converted | test/platform/input/keyboard.test.mjs; test/extras/input/sources/keyboard-mouse-source.test.mjs; test/framework/application.test.mjs; surface:input | extras |
 | `src/platform/input/mouse-event.js` | 1 | 5,306 | todo |  | extras |
 | `src/platform/input/mouse.js` | 1 | 13,411 | todo |  | extras |
 | `src/platform/input/touch-device.js` | 1 | 6,106 | todo |  | extras |
 | `src/platform/input/touch-event.js` | 1 | 3,916 | todo |  | extras |
-| `src/platform/net/http.js` | 1 | 30,674 | todo |  | extras |
-| `src/platform/sound/constants.js` | 1 | 311 | todo |  | integrator |
+| `src/platform/net/http.js` | 1 | 30,674 | converted | test/platform/net/http.test.mjs; test/framework/asset/asset-registry.test.mjs; test/framework/handlers; surface:net | extras |
+| `src/platform/sound/constants.js` | 1 | 311 | converted | upstream suite (redirected) | integrator |
 | `src/platform/sound/instance.js` | 1 | 34,405 | todo |  | extras |
 | `src/platform/sound/instance3d.js` | 1 | 7,312 | todo |  | extras |
 | `src/platform/sound/listener.js` | 1 | 2,712 | todo |  | extras |
@@ -712,29 +712,29 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/scene/batching/batch-manager.js` | 1 | 37,355 | todo |  | scene |
 | `src/scene/batching/batch.js` | 1 | 3,138 | todo |  | scene |
 | `src/scene/batching/skin-batch-instance.js` | 1 | 1,417 | todo |  | scene |
-| `src/scene/camera-shader-params.js` | 1 | 10,402 | todo |  | shaderlib |
+| `src/scene/camera-shader-params.js` | 1 | 10,402 | converted | src/shaderlib/camera-shader-params.lil; differential: 20 runs x 300 random setters, defines/getters/markDirty calls equal, hash equality classes equal (hash value is internal and differs); upstream suite matches baseline with the file redirected (leaves.test.mjs) | shaderlib |
 | `src/scene/camera.js` | 1 | 46,821 | todo |  | scene |
 | `src/scene/clip-planes.js` | 1 | 4,814 | todo |  | scene |
 | `src/scene/composition/layer-composition.js` | 1 | 29,499 | todo |  | scene |
 | `src/scene/composition/render-action.js` | 1 | 1,641 | todo |  | scene |
 | `src/scene/compress/compress-utils.js` | 1 | 1,844 | todo |  | scene |
 | `src/scene/compress/decompress.js` | 1 | 1,612 | todo |  | scene |
-| `src/scene/constants.js` | 1 | 35,232 | todo |  | integrator |
+| `src/scene/constants.js` | 1 | 35,232 | converted | upstream suite; diff shapes-core (scene tables) | integrator |
 | `src/scene/fog-params.js` | 1 | 1,213 | todo |  | scene |
 | `src/scene/frame-graph.js` | 1 | 10,854 | todo |  | scene |
-| `src/scene/geometry/box-geometry.js` | 1 | 6,401 | todo |  | scene |
-| `src/scene/geometry/capsule-geometry.js` | 1 | 2,733 | todo |  | scene |
-| `src/scene/geometry/circle-geometry.js` | 1 | 4,699 | todo |  | scene |
-| `src/scene/geometry/cone-base-geometry.js` | 1 | 11,278 | todo |  | scene |
-| `src/scene/geometry/cone-geometry.js` | 1 | 2,708 | todo |  | scene |
-| `src/scene/geometry/cylinder-geometry.js` | 1 | 2,733 | todo |  | scene |
-| `src/scene/geometry/dome-geometry.js` | 1 | 3,111 | todo |  | scene |
-| `src/scene/geometry/geometry-utils.js` | 1 | 6,726 | todo |  | scene |
-| `src/scene/geometry/geometry.js` | 1 | 2,135 | todo |  | scene |
-| `src/scene/geometry/plane-geometry.js` | 1 | 3,811 | todo |  | scene |
-| `src/scene/geometry/rounded-box-geometry.js` | 1 | 10,214 | todo |  | scene |
-| `src/scene/geometry/sphere-geometry.js` | 1 | 4,640 | todo |  | scene |
-| `src/scene/geometry/torus-geometry.js` | 1 | 4,454 | todo |  | scene |
+| `src/scene/geometry/box-geometry.js` | 1 | 6,401 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
+| `src/scene/geometry/capsule-geometry.js` | 1 | 2,733 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
+| `src/scene/geometry/circle-geometry.js` | 1 | 4,699 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
+| `src/scene/geometry/cone-base-geometry.js` | 1 | 11,278 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
+| `src/scene/geometry/cone-geometry.js` | 1 | 2,708 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
+| `src/scene/geometry/cylinder-geometry.js` | 1 | 2,733 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
+| `src/scene/geometry/dome-geometry.js` | 1 | 3,111 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
+| `src/scene/geometry/geometry-utils.js` | 1 | 6,726 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
+| `src/scene/geometry/geometry.js` | 1 | 2,135 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
+| `src/scene/geometry/plane-geometry.js` | 1 | 3,811 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
+| `src/scene/geometry/rounded-box-geometry.js` | 1 | 10,214 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
+| `src/scene/geometry/sphere-geometry.js` | 1 | 4,640 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
+| `src/scene/geometry/torus-geometry.js` | 1 | 4,454 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
 | `src/scene/graph-node.js` | 1 | 63,395 | todo |  | scene |
 | `src/scene/graphics/env-lighting.js` | 1 | 10,850 | todo |  | scene |
 | `src/scene/graphics/fisheye-projection.js` | 1 | 3,896 | todo |  | scene |
@@ -753,7 +753,7 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/scene/graphics/radix-sort/compute-radix-sort.js` | 1 | 12,743 | todo |  | scene |
 | `src/scene/graphics/render-pass-shader-quad.js` | 1 | 10,235 | todo |  | scene |
 | `src/scene/graphics/reproject-texture.js` | 1 | 19,040 | todo |  | scene |
-| `src/scene/gsplat-unified/constants.js` | 3 | 365 | todo |  | integrator |
+| `src/scene/gsplat-unified/constants.js` | 3 | 365 | converted | upstream suite (redirected) | integrator |
 | `src/scene/gsplat-unified/gsplat-alloc-id.js` | 3 | 366 | todo |  | next |
 | `src/scene/gsplat-unified/gsplat-asset-loader-base.js` | 3 | 1,903 | todo |  | next |
 | `src/scene/gsplat-unified/gsplat-budget-balancer.js` | 3 | 9,752 | todo |  | next |
@@ -779,8 +779,8 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/scene/gsplat-unified/gsplat-quad-renderer.js` | 3 | 19,011 | todo |  | next |
 | `src/scene/gsplat-unified/gsplat-renderer.js` | 3 | 10,539 | todo |  | next |
 | `src/scene/gsplat-unified/gsplat-shadow-renderer.js` | 3 | 39,563 | todo |  | next |
-| `src/scene/gsplat-unified/gsplat-sort-bin-weights.js` | 3 | 5,706 | todo |  | next |
-| `src/scene/gsplat-unified/gsplat-unified-sort-worker.js` | 3 | 21,979 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-sort-bin-weights.js` | 3 | 5,706 | todo | native src/next/gsplat/sort-bin-weights.lil, exercised bit-exact by the unified-sorter differential (binned keys); not redirected: the hybrid projector (main thread) still imports upstream's class | next |
+| `src/scene/gsplat-unified/gsplat-unified-sort-worker.js` | 3 | 21,979 | converted | kernel src/next/gsplat/unified-splat-sorter.lil (+ sort-bin-weights.lil), message shell test/lanes/next/unified-sort-worker-shell.mjs; upstream: 27 gsplat test files, 308/308 pass with this file redirected, same pass list as upstream (scripts/lanes/next/test-upstream-lane.mjs); differential test/lanes/next/unified-sorter.differential.mjs: 480 sorts bit-identical (binned/log depth/radial, intervals, negative scale, NaN, overflow warnings); benchmarks/lanes/next/unified-sort.bench.mjs: binned 0.96-0.98x, log depth 0.65-0.78x, radial 0.71x (1.75M) / 1.0x (175k); shell is JS until the worker delivery entry exists (lane doc request 1) | next |
 | `src/scene/gsplat-unified/gsplat-unified-sorter.js` | 3 | 9,054 | todo |  | next |
 | `src/scene/gsplat-unified/gsplat-varyings.js` | 3 | 12,110 | todo |  | next |
 | `src/scene/gsplat-unified/gsplat-work-buffer-render-pass.js` | 3 | 14,074 | todo |  | next |
@@ -799,7 +799,7 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/scene/gsplat/gsplat-sog-blind.js` | 3 | 5,495 | todo |  | next |
 | `src/scene/gsplat/gsplat-sog-data.js` | 3 | 21,807 | todo |  | next |
 | `src/scene/gsplat/gsplat-sog-resource.js` | 3 | 8,613 | todo |  | next |
-| `src/scene/gsplat/gsplat-sort-worker.js` | 3 | 11,862 | todo |  | next |
+| `src/scene/gsplat/gsplat-sort-worker.js` | 3 | 11,862 | converted | worker entry src/next/gsplat/sort-worker.lil over kernel splat-sorter.lil, compiled as a bare script (free name `myself`); test/lanes/next/sort-worker-shell.mjs serves it as `SortWorker` (new Function, so GSplatSorter`s toString() delivery runs unchanged); upstream: 27 gsplat test files incl. test/scene/gsplat-sorter.test.mjs, 308/308 pass with both sort workers redirected, same pass list (scripts/lanes/next/test-upstream-lane.mjs); differential test/lanes/next/sort-worker.differential.mjs: 960 messages / 214 sorted replies identical (GSplatSorter message sequences, mapping on/off, order handback, skips) + 8 sorts of 50k splats in real worker_threads workers; kernel differential splat-sorter.differential.mjs 300 sorts + 60 skips; benchmarks/lanes/next/sort-worker.bench.mjs (whole message path): 0.78-0.82x at 100k, 0.66-0.80x at 1M, 0.50-0.88x at 3M; size loss: 4,022 / 1,828 / 1,597 B (raw/gzip/brotli, effort 16) vs upstream esbuild-minified 3,173 / 1,596 / 1,424 B; compiler issues in lane doc | next |
 | `src/scene/gsplat/gsplat-sorter.js` | 3 | 6,481 | todo |  | next |
 | `src/scene/gsplat/gsplat-streams.js` | 3 | 6,287 | todo |  | next |
 | `src/scene/immediate/immediate-batch.js` | 1 | 9,222 | todo |  | scene |
@@ -867,553 +867,553 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/scene/renderer/view-textures.js` | 1 | 3,206 | todo |  | scene |
 | `src/scene/renderer/world-clusters-allocator.js` | 1 | 7,100 | todo |  | scene |
 | `src/scene/scene.js` | 1 | 37,393 | todo |  | scene |
-| `src/scene/shader-lib/chunk-utils.js` | 1 | 686 | todo |  | shaderlib |
-| `src/scene/shader-lib/get-program-library.js` | 1 | 1,193 | todo |  | shaderlib |
+| `src/scene/shader-lib/chunk-utils.js` | 1 | 686 | verified | src/shaderlib/chunk-utils.lil; differential: every encoding, equal results; upstream suite matches baseline with the file redirected (leaves.test.mjs) | shaderlib |
+| `src/scene/shader-lib/get-program-library.js` | 1 | 1,193 | verified | src/shaderlib/get-program-library.lil; differential: unset device throws as upstream, first library kept; upstream suite matches baseline with the file redirected (leaves.test.mjs) | shaderlib |
 | `src/scene/shader-lib/glsl/chunks/chunk-validation.js` | 1 | 5,068 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/bayer.js` | 1 | 923 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/clipPlanes.js` | 1 | 2,158 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/decode.js` | 1 | 1,313 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/encode.js` | 1 | 1,431 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/envAtlas.js` | 1 | 901 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/envProc.js` | 1 | 256 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/flat-normal.js` | 1 | 2,304 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/float-as-uint.js` | 1 | 1,269 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/fog.js` | 1 | 1,159 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/gamma.js` | 1 | 951 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/linearizeDepth.js` | 1 | 627 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/msdf.js` | 1 | 3,483 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/outputTex2D.js` | 1 | 141 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/pick.js` | 1 | 931 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/reversibleTonemap.js` | 1 | 900 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/scene-textures.js` | 1 | 1,946 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/screenDepth.js` | 1 | 2,716 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/shadow-caster.js` | 1 | 1,888 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/shadow-evsm-exponent.js` | 1 | 481 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/spherical.js` | 1 | 343 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemapping.js` | 1 | 767 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingAces.js` | 1 | 243 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingAces2.js` | 1 | 843 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingAgx.js` | 1 | 2,580 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingFilmic.js` | 1 | 473 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingHejl.js` | 1 | 377 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingLinear.js` | 1 | 93 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingNeutral.js` | 1 | 687 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingNone.js` | 1 | 77 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/vert/fullscreenQuad.js` | 1 | 197 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/vert/msdf.js` | 1 | 907 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/vert/normalCore.js` | 1 | 1,276 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/vert/quad.js` | 1 | 394 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/vert/skin.js` | 1 | 1,513 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/vert/skinBatch.js` | 1 | 712 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/vert/transform.js` | 1 | 2,082 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/vert/transformCore.js` | 1 | 1,879 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/common/vert/transformInstancing.js` | 1 | 278 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/frag/formats/containerCompactWrite.js` | 3 | 2,564 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/frag/formats/containerPackedWrite.js` | 3 | 1,625 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplat.js` | 3 | 4,374 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplatCopyToWorkbuffer.js` | 3 | 4,897 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplatModify.js` | 3 | 511 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplatPacking.js` | 3 | 1,166 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplatProcess.js` | 3 | 1,461 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplatSogCenters.js` | 3 | 721 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplatWorkBufferGeometry.js` | 3 | 4,209 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/varyings/gsplatVaryingDeclPS.js` | 3 | 238 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/varyings/gsplatVaryingDeclVS.js` | 3 | 247 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/compressed.js` | 3 | 2,669 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/compressedSH.js` | 3 | 1,504 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/containerCompactRead.js` | 3 | 2,360 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/containerDecl.js` | 3 | 304 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/containerFloatRead.js` | 3 | 300 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/containerPackedRead.js` | 3 | 1,729 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/containerRead.js` | 3 | 300 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/containerSimpleRead.js` | 3 | 249 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/sog.js` | 3 | 3,408 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/sogBlind.js` | 3 | 851 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/sogBlindField.js` | 3 | 336 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/sogSH.js` | 3 | 1,274 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/uncompressed.js` | 3 | 830 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/uncompressedSH.js` | 3 | 2,138 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplat.js` | 3 | 4,198 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatCenter.js` | 3 | 3,647 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatCommon.js` | 3 | 1,214 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatCopyInstancedQuad.js` | 3 | 1,692 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatCorner.js` | 3 | 6,896 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatEvalSH.js` | 3 | 3,634 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatFormat.js` | 3 | 89 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatHelpers.js` | 3 | 2,660 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatModify.js` | 3 | 1,163 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatOutput.js` | 3 | 988 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatQuatToMat3.js` | 3 | 742 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatSource.js` | 3 | 1,026 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatSplat.js` | 3 | 543 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatStreamDecl.js` | 3 | 409 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatStreamOutput.js` | 3 | 316 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatStructs.js` | 3 | 1,438 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/internal/frag/cookie-blit-2d.js` | 1 | 167 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/internal/frag/cookie-blit-cube.js` | 1 | 313 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/internal/frag/immediateLine.js` | 1 | 207 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/internal/frag/reproject.js` | 1 | 8,407 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/internal/morph/frag/morph.js` | 1 | 1,073 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/internal/morph/vert/morph.js` | 1 | 342 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/internal/vert/cookie-blit.js` | 1 | 288 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/internal/vert/immediateLine.js` | 1 | 330 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/internal/vert/reproject.js` | 1 | 258 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lightmapper/frag/bakeDirLmEnd.js` | 1 | 647 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lightmapper/frag/bakeLmEnd.js` | 1 | 891 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lightmapper/frag/bilateralDeNoise.js` | 1 | 3,444 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lightmapper/frag/dilate.js` | 1 | 1,001 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/TBN.js` | 1 | 2,122 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/ambient.js` | 1 | 1,337 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/aoDiffuseOcc.js` | 1 | 178 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/aoSpecOcc.js` | 1 | 1,192 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/base.js` | 1 | 266 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/baseNineSliced.js` | 1 | 213 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/baseNineSlicedTiled.js` | 1 | 236 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/blurVSM.js` | 1 | 645 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/clusteredLight.js` | 1 | 27,610 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/clusteredLightCookies.js` | 1 | 1,134 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/clusteredLightShadows.js` | 1 | 3,186 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/clusteredLightUtils.js` | 1 | 2,172 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/combine.js` | 1 | 842 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/cookie.js` | 1 | 1,646 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/cubeMapProject.js` | 1 | 754 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/cubeMapRotate.js` | 1 | 233 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/debug-output.js` | 1 | 798 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/debug-process-frontend.js` | 1 | 299 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/end.js` | 1 | 344 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/falloffInvSquared.js` | 1 | 563 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/falloffLinear.js` | 1 | 179 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/fresnelSchlick.js` | 1 | 1,047 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/iridescenceDiffraction.js` | 1 | 3,522 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lightDiffuseLambert.js` | 1 | 161 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lightDirPoint.js` | 1 | 104 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lightSheen.js` | 1 | 898 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lightSpecularAnisoGGX.js` | 1 | 1,587 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lightSpecularBlinn.js` | 1 | 662 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lightSpecularGGX.js` | 1 | 1,097 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/lightDeclaration.js` | 1 | 3,712 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/lightEvaluation.js` | 1 | 230 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/lightFunctionLight.js` | 1 | 12,086 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/lightFunctionShadow.js` | 1 | 9,916 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/lighting.js` | 1 | 1,848 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowCascades.js` | 1 | 1,604 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowEVSM.js` | 1 | 3,424 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowPCF1.js` | 1 | 655 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowPCF3.js` | 1 | 2,611 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowPCF5.js` | 1 | 2,229 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowPCSS.js` | 1 | 5,755 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowSoft.js` | 1 | 5,552 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lightmapAdd.js` | 1 | 1,466 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/litMain.js` | 1 | 767 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/ltc.js` | 1 | 14,293 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/metalnessModulate.js` | 1 | 566 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/outline-declaration.js` | 1 | 88 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/outline-output.js` | 1 | 114 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/output.js` | 1 | 30 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/outputAlpha.js` | 1 | 329 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-forward/litForwardBackend.js` | 1 | 9,599 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-forward/litForwardDeclaration.js` | 1 | 1,773 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-forward/litForwardMain.js` | 1 | 1,799 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-forward/litForwardPostCode.js` | 1 | 2,587 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-forward/litForwardPreCode.js` | 1 | 678 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-other/litOtherMain.js` | 1 | 639 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-shadow/litShadowMain.js` | 1 | 2,558 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/reflDir.js` | 1 | 164 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/reflDirAniso.js` | 1 | 843 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionCC.js` | 1 | 162 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionCube.js` | 1 | 437 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionEnv.js` | 1 | 1,953 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionEnvHQ.js` | 1 | 990 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionPlanar.js` | 1 | 3,345 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionSheen.js` | 1 | 719 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionSphere.js` | 1 | 641 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/refractionCube.js` | 1 | 916 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/refractionDynamic.js` | 1 | 3,281 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/spot.js` | 1 | 275 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/startNineSliced.js` | 1 | 77 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/startNineSlicedTiled.js` | 1 | 498 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/twoSidedLighting.js` | 1 | 615 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/viewDir.js` | 1 | 107 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/vert/litMain.js` | 1 | 3,497 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/vert/normal.js` | 1 | 228 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/vert/uv0.js` | 1 | 697 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/vert/uv1.js` | 1 | 77 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/vert/uvSet.js` | 1 | 185 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/vert/uvSetAttribute.js` | 1 | 164 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/vert/uvSetVarying.js` | 1 | 172 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/vert/uvTransform.js` | 1 | 280 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/lit/vert/uvTransformUniforms.js` | 1 | 169 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particle-shader.js` | 1 | 1,269 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particle-simulation.js` | 1 | 646 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particle.js` | 1 | 719 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particleInput.js` | 1 | 841 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particleOutput.js` | 1 | 577 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterAABB.js` | 1 | 795 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterEnd.js` | 1 | 51 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterInit.js` | 1 | 1,045 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterNoRespawn.js` | 1 | 154 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterOnStop.js` | 1 | 74 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterRespawn.js` | 1 | 196 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterSphere.js` | 1 | 621 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterStart.js` | 1 | 2,932 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_blendAdd.js` | 1 | 167 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_blendMultiply.js` | 1 | 117 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_blendNormal.js` | 1 | 57 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_end.js` | 1 | 147 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_halflambert.js` | 1 | 169 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_lambert.js` | 1 | 121 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_lighting.js` | 1 | 275 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_normalMap.js` | 1 | 199 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_soft.js` | 1 | 198 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle-shader.js` | 1 | 2,118 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle.js` | 1 | 3,156 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particleAnimFrameClamp.js` | 1 | 139 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particleAnimFrameLoop.js` | 1 | 145 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particleAnimTex.js` | 1 | 560 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_TBN.js` | 1 | 259 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_billboard.js` | 1 | 131 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_cpu.js` | 1 | 3,353 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_cpu_end.js` | 1 | 566 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_customFace.js` | 1 | 132 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_end.js` | 1 | 553 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_init.js` | 1 | 1,564 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_localShift.js` | 1 | 93 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_mesh.js` | 1 | 219 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_normal.js` | 1 | 92 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_pointAlong.js` | 1 | 171 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_soft.js` | 1 | 69 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_stretch.js` | 1 | 349 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_wrap.js` | 1 | 271 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/render-pass/frag/compose/compose.js` | 1 | 3,241 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/render-pass/frag/scene-depth-read.js` | 1 | 1,958 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/skybox/frag/skybox.js` | 1 | 3,377 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/skybox/vert/skybox.js` | 1 | 2,420 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/alphaTest.js` | 1 | 116 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/anisotropy.js` | 1 | 910 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/ao.js` | 1 | 934 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/clearCoat.js` | 1 | 440 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/clearCoatGloss.js` | 1 | 607 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/clearCoatNormal.js` | 1 | 517 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/detailModes.js` | 1 | 686 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/diffuse.js` | 1 | 921 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/diffuseTransmission.js` | 1 | 603 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/diffuseTransmissionColor.js` | 1 | 718 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/emissive.js` | 1 | 662 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/gloss.js` | 1 | 610 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/ior.js` | 1 | 216 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/iridescence.js` | 1 | 481 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/iridescenceThickness.js` | 1 | 696 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/lightmap.js` | 1 | 782 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/litShaderArgs.js` | 1 | 1,928 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/litShaderCore.js` | 1 | 636 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/metalness.js` | 1 | 568 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/normalMap.js` | 1 | 1,162 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/opacity-dither.js` | 1 | 1,925 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/opacity.js` | 1 | 557 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/parallax.js` | 1 | 14,276 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/sheen.js` | 1 | 460 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/sheenGloss.js` | 1 | 604 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/specular.js` | 1 | 620 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/specularityFactor.js` | 1 | 705 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/stdDeclaration.js` | 1 | 6,880 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/stdFrontEnd.js` | 1 | 7,778 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/thickness.js` | 1 | 537 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/transmission.js` | 1 | 587 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/collections/compose-chunks-glsl.js` | 1 | 1,271 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/collections/gsplat-chunks-glsl.js` | 3 | 2,643 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/collections/particle-chunks-glsl.js` | 1 | 4,290 | todo |  | shaderlib |
-| `src/scene/shader-lib/glsl/collections/shader-chunks-glsl.js` | 1 | 15,681 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/bayer.js` | 1 | 923 | todo | generated into src/shaderlib/chunks/glsl/common-frag.lil (bayerPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/clipPlanes.js` | 1 | 2,158 | todo | generated into src/shaderlib/chunks/glsl/common-frag.lil (clipPlanesPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/decode.js` | 1 | 1,313 | todo | generated into src/shaderlib/chunks/glsl/common-frag.lil (decodePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/encode.js` | 1 | 1,431 | todo | generated into src/shaderlib/chunks/glsl/common-frag.lil (encodePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/envAtlas.js` | 1 | 901 | todo | generated into src/shaderlib/chunks/glsl/common-frag.lil (envAtlasPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/envProc.js` | 1 | 256 | todo | generated into src/shaderlib/chunks/glsl/common-frag.lil (envProcPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/flat-normal.js` | 1 | 2,304 | todo | generated into src/shaderlib/chunks/glsl/common-frag.lil (flatNormalPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/float-as-uint.js` | 1 | 1,269 | todo | generated into src/shaderlib/chunks/glsl/common-frag.lil (floatAsUintPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/fog.js` | 1 | 1,159 | todo | generated into src/shaderlib/chunks/glsl/common-frag.lil (fogPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/gamma.js` | 1 | 951 | todo | generated into src/shaderlib/chunks/glsl/common-frag.lil (gammaPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/linearizeDepth.js` | 1 | 627 | todo | generated into src/shaderlib/chunks/glsl/common-frag.lil (linearizeDepthPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/msdf.js` | 1 | 3,483 | todo | generated into src/shaderlib/chunks/glsl/common-frag.lil (msdfPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/outputTex2D.js` | 1 | 141 | todo | generated into src/shaderlib/chunks/glsl/common-frag.lil (outputTex2DPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/pick.js` | 1 | 931 | todo | generated into src/shaderlib/chunks/glsl/common-frag.lil (pickPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/reversibleTonemap.js` | 1 | 900 | todo | generated into src/shaderlib/chunks/glsl/common-frag.lil (reversibleTonemapPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/scene-textures.js` | 1 | 1,946 | todo | generated into src/shaderlib/chunks/glsl/common-frag.lil (sceneTexturesPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/screenDepth.js` | 1 | 2,716 | todo | generated into src/shaderlib/chunks/glsl/common-frag.lil (screenDepthPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/shadow-caster.js` | 1 | 1,888 | todo | generated into src/shaderlib/chunks/glsl/common-frag.lil (shadowCasterPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/shadow-evsm-exponent.js` | 1 | 481 | todo | generated into src/shaderlib/chunks/glsl/common-frag.lil (shadowEVSMExponentPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/spherical.js` | 1 | 343 | todo | generated into src/shaderlib/chunks/glsl/common-frag.lil (sphericalPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemapping.js` | 1 | 767 | todo | generated into src/shaderlib/chunks/glsl/common-frag-tonemapping.lil (tonemappingPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingAces.js` | 1 | 243 | todo | generated into src/shaderlib/chunks/glsl/common-frag-tonemapping.lil (tonemappingAcesPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingAces2.js` | 1 | 843 | todo | generated into src/shaderlib/chunks/glsl/common-frag-tonemapping.lil (tonemappingAces2PS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingAgx.js` | 1 | 2,580 | todo | generated into src/shaderlib/chunks/glsl/common-frag-tonemapping.lil (tonemappingAgxPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingFilmic.js` | 1 | 473 | todo | generated into src/shaderlib/chunks/glsl/common-frag-tonemapping.lil (tonemappingFilmicPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingHejl.js` | 1 | 377 | todo | generated into src/shaderlib/chunks/glsl/common-frag-tonemapping.lil (tonemappingHejlPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingLinear.js` | 1 | 93 | todo | generated into src/shaderlib/chunks/glsl/common-frag-tonemapping.lil (tonemappingLinearPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingNeutral.js` | 1 | 687 | todo | generated into src/shaderlib/chunks/glsl/common-frag-tonemapping.lil (tonemappingNeutralPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingNone.js` | 1 | 77 | todo | generated into src/shaderlib/chunks/glsl/common-frag-tonemapping.lil (tonemappingNonePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/vert/fullscreenQuad.js` | 1 | 197 | todo | generated into src/shaderlib/chunks/glsl/common-vert.lil (fullscreenQuadVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/vert/msdf.js` | 1 | 907 | todo | generated into src/shaderlib/chunks/glsl/common-vert.lil (msdfVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/vert/normalCore.js` | 1 | 1,276 | todo | generated into src/shaderlib/chunks/glsl/common-vert.lil (normalCoreVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/vert/quad.js` | 1 | 394 | todo | generated into src/shaderlib/chunks/glsl/common-vert.lil (quadVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/vert/skin.js` | 1 | 1,513 | todo | generated into src/shaderlib/chunks/glsl/common-vert.lil (skinVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/vert/skinBatch.js` | 1 | 712 | todo | generated into src/shaderlib/chunks/glsl/common-vert.lil (skinBatchVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/vert/transform.js` | 1 | 2,082 | todo | generated into src/shaderlib/chunks/glsl/common-vert.lil (transformVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/vert/transformCore.js` | 1 | 1,879 | todo | generated into src/shaderlib/chunks/glsl/common-vert.lil (transformCoreVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/vert/transformInstancing.js` | 1 | 278 | todo | generated into src/shaderlib/chunks/glsl/common-vert.lil (transformInstancingVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/frag/formats/containerCompactWrite.js` | 3 | 2,564 | todo | generated into src/shaderlib/chunks/glsl/gsplat-frag-formats.lil (glslCompactWrite); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/frag/formats/containerPackedWrite.js` | 3 | 1,625 | todo | generated into src/shaderlib/chunks/glsl/gsplat-frag-formats.lil (glslPackedWrite); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplat.js` | 3 | 4,374 | todo | generated into src/shaderlib/chunks/glsl/gsplat-frag.lil (gsplatPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplatCopyToWorkbuffer.js` | 3 | 4,897 | todo | generated into src/shaderlib/chunks/glsl/gsplat-frag.lil (glslGsplatCopyToWorkBufferPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplatModify.js` | 3 | 511 | todo | generated into src/shaderlib/chunks/glsl/gsplat-frag.lil (gsplatModifyPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplatPacking.js` | 3 | 1,166 | todo | generated into src/shaderlib/chunks/glsl/gsplat-frag.lil (gsplatPackingPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplatProcess.js` | 3 | 1,461 | todo | generated into src/shaderlib/chunks/glsl/gsplat-frag.lil (glslGsplatProcess); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplatSogCenters.js` | 3 | 721 | todo | generated into src/shaderlib/chunks/glsl/gsplat-frag.lil (glslSogCentersPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplatWorkBufferGeometry.js` | 3 | 4,209 | todo | generated into src/shaderlib/chunks/glsl/gsplat-frag.lil (gsplatWorkBufferGeometryPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/varyings/gsplatVaryingDeclPS.js` | 3 | 238 | todo | generated into src/shaderlib/chunks/glsl/gsplat-varyings.lil (glslVaryingDeclPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/varyings/gsplatVaryingDeclVS.js` | 3 | 247 | todo | generated into src/shaderlib/chunks/glsl/gsplat-varyings.lil (glslVaryingDeclVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/compressed.js` | 3 | 2,669 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert-formats.lil (gsplatCompressedVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/compressedSH.js` | 3 | 1,504 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert-formats.lil (gsplatCompressedSHVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/containerCompactRead.js` | 3 | 2,360 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert-formats.lil (glslCompactRead); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/containerDecl.js` | 3 | 304 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert-formats.lil (gsplatContainerDeclVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/containerFloatRead.js` | 3 | 300 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert-formats.lil (gsplatContainerFloatReadVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/containerPackedRead.js` | 3 | 1,729 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert-formats.lil (glslPackedRead); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/containerRead.js` | 3 | 300 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert-formats.lil (gsplatContainerReadVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/containerSimpleRead.js` | 3 | 249 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert-formats.lil (glslContainerSimpleRead); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/sog.js` | 3 | 3,408 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert-formats.lil (gsplatSogVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/sogBlind.js` | 3 | 851 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert-formats.lil (gsplatSogBlindVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/sogBlindField.js` | 3 | 336 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert-formats.lil (glslBlindField); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/sogSH.js` | 3 | 1,274 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert-formats.lil (gsplatSogSHVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/uncompressed.js` | 3 | 830 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert-formats.lil (gsplatUncompressedVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/uncompressedSH.js` | 3 | 2,138 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert-formats.lil (gsplatUncompressedSHVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplat.js` | 3 | 4,198 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert.lil (gsplatVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatCenter.js` | 3 | 3,647 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert.lil (gsplatCenterVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatCommon.js` | 3 | 1,214 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert.lil (gsplatCommonVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatCopyInstancedQuad.js` | 3 | 1,692 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert.lil (glslGsplatCopyInstancedQuadVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatCorner.js` | 3 | 6,896 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert.lil (gsplatCornerVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatEvalSH.js` | 3 | 3,634 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert.lil (gsplatEvalSHVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatFormat.js` | 3 | 89 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert.lil (gsplatFormatVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatHelpers.js` | 3 | 2,660 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert.lil (gsplatHelpersVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatModify.js` | 3 | 1,163 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert.lil (gsplatModifyVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatOutput.js` | 3 | 988 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert.lil (gsplatOutputVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatQuatToMat3.js` | 3 | 742 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert.lil (gsplatQuatToMat3VS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatSource.js` | 3 | 1,026 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert.lil (gsplatSourceVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatSplat.js` | 3 | 543 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert.lil (gsplatSplatVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatStreamDecl.js` | 3 | 409 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert.lil (glslStreamDecl); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatStreamOutput.js` | 3 | 316 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert.lil (glslStreamOutput); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatStructs.js` | 3 | 1,438 | todo | generated into src/shaderlib/chunks/glsl/gsplat-vert.lil (gsplatStructsVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/internal/frag/cookie-blit-2d.js` | 1 | 167 | todo | generated into src/shaderlib/chunks/glsl/internal-frag.lil (cookieBlit2DPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/internal/frag/cookie-blit-cube.js` | 1 | 313 | todo | generated into src/shaderlib/chunks/glsl/internal-frag.lil (cookieBlitCubePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/internal/frag/immediateLine.js` | 1 | 207 | todo | generated into src/shaderlib/chunks/glsl/internal-frag.lil (immediateLinePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/internal/frag/reproject.js` | 1 | 8,407 | todo | generated into src/shaderlib/chunks/glsl/internal-frag.lil (reprojectPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/internal/morph/frag/morph.js` | 1 | 1,073 | todo | generated into src/shaderlib/chunks/glsl/internal-morph-frag.lil (morphPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/internal/morph/vert/morph.js` | 1 | 342 | todo | generated into src/shaderlib/chunks/glsl/internal-morph-vert.lil (morphVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/internal/vert/cookie-blit.js` | 1 | 288 | todo | generated into src/shaderlib/chunks/glsl/internal-vert.lil (cookieBlitVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/internal/vert/immediateLine.js` | 1 | 330 | todo | generated into src/shaderlib/chunks/glsl/internal-vert.lil (immediateLineVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/internal/vert/reproject.js` | 1 | 258 | todo | generated into src/shaderlib/chunks/glsl/internal-vert.lil (reprojectVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lightmapper/frag/bakeDirLmEnd.js` | 1 | 647 | todo | generated into src/shaderlib/chunks/glsl/lightmapper-frag.lil (bakeDirLmEndPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lightmapper/frag/bakeLmEnd.js` | 1 | 891 | todo | generated into src/shaderlib/chunks/glsl/lightmapper-frag.lil (bakeLmEndPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lightmapper/frag/bilateralDeNoise.js` | 1 | 3,444 | todo | generated into src/shaderlib/chunks/glsl/lightmapper-frag.lil (glslBilateralDeNoisePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lightmapper/frag/dilate.js` | 1 | 1,001 | todo | generated into src/shaderlib/chunks/glsl/lightmapper-frag.lil (glslDilatePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/TBN.js` | 1 | 2,122 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (TBNPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/ambient.js` | 1 | 1,337 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (ambientPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/aoDiffuseOcc.js` | 1 | 178 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (aoDiffuseOccPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/aoSpecOcc.js` | 1 | 1,192 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (aoSpecOccPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/base.js` | 1 | 266 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (basePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/baseNineSliced.js` | 1 | 213 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (baseNineSlicedPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/baseNineSlicedTiled.js` | 1 | 236 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (baseNineSlicedTiledPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/blurVSM.js` | 1 | 645 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (blurVSMPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/clusteredLight.js` | 1 | 27,610 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (clusteredLightPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/clusteredLightCookies.js` | 1 | 1,134 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (clusteredLightCookiesPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/clusteredLightShadows.js` | 1 | 3,186 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (clusteredLightShadowsPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/clusteredLightUtils.js` | 1 | 2,172 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (clusteredLightUtilsPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/combine.js` | 1 | 842 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (combinePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/cookie.js` | 1 | 1,646 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (cookiePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/cubeMapProject.js` | 1 | 754 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (cubeMapProjectPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/cubeMapRotate.js` | 1 | 233 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (cubeMapRotatePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/debug-output.js` | 1 | 798 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (debugOutputPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/debug-process-frontend.js` | 1 | 299 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (debugProcessFrontendPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/end.js` | 1 | 344 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (endPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/falloffInvSquared.js` | 1 | 563 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (falloffInvSquaredPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/falloffLinear.js` | 1 | 179 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (falloffLinearPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/fresnelSchlick.js` | 1 | 1,047 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (fresnelSchlickPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/iridescenceDiffraction.js` | 1 | 3,522 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (iridescenceDiffractionPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lightDiffuseLambert.js` | 1 | 161 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (lightDiffuseLambertPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lightDirPoint.js` | 1 | 104 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (lightDirPointPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lightSheen.js` | 1 | 898 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (lightSheenPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lightSpecularAnisoGGX.js` | 1 | 1,587 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (lightSpecularAnisoGGXPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lightSpecularBlinn.js` | 1 | 662 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (lightSpecularBlinnPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lightSpecularGGX.js` | 1 | 1,097 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (lightSpecularGGXPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/lightDeclaration.js` | 1 | 3,712 | todo | generated into src/shaderlib/chunks/glsl/lit-frag-lighting.lil (lightDeclarationPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/lightEvaluation.js` | 1 | 230 | todo | generated into src/shaderlib/chunks/glsl/lit-frag-lighting.lil (lightEvaluationPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/lightFunctionLight.js` | 1 | 12,086 | todo | generated into src/shaderlib/chunks/glsl/lit-frag-lighting.lil (lightFunctionLightPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/lightFunctionShadow.js` | 1 | 9,916 | todo | generated into src/shaderlib/chunks/glsl/lit-frag-lighting.lil (lightFunctionShadowPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/lighting.js` | 1 | 1,848 | todo | generated into src/shaderlib/chunks/glsl/lit-frag-lighting.lil (lightingPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowCascades.js` | 1 | 1,604 | todo | generated into src/shaderlib/chunks/glsl/lit-frag-lighting.lil (shadowCascadesPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowEVSM.js` | 1 | 3,424 | todo | generated into src/shaderlib/chunks/glsl/lit-frag-lighting.lil (shadowEVSMPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowPCF1.js` | 1 | 655 | todo | generated into src/shaderlib/chunks/glsl/lit-frag-lighting.lil (shadowPCF1PS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowPCF3.js` | 1 | 2,611 | todo | generated into src/shaderlib/chunks/glsl/lit-frag-lighting.lil (shadowPCF3PS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowPCF5.js` | 1 | 2,229 | todo | generated into src/shaderlib/chunks/glsl/lit-frag-lighting.lil (shadowPCF5PS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowPCSS.js` | 1 | 5,755 | todo | generated into src/shaderlib/chunks/glsl/lit-frag-lighting.lil (shadowPCSSPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowSoft.js` | 1 | 5,552 | todo | generated into src/shaderlib/chunks/glsl/lit-frag-lighting.lil (shadowSoftPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lightmapAdd.js` | 1 | 1,466 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (lightmapAddPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/litMain.js` | 1 | 767 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (litMainPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/ltc.js` | 1 | 14,293 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (ltcPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/metalnessModulate.js` | 1 | 566 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (metalnessModulatePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/outline-declaration.js` | 1 | 88 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (outlineDeclarationPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/outline-output.js` | 1 | 114 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (outlineOutputPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/output.js` | 1 | 30 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (outputPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/outputAlpha.js` | 1 | 329 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (outputAlphaPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-forward/litForwardBackend.js` | 1 | 9,599 | todo | generated into src/shaderlib/chunks/glsl/lit-frag-pass-forward.lil (litForwardBackendPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-forward/litForwardDeclaration.js` | 1 | 1,773 | todo | generated into src/shaderlib/chunks/glsl/lit-frag-pass-forward.lil (litForwardDeclarationPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-forward/litForwardMain.js` | 1 | 1,799 | todo | generated into src/shaderlib/chunks/glsl/lit-frag-pass-forward.lil (litForwardMainPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-forward/litForwardPostCode.js` | 1 | 2,587 | todo | generated into src/shaderlib/chunks/glsl/lit-frag-pass-forward.lil (litForwardPostCodePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-forward/litForwardPreCode.js` | 1 | 678 | todo | generated into src/shaderlib/chunks/glsl/lit-frag-pass-forward.lil (litForwardPreCodePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-other/litOtherMain.js` | 1 | 639 | todo | generated into src/shaderlib/chunks/glsl/lit-frag-pass-other.lil (litOtherMainPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-shadow/litShadowMain.js` | 1 | 2,558 | todo | generated into src/shaderlib/chunks/glsl/lit-frag-pass-shadow.lil (litShadowMainPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/reflDir.js` | 1 | 164 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (reflDirPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/reflDirAniso.js` | 1 | 843 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (reflDirAnisoPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionCC.js` | 1 | 162 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (reflectionCCPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionCube.js` | 1 | 437 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (reflectionCubePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionEnv.js` | 1 | 1,953 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (reflectionEnvPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionEnvHQ.js` | 1 | 990 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (reflectionEnvHQPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionPlanar.js` | 1 | 3,345 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (reflectionPlanarPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionSheen.js` | 1 | 719 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (reflectionSheenPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionSphere.js` | 1 | 641 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (reflectionSpherePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/refractionCube.js` | 1 | 916 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (refractionCubePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/refractionDynamic.js` | 1 | 3,281 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (refractionDynamicPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/spot.js` | 1 | 275 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (spotPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/startNineSliced.js` | 1 | 77 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (startNineSlicedPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/startNineSlicedTiled.js` | 1 | 498 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (startNineSlicedTiledPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/twoSidedLighting.js` | 1 | 615 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (twoSidedLightingPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/viewDir.js` | 1 | 107 | todo | generated into src/shaderlib/chunks/glsl/lit-frag.lil (viewDirPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/vert/litMain.js` | 1 | 3,497 | todo | generated into src/shaderlib/chunks/glsl/lit-vert.lil (litMainVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/vert/normal.js` | 1 | 228 | todo | generated into src/shaderlib/chunks/glsl/lit-vert.lil (normalVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/vert/uv0.js` | 1 | 697 | todo | generated into src/shaderlib/chunks/glsl/lit-vert.lil (uv0VS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/vert/uv1.js` | 1 | 77 | todo | generated into src/shaderlib/chunks/glsl/lit-vert.lil (uv1VS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/vert/uvSet.js` | 1 | 185 | todo | generated into src/shaderlib/chunks/glsl/lit-vert.lil (uvSetVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/vert/uvSetAttribute.js` | 1 | 164 | todo | generated into src/shaderlib/chunks/glsl/lit-vert.lil (uvSetAttributeVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/vert/uvSetVarying.js` | 1 | 172 | todo | generated into src/shaderlib/chunks/glsl/lit-vert.lil (uvSetVaryingVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/vert/uvTransform.js` | 1 | 280 | todo | generated into src/shaderlib/chunks/glsl/lit-vert.lil (uvTransformVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/vert/uvTransformUniforms.js` | 1 | 169 | todo | generated into src/shaderlib/chunks/glsl/lit-vert.lil (uvTransformUniformsPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particle-shader.js` | 1 | 1,269 | todo | generated into src/shaderlib/chunks/glsl/particle-frag.lil (particle_shaderPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particle-simulation.js` | 1 | 646 | todo | generated into src/shaderlib/chunks/glsl/particle-frag.lil (particle_simulationPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particle.js` | 1 | 719 | todo | generated into src/shaderlib/chunks/glsl/particle-frag.lil (particlePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particleInput.js` | 1 | 841 | todo | generated into src/shaderlib/chunks/glsl/particle-frag.lil (particleInputPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particleOutput.js` | 1 | 577 | todo | generated into src/shaderlib/chunks/glsl/particle-frag.lil (particleOutputPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterAABB.js` | 1 | 795 | todo | generated into src/shaderlib/chunks/glsl/particle-frag.lil (particleUpdaterAABBPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterEnd.js` | 1 | 51 | todo | generated into src/shaderlib/chunks/glsl/particle-frag.lil (particleUpdaterEndPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterInit.js` | 1 | 1,045 | todo | generated into src/shaderlib/chunks/glsl/particle-frag.lil (particleUpdaterInitPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterNoRespawn.js` | 1 | 154 | todo | generated into src/shaderlib/chunks/glsl/particle-frag.lil (particleUpdaterNoRespawnPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterOnStop.js` | 1 | 74 | todo | generated into src/shaderlib/chunks/glsl/particle-frag.lil (particleUpdaterOnStopPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterRespawn.js` | 1 | 196 | todo | generated into src/shaderlib/chunks/glsl/particle-frag.lil (particleUpdaterRespawnPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterSphere.js` | 1 | 621 | todo | generated into src/shaderlib/chunks/glsl/particle-frag.lil (particleUpdaterSpherePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterStart.js` | 1 | 2,932 | todo | generated into src/shaderlib/chunks/glsl/particle-frag.lil (particleUpdaterStartPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_blendAdd.js` | 1 | 167 | todo | generated into src/shaderlib/chunks/glsl/particle-frag.lil (particle_blendAddPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_blendMultiply.js` | 1 | 117 | todo | generated into src/shaderlib/chunks/glsl/particle-frag.lil (particle_blendMultiplyPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_blendNormal.js` | 1 | 57 | todo | generated into src/shaderlib/chunks/glsl/particle-frag.lil (particle_blendNormalPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_end.js` | 1 | 147 | todo | generated into src/shaderlib/chunks/glsl/particle-frag.lil (particle_endPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_halflambert.js` | 1 | 169 | todo | generated into src/shaderlib/chunks/glsl/particle-frag.lil (particle_halflambertPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_lambert.js` | 1 | 121 | todo | generated into src/shaderlib/chunks/glsl/particle-frag.lil (particle_lambertPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_lighting.js` | 1 | 275 | todo | generated into src/shaderlib/chunks/glsl/particle-frag.lil (particle_lightingPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_normalMap.js` | 1 | 199 | todo | generated into src/shaderlib/chunks/glsl/particle-frag.lil (particle_normalMapPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_soft.js` | 1 | 198 | todo | generated into src/shaderlib/chunks/glsl/particle-frag.lil (particle_softPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle-shader.js` | 1 | 2,118 | todo | generated into src/shaderlib/chunks/glsl/particle-vert.lil (particle_shaderVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle.js` | 1 | 3,156 | todo | generated into src/shaderlib/chunks/glsl/particle-vert.lil (particleVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particleAnimFrameClamp.js` | 1 | 139 | todo | generated into src/shaderlib/chunks/glsl/particle-vert.lil (particleAnimFrameClampVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particleAnimFrameLoop.js` | 1 | 145 | todo | generated into src/shaderlib/chunks/glsl/particle-vert.lil (particleAnimFrameLoopVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particleAnimTex.js` | 1 | 560 | todo | generated into src/shaderlib/chunks/glsl/particle-vert.lil (particleAnimTexVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_TBN.js` | 1 | 259 | todo | generated into src/shaderlib/chunks/glsl/particle-vert.lil (particle_TBNVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_billboard.js` | 1 | 131 | todo | generated into src/shaderlib/chunks/glsl/particle-vert.lil (particle_billboardVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_cpu.js` | 1 | 3,353 | todo | generated into src/shaderlib/chunks/glsl/particle-vert.lil (particle_cpuVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_cpu_end.js` | 1 | 566 | todo | generated into src/shaderlib/chunks/glsl/particle-vert.lil (particle_cpu_endVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_customFace.js` | 1 | 132 | todo | generated into src/shaderlib/chunks/glsl/particle-vert.lil (particle_customFaceVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_end.js` | 1 | 553 | todo | generated into src/shaderlib/chunks/glsl/particle-vert.lil (particle_endVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_init.js` | 1 | 1,564 | todo | generated into src/shaderlib/chunks/glsl/particle-vert.lil (particle_initVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_localShift.js` | 1 | 93 | todo | generated into src/shaderlib/chunks/glsl/particle-vert.lil (particle_localShiftVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_mesh.js` | 1 | 219 | todo | generated into src/shaderlib/chunks/glsl/particle-vert.lil (particle_meshVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_normal.js` | 1 | 92 | todo | generated into src/shaderlib/chunks/glsl/particle-vert.lil (particle_normalVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_pointAlong.js` | 1 | 171 | todo | generated into src/shaderlib/chunks/glsl/particle-vert.lil (particle_pointAlongVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_soft.js` | 1 | 69 | todo | generated into src/shaderlib/chunks/glsl/particle-vert.lil (particle_softVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_stretch.js` | 1 | 349 | todo | generated into src/shaderlib/chunks/glsl/particle-vert.lil (particle_stretchVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_wrap.js` | 1 | 271 | todo | generated into src/shaderlib/chunks/glsl/particle-vert.lil (particle_wrapVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/render-pass/frag/compose/compose.js` | 1 | 3,241 | todo | generated into src/shaderlib/chunks/glsl/render-pass-frag-compose.lil (composePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/render-pass/frag/scene-depth-read.js` | 1 | 1,958 | todo | generated into src/shaderlib/chunks/glsl/render-pass-frag.lil (glslSceneDepthReadPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/skybox/frag/skybox.js` | 1 | 3,377 | todo | generated into src/shaderlib/chunks/glsl/skybox-frag.lil (skyboxPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/skybox/vert/skybox.js` | 1 | 2,420 | todo | generated into src/shaderlib/chunks/glsl/skybox-vert.lil (skyboxVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/alphaTest.js` | 1 | 116 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (alphaTestPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/anisotropy.js` | 1 | 910 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (anisotropyPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/ao.js` | 1 | 934 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (aoPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/clearCoat.js` | 1 | 440 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (clearCoatPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/clearCoatGloss.js` | 1 | 607 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (clearCoatGlossPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/clearCoatNormal.js` | 1 | 517 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (clearCoatNormalPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/detailModes.js` | 1 | 686 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (detailModesPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/diffuse.js` | 1 | 921 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (diffusePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/diffuseTransmission.js` | 1 | 603 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (diffuseTransmissionPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/diffuseTransmissionColor.js` | 1 | 718 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (diffuseTransmissionColorPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/emissive.js` | 1 | 662 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (emissivePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/gloss.js` | 1 | 610 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (glossPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/ior.js` | 1 | 216 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (iorPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/iridescence.js` | 1 | 481 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (iridescencePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/iridescenceThickness.js` | 1 | 696 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (iridescenceThicknessPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/lightmap.js` | 1 | 782 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (lightmapPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/litShaderArgs.js` | 1 | 1,928 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (litShaderArgsPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/litShaderCore.js` | 1 | 636 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (litShaderCorePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/metalness.js` | 1 | 568 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (metalnessPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/normalMap.js` | 1 | 1,162 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (normalMapPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/opacity-dither.js` | 1 | 1,925 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (opacityDitherPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/opacity.js` | 1 | 557 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (opacityPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/parallax.js` | 1 | 14,276 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (parallaxPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/sheen.js` | 1 | 460 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (sheenPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/sheenGloss.js` | 1 | 604 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (sheenGlossPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/specular.js` | 1 | 620 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (specularPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/specularityFactor.js` | 1 | 705 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (specularityFactorPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/stdDeclaration.js` | 1 | 6,880 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (stdDeclarationPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/stdFrontEnd.js` | 1 | 7,778 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (stdFrontEndPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/thickness.js` | 1 | 537 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (thicknessPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/transmission.js` | 1 | 587 | todo | generated into src/shaderlib/chunks/glsl/standard-frag.lil (transmissionPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/glsl/collections/compose-chunks-glsl.js` | 1 | 1,271 | todo | generated into src/shaderlib/chunks/glsl/collections.lil; test/lanes/shaderlib/chunks.differential.mjs byte-identical (names, order, code) | shaderlib |
+| `src/scene/shader-lib/glsl/collections/gsplat-chunks-glsl.js` | 3 | 2,643 | todo | generated into src/shaderlib/chunks/glsl/collections.lil; test/lanes/shaderlib/chunks.differential.mjs byte-identical (names, order, code) | shaderlib |
+| `src/scene/shader-lib/glsl/collections/particle-chunks-glsl.js` | 1 | 4,290 | todo | generated into src/shaderlib/chunks/glsl/collections.lil; test/lanes/shaderlib/chunks.differential.mjs byte-identical (names, order, code) | shaderlib |
+| `src/scene/shader-lib/glsl/collections/shader-chunks-glsl.js` | 1 | 15,681 | todo | generated into src/shaderlib/chunks/glsl/collections.lil; test/lanes/shaderlib/chunks.differential.mjs byte-identical (names, order, code) | shaderlib |
 | `src/scene/shader-lib/program-library.js` | 1 | 6,713 | todo |  | shaderlib |
-| `src/scene/shader-lib/programs/lit-options-utils.js` | 1 | 1,360 | todo |  | shaderlib |
-| `src/scene/shader-lib/programs/lit-shader-options.js` | 1 | 7,221 | todo |  | shaderlib |
+| `src/scene/shader-lib/programs/lit-options-utils.js` | 1 | 1,360 | verified | src/shaderlib/lit-options-utils.lil; differential: generateKey/generateLightsKey of 300 randomly edited options (sparse lights, chunk keys, user props) equal; upstream suite matches baseline with the file redirected (leaves.test.mjs) | shaderlib |
+| `src/scene/shader-lib/programs/lit-shader-options.js` | 1 | 7,221 | verified | src/shaderlib/lit-shader-options.lil; differential: own keys in order, every default value and type equal; upstream suite matches baseline with the file redirected (leaves.test.mjs) | shaderlib |
 | `src/scene/shader-lib/programs/lit-shader.js` | 1 | 29,222 | todo |  | shaderlib |
 | `src/scene/shader-lib/programs/lit.js` | 1 | 3,162 | todo |  | shaderlib |
 | `src/scene/shader-lib/programs/particle.js` | 1 | 3,934 | todo |  | shaderlib |
 | `src/scene/shader-lib/programs/shader-generator-shader.js` | 1 | 5,957 | todo |  | shaderlib |
-| `src/scene/shader-lib/programs/shader-generator.js` | 1 | 472 | todo |  | shaderlib |
+| `src/scene/shader-lib/programs/shader-generator.js` | 1 | 472 | verified | src/shaderlib/shader-generator.lil; differential: definesHash of 400 random define maps (mixed value types, escapes) equal; upstream suite matches baseline with the file redirected (leaves.test.mjs) | shaderlib |
 | `src/scene/shader-lib/programs/standard.js` | 1 | 24,707 | todo |  | shaderlib |
 | `src/scene/shader-lib/shader-chunk-map.js` | 1 | 5,034 | todo |  | shaderlib |
-| `src/scene/shader-lib/shader-chunks.js` | 1 | 4,673 | todo |  | shaderlib |
+| `src/scene/shader-lib/shader-chunks.js` | 1 | 4,673 | verified | src/shaderlib/shader-chunks.lil (maps are upstream's ShaderChunkMap, C6); differential: per-device/language maps, 60 random edit sequences of key/useWGSL/isDirty/version/entries, copy, registerValidation; upstream suite matches baseline with the file redirected (leaves.test.mjs) | shaderlib |
 | `src/scene/shader-lib/shader-utils.js` | 1 | 14,399 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/comp/dispatch-core.js` | 1 | 412 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/comp/indirect-core.js` | 1 | 797 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/comp/sort-indirect-args.js` | 1 | 2,216 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/bayer.js` | 1 | 1,038 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/clipPlanes.js` | 1 | 2,254 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/decode.js` | 1 | 1,312 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/encode.js` | 1 | 1,441 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/envAtlas.js` | 1 | 948 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/envProc.js` | 1 | 274 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/flat-normal.js` | 1 | 2,351 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/float-as-uint.js` | 1 | 1,286 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/fog.js` | 1 | 1,268 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/gamma.js` | 1 | 1,023 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/linearizeDepth.js` | 1 | 678 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/msdf.js` | 1 | 4,433 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/outputTex2D.js` | 1 | 300 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/pick.js` | 1 | 1,002 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/reversibleTonemap.js` | 1 | 918 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/scene-textures.js` | 1 | 2,038 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/screenDepth.js` | 1 | 2,898 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/shadow-caster.js` | 1 | 1,929 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/shadow-evsm-exponent.js` | 1 | 479 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/spherical.js` | 1 | 391 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemapping.js` | 1 | 941 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingAces.js` | 1 | 289 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingAces2.js` | 1 | 946 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingAgx.js` | 1 | 2,707 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingFilmic.js` | 1 | 520 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingHejl.js` | 1 | 498 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingLinear.js` | 1 | 102 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingNeutral.js` | 1 | 718 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingNone.js` | 1 | 86 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/shared/fogMath.js` | 1 | 437 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/vert/fullscreenQuad.js` | 1 | 323 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/vert/meshInstanceStorage.js` | 1 | 865 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/vert/msdf.js` | 1 | 1,134 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/vert/normalCore.js` | 1 | 1,787 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/vert/quad.js` | 1 | 514 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/vert/skin.js` | 1 | 1,548 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/vert/skinBatch.js` | 1 | 756 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/vert/transform.js` | 1 | 2,286 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/vert/transformCore.js` | 1 | 3,288 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/common/vert/transformInstancing.js` | 1 | 306 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-common.js` | 3 | 10,562 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-interval-cull.js` | 3 | 3,447 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-interval-scatter.js` | 3 | 2,173 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-project-common.js` | 3 | 3,063 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-projector-write-indirect-args.js` | 3 | 2,311 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-projector.js` | 3 | 14,110 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-shadow-cull.js` | 3 | 6,123 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-shadow-indirect-args.js` | 3 | 1,574 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-write-indirect-args.js` | 3 | 3,786 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/formats/containerCompactWrite.js` | 3 | 2,556 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/formats/containerPackedWrite.js` | 3 | 1,327 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplat.js` | 3 | 5,801 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplatCopyToWorkbuffer.js` | 3 | 5,907 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplatModify.js` | 3 | 552 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplatPacking.js` | 3 | 822 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplatProcess.js` | 3 | 1,670 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplatSogCenters.js` | 3 | 867 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplatWorkBufferGeometry.js` | 3 | 4,320 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/varyings/gsplatVaryingCacheReadVS.js` | 3 | 220 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/varyings/gsplatVaryingCacheWriteCS.js` | 3 | 188 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/varyings/gsplatVaryingDeclCS.js` | 3 | 340 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/varyings/gsplatVaryingDeclPS.js` | 3 | 267 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/varyings/gsplatVaryingDeclVS.js` | 3 | 397 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/varyings/gsplatVaryingFlushVS.js` | 3 | 182 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/compressed.js` | 3 | 2,915 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/compressedSH.js` | 3 | 1,711 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/containerCompactRead.js` | 3 | 2,370 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/containerDecl.js` | 3 | 364 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/containerFloatRead.js` | 3 | 328 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/containerPackedRead.js` | 3 | 1,803 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/containerRead.js` | 3 | 328 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/containerSimpleRead.js` | 3 | 279 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/sog.js` | 3 | 3,694 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/sogBlind.js` | 3 | 860 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/sogBlindField.js` | 3 | 341 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/sogSH.js` | 3 | 2,603 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/uncompressed.js` | 3 | 906 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/uncompressedSH.js` | 3 | 4,104 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplat.js` | 3 | 5,461 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatCenter.js` | 3 | 3,570 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatCommon.js` | 3 | 1,317 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatComputeSplat.js` | 3 | 420 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatComputeStreamDecl.js` | 3 | 610 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatCopyInstancedQuad.js` | 3 | 2,105 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatCorner.js` | 3 | 7,661 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatEvalSH.js` | 3 | 4,045 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatFormat.js` | 3 | 89 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatHelpers.js` | 3 | 2,675 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatHybrid.js` | 3 | 10,507 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatModify.js` | 3 | 1,209 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatOutput.js` | 3 | 996 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatQuatToMat3.js` | 3 | 798 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatSource.js` | 3 | 1,494 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatSplat.js` | 3 | 580 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatStreamDecl.js` | 3 | 444 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatStreamOutput.js` | 3 | 407 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatStructs.js` | 3 | 1,421 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/internal/frag/cookie-blit-2d.js` | 1 | 356 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/internal/frag/cookie-blit-cube.js` | 1 | 514 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/internal/frag/immediateLine.js` | 1 | 317 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/internal/frag/reproject.js` | 1 | 9,419 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/internal/morph/frag/morph.js` | 1 | 1,018 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/internal/morph/vert/morph.js` | 1 | 483 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/internal/vert/cookie-blit.js` | 1 | 401 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/internal/vert/immediateLine.js` | 1 | 488 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/internal/vert/reproject.js` | 1 | 396 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lightmapper/frag/bakeDirLmEnd.js` | 1 | 801 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lightmapper/frag/bakeLmEnd.js` | 1 | 1,179 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lightmapper/frag/bilateralDeNoise.js` | 1 | 3,820 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lightmapper/frag/dilate.js` | 1 | 1,529 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/TBN.js` | 1 | 2,304 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/ambient.js` | 1 | 1,542 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/aoDiffuseOcc.js` | 1 | 217 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/aoSpecOcc.js` | 1 | 1,277 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/base.js` | 1 | 143 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/baseNineSliced.js` | 1 | 214 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/baseNineSlicedTiled.js` | 1 | 237 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/blurVSM.js` | 1 | 875 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/clusteredLight.js` | 1 | 28,922 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/clusteredLightCookies.js` | 1 | 1,281 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/clusteredLightShadows.js` | 1 | 3,770 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/clusteredLightUtils.js` | 1 | 2,564 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/combine.js` | 1 | 1,055 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/cubeMapProject.js` | 1 | 869 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/cubeMapRotate.js` | 1 | 254 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/debug-output.js` | 1 | 810 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/debug-process-frontend.js` | 1 | 335 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/end.js` | 1 | 353 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/falloffInvSquared.js` | 1 | 606 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/falloffLinear.js` | 1 | 187 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/fresnelSchlick.js` | 1 | 1,099 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/iridescenceDiffraction.js` | 1 | 3,903 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightDiffuseLambert.js` | 1 | 171 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightDirPoint.js` | 1 | 113 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightSheen.js` | 1 | 950 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightSpecularAnisoGGX.js` | 1 | 1,713 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightSpecularBlinn.js` | 1 | 692 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightSpecularGGX.js` | 1 | 1,160 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/lightDeclaration.js` | 1 | 3,979 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/lightEvaluation.js` | 1 | 230 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/lightFunctionLight.js` | 1 | 12,987 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/lightFunctionShadow.js` | 1 | 10,898 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/lighting.js` | 1 | 2,035 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/shadowCascades.js` | 1 | 1,757 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/shadowEVSM.js` | 1 | 3,978 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/shadowPCF1.js` | 1 | 948 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/shadowPCF3.js` | 1 | 3,447 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/shadowPCF5.js` | 1 | 2,926 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/shadowSoft.js` | 1 | 6,088 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightmapAdd.js` | 1 | 1,569 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/litMain.js` | 1 | 767 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/ltc.js` | 1 | 15,319 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/metalnessModulate.js` | 1 | 567 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/outline-declaration.js` | 1 | 90 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/outline-output.js` | 1 | 141 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/output.js` | 1 | 30 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/outputAlpha.js` | 1 | 375 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-forward/litForwardBackend.js` | 1 | 10,176 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-forward/litForwardDeclaration.js` | 1 | 2,138 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-forward/litForwardMain.js` | 1 | 1,924 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-forward/litForwardPostCode.js` | 1 | 2,587 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-forward/litForwardPreCode.js` | 1 | 678 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-other/litOtherMain.js` | 1 | 747 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-shadow/litShadowMain.js` | 1 | 2,754 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflDir.js` | 1 | 169 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflDirAniso.js` | 1 | 902 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionCC.js` | 1 | 175 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionCube.js` | 1 | 551 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionEnv.js` | 1 | 2,240 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionEnvHQ.js` | 1 | 1,226 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionPlanar.js` | 1 | 3,615 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionSheen.js` | 1 | 886 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionSphere.js` | 1 | 879 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/refractionCube.js` | 1 | 948 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/refractionDynamic.js` | 1 | 3,415 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/spot.js` | 1 | 283 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/startNineSliced.js` | 1 | 78 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/startNineSlicedTiled.js` | 1 | 571 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/twoSidedLighting.js` | 1 | 612 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/viewDir.js` | 1 | 113 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/vert/litMain.js` | 1 | 4,074 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/vert/normal.js` | 1 | 257 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/vert/uv0.js` | 1 | 736 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/vert/uv1.js` | 1 | 84 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/vert/uvSet.js` | 1 | 191 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/vert/uvSetAttribute.js` | 1 | 166 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/vert/uvSetVarying.js` | 1 | 179 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/vert/uvTransform.js` | 1 | 306 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/lit/vert/uvTransformUniforms.js` | 1 | 173 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle-shader.js` | 1 | 1,412 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle-simulation.js` | 1 | 646 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle.js` | 1 | 938 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleInput.js` | 1 | 501 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleOutput.js` | 1 | 207 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterAABB.js` | 1 | 940 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterEnd.js` | 1 | 83 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterInit.js` | 1 | 1,087 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterNoRespawn.js` | 1 | 187 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterOnStop.js` | 1 | 82 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterRespawn.js` | 1 | 282 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterSphere.js` | 1 | 790 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterStart.js` | 1 | 3,955 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_blendAdd.js` | 1 | 192 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_blendMultiply.js` | 1 | 130 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_blendNormal.js` | 1 | 73 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_end.js` | 1 | 167 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_halflambert.js` | 1 | 203 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_lambert.js` | 1 | 133 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_lighting.js` | 1 | 344 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_normalMap.js` | 1 | 370 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_soft.js` | 1 | 222 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle-shader.js` | 1 | 2,186 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle.js` | 1 | 4,362 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particleAnimFrameClamp.js` | 1 | 173 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particleAnimFrameLoop.js` | 1 | 183 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particleAnimTex.js` | 1 | 847 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_TBN.js` | 1 | 585 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_billboard.js` | 1 | 238 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_cpu.js` | 1 | 3,889 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_cpu_end.js` | 1 | 642 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_customFace.js` | 1 | 239 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_end.js` | 1 | 623 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_init.js` | 1 | 1,524 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_localShift.js` | 1 | 98 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_mesh.js` | 1 | 381 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_normal.js` | 1 | 103 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_pointAlong.js` | 1 | 171 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_soft.js` | 1 | 76 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_stretch.js` | 1 | 515 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_wrap.js` | 1 | 333 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/radix-sort/compute-prefix-sum.js` | 1 | 3,449 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/radix-sort/compute-radix-sort-4bit.js` | 1 | 2,561 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/radix-sort/compute-radix-sort-reorder.js` | 1 | 4,316 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/radix-sort/onesweep-binning.js` | 1 | 19,389 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/radix-sort/onesweep-global-hist.js` | 1 | 9,021 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/radix-sort/onesweep-scan.js` | 1 | 3,265 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/render-pass/frag/compose/compose.js` | 1 | 3,489 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/render-pass/frag/scene-depth-read.js` | 1 | 2,136 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/skybox/frag/skybox.js` | 1 | 4,202 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/skybox/vert/skybox.js` | 1 | 2,987 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/alphaTest.js` | 1 | 136 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/anisotropy.js` | 1 | 979 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/ao.js` | 1 | 1,031 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/clearCoat.js` | 1 | 516 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/clearCoatGloss.js` | 1 | 690 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/clearCoatNormal.js` | 1 | 580 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/detailModes.js` | 1 | 753 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/diffuse.js` | 1 | 1,043 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/diffuseTransmission.js` | 1 | 704 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/diffuseTransmissionColor.js` | 1 | 840 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/emissive.js` | 1 | 744 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/gloss.js` | 1 | 708 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/ior.js` | 1 | 225 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/iridescence.js` | 1 | 557 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/iridescenceThickness.js` | 1 | 781 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/lightmap.js` | 1 | 943 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/litShaderArgs.js` | 1 | 2,259 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/litShaderCore.js` | 1 | 527 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/metalness.js` | 1 | 658 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/normalMap.js` | 1 | 1,329 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/opacity-dither.js` | 1 | 2,100 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/opacity.js` | 1 | 624 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/parallax.js` | 1 | 14,790 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/sheen.js` | 1 | 528 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/sheenGloss.js` | 1 | 683 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/specular.js` | 1 | 725 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/specularityFactor.js` | 1 | 818 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/stdDeclaration.js` | 1 | 8,923 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/stdFrontEnd.js` | 1 | 7,819 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/thickness.js` | 1 | 619 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/transmission.js` | 1 | 665 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/collections/compose-chunks-wgsl.js` | 1 | 1,271 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/collections/gsplat-chunks-wgsl.js` | 3 | 2,731 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/collections/particle-chunks-wgsl.js` | 1 | 4,290 | todo |  | shaderlib |
-| `src/scene/shader-lib/wgsl/collections/shader-chunks-wgsl.js` | 1 | 15,979 | todo |  | shaderlib |
-| `src/scene/shader-pass.js` | 1 | 6,178 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/comp/dispatch-core.js` | 1 | 412 | todo | generated into src/shaderlib/chunks/wgsl/common-comp.lil (dispatchCoreCS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/comp/indirect-core.js` | 1 | 797 | todo | generated into src/shaderlib/chunks/wgsl/common-comp.lil (indirectCoreCS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/comp/sort-indirect-args.js` | 1 | 2,216 | todo | generated into src/shaderlib/chunks/wgsl/common-comp.lil (sortIndirectArgsCS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/bayer.js` | 1 | 1,038 | todo | generated into src/shaderlib/chunks/wgsl/common-frag.lil (bayerPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/clipPlanes.js` | 1 | 2,254 | todo | generated into src/shaderlib/chunks/wgsl/common-frag.lil (clipPlanesPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/decode.js` | 1 | 1,312 | todo | generated into src/shaderlib/chunks/wgsl/common-frag.lil (decodePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/encode.js` | 1 | 1,441 | todo | generated into src/shaderlib/chunks/wgsl/common-frag.lil (encodePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/envAtlas.js` | 1 | 948 | todo | generated into src/shaderlib/chunks/wgsl/common-frag.lil (envAtlasPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/envProc.js` | 1 | 274 | todo | generated into src/shaderlib/chunks/wgsl/common-frag.lil (envProcPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/flat-normal.js` | 1 | 2,351 | todo | generated into src/shaderlib/chunks/wgsl/common-frag.lil (flatNormalPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/float-as-uint.js` | 1 | 1,286 | todo | generated into src/shaderlib/chunks/wgsl/common-frag.lil (floatAsUintPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/fog.js` | 1 | 1,268 | todo | generated into src/shaderlib/chunks/wgsl/common-frag.lil (fogPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/gamma.js` | 1 | 1,023 | todo | generated into src/shaderlib/chunks/wgsl/common-frag.lil (gammaPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/linearizeDepth.js` | 1 | 678 | todo | generated into src/shaderlib/chunks/wgsl/common-frag.lil (linearizeDepthPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/msdf.js` | 1 | 4,433 | todo | generated into src/shaderlib/chunks/wgsl/common-frag.lil (msdfPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/outputTex2D.js` | 1 | 300 | todo | generated into src/shaderlib/chunks/wgsl/common-frag.lil (outputTex2DPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/pick.js` | 1 | 1,002 | todo | generated into src/shaderlib/chunks/wgsl/common-frag.lil (pickPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/reversibleTonemap.js` | 1 | 918 | todo | generated into src/shaderlib/chunks/wgsl/common-frag.lil (reversibleTonemapPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/scene-textures.js` | 1 | 2,038 | todo | generated into src/shaderlib/chunks/wgsl/common-frag.lil (sceneTexturesPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/screenDepth.js` | 1 | 2,898 | todo | generated into src/shaderlib/chunks/wgsl/common-frag.lil (screenDepthPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/shadow-caster.js` | 1 | 1,929 | todo | generated into src/shaderlib/chunks/wgsl/common-frag.lil (shadowCasterPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/shadow-evsm-exponent.js` | 1 | 479 | todo | generated into src/shaderlib/chunks/wgsl/common-frag.lil (shadowEVSMExponentPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/spherical.js` | 1 | 391 | todo | generated into src/shaderlib/chunks/wgsl/common-frag.lil (sphericalPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemapping.js` | 1 | 941 | todo | generated into src/shaderlib/chunks/wgsl/common-frag-tonemapping.lil (tonemappingPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingAces.js` | 1 | 289 | todo | generated into src/shaderlib/chunks/wgsl/common-frag-tonemapping.lil (tonemappingAcesPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingAces2.js` | 1 | 946 | todo | generated into src/shaderlib/chunks/wgsl/common-frag-tonemapping.lil (tonemappingAces2PS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingAgx.js` | 1 | 2,707 | todo | generated into src/shaderlib/chunks/wgsl/common-frag-tonemapping.lil (tonemappingAgxPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingFilmic.js` | 1 | 520 | todo | generated into src/shaderlib/chunks/wgsl/common-frag-tonemapping.lil (tonemappingFilmicPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingHejl.js` | 1 | 498 | todo | generated into src/shaderlib/chunks/wgsl/common-frag-tonemapping.lil (tonemappingHejlPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingLinear.js` | 1 | 102 | todo | generated into src/shaderlib/chunks/wgsl/common-frag-tonemapping.lil (tonemappingLinearPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingNeutral.js` | 1 | 718 | todo | generated into src/shaderlib/chunks/wgsl/common-frag-tonemapping.lil (tonemappingNeutralPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingNone.js` | 1 | 86 | todo | generated into src/shaderlib/chunks/wgsl/common-frag-tonemapping.lil (tonemappingNonePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/shared/fogMath.js` | 1 | 437 | todo | generated into src/shaderlib/chunks/wgsl/common-shared.lil (fogMathPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/vert/fullscreenQuad.js` | 1 | 323 | todo | generated into src/shaderlib/chunks/wgsl/common-vert.lil (fullscreenQuadVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/vert/meshInstanceStorage.js` | 1 | 865 | todo | generated into src/shaderlib/chunks/wgsl/common-vert.lil (meshInstanceStorageVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/vert/msdf.js` | 1 | 1,134 | todo | generated into src/shaderlib/chunks/wgsl/common-vert.lil (msdfVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/vert/normalCore.js` | 1 | 1,787 | todo | generated into src/shaderlib/chunks/wgsl/common-vert.lil (normalCoreVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/vert/quad.js` | 1 | 514 | todo | generated into src/shaderlib/chunks/wgsl/common-vert.lil (quadVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/vert/skin.js` | 1 | 1,548 | todo | generated into src/shaderlib/chunks/wgsl/common-vert.lil (skinVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/vert/skinBatch.js` | 1 | 756 | todo | generated into src/shaderlib/chunks/wgsl/common-vert.lil (skinBatchVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/vert/transform.js` | 1 | 2,286 | todo | generated into src/shaderlib/chunks/wgsl/common-vert.lil (transformVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/vert/transformCore.js` | 1 | 3,288 | todo | generated into src/shaderlib/chunks/wgsl/common-vert.lil (transformCoreVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/vert/transformInstancing.js` | 1 | 306 | todo | generated into src/shaderlib/chunks/wgsl/common-vert.lil (transformInstancingVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-common.js` | 3 | 10,562 | todo | generated into src/shaderlib/chunks/wgsl/gsplat.lil (computeGsplatCommonSource); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-interval-cull.js` | 3 | 3,447 | todo | generated into src/shaderlib/chunks/wgsl/gsplat.lil (computeGsplatIntervalCullSource, computeGsplatIntervalCullSource); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-interval-scatter.js` | 3 | 2,173 | todo | generated into src/shaderlib/chunks/wgsl/gsplat.lil (computeGsplatIntervalScatterSource, computeGsplatIntervalScatterSource); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-project-common.js` | 3 | 3,063 | todo | generated into src/shaderlib/chunks/wgsl/gsplat.lil (computeGsplatProjectCommonSource, computeGsplatProjectCommonSource); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-projector-write-indirect-args.js` | 3 | 2,311 | todo | generated into src/shaderlib/chunks/wgsl/gsplat.lil (computeGsplatProjectorWriteIndirectArgsSource, computeGsplatProjectorWriteIndirectArgsSource); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-projector.js` | 3 | 14,110 | todo | generated into src/shaderlib/chunks/wgsl/gsplat.lil (computeGsplatProjectorSource, computeGsplatProjectorSource); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-shadow-cull.js` | 3 | 6,123 | todo | generated into src/shaderlib/chunks/wgsl/gsplat.lil (computeGsplatShadowCullSource, computeGsplatShadowCullSource); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-shadow-indirect-args.js` | 3 | 1,574 | todo | generated into src/shaderlib/chunks/wgsl/gsplat.lil (computeGsplatShadowIndirectArgsSource, computeGsplatShadowIndirectArgsSource); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-write-indirect-args.js` | 3 | 3,786 | todo | generated into src/shaderlib/chunks/wgsl/gsplat.lil (computeGsplatWriteIndirectArgsSource, computeGsplatWriteIndirectArgsSource); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/formats/containerCompactWrite.js` | 3 | 2,556 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-frag-formats.lil (wgslCompactWrite); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/formats/containerPackedWrite.js` | 3 | 1,327 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-frag-formats.lil (wgslPackedWrite); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplat.js` | 3 | 5,801 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-frag.lil (gsplatPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplatCopyToWorkbuffer.js` | 3 | 5,907 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-frag.lil (wgslGsplatCopyToWorkBufferPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplatModify.js` | 3 | 552 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-frag.lil (gsplatModifyPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplatPacking.js` | 3 | 822 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-frag.lil (gsplatPackingPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplatProcess.js` | 3 | 1,670 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-frag.lil (wgslGsplatProcess); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplatSogCenters.js` | 3 | 867 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-frag.lil (wgslSogCentersPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplatWorkBufferGeometry.js` | 3 | 4,320 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-frag.lil (gsplatWorkBufferGeometryPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/varyings/gsplatVaryingCacheReadVS.js` | 3 | 220 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-varyings.lil (wgslVaryingCacheReadVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/varyings/gsplatVaryingCacheWriteCS.js` | 3 | 188 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-varyings.lil (wgslVaryingCacheWriteCS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/varyings/gsplatVaryingDeclCS.js` | 3 | 340 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-varyings.lil (wgslVaryingDeclCS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/varyings/gsplatVaryingDeclPS.js` | 3 | 267 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-varyings.lil (wgslVaryingDeclPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/varyings/gsplatVaryingDeclVS.js` | 3 | 397 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-varyings.lil (wgslVaryingDeclVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/varyings/gsplatVaryingFlushVS.js` | 3 | 182 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-varyings.lil (wgslVaryingFlushVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/compressed.js` | 3 | 2,915 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert-formats.lil (gsplatCompressedVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/compressedSH.js` | 3 | 1,711 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert-formats.lil (gsplatCompressedSHVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/containerCompactRead.js` | 3 | 2,370 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert-formats.lil (wgslCompactRead); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/containerDecl.js` | 3 | 364 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert-formats.lil (gsplatContainerDeclVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/containerFloatRead.js` | 3 | 328 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert-formats.lil (gsplatContainerFloatReadVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/containerPackedRead.js` | 3 | 1,803 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert-formats.lil (wgslPackedRead); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/containerRead.js` | 3 | 328 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert-formats.lil (gsplatContainerReadVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/containerSimpleRead.js` | 3 | 279 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert-formats.lil (wgslContainerSimpleRead); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/sog.js` | 3 | 3,694 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert-formats.lil (gsplatSogVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/sogBlind.js` | 3 | 860 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert-formats.lil (gsplatSogBlindVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/sogBlindField.js` | 3 | 341 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert-formats.lil (wgslBlindField); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/sogSH.js` | 3 | 2,603 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert-formats.lil (gsplatSogSHVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/uncompressed.js` | 3 | 906 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert-formats.lil (gsplatUncompressedVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/uncompressedSH.js` | 3 | 4,104 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert-formats.lil (gsplatUncompressedSHVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplat.js` | 3 | 5,461 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert.lil (gsplatVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatCenter.js` | 3 | 3,570 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert.lil (gsplatCenterVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatCommon.js` | 3 | 1,317 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert.lil (gsplatCommonVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatComputeSplat.js` | 3 | 420 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert.lil (computeSplatSource); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatComputeStreamDecl.js` | 3 | 610 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert.lil (wgslComputeStreamDecl); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatCopyInstancedQuad.js` | 3 | 2,105 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert.lil (wgslGsplatCopyInstancedQuadVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatCorner.js` | 3 | 7,661 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert.lil (gsplatCornerVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatEvalSH.js` | 3 | 4,045 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert.lil (gsplatEvalSHVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatFormat.js` | 3 | 89 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert.lil (gsplatFormatVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatHelpers.js` | 3 | 2,675 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert.lil (gsplatHelpersVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatHybrid.js` | 3 | 10,507 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert.lil (gsplatHybridVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatModify.js` | 3 | 1,209 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert.lil (gsplatModifyVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatOutput.js` | 3 | 996 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert.lil (gsplatOutputVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatQuatToMat3.js` | 3 | 798 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert.lil (gsplatQuatToMat3VS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatSource.js` | 3 | 1,494 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert.lil (gsplatSourceVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatSplat.js` | 3 | 580 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert.lil (gsplatSplatVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatStreamDecl.js` | 3 | 444 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert.lil (wgslStreamDecl); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatStreamOutput.js` | 3 | 407 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert.lil (wgslStreamOutput); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatStructs.js` | 3 | 1,421 | todo | generated into src/shaderlib/chunks/wgsl/gsplat-vert.lil (gsplatStructsVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/internal/frag/cookie-blit-2d.js` | 1 | 356 | todo | generated into src/shaderlib/chunks/wgsl/internal-frag.lil (cookieBlit2DPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/internal/frag/cookie-blit-cube.js` | 1 | 514 | todo | generated into src/shaderlib/chunks/wgsl/internal-frag.lil (cookieBlitCubePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/internal/frag/immediateLine.js` | 1 | 317 | todo | generated into src/shaderlib/chunks/wgsl/internal-frag.lil (immediateLinePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/internal/frag/reproject.js` | 1 | 9,419 | todo | generated into src/shaderlib/chunks/wgsl/internal-frag.lil (reprojectPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/internal/morph/frag/morph.js` | 1 | 1,018 | todo | generated into src/shaderlib/chunks/wgsl/internal-morph-frag.lil (morphPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/internal/morph/vert/morph.js` | 1 | 483 | todo | generated into src/shaderlib/chunks/wgsl/internal-morph-vert.lil (morphVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/internal/vert/cookie-blit.js` | 1 | 401 | todo | generated into src/shaderlib/chunks/wgsl/internal-vert.lil (cookieBlitVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/internal/vert/immediateLine.js` | 1 | 488 | todo | generated into src/shaderlib/chunks/wgsl/internal-vert.lil (immediateLineVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/internal/vert/reproject.js` | 1 | 396 | todo | generated into src/shaderlib/chunks/wgsl/internal-vert.lil (reprojectVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lightmapper/frag/bakeDirLmEnd.js` | 1 | 801 | todo | generated into src/shaderlib/chunks/wgsl/lightmapper-frag.lil (bakeDirLmEndPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lightmapper/frag/bakeLmEnd.js` | 1 | 1,179 | todo | generated into src/shaderlib/chunks/wgsl/lightmapper-frag.lil (bakeLmEndPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lightmapper/frag/bilateralDeNoise.js` | 1 | 3,820 | todo | generated into src/shaderlib/chunks/wgsl/lightmapper-frag.lil (wgslBilateralDeNoisePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lightmapper/frag/dilate.js` | 1 | 1,529 | todo | generated into src/shaderlib/chunks/wgsl/lightmapper-frag.lil (wgslDilatePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/TBN.js` | 1 | 2,304 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (TBNPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/ambient.js` | 1 | 1,542 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (ambientPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/aoDiffuseOcc.js` | 1 | 217 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (aoDiffuseOccPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/aoSpecOcc.js` | 1 | 1,277 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (aoSpecOccPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/base.js` | 1 | 143 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (basePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/baseNineSliced.js` | 1 | 214 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (baseNineSlicedPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/baseNineSlicedTiled.js` | 1 | 237 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (baseNineSlicedTiledPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/blurVSM.js` | 1 | 875 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (blurVSMPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/clusteredLight.js` | 1 | 28,922 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (clusteredLightPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/clusteredLightCookies.js` | 1 | 1,281 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (clusteredLightCookiesPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/clusteredLightShadows.js` | 1 | 3,770 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (clusteredLightShadowsPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/clusteredLightUtils.js` | 1 | 2,564 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (clusteredLightUtilsPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/combine.js` | 1 | 1,055 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (combinePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/cubeMapProject.js` | 1 | 869 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (cubeMapProjectPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/cubeMapRotate.js` | 1 | 254 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (cubeMapRotatePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/debug-output.js` | 1 | 810 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (debugOutputPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/debug-process-frontend.js` | 1 | 335 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (debugProcessFrontendPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/end.js` | 1 | 353 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (endPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/falloffInvSquared.js` | 1 | 606 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (falloffInvSquaredPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/falloffLinear.js` | 1 | 187 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (falloffLinearPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/fresnelSchlick.js` | 1 | 1,099 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (fresnelSchlickPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/iridescenceDiffraction.js` | 1 | 3,903 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (iridescenceDiffractionPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightDiffuseLambert.js` | 1 | 171 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (lightDiffuseLambertPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightDirPoint.js` | 1 | 113 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (lightDirPointPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightSheen.js` | 1 | 950 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (lightSheenPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightSpecularAnisoGGX.js` | 1 | 1,713 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (lightSpecularAnisoGGXPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightSpecularBlinn.js` | 1 | 692 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (lightSpecularBlinnPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightSpecularGGX.js` | 1 | 1,160 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (lightSpecularGGXPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/lightDeclaration.js` | 1 | 3,979 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag-lighting.lil (lightDeclarationPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/lightEvaluation.js` | 1 | 230 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag-lighting.lil (lightEvaluationPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/lightFunctionLight.js` | 1 | 12,987 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag-lighting.lil (lightFunctionLightPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/lightFunctionShadow.js` | 1 | 10,898 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag-lighting.lil (lightFunctionShadowPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/lighting.js` | 1 | 2,035 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag-lighting.lil (lightingPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/shadowCascades.js` | 1 | 1,757 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag-lighting.lil (shadowCascadesPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/shadowEVSM.js` | 1 | 3,978 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag-lighting.lil (shadowEVSMPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/shadowPCF1.js` | 1 | 948 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag-lighting.lil (shadowPCF1PS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/shadowPCF3.js` | 1 | 3,447 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag-lighting.lil (shadowPCF3PS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/shadowPCF5.js` | 1 | 2,926 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag-lighting.lil (shadowPCF5PS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/shadowSoft.js` | 1 | 6,088 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag-lighting.lil (shadowSoftPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightmapAdd.js` | 1 | 1,569 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (lightmapAddPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/litMain.js` | 1 | 767 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (litMainPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/ltc.js` | 1 | 15,319 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (ltcPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/metalnessModulate.js` | 1 | 567 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (metalnessModulatePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/outline-declaration.js` | 1 | 90 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (outlineDeclarationPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/outline-output.js` | 1 | 141 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (outlineOutputPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/output.js` | 1 | 30 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (outputPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/outputAlpha.js` | 1 | 375 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (outputAlphaPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-forward/litForwardBackend.js` | 1 | 10,176 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag-pass-forward.lil (litForwardBackendPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-forward/litForwardDeclaration.js` | 1 | 2,138 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag-pass-forward.lil (litForwardDeclarationPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-forward/litForwardMain.js` | 1 | 1,924 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag-pass-forward.lil (litForwardMainPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-forward/litForwardPostCode.js` | 1 | 2,587 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag-pass-forward.lil (litForwardPostCodePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-forward/litForwardPreCode.js` | 1 | 678 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag-pass-forward.lil (litForwardPreCodePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-other/litOtherMain.js` | 1 | 747 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag-pass-other.lil (litOtherMainPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-shadow/litShadowMain.js` | 1 | 2,754 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag-pass-shadow.lil (litShadowMainPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflDir.js` | 1 | 169 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (reflDirPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflDirAniso.js` | 1 | 902 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (reflDirAnisoPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionCC.js` | 1 | 175 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (reflectionCCPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionCube.js` | 1 | 551 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (reflectionCubePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionEnv.js` | 1 | 2,240 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (reflectionEnvPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionEnvHQ.js` | 1 | 1,226 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (reflectionEnvHQPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionPlanar.js` | 1 | 3,615 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (reflectionPlanarPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionSheen.js` | 1 | 886 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (reflectionSheenPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionSphere.js` | 1 | 879 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (reflectionSpherePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/refractionCube.js` | 1 | 948 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (refractionCubePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/refractionDynamic.js` | 1 | 3,415 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (refractionDynamicPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/spot.js` | 1 | 283 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (spotPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/startNineSliced.js` | 1 | 78 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (startNineSlicedPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/startNineSlicedTiled.js` | 1 | 571 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (startNineSlicedTiledPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/twoSidedLighting.js` | 1 | 612 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (twoSidedLightingPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/viewDir.js` | 1 | 113 | todo | generated into src/shaderlib/chunks/wgsl/lit-frag.lil (viewDirPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/vert/litMain.js` | 1 | 4,074 | todo | generated into src/shaderlib/chunks/wgsl/lit-vert.lil (litMainVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/vert/normal.js` | 1 | 257 | todo | generated into src/shaderlib/chunks/wgsl/lit-vert.lil (normalVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/vert/uv0.js` | 1 | 736 | todo | generated into src/shaderlib/chunks/wgsl/lit-vert.lil (uv0VS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/vert/uv1.js` | 1 | 84 | todo | generated into src/shaderlib/chunks/wgsl/lit-vert.lil (uv1VS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/vert/uvSet.js` | 1 | 191 | todo | generated into src/shaderlib/chunks/wgsl/lit-vert.lil (uvSetVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/vert/uvSetAttribute.js` | 1 | 166 | todo | generated into src/shaderlib/chunks/wgsl/lit-vert.lil (uvSetAttributeVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/vert/uvSetVarying.js` | 1 | 179 | todo | generated into src/shaderlib/chunks/wgsl/lit-vert.lil (uvSetVaryingVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/vert/uvTransform.js` | 1 | 306 | todo | generated into src/shaderlib/chunks/wgsl/lit-vert.lil (uvTransformVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/vert/uvTransformUniforms.js` | 1 | 173 | todo | generated into src/shaderlib/chunks/wgsl/lit-vert.lil (uvTransformUniformsPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle-shader.js` | 1 | 1,412 | todo | generated into src/shaderlib/chunks/wgsl/particle-frag.lil (particle_shaderPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle-simulation.js` | 1 | 646 | todo | generated into src/shaderlib/chunks/wgsl/particle-frag.lil (particle_simulationPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle.js` | 1 | 938 | todo | generated into src/shaderlib/chunks/wgsl/particle-frag.lil (particlePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleInput.js` | 1 | 501 | todo | generated into src/shaderlib/chunks/wgsl/particle-frag.lil (particleInputPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleOutput.js` | 1 | 207 | todo | generated into src/shaderlib/chunks/wgsl/particle-frag.lil (particleOutputPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterAABB.js` | 1 | 940 | todo | generated into src/shaderlib/chunks/wgsl/particle-frag.lil (particleUpdaterAABBPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterEnd.js` | 1 | 83 | todo | generated into src/shaderlib/chunks/wgsl/particle-frag.lil (particleUpdaterEndPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterInit.js` | 1 | 1,087 | todo | generated into src/shaderlib/chunks/wgsl/particle-frag.lil (particleUpdaterInitPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterNoRespawn.js` | 1 | 187 | todo | generated into src/shaderlib/chunks/wgsl/particle-frag.lil (particleUpdaterNoRespawnPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterOnStop.js` | 1 | 82 | todo | generated into src/shaderlib/chunks/wgsl/particle-frag.lil (particleUpdaterOnStopPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterRespawn.js` | 1 | 282 | todo | generated into src/shaderlib/chunks/wgsl/particle-frag.lil (particleUpdaterRespawnPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterSphere.js` | 1 | 790 | todo | generated into src/shaderlib/chunks/wgsl/particle-frag.lil (particleUpdaterSpherePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterStart.js` | 1 | 3,955 | todo | generated into src/shaderlib/chunks/wgsl/particle-frag.lil (particleUpdaterStartPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_blendAdd.js` | 1 | 192 | todo | generated into src/shaderlib/chunks/wgsl/particle-frag.lil (particle_blendAddPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_blendMultiply.js` | 1 | 130 | todo | generated into src/shaderlib/chunks/wgsl/particle-frag.lil (particle_blendMultiplyPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_blendNormal.js` | 1 | 73 | todo | generated into src/shaderlib/chunks/wgsl/particle-frag.lil (particle_blendNormalPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_end.js` | 1 | 167 | todo | generated into src/shaderlib/chunks/wgsl/particle-frag.lil (particle_endPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_halflambert.js` | 1 | 203 | todo | generated into src/shaderlib/chunks/wgsl/particle-frag.lil (particle_halflambertPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_lambert.js` | 1 | 133 | todo | generated into src/shaderlib/chunks/wgsl/particle-frag.lil (particle_lambertPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_lighting.js` | 1 | 344 | todo | generated into src/shaderlib/chunks/wgsl/particle-frag.lil (particle_lightingPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_normalMap.js` | 1 | 370 | todo | generated into src/shaderlib/chunks/wgsl/particle-frag.lil (particle_normalMapPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_soft.js` | 1 | 222 | todo | generated into src/shaderlib/chunks/wgsl/particle-frag.lil (particle_softPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle-shader.js` | 1 | 2,186 | todo | generated into src/shaderlib/chunks/wgsl/particle-vert.lil (particle_shaderVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle.js` | 1 | 4,362 | todo | generated into src/shaderlib/chunks/wgsl/particle-vert.lil (particleVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particleAnimFrameClamp.js` | 1 | 173 | todo | generated into src/shaderlib/chunks/wgsl/particle-vert.lil (particleAnimFrameClampVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particleAnimFrameLoop.js` | 1 | 183 | todo | generated into src/shaderlib/chunks/wgsl/particle-vert.lil (particleAnimFrameLoopVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particleAnimTex.js` | 1 | 847 | todo | generated into src/shaderlib/chunks/wgsl/particle-vert.lil (particleAnimTexVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_TBN.js` | 1 | 585 | todo | generated into src/shaderlib/chunks/wgsl/particle-vert.lil (particle_TBNVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_billboard.js` | 1 | 238 | todo | generated into src/shaderlib/chunks/wgsl/particle-vert.lil (particle_billboardVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_cpu.js` | 1 | 3,889 | todo | generated into src/shaderlib/chunks/wgsl/particle-vert.lil (particle_cpuVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_cpu_end.js` | 1 | 642 | todo | generated into src/shaderlib/chunks/wgsl/particle-vert.lil (particle_cpu_endVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_customFace.js` | 1 | 239 | todo | generated into src/shaderlib/chunks/wgsl/particle-vert.lil (particle_customFaceVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_end.js` | 1 | 623 | todo | generated into src/shaderlib/chunks/wgsl/particle-vert.lil (particle_endVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_init.js` | 1 | 1,524 | todo | generated into src/shaderlib/chunks/wgsl/particle-vert.lil (particle_initVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_localShift.js` | 1 | 98 | todo | generated into src/shaderlib/chunks/wgsl/particle-vert.lil (particle_localShiftVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_mesh.js` | 1 | 381 | todo | generated into src/shaderlib/chunks/wgsl/particle-vert.lil (particle_meshVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_normal.js` | 1 | 103 | todo | generated into src/shaderlib/chunks/wgsl/particle-vert.lil (particle_normalVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_pointAlong.js` | 1 | 171 | todo | generated into src/shaderlib/chunks/wgsl/particle-vert.lil (particle_pointAlongVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_soft.js` | 1 | 76 | todo | generated into src/shaderlib/chunks/wgsl/particle-vert.lil (particle_softVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_stretch.js` | 1 | 515 | todo | generated into src/shaderlib/chunks/wgsl/particle-vert.lil (particle_stretchVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_wrap.js` | 1 | 333 | todo | generated into src/shaderlib/chunks/wgsl/particle-vert.lil (particle_wrapVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/radix-sort/compute-prefix-sum.js` | 1 | 3,449 | todo | generated into src/shaderlib/chunks/wgsl/radix-sort.lil (prefixSumSource, prefixSumSource); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/radix-sort/compute-radix-sort-4bit.js` | 1 | 2,561 | todo | generated into src/shaderlib/chunks/wgsl/radix-sort.lil (radixSort4bitSource, radixSort4bitSource); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/radix-sort/compute-radix-sort-reorder.js` | 1 | 4,316 | todo | generated into src/shaderlib/chunks/wgsl/radix-sort.lil (radixSortReorderSource, radixSortReorderSource); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/radix-sort/onesweep-binning.js` | 1 | 19,389 | todo | generated into src/shaderlib/chunks/wgsl/radix-sort.lil (onesweepBinningSource, onesweepBinningSource); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/radix-sort/onesweep-global-hist.js` | 1 | 9,021 | todo | generated into src/shaderlib/chunks/wgsl/radix-sort.lil (onesweepGlobalHistSource, onesweepGlobalHistSource); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/radix-sort/onesweep-scan.js` | 1 | 3,265 | todo | generated into src/shaderlib/chunks/wgsl/radix-sort.lil (onesweepScanSource, onesweepScanSource); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/render-pass/frag/compose/compose.js` | 1 | 3,489 | todo | generated into src/shaderlib/chunks/wgsl/render-pass-frag-compose.lil (composePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/render-pass/frag/scene-depth-read.js` | 1 | 2,136 | todo | generated into src/shaderlib/chunks/wgsl/render-pass-frag.lil (wgslSceneDepthReadPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/skybox/frag/skybox.js` | 1 | 4,202 | todo | generated into src/shaderlib/chunks/wgsl/skybox-frag.lil (skyboxPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/skybox/vert/skybox.js` | 1 | 2,987 | todo | generated into src/shaderlib/chunks/wgsl/skybox-vert.lil (skyboxVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/alphaTest.js` | 1 | 136 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (alphaTestPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/anisotropy.js` | 1 | 979 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (anisotropyPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/ao.js` | 1 | 1,031 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (aoPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/clearCoat.js` | 1 | 516 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (clearCoatPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/clearCoatGloss.js` | 1 | 690 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (clearCoatGlossPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/clearCoatNormal.js` | 1 | 580 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (clearCoatNormalPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/detailModes.js` | 1 | 753 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (detailModesPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/diffuse.js` | 1 | 1,043 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (diffusePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/diffuseTransmission.js` | 1 | 704 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (diffuseTransmissionPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/diffuseTransmissionColor.js` | 1 | 840 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (diffuseTransmissionColorPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/emissive.js` | 1 | 744 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (emissivePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/gloss.js` | 1 | 708 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (glossPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/ior.js` | 1 | 225 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (iorPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/iridescence.js` | 1 | 557 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (iridescencePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/iridescenceThickness.js` | 1 | 781 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (iridescenceThicknessPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/lightmap.js` | 1 | 943 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (lightmapPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/litShaderArgs.js` | 1 | 2,259 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (litShaderArgsPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/litShaderCore.js` | 1 | 527 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (litShaderCorePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/metalness.js` | 1 | 658 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (metalnessPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/normalMap.js` | 1 | 1,329 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (normalMapPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/opacity-dither.js` | 1 | 2,100 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (opacityDitherPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/opacity.js` | 1 | 624 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (opacityPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/parallax.js` | 1 | 14,790 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (parallaxPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/sheen.js` | 1 | 528 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (sheenPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/sheenGloss.js` | 1 | 683 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (sheenGlossPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/specular.js` | 1 | 725 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (specularPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/specularityFactor.js` | 1 | 818 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (specularityFactorPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/stdDeclaration.js` | 1 | 8,923 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (stdDeclarationPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/stdFrontEnd.js` | 1 | 7,819 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (stdFrontEndPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/thickness.js` | 1 | 619 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (thicknessPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/transmission.js` | 1 | 665 | todo | generated into src/shaderlib/chunks/wgsl/standard-frag.lil (transmissionPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
+| `src/scene/shader-lib/wgsl/collections/compose-chunks-wgsl.js` | 1 | 1,271 | todo | generated into src/shaderlib/chunks/wgsl/collections.lil; test/lanes/shaderlib/chunks.differential.mjs byte-identical (names, order, code) | shaderlib |
+| `src/scene/shader-lib/wgsl/collections/gsplat-chunks-wgsl.js` | 3 | 2,731 | todo | generated into src/shaderlib/chunks/wgsl/collections.lil; test/lanes/shaderlib/chunks.differential.mjs byte-identical (names, order, code) | shaderlib |
+| `src/scene/shader-lib/wgsl/collections/particle-chunks-wgsl.js` | 1 | 4,290 | todo | generated into src/shaderlib/chunks/wgsl/collections.lil; test/lanes/shaderlib/chunks.differential.mjs byte-identical (names, order, code) | shaderlib |
+| `src/scene/shader-lib/wgsl/collections/shader-chunks-wgsl.js` | 1 | 15,979 | todo | generated into src/shaderlib/chunks/wgsl/collections.lil; test/lanes/shaderlib/chunks.differential.mjs byte-identical (names, order, code) | shaderlib |
+| `src/scene/shader-pass.js` | 1 | 6,178 | verified | src/shaderlib/shader-pass.lil; differential: pass tables, defines in order, per-device cache, user options; upstream suite matches baseline with the file redirected (leaves.test.mjs) | shaderlib |
 | `src/scene/skin-instance-cache.js` | 1 | 5,032 | todo |  | scene |
 | `src/scene/skin-instance.js` | 1 | 5,854 | todo |  | scene |
 | `src/scene/skin.js` | 1 | 981 | todo |  | scene |

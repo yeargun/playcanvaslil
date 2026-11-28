@@ -1,0 +1,417 @@
+// Port of src/core/block-allocator.js (playcanvas v2.24.3).
+import { Math, defAccessor } from "../host.lil";
+
+export class MemBlock {
+  int _offset;
+  int _size;
+  bool _free;
+  MemBlock? _prev;
+  MemBlock? _next;
+  MemBlock? _prevFree;
+  MemBlock? _nextFree;
+  int _bucket;
+
+  init() {
+    this._offset = 0;
+    this._size = 0;
+    this._free = true;
+    this._prev = null;
+    this._next = null;
+    this._prevFree = null;
+    this._nextFree = null;
+    this._bucket = -1;
+  }
+}
+export constructor MemBlock;
+
+JsValue memBlockProto = (MemBlock as JsValue).prototype;
+defAccessor(memBlockProto, "offset", (this MemBlock self) => self._offset);
+defAccessor(memBlockProto, "size", (this MemBlock self) => self._size);
+
+export class BlockAllocator {
+  MemBlock? _headAll;
+  MemBlock? _tailAll;
+  MemBlock?[] _freeBucketHeads;
+  MemBlock[] _pool;
+  int _capacity;
+  int _usedSize;
+  int _freeSize;
+  int _freeRegionCount;
+  float _growMultiplier;
+
+  init(int capacity = 0, float growMultiplier = 1.1) {
+    this._headAll = null;
+    this._tailAll = null;
+    this._freeBucketHeads = [];
+    this._pool = [];
+    this._capacity = 0;
+    this._usedSize = 0;
+    this._freeSize = 0;
+    this._freeRegionCount = 0;
+    this._growMultiplier = growMultiplier;
+    if (capacity > 0) {
+      this._capacity = capacity;
+      this._freeSize = capacity;
+      MemBlock block = this._obtain(0, capacity, true);
+      this._headAll = block;
+      this._tailAll = block;
+      this._addToBucket(block);
+    }
+  }
+
+  int _bucketFor(int size) { return 31 - Math.clz32(size); }
+
+  void _addToBucket(MemBlock block) {
+    int b = this._bucketFor(block._size);
+    block._bucket = b;
+    while (b >= this._freeBucketHeads.length) {
+      this._freeBucketHeads.push(null);
+    }
+    MemBlock? head = this._freeBucketHeads[b];
+    block._prevFree = null;
+    block._nextFree = head;
+    if (head != null) head._prevFree = block;
+    this._freeBucketHeads[b] = block;
+    this._freeRegionCount++;
+  }
+
+  void _removeFromBucket(MemBlock block) {
+    int b = block._bucket;
+    MemBlock? pf = block._prevFree;
+    MemBlock? nf = block._nextFree;
+    if (pf != null) pf._nextFree = nf;
+    else this._freeBucketHeads[b] = nf;
+    if (nf != null) nf._prevFree = pf;
+    block._prevFree = null;
+    block._nextFree = null;
+    block._bucket = -1;
+    this._freeRegionCount--;
+  }
+
+  void _rebucket(MemBlock block) {
+    int newBucket = this._bucketFor(block._size);
+    if (newBucket != block._bucket) {
+      this._removeFromBucket(block);
+      this._addToBucket(block);
+    }
+  }
+
+  MemBlock _obtain(int offset, int size, bool free) {
+    MemBlock block;
+    if (this._pool.length > 0) {
+      block = (this._pool as JsValue).pop() as MemBlock;
+    } else {
+      block = new MemBlock();
+    }
+    block._offset = offset;
+    block._size = size;
+    block._free = free;
+    block._prev = null;
+    block._next = null;
+    block._prevFree = null;
+    block._nextFree = null;
+    block._bucket = -1;
+    return block;
+  }
+
+  void _release(MemBlock block) {
+    block._prev = null;
+    block._next = null;
+    block._prevFree = null;
+    block._nextFree = null;
+    block._bucket = -1;
+    this._pool.push(block);
+  }
+
+  void _insertAfterInMainList(MemBlock block, MemBlock? after) {
+    if (after == null) {
+      MemBlock? head = this._headAll;
+      block._prev = null;
+      block._next = head;
+      if (head != null) head._prev = block;
+      this._headAll = block;
+      if (this._tailAll == null) this._tailAll = block;
+    } else {
+      MemBlock? nxt = after._next;
+      block._prev = after;
+      block._next = nxt;
+      if (nxt != null) nxt._prev = block;
+      after._next = block;
+      if (this._tailAll == after) this._tailAll = block;
+    }
+  }
+
+  void _removeFromMainList(MemBlock block) {
+    MemBlock? prev = block._prev;
+    MemBlock? nxt = block._next;
+    if (prev != null) prev._next = nxt;
+    else this._headAll = nxt;
+    if (nxt != null) nxt._prev = prev;
+    else this._tailAll = prev;
+    block._prev = null;
+    block._next = null;
+  }
+
+  MemBlock? _findFreeBlock(int size) {
+    int startBucket = this._bucketFor(size);
+    int len = this._freeBucketHeads.length;
+    if (startBucket < len) {
+      MemBlock? best = null;
+      MemBlock? node = this._freeBucketHeads[startBucket];
+      while (node != null) {
+        if (node._size >= size) {
+          if (best == null || node._size < best._size) {
+            best = node;
+            if (node._size == size) break;
+          }
+        }
+        node = node._nextFree;
+      }
+      if (best != null) return best;
+    }
+    for (int b = startBucket + 1; b < len; b++) {
+      MemBlock? h = this._freeBucketHeads[b];
+      if (h != null) return h;
+    }
+    return null;
+  }
+
+  MemBlock? allocate(int size) {
+    MemBlock? gap = this._findFreeBlock(size);
+    if (gap == null) return null;
+    this._usedSize += size;
+    this._freeSize -= size;
+    if (gap._size == size) {
+      gap._free = false;
+      this._removeFromBucket(gap);
+      return gap;
+    }
+    MemBlock alloc = this._obtain(gap._offset, size, false);
+    gap._offset += size;
+    gap._size -= size;
+    this._rebucket(gap);
+    this._insertAfterInMainList(alloc, gap._prev);
+    return alloc;
+  }
+
+  void free(MemBlock block) {
+    block._free = true;
+    this._usedSize -= block._size;
+    this._freeSize += block._size;
+    MemBlock? prev = block._prev;
+    MemBlock? next = block._next;
+    bool prevFree = prev != null && prev._free;
+    bool nextFree = next != null && next._free;
+    if (prevFree && nextFree) {
+      MemBlock p = prev as JsValue as MemBlock;
+      MemBlock n = next as JsValue as MemBlock;
+      p._size += block._size + n._size;
+      this._removeFromMainList(block);
+      this._removeFromMainList(n);
+      this._removeFromBucket(n);
+      this._release(block);
+      this._release(n);
+      this._rebucket(p);
+    } else if (prevFree) {
+      MemBlock p = prev as JsValue as MemBlock;
+      p._size += block._size;
+      this._removeFromMainList(block);
+      this._release(block);
+      this._rebucket(p);
+    } else if (nextFree) {
+      MemBlock n = next as JsValue as MemBlock;
+      block._size += n._size;
+      this._removeFromMainList(n);
+      this._removeFromBucket(n);
+      this._release(n);
+      this._addToBucket(block);
+    } else {
+      this._addToBucket(block);
+    }
+  }
+
+  void grow(int newCapacity) {
+    if (newCapacity <= this._capacity) return;
+    int added = newCapacity - this._capacity;
+    this._capacity = newCapacity;
+    this._freeSize += added;
+    MemBlock? tail = this._tailAll;
+    if (tail != null && tail._free) {
+      tail._size += added;
+      this._rebucket(tail);
+    } else {
+      MemBlock block = this._obtain(this._capacity - added, added, true);
+      this._insertAfterInMainList(block, tail);
+      this._addToBucket(block);
+    }
+  }
+
+  JsValue defrag(int maxMoves = 0, JsValue result = undefined) {
+    JsValue res = if (result === undefined) { new Set<MemBlock>() } else { result };
+    res.clear();
+    if (this._freeRegionCount == 0) return res;
+    if (maxMoves == 0) this._defragFull(res);
+    else this._defragIncremental(maxMoves, res);
+    return res;
+  }
+
+  void _defragFull(JsValue result) {
+    for (int b = 0; b < this._freeBucketHeads.length; b++) {
+      MemBlock? node = this._freeBucketHeads[b];
+      while (node != null) {
+        MemBlock? nextFree = node._nextFree;
+        this._removeFromMainList(node);
+        node._prevFree = null;
+        node._nextFree = null;
+        node._bucket = -1;
+        this._pool.push(node);
+        node = nextFree;
+      }
+      this._freeBucketHeads[b] = null;
+    }
+    this._freeRegionCount = 0;
+    int offset = 0;
+    MemBlock? block = this._headAll;
+    while (block != null) {
+      if (block._offset != offset) {
+        block._offset = offset;
+        result.add(block);
+      }
+      offset += block._size;
+      block = block._next;
+    }
+    int remaining = this._capacity - offset;
+    if (remaining > 0) {
+      MemBlock freeBlock = this._obtain(offset, remaining, true);
+      this._insertAfterInMainList(freeBlock, this._tailAll);
+      this._addToBucket(freeBlock);
+    }
+  }
+
+  void _defragIncremental(int maxMoves, JsValue result) {
+    int phase1Moves = (maxMoves + 1) >> 1;
+    int phase2Moves = maxMoves - phase1Moves;
+    for (int i = 0; i < phase1Moves; i++) {
+      MemBlock? lastAlloc = this._tailAll;
+      while (lastAlloc != null && lastAlloc._free) lastAlloc = lastAlloc._prev;
+      if (lastAlloc != null) {
+        MemBlock la = lastAlloc;
+        MemBlock? gap = this._findFreeBlock(la._size);
+        if (gap != null && gap._offset < la._offset) {
+          this._moveBlock(la, gap);
+          result.add(la);
+        } else {
+          break;
+        }
+      } else {
+        break;
+      }
+    }
+    MemBlock? block = this._headAll;
+    int i = 0;
+    while (i < phase2Moves && block != null) {
+      MemBlock? next = block._next;
+      if (block._free && next != null && !next._free) {
+        MemBlock allocBlock = next;
+        MemBlock freeBlock = block;
+        allocBlock._offset = freeBlock._offset;
+        freeBlock._offset = allocBlock._offset + allocBlock._size;
+        MemBlock? a = freeBlock._prev;
+        MemBlock? b = allocBlock._next;
+        allocBlock._prev = a;
+        allocBlock._next = freeBlock;
+        freeBlock._prev = allocBlock;
+        freeBlock._next = b;
+        if (a != null) a._next = allocBlock;
+        else this._headAll = allocBlock;
+        if (b != null) b._prev = freeBlock;
+        else this._tailAll = freeBlock;
+        MemBlock? right = freeBlock._next;
+        if (right != null && right._free) {
+          freeBlock._size += right._size;
+          this._removeFromMainList(right);
+          this._removeFromBucket(right);
+          this._release(right);
+          this._rebucket(freeBlock);
+        }
+        result.add(allocBlock);
+        i++;
+        block = freeBlock._next;
+      } else {
+        block = next;
+      }
+    }
+  }
+
+  void _moveBlock(MemBlock block, MemBlock gap) {
+    int blockSize = block._size;
+    int newOffset = gap._offset;
+    MemBlock? prev = block._prev;
+    this._removeFromMainList(block);
+    MemBlock freed = this._obtain(block._offset, blockSize, true);
+    this._insertAfterInMainList(freed, prev);
+    this._addToBucket(freed);
+    MemBlock? right = freed._next;
+    if (right != null && right._free) {
+      freed._size += right._size;
+      this._removeFromMainList(right);
+      this._removeFromBucket(right);
+      this._release(right);
+      this._rebucket(freed);
+    }
+    MemBlock? left = freed._prev;
+    if (left != null && left._free) {
+      left._size += freed._size;
+      this._removeFromMainList(freed);
+      this._removeFromBucket(freed);
+      this._release(freed);
+      this._rebucket(left);
+    }
+    block._offset = newOffset;
+    if (gap._size == blockSize) {
+      MemBlock? gapPrev = gap._prev;
+      this._removeFromMainList(gap);
+      this._removeFromBucket(gap);
+      this._release(gap);
+      this._insertAfterInMainList(block, gapPrev);
+    } else {
+      gap._offset += blockSize;
+      gap._size -= blockSize;
+      this._rebucket(gap);
+      this._insertAfterInMainList(block, gap._prev);
+    }
+  }
+
+  bool updateAllocation(MemBlock[] toFree, JsValue toAllocate) {
+    for (int i = 0; i < toFree.length; i++) this.free(toFree[i]);
+    int n = toAllocate["length"] as int;
+    for (int i = 0; i < n; i++) {
+      int size = toAllocate[i] as int;
+      MemBlock? block = this.allocate(size);
+      if (block != null) {
+        toAllocate[i] = block;
+      } else {
+        int totalRemaining = size;
+        for (int j = i + 1; j < n; j++) totalRemaining += toAllocate[j] as int;
+        int neededCapacity = this._usedSize + totalRemaining;
+        int headroomCapacity = ((neededCapacity * this._growMultiplier).ceil()) as JsValue as int;
+        if (headroomCapacity > this._capacity) this.grow(headroomCapacity);
+        this.defrag(0);
+        for (int j = i; j < n; j++) {
+          int s = toAllocate[j] as int;
+          MemBlock? b = this.allocate(s);
+          toAllocate[j] = b;
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+}
+export constructor BlockAllocator;
+
+JsValue baProto = (BlockAllocator as JsValue).prototype;
+defAccessor(baProto, "capacity", (this BlockAllocator self) => self._capacity);
+defAccessor(baProto, "usedSize", (this BlockAllocator self) => self._usedSize);
+defAccessor(baProto, "freeSize", (this BlockAllocator self) => self._freeSize);
+defAccessor(baProto, "fragmentation", (this BlockAllocator self) => if (self._freeSize > 0) { 1.0 - 1.0 / self._freeRegionCount } else { 0.0 });
