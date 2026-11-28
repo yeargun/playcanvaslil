@@ -1,0 +1,73 @@
+// The audio listener (internal upstream): mirrors its position and orientation onto the context's AudioListener.
+import { Vec3, Mat4 } from "../host/core.lil";
+import { ManagerView } from "./web-audio.lil";
+
+extern JsValue Object;
+
+export class Listener {
+  ManagerView _manager;
+  Vec3 position;
+  Mat4 orientation;
+
+  init(ManagerView manager) {
+    this._manager = manager;
+    this.position = new Vec3(0.0, 0.0, 0.0);
+    this.orientation = new Mat4();
+  }
+
+  Vec3 getPosition() {
+    return this.position;
+  }
+
+  void setPosition(Vec3 position) {
+    this.position.copy(position);
+    JsValue listener = audioListener(this);
+    if (!bool(listener)) {
+      return;
+    }
+    if ("positionX" in listener) {
+      listener.positionX.value = position.x;
+      listener.positionY.value = position.y;
+      listener.positionZ.value = position.z;
+    } else if (bool(listener.setPosition)) {
+      // Firefox and legacy browsers.
+      listener.setPosition(position.x, position.y, position.z);
+    }
+  }
+
+  void setOrientation(Mat4 orientation) {
+    this.orientation.copy(orientation);
+    JsValue listener = audioListener(this);
+    if (!bool(listener)) {
+      return;
+    }
+    Float32Array m = orientation.data;
+    if ("forwardX" in listener) {
+      listener.forwardX.value = -m[8];
+      listener.forwardY.value = -m[9];
+      listener.forwardZ.value = -m[10];
+      listener.upX.value = m[4];
+      listener.upY.value = m[5];
+      listener.upZ.value = m[6];
+    } else if (bool(listener.setOrientation)) {
+      // Firefox and legacy browsers.
+      listener.setOrientation(-m[8], -m[9], -m[10], m[4], m[5], m[6]);
+    }
+  }
+
+  Mat4 getOrientation() {
+    return this.orientation;
+  }
+}
+export constructor Listener;
+
+// The context's AudioListener, or null without a context. Reading `context` may create it.
+JsValue audioListener(Listener listener) {
+  JsValue context = listener._manager.context;
+  return if (bool(context)) { context.listener } else { null };
+}
+
+Object.defineProperty((Listener as JsValue).prototype, "listener", object {
+  get: (this Listener self) => audioListener(self),
+  configurable: true
+});

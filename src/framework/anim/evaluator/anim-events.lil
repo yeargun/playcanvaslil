@@ -1,0 +1,16 @@
+// Port of src/framework/anim/evaluator/anim-events.js: user event objects sorted by `time`.
+import { Array, getter } from "../../host.lil";
+
+export class AnimEvents {
+    JsValue[] _events;
+
+    init(JsValue events) {
+        // `[...events]`: a copy through the iterator protocol, then the same stable comparator sort
+        JsValue copy = Array.from(events);
+        copy.sort((JsValue a, JsValue b) => (a.time as float) - (b.time as float));
+        this._events = copy as JsValue[];
+    }
+}
+export constructor AnimEvents;
+
+getter(AnimEvents as JsValue, "events", (this AnimEvents self) => self._events);

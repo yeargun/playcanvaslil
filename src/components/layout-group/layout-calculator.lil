@@ -1,0 +1,196 @@
+// The public LayoutCalculator (upstream framework/components/layout-group/layout-calculator.js).
+//
+// `calculateLayout(elements, options)` is public API: any JS code may call it with element-like objects, so this
+// is a JsValue edge. It reads every element's properties once, in upstream's precedence (enabled layout child,
+// then element, then defaults), hands flat numbers to LayoutSolver, and writes the results back in upstream's
+// order. LayoutGroupComponent calls the solver natively and does not go through this edge.
+
+import extern { Vec4 as HostVec4 } from "../../../upstream/engine/src/core/math/vec4.js";
+extern JsValue HostVec4;
+extern JsValue Error;
+extern bool Boolean(JsValue value);
+
+import { Fitting, Orientation } from "../enums.lil";
+import {
+  LayoutSolver, INPUT_STRIDE, RESULT_STRIDE, IN_MIN_WIDTH, IN_MIN_HEIGHT, IN_MAX_WIDTH, IN_MAX_HEIGHT, IN_WIDTH,
+  IN_HEIGHT, IN_FIT_WIDTH, IN_FIT_HEIGHT, IN_PIVOT_X, IN_PIVOT_Y, OUT_WIDTH, OUT_HEIGHT, OUT_X, OUT_Y,
+  P_CONTAINER_X, P_CONTAINER_Y, P_PADDING_X, P_PADDING_Y, P_PADDING_Z, P_PADDING_W, P_SPACING_X, P_SPACING_Y,
+  P_ALIGNMENT_X, P_ALIGNMENT_Y
+} from "./layout-solver.lil";
+
+const float INFINITY = 1.0 / 0.0;
+
+shape LayoutInfo {
+  data JsValue bounds;
+}
+
+bool present(JsValue value) {
+  return value !== undefined && value !== null;
+}
+
+// Upstream getProperty(): an enabled layout child's value unless it is undefined or null, then the element's
+// unless it is undefined, then the default (null width/height count as 0). Upstream's arithmetic coerces the
+// value; `float(...)` is the same coercion.
+float either(JsValue fromChild, JsValue fromElement, float fallback) {
+  if (present(fromChild)) return float(fromChild);
+  return elementOr(fromElement, fallback);
+}
+
+float elementOr(JsValue fromElement, float fallback) {
+  if (fromElement !== undefined) return float(fromElement);
+  return fallback;
+}
+
+// Upstream's fitting switch compares with `===`, so only the four numbers are fitting modes.
+Fitting? fittingOf(JsValue value) {
+  if (value === 0) return Fitting.None;
+  if (value === 1) return Fitting.Stretch;
+  if (value === 2) return Fitting.Shrink;
+  if (value === 3) return Fitting.Both;
+  return null;
+}
+
+bool included(JsValue element) {
+  JsValue child = element.entity.layoutchild;
+  return !Boolean(child) || !Boolean(child.enabled) || !Boolean(child.excludeFromLayout);
+}
+
+export class LayoutCalculator {
+  LayoutSolver solver;
+
+  init() {
+    this.solver = new LayoutSolver();
+  }
+
+  LayoutInfo calculateLayout(JsValue allElements, JsValue options) {
+    // Upstream looks the calculator up by property key, so 0, -0 and "0" all mean horizontal.
+    string orientationKey = string(options.orientation);
+    Orientation orientation = Orientation.Vertical;
+    if (orientationKey == "0") {
+      orientation = Orientation.Horizontal;
+    } else if (orientationKey != "1") {
+      throw new Error(`Unrecognized orientation value: ${orientationKey}`);
+    }
+    bool horizontal = orientation == Orientation.Horizontal;
+    // Line reversal and the final position swap compare the orientation with `===` instead, so "0" lays out
+    // horizontally but reverses nothing and is placed as a vertical layout would be.
+    JsValue orientationValue = options.orientation;
+    bool strictHorizontal = orientationValue === 0;
+    bool strictVertical = orientationValue === 1;
+
+    JsValue[] elements = [];
+    int total = float(allElements.length).toInt();
+    for (int i = 0; i < total; i++) {
+      JsValue element = allElements[i];
+      if (included(element)) elements.push(element);
+    }
+    int count = elements.length;
+
+    // Children with non-zero anchors are reset to Vec4.ZERO, before anything else is read.
+    for (int i = 0; i < count; i++) {
+      JsValue element = elements[i];
+      JsValue anchor = element.anchor;
+      if (anchor.x !== 0 || anchor.y !== 0 || anchor.z !== 0 || anchor.w !== 0) element.anchor = HostVec4.ZERO;
+    }
+
+    // Upstream checks the fitting mode of axis A (along a line) first, then axis B.
+    JsValue widthMode = options.widthFitting;
+    JsValue heightMode = options.heightFitting;
+    Fitting? widthFitting = fittingOf(widthMode);
+    Fitting? heightFitting = fittingOf(heightMode);
+    if (widthFitting == null || heightFitting == null) {
+      JsValue unrecognized = widthMode;
+      if (horizontal) {
+        if (widthFitting != null) unrecognized = heightMode;
+      } else if (heightFitting == null) {
+        unrecognized = heightMode;
+      }
+      throw new Error(`Unrecognized fitting mode: ${string(unrecognized)}`);
+    }
+
+    LayoutSolver solver = this.solver;
+    solver.reserve(count);
+    Float64Array input = solver.input;
+    for (int i = 0; i < count; i++) {
+      JsValue element = elements[i];
+      JsValue child = element.entity.layoutchild;
+      bool active = Boolean(child) && Boolean(child.enabled);
+      int at = i * INPUT_STRIDE;
+      if (active) {
+        input[at + IN_MIN_WIDTH] = either(child.minWidth, element.minWidth, 0.0);
+        input[at + IN_MIN_HEIGHT] = either(child.minHeight, element.minHeight, 0.0);
+        input[at + IN_MAX_WIDTH] = either(child.maxWidth, element.maxWidth, INFINITY);
+        input[at + IN_MAX_HEIGHT] = either(child.maxHeight, element.maxHeight, INFINITY);
+        input[at + IN_WIDTH] = either(child.width, element.width, 0.0);
+        input[at + IN_HEIGHT] = either(child.height, element.height, 0.0);
+        input[at + IN_FIT_WIDTH] = either(child.fitWidthProportion, element.fitWidthProportion, 0.0);
+        input[at + IN_FIT_HEIGHT] = either(child.fitHeightProportion, element.fitHeightProportion, 0.0);
+      } else {
+        input[at + IN_MIN_WIDTH] = elementOr(element.minWidth, 0.0);
+        input[at + IN_MIN_HEIGHT] = elementOr(element.minHeight, 0.0);
+        input[at + IN_MAX_WIDTH] = elementOr(element.maxWidth, INFINITY);
+        input[at + IN_MAX_HEIGHT] = elementOr(element.maxHeight, INFINITY);
+        input[at + IN_WIDTH] = elementOr(element.width, 0.0);
+        input[at + IN_HEIGHT] = elementOr(element.height, 0.0);
+        input[at + IN_FIT_WIDTH] = elementOr(element.fitWidthProportion, 0.0);
+        input[at + IN_FIT_HEIGHT] = elementOr(element.fitHeightProportion, 0.0);
+      }
+      JsValue pivot = element.pivot;
+      input[at + IN_PIVOT_X] = float(pivot.x);
+      input[at + IN_PIVOT_Y] = float(pivot.y);
+    }
+
+    Float64Array p = solver.params;
+    JsValue containerSize = options.containerSize;
+    JsValue padding = options.padding;
+    JsValue spacing = options.spacing;
+    JsValue alignment = options.alignment;
+    p[P_CONTAINER_X] = float(containerSize.x);
+    p[P_CONTAINER_Y] = float(containerSize.y);
+    p[P_PADDING_X] = float(padding.x);
+    p[P_PADDING_Y] = float(padding.y);
+    p[P_PADDING_Z] = float(padding.z);
+    p[P_PADDING_W] = float(padding.w);
+    p[P_SPACING_X] = float(spacing.x);
+    p[P_SPACING_Y] = float(spacing.y);
+    p[P_ALIGNMENT_X] = float(alignment.x);
+    p[P_ALIGNMENT_Y] = float(alignment.y);
+
+    bool reverseX = Boolean(options.reverseX);
+    bool reverseY = Boolean(options.reverseY);
+    bool reverseAlong = (strictHorizontal && reverseX) || (strictVertical && reverseY);
+    bool reverseAcross = (strictHorizontal && reverseY) || (strictVertical && reverseX);
+    // The solver takes the flags per screen axis; along a line is x for a horizontal layout.
+    if (horizontal) {
+      solver.solve(count, orientation, widthFitting, heightFitting, Boolean(options.wrap), reverseAlong, reverseAcross);
+    } else {
+      solver.solve(count, orientation, widthFitting, heightFitting, Boolean(options.wrap), reverseAcross, reverseAlong);
+    }
+    bool swapPosition = horizontal && !strictHorizontal;
+
+    Int32Array order = solver.order;
+    Float64Array result = solver.result;
+    for (int k = 0; k < count; k++) {
+      int e = order[k];
+      JsValue element = elements[e];
+      int at = e * RESULT_STRIDE;
+      if (horizontal) {
+        element.calculatedWidth = result[at + OUT_WIDTH];
+        element.calculatedHeight = result[at + OUT_HEIGHT];
+      } else {
+        element.calculatedHeight = result[at + OUT_HEIGHT];
+        element.calculatedWidth = result[at + OUT_WIDTH];
+      }
+      JsValue entity = element.entity;
+      if (swapPosition) {
+        entity.setLocalPosition(result[at + OUT_Y], result[at + OUT_X], entity.getLocalPosition().z);
+      } else {
+        entity.setLocalPosition(result[at + OUT_X], result[at + OUT_Y], entity.getLocalPosition().z);
+      }
+    }
+    Float64Array b = solver.bounds;
+    return LayoutInfo{bounds: new HostVec4(b[0], b[1], b[2], b[3])};
+  }
+}
+
+export constructor LayoutCalculator;

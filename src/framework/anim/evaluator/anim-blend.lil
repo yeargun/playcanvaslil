@@ -1,0 +1,54 @@
+// Port of src/framework/anim/evaluator/anim-blend.js: in-place blends of value rows. The upstream type
+// string ('quaternion' or anything else) is decided once by the caller and passed as `quat`.
+
+float dot(float[] a, float[] b) {
+    float result = 0.0;
+    for (int i = 0; i < a.length; ++i) {
+        result += a[i] * b[i];
+    }
+    return result;
+}
+
+void normalize(float[] a) {
+    float l = dot(a, a);
+    if (l > 0.0) {
+        l = 1.0 / l.sqrt();
+        for (int i = 0; i < a.length; ++i) {
+            a[i] *= l;
+        }
+    }
+}
+
+// a = b, normalized when `quat` (a zero quaternion is copied scaled by its zero length).
+export void blendSet(float[] a, float[] b, bool quat) {
+    int len = a.length;
+    if (quat) {
+        float l = dot(b, b);
+        if (l > 0.0) {
+            l = 1.0 / l.sqrt();
+        }
+        for (int i = 0; i < len; ++i) {
+            a[i] = b[i] * l;
+        }
+    } else {
+        for (int i = 0; i < len; ++i) {
+            a[i] = b[i];
+        }
+    }
+}
+
+// a = a * (1 - t) + b * t, or a + b * t when additive. Quaternions take b's nearer cover and, unless
+// additive, are renormalized.
+export void blend(float[] a, float[] b, float t, bool quat, bool additive) {
+    float it = if (additive) { 1.0 } else { 1.0 - t };
+    float weight = t;
+    if (quat && dot(a, b) < 0.0) {
+        weight = -t;
+    }
+    for (int i = 0; i < a.length; ++i) {
+        a[i] = a[i] * it + b[i] * weight;
+    }
+    if (quat && !additive) {
+        normalize(a);
+    }
+}

@@ -1,0 +1,81 @@
+// Port of src/core/shape/tri.js (playcanvas v2.24.3). Scalar Möller–Trumbore, zero scratch Vec3s.
+import { Vec3 } from "../math/vec3.lil";
+import { Ray } from "./ray.lil";
+
+const float EPSILON = 1e-6;
+
+export class Tri {
+  Vec3 v0;
+  Vec3 v1;
+  Vec3 v2;
+
+  init(Vec3? v0 = null, Vec3? v1 = null, Vec3? v2 = null) {
+    Vec3 a = new Vec3();
+    Vec3 b = new Vec3();
+    Vec3 c = new Vec3();
+    if (v0 != null) { a.x = v0.x; a.y = v0.y; a.z = v0.z; }
+    if (v1 != null) { b.x = v1.x; b.y = v1.y; b.z = v1.z; }
+    if (v2 != null) { c.x = v2.x; c.y = v2.y; c.z = v2.z; }
+    this.v0 = a;
+    this.v1 = b;
+    this.v2 = c;
+  }
+
+  Tri set(Vec3 v0, Vec3 v1, Vec3 v2) {
+    this.v0.x = v0.x; this.v0.y = v0.y; this.v0.z = v0.z;
+    this.v1.x = v1.x; this.v1.y = v1.y; this.v1.z = v1.z;
+    this.v2.x = v2.x; this.v2.y = v2.y; this.v2.z = v2.z;
+    return this;
+  }
+
+  bool intersectsRay(Ray ray, JsValue point = undefined) {
+    Vec3 a0 = this.v0;
+    Vec3 a1 = this.v1;
+    Vec3 a2 = this.v2;
+    Vec3 dir = ray.direction;
+    Vec3 orig = ray.origin;
+
+    float e1x = a1.x - a0.x;
+    float e1y = a1.y - a0.y;
+    float e1z = a1.z - a0.z;
+    float e2x = a2.x - a0.x;
+    float e2y = a2.y - a0.y;
+    float e2z = a2.z - a0.z;
+
+    float hx = dir.y * e2z - e2y * dir.z;
+    float hy = dir.z * e2x - e2z * dir.x;
+    float hz = dir.x * e2y - e2x * dir.y;
+    float a = e1x * hx + e1y * hy + e1z * hz;
+    if (a > -EPSILON && a < EPSILON) return false;
+
+    float f = 1.0 / a;
+    float sx = orig.x - a0.x;
+    float sy = orig.y - a0.y;
+    float sz = orig.z - a0.z;
+    float u = f * (sx * hx + sy * hy + sz * hz);
+    if (u < 0.0 || u > 1.0) return false;
+
+    float qx = sy * e1z - e1y * sz;
+    float qy = sz * e1x - e1z * sx;
+    float qz = sx * e1y - e1x * sy;
+    float v = f * (dir.x * qx + dir.y * qy + dir.z * qz);
+    if (v < 0.0 || u + v > 1.0) return false;
+
+    float t = f * (e2x * qx + e2y * qy + e2z * qz);
+    if (t > EPSILON) {
+      if (point instanceof Vec3) {
+        Vec3 p = point as Vec3;
+        p.x = dir.x * t + orig.x;
+        p.y = dir.y * t + orig.y;
+        p.z = dir.z * t + orig.z;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  string toString() {
+    return "[" + this.v0.toString() + ", " + this.v1.toString() + ", " + this.v2.toString() + "]";
+  }
+}
+export constructor Tri;

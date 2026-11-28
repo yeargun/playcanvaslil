@@ -1,0 +1,138 @@
+// Axis-aligned box with per-face segment grids (upstream scene/geometry/box-geometry.js).
+
+import { Geometry, optFloat, optInt, optFlag, UV1_PADDING, UV1_PADDING_SCALE } from "./geometry.lil";
+
+// Corners as xyz triples: 0-3 the +z face, 4-7 the -z face.
+// Per face (front, back, top, bottom, right, left): origin corner, u-axis corner, v-axis corner.
+const int[] FACE_AXES = [0, 1, 3, 4, 5, 7, 3, 2, 6, 1, 0, 4, 1, 4, 2, 5, 0, 6];
+const float[] FACE_NORMALS = [0.0, 0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 0.0];
+
+export class BoxGeometry extends Geometry {
+  init(JsValue opts = undefined) {
+    super();
+    float hx = 0.5;
+    float hy = 0.5;
+    float hz = 0.5;
+    int ws = 1;
+    int ls = 1;
+    int hs = 1;
+    float yOffset = 0.0;
+    bool tangents = false;
+    if (opts !== undefined) {
+      JsValue he = opts.halfExtents;
+      if (he !== undefined && he !== null) {
+        hx = he.x as float;
+        hy = he.y as float;
+        hz = he.z as float;
+      }
+      ws = optInt(opts.widthSegments, 1);
+      ls = optInt(opts.lengthSegments, 1);
+      hs = optInt(opts.heightSegments, 1);
+      yOffset = optFloat(opts.yOffset, 0.0);
+      tangents = optFlag(opts.calculateTangents);
+    }
+    float minY = -hy + yOffset;
+    float maxY = hy + yOffset;
+    float[] corners = [
+      -hx, minY, hz,
+      hx, minY, hz,
+      hx, maxY, hz,
+      -hx, maxY, hz,
+      hx, minY, -hz,
+      -hx, minY, -hz,
+      -hx, maxY, -hz,
+      hx, maxY, -hz
+    ];
+
+    BoxBuilder b = new BoxBuilder(corners);
+    b.face(0, ws, hs);
+    b.face(1, ws, hs);
+    b.face(2, ws, ls);
+    b.face(3, ws, ls);
+    b.face(4, ls, hs);
+    b.face(5, ls, hs);
+
+    this.positions = b.positions;
+    this.normals = b.normals;
+    this.uvs = b.uvs;
+    this.uvs1 = b.uvs1;
+    this.indices = b.indices;
+    if (tangents) this.calculateTangents();
+  }
+}
+
+class BoxBuilder {
+  float[] corners;
+  float[] positions;
+  float[] normals;
+  float[] uvs;
+  float[] uvs1;
+  int[] indices;
+  int vertexCount;
+
+  init(float[] corners) {
+    this.corners = corners;
+    this.positions = [];
+    this.normals = [];
+    this.uvs = [];
+    this.uvs1 = [];
+    this.indices = [];
+    this.vertexCount = 0;
+  }
+
+  // One face as a (uSegments+1) x (vSegments+1) vertex grid spanning its origin-u and origin-v edges.
+  void face(int side, int uSegments, int vSegments) {
+    float[] c = this.corners;
+    int o = FACE_AXES[side * 3] * 3;
+    int a = FACE_AXES[side * 3 + 1] * 3;
+    int b = FACE_AXES[side * 3 + 2] * 3;
+    float nx = FACE_NORMALS[side * 3];
+    float ny = FACE_NORMALS[side * 3 + 1];
+    float nz = FACE_NORMALS[side * 3 + 2];
+    float cellU = (side % 3) / 3.0;
+    float cellV = (side / 3) / 3.0;
+    float[] positions = this.positions;
+    float[] normals = this.normals;
+    float[] uvs = this.uvs;
+    float[] uvs1 = this.uvs1;
+    int[] indices = this.indices;
+    int k = this.vertexCount;
+
+    for (int i = 0; i <= uSegments; i++) {
+      for (int j = 0; j <= vSegments; j++) {
+        float s = float(i) / float(uSegments);
+        float t = float(j) / float(vSegments);
+        // origin + s * (a - origin) + (origin + t * (b - origin) - origin), in upstream's order
+        float px = c[o] + s * (c[a] - c[o]) + (c[o] + t * (c[b] - c[o]) - c[o]);
+        float py = c[o + 1] + s * (c[a + 1] - c[o + 1]) + (c[o + 1] + t * (c[b + 1] - c[o + 1]) - c[o + 1]);
+        float pz = c[o + 2] + s * (c[a + 2] - c[o + 2]) + (c[o + 2] + t * (c[b + 2] - c[o + 2]) - c[o + 2]);
+        positions.push(px);
+        positions.push(py);
+        positions.push(pz);
+        normals.push(nx);
+        normals.push(ny);
+        normals.push(nz);
+        uvs.push(s);
+        uvs.push(1.0 - t);
+
+        // Lightmap uvs pack the six faces as 3x2 padded cells.
+        float u = (s * UV1_PADDING_SCALE + UV1_PADDING) / 3.0 + cellU;
+        float v = (t * UV1_PADDING_SCALE + UV1_PADDING) / 3.0 + cellV;
+        uvs1.push(u);
+        uvs1.push(1.0 - v);
+
+        if (i < uSegments && j < vSegments) {
+          indices.push(k + vSegments + 1);
+          indices.push(k + 1);
+          indices.push(k);
+          indices.push(k + vSegments + 1);
+          indices.push(k + vSegments + 2);
+          indices.push(k + 1);
+        }
+        k++;
+      }
+    }
+    this.vertexCount = k;
+  }
+}
+export constructor BoxGeometry;

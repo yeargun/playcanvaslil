@@ -1,0 +1,49 @@
+// Sphere with a flattened lower hemisphere (upstream scene/geometry/dome-geometry.js).
+
+import { SphereGeometry } from "./sphere-geometry.lil";
+import { optInt } from "./geometry.lil";
+
+// The math and constants are based on a sphere of this radius.
+const float RADIUS = 0.5;
+// The flat bottom's y before the dome is lifted onto it.
+const float BOTTOM_LIMIT = 0.1;
+// Normalized distance from the center within which the bottom is completely flat.
+const float CURVATURE_RADIUS = 0.95;
+const float CURVATURE_RADIUS_SQ = CURVATURE_RADIUS * CURVATURE_RADIUS;
+
+export class DomeGeometry extends SphereGeometry {
+  init(JsValue opts = undefined) {
+    super(sphereOptions(opts));
+
+    float[] | undefined stored = this.positions;
+    if (stored == null) return;
+    float[] positions = stored;
+    for (int i = 0; i < positions.length; i += 3) {
+      float x = positions[i] / RADIUS;
+      float y = positions[i + 1] / RADIUS;
+      float z = positions[i + 2] / RADIUS;
+
+      // flatten the lower hemisphere: scale it, and flatten its center
+      if (y < 0.0) {
+        y *= 0.3;
+        if (x * x + z * z < CURVATURE_RADIUS_SQ) y = -BOTTOM_LIMIT;
+      }
+
+      // move the center to the flat bottom
+      y += BOTTOM_LIMIT;
+      y *= RADIUS;
+      positions[i + 1] = y;
+    }
+  }
+}
+// The unit-radius sphere the dome is flattened from: upstream forwards only the band counts.
+JsValue sphereOptions(JsValue opts) {
+  int latitudeBands = 16;
+  int longitudeBands = 16;
+  if (opts !== undefined) {
+    latitudeBands = optInt(opts.latitudeBands, 16);
+    longitudeBands = optInt(opts.longitudeBands, 16);
+  }
+  return object { radius: RADIUS, latitudeBands: latitudeBands, longitudeBands: longitudeBands };
+}
+export constructor DomeGeometry;

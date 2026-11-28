@@ -1,0 +1,17 @@
+// Port of src/core/ref-counted-object.js (playcanvas v2.24.3).
+import { defAccessor } from "../host.lil";
+
+export class RefCountedObject {
+  int _refCount;
+
+  init() {
+    this._refCount = 0;
+  }
+
+  void incRefCount() { this._refCount++; }
+  void decRefCount() { this._refCount--; }
+}
+export constructor RefCountedObject;
+
+defAccessor((RefCountedObject as JsValue).prototype, "refCount",
+  (this RefCountedObject self) => self._refCount);

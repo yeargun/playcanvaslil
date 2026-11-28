@@ -1,4 +1,9 @@
 # playcanvaslil public package: the `playcanvas` module API. Compiler-owned delivery; no post-pass.
+[language]
+field_initialization = "explicit"
+enum_abi = "explicit"
+char_code_at = "number"
+
 [policy]
 version = 3
 [policy.tactics]
@@ -28,7 +33,8 @@ pool_strings = true
 [delivery]
 mode = "single"
 directory = "."
-host_modules = "embed"
+# Upstream modules no lane has converted stay external (one copy of every class; brief: never an embedded copy).
+host_modules = "external"
 select = ["public"]
 entry_names = "playcanvaslil.mjs"
 [delivery.entries]

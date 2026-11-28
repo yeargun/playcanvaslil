@@ -1,0 +1,381 @@
+// Port of src/core/shape/bounding-box.js (playcanvas v2.24.3). Scalar math, no scratch Vec3s or axis arrays.
+import { defMethod } from "../../host.lil";
+import { Vec3 } from "../math/vec3.lil";
+import { Mat4 } from "../math/mat4.lil";
+import { Ray } from "./ray.lil";
+import { BoundingSphere } from "./bounding-sphere.lil";
+
+const float MAX_VALUE = 1.7976931348623157e+308;
+
+export void computeMinMax(JsValue vertices, Vec3 min, Vec3 max, JsValue numVerts = undefined) {
+  float nv = if (numVerts === undefined) { (vertices["length"] as float) / 3.0 } else { numVerts as float };
+  if (nv > 0.0) {
+    float minx = vertices[0] as float;
+    float miny = vertices[1] as float;
+    float minz = vertices[2] as float;
+    float maxx = minx;
+    float maxy = miny;
+    float maxz = minz;
+    float n = nv * 3.0;
+    for (int i = 3; i < n; i += 3) {
+      float x = vertices[i] as float;
+      float y = vertices[i + 1] as float;
+      float z = vertices[i + 2] as float;
+      if (x < minx) minx = x;
+      if (y < miny) miny = y;
+      if (z < minz) minz = z;
+      if (x > maxx) maxx = x;
+      if (y > maxy) maxy = y;
+      if (z > maxz) maxz = z;
+    }
+    min.x = minx; min.y = miny; min.z = minz;
+    max.x = maxx; max.y = maxy; max.z = maxz;
+  }
+}
+
+export class BoundingBox {
+  Vec3 center;
+  Vec3 halfExtents;
+  Vec3 _min;
+  Vec3 _max;
+
+  init(Vec3? center = null, Vec3? halfExtents = null) {
+    Vec3 c = new Vec3();
+    if (center != null) { c.x = center.x; c.y = center.y; c.z = center.z; }
+    this.center = c;
+    Vec3 h = new Vec3(0.5, 0.5, 0.5);
+    if (halfExtents != null) { h.x = halfExtents.x; h.y = halfExtents.y; h.z = halfExtents.z; }
+    this.halfExtents = h;
+    this._min = new Vec3();
+    this._max = new Vec3();
+  }
+
+  void add(BoundingBox other) {
+    Vec3 tc = this.center;
+    float tcx = tc.x;
+    float tcy = tc.y;
+    float tcz = tc.z;
+    Vec3 th = this.halfExtents;
+    float thx = th.x;
+    float thy = th.y;
+    float thz = th.z;
+    float tminx = tcx - thx;
+    float tmaxx = tcx + thx;
+    float tminy = tcy - thy;
+    float tmaxy = tcy + thy;
+    float tminz = tcz - thz;
+    float tmaxz = tcz + thz;
+
+    Vec3 oc = other.center;
+    float ocx = oc.x;
+    float ocy = oc.y;
+    float ocz = oc.z;
+    Vec3 oh = other.halfExtents;
+    float ohx = oh.x;
+    float ohy = oh.y;
+    float ohz = oh.z;
+    float ominx = ocx - ohx;
+    float omaxx = ocx + ohx;
+    float ominy = ocy - ohy;
+    float omaxy = ocy + ohy;
+    float ominz = ocz - ohz;
+    float omaxz = ocz + ohz;
+
+    if (ominx < tminx) tminx = ominx;
+    if (omaxx > tmaxx) tmaxx = omaxx;
+    if (ominy < tminy) tminy = ominy;
+    if (omaxy > tmaxy) tmaxy = omaxy;
+    if (ominz < tminz) tminz = ominz;
+    if (omaxz > tmaxz) tmaxz = omaxz;
+
+    tc.x = (tminx + tmaxx) * 0.5;
+    tc.y = (tminy + tmaxy) * 0.5;
+    tc.z = (tminz + tmaxz) * 0.5;
+    th.x = (tmaxx - tminx) * 0.5;
+    th.y = (tmaxy - tminy) * 0.5;
+    th.z = (tmaxz - tminz) * 0.5;
+  }
+
+  void copy(BoundingBox src) {
+    Vec3 tc = this.center;
+    Vec3 sc = src.center;
+    tc.x = sc.x; tc.y = sc.y; tc.z = sc.z;
+    Vec3 th = this.halfExtents;
+    Vec3 sh = src.halfExtents;
+    th.x = sh.x; th.y = sh.y; th.z = sh.z;
+  }
+
+  BoundingBox clone() {
+    return new BoundingBox(this.center, this.halfExtents);
+  }
+
+  bool equals(BoundingBox other) {
+    Vec3 tc = this.center;
+    Vec3 oc = other.center;
+    Vec3 th = this.halfExtents;
+    Vec3 oh = other.halfExtents;
+    return tc.x == oc.x && tc.y == oc.y && tc.z == oc.z &&
+      th.x == oh.x && th.y == oh.y && th.z == oh.z;
+  }
+
+  bool intersectsBoundingBox(BoundingBox other) {
+    Vec3 aMax = this.getMax();
+    Vec3 aMin = this.getMin();
+    Vec3 bMax = other.getMax();
+    Vec3 bMin = other.getMin();
+    return aMin.x <= bMax.x && aMax.x >= bMin.x &&
+      aMin.y <= bMax.y && aMax.y >= bMin.y &&
+      aMin.z <= bMax.z && aMax.z >= bMin.z;
+  }
+
+  bool _intersectsRay(Ray ray, Vec3 point) {
+    Vec3 mn = this.getMin();
+    Vec3 mx = this.getMax();
+    Vec3 orig = ray.origin;
+    Vec3 dir = ray.direction;
+    float tMinX = mn.x - orig.x;
+    float tMinY = mn.y - orig.y;
+    float tMinZ = mn.z - orig.z;
+    float tMaxX = mx.x - orig.x;
+    float tMaxY = mx.y - orig.y;
+    float tMaxZ = mx.z - orig.z;
+
+    if (dir.x == 0.0) {
+      tMinX = if (tMinX <= 0.0) { -MAX_VALUE } else { MAX_VALUE };
+      tMaxX = if (tMaxX < 0.0) { -MAX_VALUE } else { MAX_VALUE };
+    } else {
+      tMinX /= dir.x;
+      tMaxX /= dir.x;
+    }
+    if (dir.y == 0.0) {
+      tMinY = if (tMinY <= 0.0) { -MAX_VALUE } else { MAX_VALUE };
+      tMaxY = if (tMaxY < 0.0) { -MAX_VALUE } else { MAX_VALUE };
+    } else {
+      tMinY /= dir.y;
+      tMaxY /= dir.y;
+    }
+    if (dir.z == 0.0) {
+      tMinZ = if (tMinZ <= 0.0) { -MAX_VALUE } else { MAX_VALUE };
+      tMaxZ = if (tMaxZ < 0.0) { -MAX_VALUE } else { MAX_VALUE };
+    } else {
+      tMinZ /= dir.z;
+      tMaxZ /= dir.z;
+    }
+
+    float rMinX = tMinX.min(tMaxX);
+    float rMinY = tMinY.min(tMaxY);
+    float rMinZ = tMinZ.min(tMaxZ);
+    float rMaxX = tMinX.max(tMaxX);
+    float rMaxY = tMinY.max(tMaxY);
+    float rMaxZ = tMinZ.max(tMaxZ);
+
+    float minMax = rMaxX.min(rMaxY).min(rMaxZ);
+    float maxMin = rMinX.max(rMinY).max(rMinZ);
+    bool intersects = minMax >= maxMin && minMax >= 0.0;
+    if (intersects) {
+      float t = if (maxMin >= 0.0) { maxMin } else { minMax };
+      point.x = dir.x * t + orig.x;
+      point.y = dir.y * t + orig.y;
+      point.z = dir.z * t + orig.z;
+    }
+    return intersects;
+  }
+
+  bool _fastIntersectsRay(Ray ray) {
+    Vec3 rayDir = ray.direction;
+    Vec3 orig = ray.origin;
+    Vec3 cen = this.center;
+    Vec3 he = this.halfExtents;
+    float diffX = orig.x - cen.x;
+    float diffY = orig.y - cen.y;
+    float diffZ = orig.z - cen.z;
+
+    if (diffX.abs() > he.x && diffX * rayDir.x >= 0.0) return false;
+    if (diffY.abs() > he.y && diffY * rayDir.y >= 0.0) return false;
+    if (diffZ.abs() > he.z && diffZ * rayDir.z >= 0.0) return false;
+
+    float absDirX = rayDir.x.abs();
+    float absDirY = rayDir.y.abs();
+    float absDirZ = rayDir.z.abs();
+    float crossX = (rayDir.y * diffZ - diffY * rayDir.z).abs();
+    float crossY = (rayDir.z * diffX - diffZ * rayDir.x).abs();
+    float crossZ = (rayDir.x * diffY - diffX * rayDir.y).abs();
+
+    if (crossX > he.y * absDirZ + he.z * absDirY) return false;
+    if (crossY > he.x * absDirZ + he.z * absDirX) return false;
+    if (crossZ > he.x * absDirY + he.y * absDirX) return false;
+    return true;
+  }
+
+  bool intersectsRay(Ray ray, Vec3? point = null) {
+    if (point != null) return this._intersectsRay(ray, point);
+    return this._fastIntersectsRay(ray);
+  }
+
+  void setMinMax(Vec3 min, Vec3 max) {
+    Vec3 c = this.center;
+    Vec3 h = this.halfExtents;
+    c.x = (max.x + min.x) * 0.5;
+    c.y = (max.y + min.y) * 0.5;
+    c.z = (max.z + min.z) * 0.5;
+    h.x = (max.x - min.x) * 0.5;
+    h.y = (max.y - min.y) * 0.5;
+    h.z = (max.z - min.z) * 0.5;
+  }
+
+  Vec3 getMin() {
+    Vec3 m = this._min;
+    Vec3 c = this.center;
+    Vec3 h = this.halfExtents;
+    m.x = c.x - h.x;
+    m.y = c.y - h.y;
+    m.z = c.z - h.z;
+    return m;
+  }
+
+  Vec3 getMax() {
+    Vec3 m = this._max;
+    Vec3 c = this.center;
+    Vec3 h = this.halfExtents;
+    m.x = c.x + h.x;
+    m.y = c.y + h.y;
+    m.z = c.z + h.z;
+    return m;
+  }
+
+  bool containsPoint(Vec3 point) {
+    Vec3 c = this.center;
+    Vec3 h = this.halfExtents;
+    if (point.x < c.x - h.x || point.x > c.x + h.x ||
+        point.y < c.y - h.y || point.y > c.y + h.y ||
+        point.z < c.z - h.z || point.z > c.z + h.z) {
+      return false;
+    }
+    return true;
+  }
+
+  Vec3 closestPoint(Vec3 point, Vec3? result = null) {
+    Vec3 res = result ?? new Vec3();
+    Vec3 c = this.center;
+    Vec3 h = this.halfExtents;
+    res.x = (c.x - h.x).max(point.x.min(c.x + h.x));
+    res.y = (c.y - h.y).max(point.y.min(c.y + h.y));
+    res.z = (c.z - h.z).max(point.z.min(c.z + h.z));
+    return res;
+  }
+
+  void setFromTransformedAabb(BoundingBox aabb, Mat4 m, bool ignoreScale = false) {
+    Vec3 ac = aabb.center;
+    Vec3 ar = aabb.halfExtents;
+    Float32Array d = m.data;
+    float mx0 = d[0];
+    float mx1 = d[4];
+    float mx2 = d[8];
+    float my0 = d[1];
+    float my1 = d[5];
+    float my2 = d[9];
+    float mz0 = d[2];
+    float mz1 = d[6];
+    float mz2 = d[10];
+
+    if (ignoreScale) {
+      float lengthSq = mx0 * mx0 + mx1 * mx1 + mx2 * mx2;
+      if (lengthSq > 0.0) {
+        float inv = 1.0 / lengthSq.sqrt();
+        mx0 *= inv; mx1 *= inv; mx2 *= inv;
+      }
+      lengthSq = my0 * my0 + my1 * my1 + my2 * my2;
+      if (lengthSq > 0.0) {
+        float inv = 1.0 / lengthSq.sqrt();
+        my0 *= inv; my1 *= inv; my2 *= inv;
+      }
+      lengthSq = mz0 * mz0 + mz1 * mz1 + mz2 * mz2;
+      if (lengthSq > 0.0) {
+        float inv = 1.0 / lengthSq.sqrt();
+        mz0 *= inv; mz1 *= inv; mz2 *= inv;
+      }
+    }
+
+    float acx = ac.x;
+    float acy = ac.y;
+    float acz = ac.z;
+    float arx = ar.x;
+    float ary = ar.y;
+    float arz = ar.z;
+
+    Vec3 c = this.center;
+    c.x = d[12] + mx0 * acx + mx1 * acy + mx2 * acz;
+    c.y = d[13] + my0 * acx + my1 * acy + my2 * acz;
+    c.z = d[14] + mz0 * acx + mz1 * acy + mz2 * acz;
+
+    Vec3 h = this.halfExtents;
+    h.x = mx0.abs() * arx + mx1.abs() * ary + mx2.abs() * arz;
+    h.y = my0.abs() * arx + my1.abs() * ary + my2.abs() * arz;
+    h.z = mz0.abs() * arx + mz1.abs() * ary + mz2.abs() * arz;
+  }
+
+  void compute(JsValue vertices, JsValue numVerts = undefined) {
+    Vec3 mn = this._min;
+    Vec3 mx = this._max;
+    computeMinMax(vertices, mn, mx, numVerts);
+    this.setMinMax(mn, mx);
+  }
+
+  bool intersectsBoundingSphere(BoundingSphere sphere) {
+    float sq = this._distanceToBoundingSphereSq(sphere);
+    return sq <= sphere.radius * sphere.radius;
+  }
+
+  float _distanceToBoundingSphereSq(BoundingSphere sphere) {
+    Vec3 boxMin = this.getMin();
+    Vec3 boxMax = this.getMax();
+    Vec3 sc = sphere.center;
+    float sq = 0.0;
+
+    float out = 0.0;
+    float pn = sc.x;
+    if (pn < boxMin.x) { float val = boxMin.x - pn; out += val * val; }
+    if (pn > boxMax.x) { float val = pn - boxMax.x; out += val * val; }
+    sq += out;
+
+    out = 0.0;
+    pn = sc.y;
+    if (pn < boxMin.y) { float val = boxMin.y - pn; out += val * val; }
+    if (pn > boxMax.y) { float val = pn - boxMax.y; out += val * val; }
+    sq += out;
+
+    out = 0.0;
+    pn = sc.z;
+    if (pn < boxMin.z) { float val = boxMin.z - pn; out += val * val; }
+    if (pn > boxMax.z) { float val = pn - boxMax.z; out += val * val; }
+    sq += out;
+
+    return sq;
+  }
+
+  void _expand(Vec3 expandMin, Vec3 expandMax) {
+    Vec3 mn = this.getMin();
+    Vec3 mx = this.getMax();
+    float minX = mn.x + expandMin.x;
+    float minY = mn.y + expandMin.y;
+    float minZ = mn.z + expandMin.z;
+    float maxX = mx.x + expandMax.x;
+    float maxY = mx.y + expandMax.y;
+    float maxZ = mx.z + expandMax.z;
+    Vec3 c = this.center;
+    Vec3 h = this.halfExtents;
+    c.x = (maxX + minX) * 0.5;
+    c.y = (maxY + minY) * 0.5;
+    c.z = (maxZ + minZ) * 0.5;
+    h.x = (maxX - minX) * 0.5;
+    h.y = (maxY - minY) * 0.5;
+    h.z = (maxZ - minZ) * 0.5;
+  }
+
+  bool intersects(BoundingBox other) {
+    return this.intersectsBoundingBox(other);
+  }
+}
+export constructor BoundingBox;
+
+defMethod(BoundingBox as JsValue, "computeMinMax", computeMinMax);

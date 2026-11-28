@@ -110,3 +110,16 @@ key, as JavaScript's own NamedEvaluation does for class members.
 15. **`flags enum` cannot name the empty set** (integrator, constants): `flags enum G: int { None = 0, A = 1 }` is
     refused ("each declared flag must name a distinct nonzero bit"). Upstream has `BODYGROUP_NONE = 0`. Workaround:
     the empty value is a plain `const int`. Not a bug; noted.
+16. **Integer-keyed store on an empty `object {}` panics aggregate folding** (`src/program/rules/aggregates.rs:1297:38`):
+    ```lil
+    export JsValue make() { JsValue o = object {}; o[0] = "a"; return o; }
+    ```
+    panics the compiler (`internal error: entered unreachable code` on `Key::Index`). Workaround: populate
+    integer-keyed tables inside a loop helper (`idxObj(string[] vals)`) or use string-literal keys in `object { ... }`.
+    Cost: small helper function (actually saves bytes across repeated lookup tables).
+17. **Internal calls to published class methods emit module-level functions + prototype trampolines**:
+    When LilScript calls `this.normalize()` or `a.mul2(b, c)` on a published class, the compiler lifts the body to a
+    standalone `let` function and turns the prototype method into a trampoline (`normalize(a=void 0){return C(this,a)}`).
+    On hot leaf math methods (`Vec3.length/normalize`, `Mat4.mul2`) this adds ~1.6 KB across 42 trampolines and costs
+    12–37% V8 speed in microbenchmarks. Workaround: inline scalar reads in hot cross-method callers (`Mat4`, `Mat3`,
+    `Quat`, `Vec2/3/4`) so leaf methods stay directly on the prototype.

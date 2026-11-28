@@ -1,0 +1,16 @@
+// Port of src/core/set-utils.js (playcanvas v2.24.3).
+import { defMethod } from "../host.lil";
+
+export bool setEquals(JsValue setA, JsValue setB) {
+  if ((setA.size as int) != (setB.size as int)) return false;
+  bool eq = true;
+  setA.forEach((JsValue elem) => {
+    if (eq && !setB.has(elem).truthy()) eq = false;
+  });
+  return eq;
+}
+
+export class SetUtils {}
+export constructor SetUtils;
+
+defMethod(SetUtils as JsValue, "equals", setEquals);

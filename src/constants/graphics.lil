@@ -1,5 +1,6 @@
 // Public constants of upstream `src/platform/graphics/constants.js` (playcanvas ABI: names and values are upstream's).
 // Internal code uses the enums; the `const`s are the exported names. Bootstrapped by scripts/gen-constants.mjs.
+import { globalThis } from "../host.lil";
 
 // ADDRESS_*
 export enum AddressMode: int { Repeat = 0, ClampToEdge = 1, MirroredRepeat = 2 }
@@ -506,4 +507,266 @@ export const int BINDGROUP_MESH_UB = BindGroup.MeshUb.abi;
 
 export const string UNIFORM_BUFFER_DEFAULT_SLOT_NAME = "default";
 export const string UNUSED_UNIFORM_NAME = "_unused_float_uniform";
-// Not yet here (tables, maps and functions; still upstream): indexFormatByteSize, pixelFormatInfo, isCompressedPixelFormat, isSrgbPixelFormat, isIntegerPixelFormat, isFloat32PixelFormat, isMultisampleCapablePixelFormat, isMultisampleResolveCapablePixelFormat, getGlslShaderType, getWgslShaderType, pixelFormatLinearToGamma, pixelFormatGammaToLinear, requiresManualGamma, getPixelFormatArrayType, uniformTypeToName, uniformTypeToNameWGSL, uniformTypeToNameMapWGSL, uniformTypeToStorage, bindGroupNames, typedArrayTypes, typedArrayTypesByteSize, vertexTypesNames, typedArrayToType, typedArrayIndexFormats, typedArrayIndexFormatsByteSize, primitiveGlslToWgslTypeMap, semanticToLocation.
+// Compact flat pixel-format metadata + public Map/tables (all O(1) array lookups internally).
+
+export int[] indexFormatByteSize = [1, 2, 4];
+
+// Flags packed per pixel format: 1=ldr, 2=srgb, 4=isInt, 8=isUint, 16=msaa, 32=msaaResolve, 64=compressed.
+export Uint8Array pixelFormatFlags = new Uint8Array(80);
+export Uint8Array pixelFormatSizes = new Uint8Array(80);
+export Int8Array pixelFormatSrgbMap = new Int8Array(80);
+export Int8Array pixelFormatLinearMap = new Int8Array(80);
+export JsValue pixelFormatInfo = new Map<int, JsValue>();
+
+void regFmt(int id, string name, int size, int flags, int srgbFmt = -1) {
+  pixelFormatFlags[id] = flags;
+  pixelFormatSizes[id] = size;
+  pixelFormatSrgbMap[id] = srgbFmt;
+  if (srgbFmt >= 0) pixelFormatLinearMap[srgbFmt] = id;
+  JsValue info = object { name: name };
+  if ((flags & 64) != 0) info.blockSize = size; else info.size = size;
+  if ((flags & 1) != 0) info.ldr = true;
+  if ((flags & 2) != 0) info.srgb = true;
+  if ((flags & 4) != 0) info.isInt = true;
+  if ((flags & 8) != 0) info.isUint = true;
+  if (srgbFmt >= 0) info.srgbFormat = srgbFmt;
+  if ((flags & 16) != 0) info.msaa = true;
+  if ((flags & 32) != 0) info.msaaResolve = true;
+  pixelFormatInfo.set(id, info);
+}
+
+for (int i = 0; i < 80; i++) { pixelFormatSrgbMap[i] = -1; pixelFormatLinearMap[i] = -1; }
+
+// Float & color formats (flags: 1=ldr, 2=srgb, 4=int, 8=uint, 16=msaa, 32=msaaResolve, 64=compressed)
+regFmt(PIXELFORMAT_A8, "A8", 1, 1);
+regFmt(PIXELFORMAT_R8, "R8", 1, 49);
+regFmt(PIXELFORMAT_L8, "L8", 1, 1);
+regFmt(PIXELFORMAT_LA8, "LA8", 2, 1);
+regFmt(PIXELFORMAT_RG8, "RG8", 2, 49);
+regFmt(PIXELFORMAT_RGB565, "RGB565", 2, 1);
+regFmt(PIXELFORMAT_RGBA5551, "RGBA5551", 2, 1);
+regFmt(PIXELFORMAT_RGBA4, "RGBA4", 2, 1);
+regFmt(PIXELFORMAT_RGB8, "RGB8", 4, 49);
+regFmt(PIXELFORMAT_RGBA8, "RGBA8", 4, 49, PIXELFORMAT_SRGBA8);
+regFmt(PIXELFORMAT_R16F, "R16F", 2, 48);
+regFmt(PIXELFORMAT_RG16F, "RG16F", 4, 48);
+regFmt(PIXELFORMAT_RGB16F, "RGB16F", 8, 0);
+regFmt(PIXELFORMAT_RGBA16F, "RGBA16F", 8, 48);
+regFmt(PIXELFORMAT_RGB32F, "RGB32F", 16, 0);
+regFmt(PIXELFORMAT_RGBA32F, "RGBA32F", 16, 0);
+regFmt(PIXELFORMAT_R32F, "R32F", 4, 16);
+regFmt(PIXELFORMAT_RG32F, "RG32F", 8, 0);
+regFmt(PIXELFORMAT_RGB9E5, "RGB9E5", 4, 0);
+regFmt(PIXELFORMAT_RG8S, "RG8S", 2, 0);
+regFmt(PIXELFORMAT_RGBA8S, "RGBA8S", 4, 0);
+regFmt(PIXELFORMAT_RGB10A2, "RGB10A2", 4, 48);
+regFmt(PIXELFORMAT_RGB10A2U, "RGB10A2U", 4, 24);
+regFmt(PIXELFORMAT_DEPTH, "DEPTH", 4, 16);
+regFmt(PIXELFORMAT_DEPTH16, "DEPTH16", 2, 16);
+regFmt(PIXELFORMAT_DEPTHSTENCIL, "DEPTHSTENCIL", 4, 16);
+regFmt(PIXELFORMAT_RG11B10F, "RG11B10F", 4, 48);
+regFmt(PIXELFORMAT_SRGB8, "SRGB8", 4, 3);
+regFmt(PIXELFORMAT_SRGBA8, "SRGBA8", 4, 51);
+regFmt(PIXELFORMAT_BGRA8, "BGRA8", 4, 49);
+regFmt(PIXELFORMAT_SBGRA8, "SBGRA8", 4, 51);
+// Compressed formats
+regFmt(PIXELFORMAT_DXT1, "DXT1", 8, 65, PIXELFORMAT_DXT1_SRGB);
+regFmt(PIXELFORMAT_DXT3, "DXT3", 16, 65, PIXELFORMAT_DXT3_SRGBA);
+regFmt(PIXELFORMAT_DXT5, "DXT5", 16, 65, PIXELFORMAT_DXT5_SRGBA);
+regFmt(PIXELFORMAT_ETC1, "ETC1", 8, 65);
+regFmt(PIXELFORMAT_ETC2_RGB, "ETC2_RGB", 8, 65, PIXELFORMAT_ETC2_SRGB);
+regFmt(PIXELFORMAT_ETC2_RGBA, "ETC2_RGBA", 16, 65, PIXELFORMAT_ETC2_SRGBA);
+regFmt(PIXELFORMAT_PVRTC_2BPP_RGB_1, "PVRTC_2BPP_RGB_1", 8, 65);
+regFmt(PIXELFORMAT_PVRTC_2BPP_RGBA_1, "PVRTC_2BPP_RGBA_1", 8, 65);
+regFmt(PIXELFORMAT_PVRTC_4BPP_RGB_1, "PVRTC_4BPP_RGB_1", 8, 65);
+regFmt(PIXELFORMAT_PVRTC_4BPP_RGBA_1, "PVRTC_4BPP_RGBA_1", 8, 65);
+regFmt(PIXELFORMAT_ASTC_4x4, "ASTC_4x4", 16, 65, PIXELFORMAT_ASTC_4x4_SRGB);
+regFmt(PIXELFORMAT_ATC_RGB, "ATC_RGB", 8, 65);
+regFmt(PIXELFORMAT_ATC_RGBA, "ATC_RGBA", 16, 65);
+regFmt(PIXELFORMAT_BC6F, "BC6H_RGBF", 16, 64);
+regFmt(PIXELFORMAT_BC6UF, "BC6H_RGBUF", 16, 64);
+regFmt(PIXELFORMAT_BC7, "BC7_RGBA", 16, 65, PIXELFORMAT_BC7_SRGBA);
+// Compressed sRGB formats
+regFmt(PIXELFORMAT_DXT1_SRGB, "DXT1_SRGB", 8, 67);
+regFmt(PIXELFORMAT_DXT3_SRGBA, "DXT3_SRGBA", 16, 67);
+regFmt(PIXELFORMAT_DXT5_SRGBA, "DXT5_SRGBA", 16, 67);
+regFmt(PIXELFORMAT_ETC2_SRGB, "ETC2_SRGB", 8, 67);
+regFmt(PIXELFORMAT_ETC2_SRGBA, "ETC2_SRGBA", 16, 67);
+regFmt(PIXELFORMAT_ASTC_4x4_SRGB, "ASTC_4x4_SRGB", 16, 67);
+regFmt(PIXELFORMAT_BC7_SRGBA, "BC7_SRGBA", 16, 67);
+// Signed integer formats
+regFmt(PIXELFORMAT_R8I, "R8I", 1, 20);
+regFmt(PIXELFORMAT_R16I, "R16I", 2, 20);
+regFmt(PIXELFORMAT_R32I, "R32I", 4, 4);
+regFmt(PIXELFORMAT_RG8I, "RG8I", 2, 20);
+regFmt(PIXELFORMAT_RG16I, "RG16I", 4, 20);
+regFmt(PIXELFORMAT_RG32I, "RG32I", 8, 4);
+regFmt(PIXELFORMAT_RGBA8I, "RGBA8I", 4, 20);
+regFmt(PIXELFORMAT_RGBA16I, "RGBA16I", 8, 20);
+regFmt(PIXELFORMAT_RGBA32I, "RGBA32I", 16, 4);
+// Unsigned integer formats
+regFmt(PIXELFORMAT_R8U, "R8U", 1, 24);
+regFmt(PIXELFORMAT_R16U, "R16U", 2, 24);
+regFmt(PIXELFORMAT_R32U, "R32U", 4, 8);
+regFmt(PIXELFORMAT_RG8U, "RG8U", 2, 24);
+regFmt(PIXELFORMAT_RG16U, "RG16U", 4, 24);
+regFmt(PIXELFORMAT_RG32U, "RG32U", 8, 8);
+regFmt(PIXELFORMAT_RGBA8U, "RGBA8U", 4, 24);
+regFmt(PIXELFORMAT_RGBA16U, "RGBA16U", 8, 24);
+regFmt(PIXELFORMAT_RGBA32U, "RGBA32U", 16, 8);
+
+int fmtFlags(int format) { return if (format >= 0 && format < 80) { pixelFormatFlags[format] } else { 0 }; }
+
+export bool isCompressedPixelFormat(int format) { return (fmtFlags(format) & 64) != 0; }
+export bool isSrgbPixelFormat(int format) { return (fmtFlags(format) & 2) != 0; }
+export bool isIntegerPixelFormat(int format) { return (fmtFlags(format) & 12) != 0; }
+export bool isFloat32PixelFormat(int format) {
+  return format == PIXELFORMAT_R32F || format == PIXELFORMAT_RG32F ||
+    format == PIXELFORMAT_RGB32F || format == PIXELFORMAT_RGBA32F;
+}
+export bool isMultisampleCapablePixelFormat(int format) { return (fmtFlags(format) & 16) != 0; }
+export bool isMultisampleResolveCapablePixelFormat(int format) { return (fmtFlags(format) & 32) != 0; }
+
+JsValue GLSL_FLOAT = object { sampler: "sampler2D", returnType: "vec4" };
+JsValue GLSL_UINT = object { sampler: "usampler2D", returnType: "uvec4" };
+JsValue GLSL_INT = object { sampler: "isampler2D", returnType: "ivec4" };
+JsValue WGSL_FLOAT = object { textureType: "texture_2d<f32>", returnType: "vec4f" };
+JsValue WGSL_UINT = object { textureType: "texture_2d<u32>", returnType: "vec4u" };
+JsValue WGSL_INT = object { textureType: "texture_2d<i32>", returnType: "vec4i" };
+
+export JsValue getGlslShaderType(int format) {
+  int fl = fmtFlags(format);
+  if ((fl & 8) != 0) return GLSL_UINT;
+  if ((fl & 4) != 0) return GLSL_INT;
+  return GLSL_FLOAT;
+}
+
+export JsValue getWgslShaderType(int format) {
+  int fl = fmtFlags(format);
+  if ((fl & 8) != 0) return WGSL_UINT;
+  if ((fl & 4) != 0) return WGSL_INT;
+  return WGSL_FLOAT;
+}
+
+export int pixelFormatLinearToGamma(int format) {
+  if (format >= 0 && format < 80) {
+    int srgb = pixelFormatSrgbMap[format];
+    if (srgb > 0) return srgb;
+  }
+  return format;
+}
+
+export int pixelFormatGammaToLinear(int format) {
+  if (format >= 0 && format < 80) {
+    int lin = pixelFormatLinearMap[format];
+    if (lin >= 0) return lin;
+  }
+  return format;
+}
+
+export bool requiresManualGamma(int format) {
+  int fl = fmtFlags(format);
+  return (fl & 1) != 0 && (fl & 2) == 0;
+}
+
+export JsValue getPixelFormatArrayType(int format) {
+  if (format == PIXELFORMAT_R32F || format == PIXELFORMAT_RG32F || format == PIXELFORMAT_RGB32F || format == PIXELFORMAT_RGBA32F) return globalThis.Float32Array;
+  if (format == PIXELFORMAT_R32I || format == PIXELFORMAT_RG32I || format == PIXELFORMAT_RGBA32I) return globalThis.Int32Array;
+  if (format == PIXELFORMAT_R32U || format == PIXELFORMAT_RG32U || format == PIXELFORMAT_RGBA32U || format == PIXELFORMAT_RGB9E5 || format == PIXELFORMAT_RGB10A2 || format == PIXELFORMAT_RGB10A2U) return globalThis.Uint32Array;
+  if (format == PIXELFORMAT_R16I || format == PIXELFORMAT_RG16I || format == PIXELFORMAT_RGBA16I) return globalThis.Int16Array;
+  if (format == PIXELFORMAT_R16U || format == PIXELFORMAT_RG16U || format == PIXELFORMAT_RGBA16U || format == PIXELFORMAT_RGB565 || format == PIXELFORMAT_RGBA5551 || format == PIXELFORMAT_RGBA4 || format == PIXELFORMAT_R16F || format == PIXELFORMAT_RG16F || format == PIXELFORMAT_RGB16F || format == PIXELFORMAT_RGBA16F) return globalThis.Uint16Array;
+  if (format == PIXELFORMAT_R8I || format == PIXELFORMAT_RG8I || format == PIXELFORMAT_RGBA8I || format == PIXELFORMAT_RG8S || format == PIXELFORMAT_RGBA8S) return globalThis.Int8Array;
+  return globalThis.Uint8Array;
+}
+
+export string[] uniformTypeToName = [
+  "bool", "int", "float", "vec2", "vec3", "vec4",
+  "ivec2", "ivec3", "ivec4", "bvec2", "bvec3", "bvec4",
+  "mat2", "mat3", "mat4", "sampler2D", "samplerCube", "",
+  "sampler2DShadow", "samplerCubeShadow", "sampler3D",
+  "", "", "", "", "sampler2DArray",
+  "uint", "uvec2", "uvec3", "uvec4",
+  "", "", "", "", "", "", "", "", "", "", "", "",
+  "isampler2D", "usampler2D", "isamplerCube", "usamplerCube",
+  "isampler3D", "usampler3D", "isampler2DArray", "usampler2DArray"
+];
+
+export string[][] uniformTypeToNameWGSL = [
+  ["bool"], ["i32"], ["f32"], ["vec2f", "vec2<f32>"], ["vec3f", "vec3<f32>"], ["vec4f", "vec4<f32>"],
+  ["vec2i", "vec2<i32>"], ["vec3i", "vec3<i32>"], ["vec4i", "vec4<i32>"],
+  ["vec2<bool>"], ["vec3<bool>"], ["vec4<bool>"],
+  ["mat2x2f", "mat2x2<f32>"], ["mat3x3f", "mat3x3<f32>"], ["mat4x4f", "mat4x4<f32>"],
+  ["texture_2d<f32>"], ["texture_cube<f32>"], ["array<f32>"],
+  ["texture_depth_2d"], ["texture_depth_cube"], ["texture_3d<f32>"],
+  ["array<vec2<f32>>"], ["array<vec3<f32>>"], ["array<vec4<f32>>"], ["array<mat4x4<f32>>"],
+  ["texture_2d_array<f32>"],
+  ["u32"], ["vec2u", "vec2<u32>"], ["vec3u", "vec3<u32>"], ["vec4u", "vec4<u32>"],
+  ["array<i32>"], ["array<u32>"], ["array<bool>"],
+  ["array<vec2i>", "array<vec2<i32>>"], ["array<vec2u>", "array<vec2<u32>>"], ["array<vec2b>", "array<vec2<bool>>"],
+  ["array<vec3i>", "array<vec3<i32>>"], ["array<vec3u>", "array<vec3<u32>>"], ["array<vec3b>", "array<vec3<bool>>"],
+  ["array<vec4i>", "array<vec4<i32>>"], ["array<vec4u>", "array<vec4<u32>>"], ["array<vec4b>", "array<vec4<bool>>"],
+  ["texture_2d<i32>"], ["texture_2d<u32>"], ["texture_cube<i32>"], ["texture_cube<u32>"],
+  ["texture_3d<i32>"], ["texture_3d<u32>"], ["texture_2d_array<i32>"], ["texture_2d_array<u32>"]
+];
+
+export Map<string, int> uniformTypeToNameMapWGSL = new Map<string, int>();
+for (int i = 0; i < uniformTypeToNameWGSL.length; i++) {
+  string[] names = uniformTypeToNameWGSL[i];
+  for (int j = 0; j < names.length; j++) uniformTypeToNameMapWGSL.set(names[j], i);
+}
+
+int[] storageVals = [
+  TYPE_INT32, TYPE_INT32, TYPE_FLOAT32, TYPE_FLOAT32, TYPE_FLOAT32, TYPE_FLOAT32,
+  TYPE_INT32, TYPE_INT32, TYPE_INT32, TYPE_INT32, TYPE_INT32, TYPE_INT32,
+  TYPE_FLOAT32, TYPE_FLOAT32, TYPE_FLOAT32, TYPE_INT32, TYPE_INT32, TYPE_FLOAT32,
+  TYPE_INT32, TYPE_INT32, TYPE_INT32, TYPE_FLOAT32, TYPE_FLOAT32, TYPE_FLOAT32, TYPE_FLOAT32, TYPE_INT32,
+  TYPE_UINT32, TYPE_UINT32, TYPE_UINT32, TYPE_UINT32,
+  TYPE_INT32, TYPE_UINT32, TYPE_INT32,
+  TYPE_INT32, TYPE_UINT32, TYPE_INT32,
+  TYPE_INT32, TYPE_UINT32, TYPE_INT32,
+  TYPE_INT32, TYPE_UINT32, TYPE_INT32,
+  TYPE_INT32, TYPE_UINT32, TYPE_INT32, TYPE_UINT32, TYPE_INT32, TYPE_UINT32, TYPE_INT32, TYPE_UINT32
+];
+export Uint8Array uniformTypeToStorage = new Uint8Array(50);
+for (int i = 0; i < 50; i++) uniformTypeToStorage[i] = storageVals[i];
+
+export string[] bindGroupNames = ["view", "material", "mesh", "mesh_ub"];
+export JsValue[] typedArrayTypes = [
+  globalThis.Int8Array, globalThis.Uint8Array, globalThis.Int16Array, globalThis.Uint16Array,
+  globalThis.Int32Array, globalThis.Uint32Array, globalThis.Float32Array, globalThis.Uint16Array
+];
+export int[] typedArrayTypesByteSize = [1, 1, 2, 2, 4, 4, 4, 2];
+export string[] vertexTypesNames = ["INT8", "UINT8", "INT16", "UINT16", "INT32", "UINT32", "FLOAT32", "FLOAT16"];
+export JsValue typedArrayToType = object {
+  "Int8Array": TYPE_INT8,
+  "Uint8Array": TYPE_UINT8,
+  "Int16Array": TYPE_INT16,
+  "Uint16Array": TYPE_UINT16,
+  "Int32Array": TYPE_INT32,
+  "Uint32Array": TYPE_UINT32,
+  "Float32Array": TYPE_FLOAT32
+};
+export JsValue[] typedArrayIndexFormats = [globalThis.Uint8Array, globalThis.Uint16Array, globalThis.Uint32Array];
+export int[] typedArrayIndexFormatsByteSize = [1, 2, 4];
+
+export Map<string, string> primitiveGlslToWgslTypeMap = new Map<string, string>();
+primitiveGlslToWgslTypeMap.set("float", "f32");
+primitiveGlslToWgslTypeMap.set("vec2", "vec2f");
+primitiveGlslToWgslTypeMap.set("vec3", "vec3f");
+primitiveGlslToWgslTypeMap.set("vec4", "vec4f");
+primitiveGlslToWgslTypeMap.set("int", "i32");
+primitiveGlslToWgslTypeMap.set("ivec2", "vec2i");
+primitiveGlslToWgslTypeMap.set("ivec3", "vec3i");
+primitiveGlslToWgslTypeMap.set("ivec4", "vec4i");
+primitiveGlslToWgslTypeMap.set("uint", "u32");
+primitiveGlslToWgslTypeMap.set("uvec2", "vec2u");
+primitiveGlslToWgslTypeMap.set("uvec3", "vec3u");
+primitiveGlslToWgslTypeMap.set("uvec4", "vec4u");
+
+export JsValue semanticToLocation = object {
+  "POSITION": 0, "NORMAL": 1, "BLENDWEIGHT": 2, "BLENDINDICES": 3, "COLOR": 4,
+  "TEXCOORD0": 5, "TEXCOORD1": 6, "TEXCOORD2": 7, "TEXCOORD3": 8,
+  "TEXCOORD4": 9, "TEXCOORD5": 10, "TEXCOORD6": 11, "TEXCOORD7": 12, "TANGENT": 13,
+  "ATTR0": 0, "ATTR1": 1, "ATTR2": 2, "ATTR3": 3, "ATTR4": 4, "ATTR5": 5, "ATTR6": 6, "ATTR7": 7,
+  "ATTR8": 8, "ATTR9": 9, "ATTR10": 10, "ATTR11": 11, "ATTR12": 12, "ATTR13": 13, "ATTR14": 14, "ATTR15": 15
+};

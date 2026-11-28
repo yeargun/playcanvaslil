@@ -1,0 +1,89 @@
+// Port of src/core/platform.js (playcanvas v2.24.3).
+// Internal runtime/platform/browser identities are int enums; public `platform` object keeps exact ABI strings.
+import { globalThis } from "../host.lil";
+
+enum EnvKind: int { Browser = 0, Node = 1, Worker = 2 }
+enum PlatKind: int { None = 0, Android = 1, Ios = 2, Windows = 3, Osx = 4, Linux = 5, Cros = 6 }
+enum BrowserKind: int { None = 0, Chrome = 1, Safari = 2, Firefox = 3, Other = 4 }
+
+string envAbi(EnvKind e) {
+  return match (e) {
+    EnvKind.Browser => "browser",
+    EnvKind.Node => "node",
+    EnvKind.Worker => "worker"
+  };
+}
+
+JsValue platAbi(PlatKind p) {
+  return match (p) {
+    PlatKind.None => null,
+    PlatKind.Android => "android",
+    PlatKind.Ios => "ios",
+    PlatKind.Windows => "windows",
+    PlatKind.Osx => "osx",
+    PlatKind.Linux => "linux",
+    PlatKind.Cros => "cros"
+  };
+}
+
+JsValue browserAbi(BrowserKind b) {
+  return match (b) {
+    BrowserKind.None => null,
+    BrowserKind.Chrome => "chrome",
+    BrowserKind.Safari => "safari",
+    BrowserKind.Firefox => "firefox",
+    BrowserKind.Other => "other"
+  };
+}
+
+JsValue g = globalThis;
+JsValue nav = g.navigator;
+string ua = if (nav !== undefined && nav.userAgent.truthy()) { nav.userAgent as string } else { "" };
+JsValue win = g.window;
+JsValue nodeGlobal = g.global;
+EnvKind envKind = EnvKind.Worker;
+if (win !== undefined) envKind = EnvKind.Browser;
+else if (nodeGlobal !== undefined) envKind = EnvKind.Node;
+
+PlatKind platKind = PlatKind.None;
+if (new Regex("android", "i").test(ua)) platKind = PlatKind.Android;
+else if (new Regex("ip(?:[ao]d|hone)", "i").test(ua)) platKind = PlatKind.Ios;
+else if (new Regex("windows", "i").test(ua)) platKind = PlatKind.Windows;
+else if (new Regex("mac os", "i").test(ua)) platKind = PlatKind.Osx;
+else if (new Regex("linux", "i").test(ua)) platKind = PlatKind.Linux;
+else if (new Regex("cros", "i").test(ua)) platKind = PlatKind.Cros;
+
+BrowserKind browserKind = BrowserKind.None;
+if (envKind == EnvKind.Browser) {
+  if (new Regex("Chrome/|Chromium/|Edg.*/").test(ua)) browserKind = BrowserKind.Chrome;
+  else if (new Regex("Safari/").test(ua)) browserKind = BrowserKind.Safari;
+  else if (new Regex("Firefox/").test(ua)) browserKind = BrowserKind.Firefox;
+  else browserKind = BrowserKind.Other;
+}
+
+bool isXbox = new Regex("xbox", "i").test(ua);
+bool isVisionos = new Regex("Macintosh", "i").test(ua) && nav !== undefined && ((nav.maxTouchPoints as float) > 0.0) && !new Regex("iPhone|iPad|iPod", "i").test(ua);
+bool isBrowser = envKind == EnvKind.Browser;
+bool hasTouch = isBrowser && (("ontouchstart" in win) || (nav !== undefined && ("maxTouchPoints" in nav) && ((nav.maxTouchPoints as float) > 0.0)));
+bool hasGamepads = isBrowser && nav !== undefined && (nav.getGamepads.truthy() || nav.webkitGetGamepads.truthy());
+bool hasWorkers = g.Worker !== undefined;
+bool isDesktop = platKind == PlatKind.Windows || platKind == PlatKind.Osx || platKind == PlatKind.Linux || platKind == PlatKind.Cros;
+bool isMobile = platKind == PlatKind.Android || platKind == PlatKind.Ios;
+
+export JsValue platform = object {
+  name: platAbi(platKind),
+  environment: envAbi(envKind),
+  global: g,
+  browser: isBrowser,
+  worker: envKind == EnvKind.Worker,
+  desktop: isDesktop,
+  mobile: isMobile,
+  ios: platKind == PlatKind.Ios,
+  android: platKind == PlatKind.Android,
+  visionos: isVisionos,
+  xbox: isXbox,
+  gamepads: hasGamepads,
+  touch: hasTouch,
+  workers: hasWorkers,
+  browserName: browserAbi(browserKind)
+};

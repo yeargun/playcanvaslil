@@ -1,0 +1,246 @@
+// Shared superclass of CapsuleGeometry, ConeGeometry and CylinderGeometry
+// (upstream scene/geometry/cone-base-geometry.js): a body of revolution swept from
+// the positive Y axis, closed by flat discs or, for a capsule, hemispherical caps.
+//
+// Upstream's Vec3 temporaries are written out on scalars with the same operation
+// order, so results are bit-identical.
+
+import { Geometry, UV1_PADDING, UV1_PADDING_SCALE } from "./geometry.lil";
+
+import { Math } from "../math-host.lil";
+
+// Superclass kept for upstream's prototype chain; the subclasses read their options and
+// fill the geometry with `buildCone`.
+export class ConeBaseGeometry extends Geometry {
+  init() {
+    super();
+  }
+}
+
+export void buildCone(Geometry g, float baseRadius, float peakRadius, float height, int heightSegments, int capSegments,
+    bool roundedCaps) {
+  ConeBuilder b = new ConeBuilder();
+  if (height > 0.0) b.body(baseRadius, peakRadius, height, heightSegments, capSegments);
+  // Caps index from the vertices generated so far, as the body is skipped when the height is zero.
+  if (roundedCaps) {
+    b.hemisphere(true, peakRadius, height, capSegments);
+    b.hemisphere(false, peakRadius, height, capSegments);
+  } else {
+    if (baseRadius > 0.0) b.disc(false, baseRadius, height, capSegments);
+    if (peakRadius > 0.0) b.disc(true, peakRadius, height, capSegments);
+  }
+  g.positions = b.positions;
+  g.normals = b.normals;
+  g.uvs = b.uvs;
+  g.uvs1 = b.uvs1;
+  g.indices = b.indices;
+}
+
+class ConeBuilder {
+  float[] positions;
+  float[] normals;
+  float[] uvs;
+  float[] uvs1;
+  int[] indices;
+
+  init() {
+    this.positions = [];
+    this.normals = [];
+    this.uvs = [];
+    this.uvs1 = [];
+    this.indices = [];
+  }
+
+  void vertex(float px, float py, float pz, float nx, float ny, float nz, float u, float v) {
+    float[] positions = this.positions;
+    positions.push(px);
+    positions.push(py);
+    positions.push(pz);
+    float[] normals = this.normals;
+    normals.push(nx);
+    normals.push(ny);
+    normals.push(nz);
+    float[] uvs = this.uvs;
+    uvs.push(u);
+    uvs.push(1.0 - v);
+  }
+
+  void uv1(float u, float v) {
+    float[] uvs1 = this.uvs1;
+    uvs1.push(u);
+    uvs1.push(1.0 - v);
+  }
+
+  void triangle(int a, int b, int c) {
+    int[] indices = this.indices;
+    indices.push(a);
+    indices.push(b);
+    indices.push(c);
+  }
+
+  int vertexCount() {
+    return this.positions.length / 3;
+  }
+
+  void body(float baseRadius, float peakRadius, float height, int heightSegments, int capSegments) {
+    float PI = Math.PI;
+    for (int i = 0; i <= heightSegments; i++) {
+      // A row with a zero radius collapses to the tip, and each of its vertices is used by a
+      // single triangle, so center the vertex on that triangle's segment to keep its normal and
+      // u unskewed: the segment's start at the top, its end at the bottom.
+      float tipOffset = 0.0;
+      if (i == heightSegments && peakRadius == 0.0) {
+        tipOffset = 0.5;
+      } else if (i == 0 && baseRadius == 0.0) {
+        tipOffset = -0.5;
+      }
+
+      for (int j = 0; j <= capSegments; j++) {
+        float theta = ((float(j) + tipOffset) / float(capSegments)) * 2.0 * PI - PI;
+        float sinTheta = Math.sin(theta);
+        float cosTheta = Math.cos(theta);
+        float bx = sinTheta * baseRadius;
+        float by = -height / 2.0;
+        float bz = cosTheta * baseRadius;
+        float tx = sinTheta * peakRadius;
+        float ty = height / 2.0;
+        float tz = cosTheta * peakRadius;
+        float t = float(i) / float(heightSegments);
+
+        // position = lerp(bottom, top, t)
+        float px = bx + t * (tx - bx);
+        float py = by + t * (ty - by);
+        float pz = bz + t * (tz - bz);
+
+        // slope = normalize(top - bottom)
+        float sx = tx - bx;
+        float sy = ty - by;
+        float sz = tz - bz;
+        float slopeSq = sx * sx + sy * sy + sz * sz;
+        if (slopeSq > 0.0) {
+          float inv = 1.0 / Math.sqrt(slopeSq);
+          sx = sx * inv;
+          sy = sy * inv;
+          sz = sz * inv;
+        }
+
+        // normal = normalize(cross(tangent, slope)) with tangent (cos, 0, -sin); the zero
+        // component takes part in the products, as upstream's
+        float ax = cosTheta;
+        float ay = 0.0;
+        float az = -sinTheta;
+        float nx = ay * sz - sy * az;
+        float ny = az * sx - sz * ax;
+        float nz = ax * sy - sx * ay;
+        float normalSq = nx * nx + ny * ny + nz * nz;
+        if (normalSq > 0.0) {
+          float inv = 1.0 / Math.sqrt(normalSq);
+          nx = nx * inv;
+          ny = ny * inv;
+          nz = nz * inv;
+        }
+
+        float u = (float(j) + tipOffset) / float(capSegments);
+        float v = float(i) / float(heightSegments);
+        this.vertex(px, py, pz, nx, ny, nz, u, v);
+
+        // Lightmap uvs: the body fills the 1st third, transposed.
+        this.uv1((v * UV1_PADDING_SCALE + UV1_PADDING) / 3.0, u * UV1_PADDING_SCALE + UV1_PADDING);
+
+        if (i < heightSegments && j < capSegments) {
+          int first = i * (capSegments + 1) + j;
+          int second = i * (capSegments + 1) + (j + 1);
+          int third = (i + 1) * (capSegments + 1) + j;
+          int fourth = (i + 1) * (capSegments + 1) + (j + 1);
+
+          // Skip the triangle that collapses to a line at a tip.
+          if (i > 0 || baseRadius > 0.0) this.triangle(first, second, third);
+          if (i < heightSegments - 1 || peakRadius > 0.0) this.triangle(second, fourth, third);
+        }
+      }
+    }
+  }
+
+  // Capsule end: a hemisphere of `radius` centred on the end of the body.
+  void hemisphere(bool top, float radius, float height, int capSegments) {
+    float PI = Math.PI;
+    int latitudeBands = capSegments / 2;
+    int longitudeBands = capSegments;
+    float capOffset = height / 2.0;
+    // Each pole vertex is used by a single triangle, so center its u on that triangle's
+    // segment: the segment's end at the top, its start at the bottom.
+    float poleUOffset = 0.5 / float(longitudeBands);
+    int offset = this.vertexCount();
+
+    for (int lat = 0; lat <= latitudeBands; lat++) {
+      float sweep = (float(lat) * PI * 0.5) / float(latitudeBands);
+      float theta = if (top) { sweep } else { PI * 0.5 + sweep };
+      float sinTheta = Math.sin(theta);
+      float cosTheta = Math.cos(theta);
+
+      for (int lon = 0; lon <= longitudeBands; lon++) {
+        // Sweep the sphere from the positive Z axis to match a 3DS Max sphere.
+        float phi = float(lon * 2) * PI / float(longitudeBands) - PI / 2.0;
+        float sinPhi = Math.sin(phi);
+        float cosPhi = Math.cos(phi);
+
+        float x = cosPhi * sinTheta;
+        float y = cosTheta;
+        float z = sinPhi * sinTheta;
+        float u0 = 1.0 - float(lon) / float(longitudeBands);
+        float u = if (top) {
+          u0 + (if (lat == 0) { poleUOffset } else { 0.0 })
+        } else {
+          u0 - (if (lat == latitudeBands) { poleUOffset } else { 0.0 })
+        };
+        float v = 1.0 - float(lat) / float(latitudeBands);
+        float py = if (top) { y * radius + capOffset } else { y * radius - capOffset };
+        this.vertex(x * radius, py, z * radius, x, y, z, u, v);
+
+        // Lightmap uvs: the top cap fills the 2nd third, the bottom cap the 3rd.
+        float cell = if (top) { 1.0 / 3.0 } else { 2.0 / 3.0 };
+        this.uv1((u * UV1_PADDING_SCALE + UV1_PADDING) / 3.0 + cell, (v * UV1_PADDING_SCALE + UV1_PADDING) / 3.0);
+      }
+    }
+
+    for (int lat = 0; lat < latitudeBands; ++lat) {
+      for (int lon = 0; lon < longitudeBands; ++lon) {
+        int first = lat * (longitudeBands + 1) + lon;
+        int second = first + longitudeBands + 1;
+        // Skip the triangle that collapses to a line at the pole.
+        if (!top || lat != 0) this.triangle(offset + first + 1, offset + second, offset + first);
+        if (top || lat != latitudeBands - 1) this.triangle(offset + first + 1, offset + second + 1, offset + second);
+      }
+    }
+  }
+
+  // Cone or cylinder end: a flat triangle fan of `radius` at the end of the body.
+  void disc(bool top, float radius, float height, int capSegments) {
+    float PI = Math.PI;
+    int offset = this.vertexCount();
+    float y = if (top) { height / 2.0 } else { -height / 2.0 };
+    float ny = if (top) { 1.0 } else { -1.0 };
+    // Lightmap uvs: the bottom disc fills the 2nd third, the top disc the 3rd.
+    float cell = if (top) { 2.0 / 3.0 } else { 1.0 / 3.0 };
+
+    for (int i = 0; i < capSegments; i++) {
+      float theta = (float(i) / float(capSegments)) * 2.0 * PI;
+      float x = Math.sin(theta);
+      float z = Math.cos(theta);
+      float u = 1.0 - (x + 1.0) / 2.0;
+      float v = (z + 1.0) / 2.0;
+      this.vertex(x * radius, y, z * radius, 0.0, ny, 0.0, u, v);
+      this.uv1((u * UV1_PADDING_SCALE + UV1_PADDING) / 3.0 + cell, (v * UV1_PADDING_SCALE + UV1_PADDING) / 3.0);
+
+      // Fan winding faces outward: down for the bottom, up for the top.
+      if (i > 1) {
+        if (top) {
+          this.triangle(offset, offset + i - 1, offset + i);
+        } else {
+          this.triangle(offset, offset + i, offset + i - 1);
+        }
+      }
+    }
+  }
+}
+export constructor ConeBaseGeometry;

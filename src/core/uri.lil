@@ -1,0 +1,76 @@
+// Port of src/core/uri.js (playcanvas v2.24.3).
+import { Error, decodeURIComponent, encodeURIComponent } from "../host.lil";
+
+export string createURI(JsValue options) {
+  string s = "";
+  if ((options.authority.truthy() || options.scheme.truthy()) && (options.host.truthy() || options.hostpath.truthy())) {
+    throw new Error("Can't have 'scheme' or 'authority' and 'host' or 'hostpath' option");
+  }
+  if (options.host.truthy() && options.hostpath.truthy()) {
+    throw new Error("Can't have 'host' and 'hostpath' option");
+  }
+  if (options.path.truthy() && options.hostpath.truthy()) {
+    throw new Error("Can't have 'path' and 'hostpath' option");
+  }
+  if (options.scheme.truthy()) s += (options.scheme as string) + ":";
+  if (options.authority.truthy()) s += "//" + (options.authority as string);
+  if (options.host.truthy()) s += options.host as string;
+  if (options.path.truthy()) s += options.path as string;
+  if (options.hostpath.truthy()) s += options.hostpath as string;
+  if (options.query.truthy()) s += "?" + (options.query as string);
+  if (options.fragment.truthy()) s += "#" + (options.fragment as string);
+  return s;
+}
+
+Regex uriRe = new Regex("^(([^:/?#]+):)?(//([^/?#]*))?([^?#]*)(\\?([^#]*))?(#(.*))?");
+
+export class URI {
+  JsValue scheme;
+  JsValue authority;
+  string path;
+  JsValue query;
+  JsValue fragment;
+
+  init(string uri) {
+    JsValue result = (uri as JsValue).match(uriRe);
+    this.scheme = result[2];
+    this.authority = result[4];
+    this.path = result[5] as string;
+    this.query = result[7];
+    this.fragment = result[9];
+  }
+
+  string toString() {
+    string s = "";
+    if (this.scheme.truthy()) s += (this.scheme as string) + ":";
+    if (this.authority.truthy()) s += "//" + (this.authority as string);
+    s += this.path;
+    if (this.query.truthy()) s += "?" + (this.query as string);
+    if (this.fragment.truthy()) s += "#" + (this.fragment as string);
+    return s;
+  }
+
+  JsValue getQuery() {
+    JsValue result = object {};
+    if (this.query.truthy()) {
+      string[] queryParams = decodeURIComponent(this.query as string).split("&");
+      for (int i = 0; i < queryParams.length; i++) {
+        string[] pair = queryParams[i].split("=");
+        result[pair[0]] = if (pair.length > 1) { pair[1] as JsValue } else { undefined };
+      }
+    }
+    return result;
+  }
+
+  void setQuery(JsValue params) {
+    string q = "";
+    for (string key in params) {
+      if (params.hasOwnProperty(key).truthy()) {
+        if (q != "") q += "&";
+        q += encodeURIComponent(key) + "=" + encodeURIComponent(string(params[key]));
+      }
+    }
+    this.query = q;
+  }
+}
+export constructor URI;
