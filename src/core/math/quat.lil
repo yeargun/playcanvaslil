@@ -1,0 +1,368 @@
+// Port of src/core/math/quat.js (playcanvas v2.24.2).
+import { Math, Object } from "../../host.lil";
+import { Vec3 } from "./vec3.lil";
+import { Mat4 } from "./mat4.lil";
+
+export class Quat {
+  float x;
+  float y;
+  float z;
+  float w;
+
+  // `x` may be a 4-element array, as upstream.
+  init(JsValue x = 0.0, float y = 0.0, float z = 0.0, float w = 1.0) {
+    if (x["length"] === 4) { w = x[3] as float; z = x[2] as float; y = x[1] as float; x = x[0]; }
+    this.x = x as float;
+    this.y = y;
+    this.z = z;
+    this.w = w;
+  }
+
+  JsValue clone() {
+    JsValue cstr = (this as JsValue).constructor;
+    return new cstr(this.x, this.y, this.z, this.w);
+  }
+
+  Quat conjugate(Quat? src = null) {
+    Quat s = src ?? this;
+    this.x = s.x * -1.0;
+    this.y = s.y * -1.0;
+    this.z = s.z * -1.0;
+    this.w = s.w;
+    return this;
+  }
+
+  Quat copy(Quat rhs) { this.x = rhs.x; this.y = rhs.y; this.z = rhs.z; this.w = rhs.w; return this; }
+  float dot(Quat other) { return this.x * other.x + this.y * other.y + this.z * other.z + this.w * other.w; }
+  bool equals(Quat rhs) { return this.x == rhs.x && this.y == rhs.y && this.z == rhs.z && this.w == rhs.w; }
+
+  bool equalsApprox(Quat rhs, float epsilon = 1e-6) {
+    return (this.x - rhs.x).abs() < epsilon && (this.y - rhs.y).abs() < epsilon &&
+      (this.z - rhs.z).abs() < epsilon && (this.w - rhs.w).abs() < epsilon;
+  }
+
+  float getAxisAngle(Vec3 axis) {
+    float rad = this.w.acos() * 2.0;
+    float s = (rad / 2.0).sin();
+    if (s != 0.0) {
+      axis.x = this.x / s;
+      axis.y = this.y / s;
+      axis.z = this.z / s;
+      if (axis.x < 0.0 || axis.y < 0.0 || axis.z < 0.0) {
+        axis.x *= -1.0;
+        axis.y *= -1.0;
+        axis.z *= -1.0;
+        rad *= -1.0;
+      }
+    } else {
+      axis.x = 1.0;
+      axis.y = 0.0;
+      axis.z = 0.0;
+    }
+    return rad * (180.0 / 3.141592653589793);
+  }
+
+  Vec3 getEulerAngles(Vec3? eulers = null) {
+    Vec3 e = eulers ?? new Vec3();
+    float x;
+    float y;
+    float z;
+    float qx = this.x;
+    float qy = this.y;
+    float qz = this.z;
+    float qw = this.w;
+    float a2 = 2.0 * (qw * qy - qx * qz);
+    if (a2 <= -0.99999) {
+      x = 2.0 * qx.atan2(qw);
+      y = -3.141592653589793 / 2.0;
+      z = 0.0;
+    } else if (a2 >= 0.99999) {
+      x = 2.0 * qx.atan2(qw);
+      y = 3.141592653589793 / 2.0;
+      z = 0.0;
+    } else {
+      x = (2.0 * (qw * qx + qy * qz)).atan2(1.0 - 2.0 * (qx * qx + qy * qy));
+      y = Math.asin(a2);
+      z = (2.0 * (qw * qz + qx * qy)).atan2(1.0 - 2.0 * (qy * qy + qz * qz));
+    }
+    return e.set(x, y, z).mulScalar(180.0 / 3.141592653589793);
+  }
+
+  Quat invert(Quat? src = null) { return this.conjugate(src ?? this).normalize(); }
+  float length() { return (this.x * this.x + this.y * this.y + this.z * this.z + this.w * this.w).sqrt(); }
+  float lengthSq() { return this.x * this.x + this.y * this.y + this.z * this.z + this.w * this.w; }
+
+  Quat lerp(Quat lhs, Quat rhs, float alpha) {
+    float omt = (1.0 - alpha) * (if (lhs.dot(rhs) < 0.0) { -1.0 } else { 1.0 });
+    this.x = lhs.x * omt + rhs.x * alpha;
+    this.y = lhs.y * omt + rhs.y * alpha;
+    this.z = lhs.z * omt + rhs.z * alpha;
+    this.w = lhs.w * omt + rhs.w * alpha;
+    return this.normalize();
+  }
+
+  Quat mul(Quat rhs) {
+    float q1x = this.x;
+    float q1y = this.y;
+    float q1z = this.z;
+    float q1w = this.w;
+    float q2x = rhs.x;
+    float q2y = rhs.y;
+    float q2z = rhs.z;
+    float q2w = rhs.w;
+    this.x = q1w * q2x + q1x * q2w + q1y * q2z - q1z * q2y;
+    this.y = q1w * q2y + q1y * q2w + q1z * q2x - q1x * q2z;
+    this.z = q1w * q2z + q1z * q2w + q1x * q2y - q1y * q2x;
+    this.w = q1w * q2w - q1x * q2x - q1y * q2y - q1z * q2z;
+    return this;
+  }
+
+  Quat mulScalar(float scalar, Quat? src = null) {
+    Quat s = src ?? this;
+    this.x = s.x * scalar;
+    this.y = s.y * scalar;
+    this.z = s.z * scalar;
+    this.w = s.w * scalar;
+    return this;
+  }
+
+  Quat mul2(Quat lhs, Quat rhs) {
+    float q1x = lhs.x;
+    float q1y = lhs.y;
+    float q1z = lhs.z;
+    float q1w = lhs.w;
+    float q2x = rhs.x;
+    float q2y = rhs.y;
+    float q2z = rhs.z;
+    float q2w = rhs.w;
+    this.x = q1w * q2x + q1x * q2w + q1y * q2z - q1z * q2y;
+    this.y = q1w * q2y + q1y * q2w + q1z * q2x - q1x * q2z;
+    this.z = q1w * q2z + q1z * q2w + q1x * q2y - q1y * q2x;
+    this.w = q1w * q2w - q1x * q2x - q1y * q2y - q1z * q2z;
+    return this;
+  }
+
+  Quat normalize(Quat? src = null) {
+    Quat s = src ?? this;
+    float len = s.length();
+    if (len == 0.0) {
+      this.x = 0.0;
+      this.y = 0.0;
+      this.z = 0.0;
+      this.w = 1.0;
+    } else {
+      len = 1.0 / len;
+      this.x = s.x * len;
+      this.y = s.y * len;
+      this.z = s.z * len;
+      this.w = s.w * len;
+    }
+    return this;
+  }
+
+  Quat set(float x, float y, float z, float w) { this.x = x; this.y = y; this.z = z; this.w = w; return this; }
+
+  Quat setFromAxisAngle(Vec3 axis, float angle) {
+    angle *= 0.5 * (3.141592653589793 / 180.0);
+    float sa = angle.sin();
+    float ca = angle.cos();
+    this.x = sa * axis.x;
+    this.y = sa * axis.y;
+    this.z = sa * axis.z;
+    this.w = ca;
+    return this;
+  }
+
+  // `ex` may be a Vec3 holding all three angles, as upstream.
+  Quat setFromEulerAngles(JsValue ex, float ey, float ez) {
+    float fx;
+    if (ex instanceof Vec3) {
+      Vec3 vec = ex as Vec3;
+      fx = vec.x;
+      ey = vec.y;
+      ez = vec.z;
+    } else {
+      fx = ex as float;
+    }
+    float halfToRad = 0.5 * (3.141592653589793 / 180.0);
+    fx *= halfToRad;
+    ey *= halfToRad;
+    ez *= halfToRad;
+    float sx = fx.sin();
+    float cx = fx.cos();
+    float sy = ey.sin();
+    float cy = ey.cos();
+    float sz = ez.sin();
+    float cz = ez.cos();
+    this.x = sx * cy * cz - cx * sy * sz;
+    this.y = cx * sy * cz + sx * cy * sz;
+    this.z = cx * cy * sz - sx * sy * cz;
+    this.w = cx * cy * cz + sx * sy * sz;
+    return this;
+  }
+
+  Quat setFromMat4(Mat4 m) {
+    Float32Array d = m.data;
+    float m00 = d[0];
+    float m01 = d[1];
+    float m02 = d[2];
+    float m10 = d[4];
+    float m11 = d[5];
+    float m12 = d[6];
+    float m20 = d[8];
+    float m21 = d[9];
+    float m22 = d[10];
+    float det = m00 * (m11 * m22 - m12 * m21) -
+      m01 * (m10 * m22 - m12 * m20) +
+      m02 * (m10 * m21 - m11 * m20);
+    if (det < 0.0) {
+      m00 = -m00;
+      m01 = -m01;
+      m02 = -m02;
+    }
+    float l = m00 * m00 + m01 * m01 + m02 * m02;
+    if (l == 0.0) return this.set(0.0, 0.0, 0.0, 1.0);
+    l = 1.0 / l.sqrt();
+    m00 *= l;
+    m01 *= l;
+    m02 *= l;
+    l = m10 * m10 + m11 * m11 + m12 * m12;
+    if (l == 0.0) return this.set(0.0, 0.0, 0.0, 1.0);
+    l = 1.0 / l.sqrt();
+    m10 *= l;
+    m11 *= l;
+    m12 *= l;
+    l = m20 * m20 + m21 * m21 + m22 * m22;
+    if (l == 0.0) return this.set(0.0, 0.0, 0.0, 1.0);
+    l = 1.0 / l.sqrt();
+    m20 *= l;
+    m21 *= l;
+    m22 *= l;
+    if (m22 < 0.0) {
+      if (m00 > m11) {
+        this.set(1.0 + m00 - m11 - m22, m01 + m10, m20 + m02, m12 - m21);
+      } else {
+        this.set(m01 + m10, 1.0 - m00 + m11 - m22, m12 + m21, m20 - m02);
+      }
+    } else {
+      if (m00 < -m11) {
+        this.set(m20 + m02, m12 + m21, 1.0 - m00 - m11 + m22, m01 - m10);
+      } else {
+        this.set(m12 - m21, m20 - m02, m01 - m10, 1.0 + m00 + m11 + m22);
+      }
+    }
+    return this.mulScalar(1.0 / this.length());
+  }
+
+  Quat setFromDirections(Vec3 from, Vec3 to) {
+    float dotProduct = 1.0 + from.dot(to);
+    if (dotProduct < 2.220446049250313e-16) {
+      if (from.x.abs() > from.y.abs()) {
+        this.x = -from.z;
+        this.y = 0.0;
+        this.z = from.x;
+        this.w = 0.0;
+      } else {
+        this.x = 0.0;
+        this.y = -from.z;
+        this.z = from.y;
+        this.w = 0.0;
+      }
+    } else {
+      this.x = from.y * to.z - from.z * to.y;
+      this.y = from.z * to.x - from.x * to.z;
+      this.z = from.x * to.y - from.y * to.x;
+      this.w = dotProduct;
+    }
+    return this.normalize();
+  }
+
+  Quat slerp(Quat lhs, Quat rhs, float alpha) {
+    float lx = lhs.x;
+    float ly = lhs.y;
+    float lz = lhs.z;
+    float lw = lhs.w;
+    float rx = rhs.x;
+    float ry = rhs.y;
+    float rz = rhs.z;
+    float rw = rhs.w;
+    float cosHalfTheta = lw * rw + lx * rx + ly * ry + lz * rz;
+    if (cosHalfTheta < 0.0) {
+      rw = -rw;
+      rx = -rx;
+      ry = -ry;
+      rz = -rz;
+      cosHalfTheta = -cosHalfTheta;
+    }
+    if (cosHalfTheta.abs() >= 1.0) {
+      this.w = lw;
+      this.x = lx;
+      this.y = ly;
+      this.z = lz;
+      return this;
+    }
+    float halfTheta = cosHalfTheta.acos();
+    float sinHalfTheta = (1.0 - cosHalfTheta * cosHalfTheta).sqrt();
+    if (sinHalfTheta.abs() < 0.001) {
+      this.w = lw * 0.5 + rw * 0.5;
+      this.x = lx * 0.5 + rx * 0.5;
+      this.y = ly * 0.5 + ry * 0.5;
+      this.z = lz * 0.5 + rz * 0.5;
+      return this;
+    }
+    float ratioA = ((1.0 - alpha) * halfTheta).sin() / sinHalfTheta;
+    float ratioB = (alpha * halfTheta).sin() / sinHalfTheta;
+    this.w = lw * ratioA + rw * ratioB;
+    this.x = lx * ratioA + rx * ratioB;
+    this.y = ly * ratioA + ry * ratioB;
+    this.z = lz * ratioA + rz * ratioB;
+    return this;
+  }
+
+  Vec3 transformVector(Vec3 vec, Vec3? res = null) {
+    Vec3 r = res ?? new Vec3();
+    float x = vec.x;
+    float y = vec.y;
+    float z = vec.z;
+    float qx = this.x;
+    float qy = this.y;
+    float qz = this.z;
+    float qw = this.w;
+    float ix = qw * x + qy * z - qz * y;
+    float iy = qw * y + qz * x - qx * z;
+    float iz = qw * z + qx * y - qy * x;
+    float iw = -qx * x - qy * y - qz * z;
+    r.x = ix * qw + iw * -qx + iy * -qz - iz * -qy;
+    r.y = iy * qw + iw * -qy + iz * -qx - ix * -qz;
+    r.z = iz * qw + iw * -qz + ix * -qy - iy * -qx;
+    return r;
+  }
+
+  Quat fromArray(JsValue arr, int offset = 0) {
+    JsValue v = arr[offset];
+    if (v != null) this.x = v as float;
+    v = arr[offset + 1];
+    if (v != null) this.y = v as float;
+    v = arr[offset + 2];
+    if (v != null) this.z = v as float;
+    v = arr[offset + 3];
+    if (v != null) this.w = v as float;
+    return this;
+  }
+
+  string toString() { return "[" + this.x + ", " + this.y + ", " + this.z + ", " + this.w + "]"; }
+
+  JsValue toArray(JsValue arr = undefined, int offset = 0) {
+    if (arr === undefined) arr = [];
+    arr[offset] = this.x;
+    arr[offset + 1] = this.y;
+    arr[offset + 2] = this.z;
+    arr[offset + 3] = this.w;
+    return arr;
+  }
+}
+export constructor Quat;
+
+JsValue quatCtor = Quat as JsValue;
+quatCtor.IDENTITY = Object.freeze(new Quat(0.0, 0.0, 0.0, 1.0));
+quatCtor.ZERO = Object.freeze(new Quat(0.0, 0.0, 0.0, 0.0));

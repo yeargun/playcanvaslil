@@ -1,0 +1,197 @@
+// Port of src/core/event-handle.js and src/core/event-handler.js (playcanvas v2.24.2).
+// `_callbacks` / `_callbackActive` keep upstream's shape (Map of event name -> EventHandle[]): engine code,
+// user code and upstream tests read them. Calls between the two classes are static.
+import { Object } from "../host.lil";
+
+extern class ConsoleHost { void warn(string msg, JsValue extra); }
+extern ConsoleHost console;
+
+export class EventHandle {
+  EventHandler handler;
+  string name;
+  JsValue callback;
+  JsValue scope;
+  bool _once;
+  bool _onceFired;
+  bool _removed;
+
+  init(EventHandler handler, string name, JsValue callback, JsValue scope, bool once = false) {
+    this.handler = handler;
+    this.name = name;
+    this.callback = callback;
+    this.scope = scope;
+    this._once = once;
+    this._onceFired = false;
+    this._removed = false;
+  }
+
+  void off() {
+    if (this._removed) return;
+    this.handler.offByHandle(this);
+  }
+
+  EventHandle on(string name, JsValue callback, JsValue scope = undefined) {
+    if (scope === undefined) scope = this as JsValue;
+    return this.handler._addCallback(name, callback, scope, false);
+  }
+
+  EventHandle once(string name, JsValue callback, JsValue scope = undefined) {
+    if (scope === undefined) scope = this as JsValue;
+    return this.handler._addCallback(name, callback, scope, true);
+  }
+
+  JsValue toJSON(JsValue key) { return undefined; }
+}
+export constructor EventHandle;
+
+Object.defineProperty((EventHandle as JsValue).prototype, "removed", object {
+  get: (this EventHandle self) => self._removed,
+  set: (this EventHandle self, JsValue value) => { if (value.truthy()) self._removed = true; },
+  configurable: true
+});
+
+export class EventHandler {
+  Map<string, EventHandle[]> _callbacks = new Map();
+  Map<string, EventHandle[]> _callbackActive = new Map();
+
+  init() {}
+
+  void initEventHandler() {
+    this._callbacks = new Map();
+    this._callbackActive = new Map();
+  }
+
+  EventHandle _addCallback(JsValue name, JsValue callback, JsValue scope, bool once) {
+    if (!name.truthy() || typeof name !== "string" || !callback.truthy()) {
+      console.warn("EventHandler: subscribing to an event (" + name + ") with missing arguments", callback);
+    }
+    string key = name as string;
+    if (!this._callbacks.has(key)) this._callbacks.set(key, []);
+    if (this._callbackActive.has(key)) {
+      EventHandle[]? callbackActive = this._callbackActive.get(key);
+      if (callbackActive != null && callbackActive === this._callbacks.get(key)) {
+        this._callbackActive.set(key, callbackActive.slice());
+      }
+    }
+    EventHandle evt = new EventHandle(this, key, callback, scope, once);
+    EventHandle[]? list = this._callbacks.get(key);
+    if (list != null) list.push(evt);
+    return evt;
+  }
+
+  EventHandle on(JsValue name, JsValue callback, JsValue scope = undefined) {
+    if (scope === undefined) scope = this as JsValue;
+    return this._addCallback(name, callback, scope, false);
+  }
+
+  EventHandle once(JsValue name, JsValue callback, JsValue scope = undefined) {
+    if (scope === undefined) scope = this as JsValue;
+    return this._addCallback(name, callback, scope, true);
+  }
+
+  EventHandler off(JsValue name, JsValue callback, JsValue scope) {
+    if (name.truthy()) {
+      string key = name as string;
+      unshare(this, key);
+    } else {
+      Map<string, EventHandle[]> active = this._callbackActive;
+      Map<string, EventHandle[]> all = this._callbacks;
+      // Typed Map has no iteration yet (compiler issue 4): iterate through the host Map.
+      (active as JsValue).forEach((EventHandle[] callbacks, string key) => {
+        if (all.has(key) && all.get(key) === callbacks) active.set(key, callbacks.slice());
+      });
+    }
+
+    if (!name.truthy()) {
+      (this._callbacks as JsValue).forEach((EventHandle[] callbacks) => {
+        for (int i = 0; i < callbacks.length; i++) callbacks[i]._removed = true;
+      });
+      this._callbacks.clear();
+    } else if (!callback.truthy()) {
+      string key = name as string;
+      EventHandle[]? callbacks = this._callbacks.get(key);
+      if (callbacks != null) {
+        for (int i = 0; i < callbacks.length; i++) callbacks[i]._removed = true;
+        this._callbacks.delete(key);
+      }
+    } else {
+      string key = name as string;
+      EventHandle[]? found = this._callbacks.get(key);
+      if (found == null) return this;
+      EventHandle[] callbacks = found;
+      for (int i = 0; i < callbacks.length; i++) {
+        EventHandle cb = callbacks[i];
+        if (cb.callback !== callback) continue;
+        if (scope.truthy() && cb.scope !== scope) continue;
+        cb._removed = true;
+        callbacks.splice(i, 1);
+        i--;
+      }
+      if (callbacks.length == 0) this._callbacks.delete(key);
+    }
+    return this;
+  }
+
+  EventHandler offByHandle(EventHandle handle) {
+    string name = handle.name;
+    handle._removed = true;
+    unshare(this, name);
+    EventHandle[]? callbacks = this._callbacks.get(name);
+    if (callbacks == null) return this;
+    int ind = callbacks.indexOf(handle);
+    if (ind != -1) {
+      callbacks.splice(ind, 1);
+      if (callbacks.length == 0) this._callbacks.delete(name);
+    }
+    return this;
+  }
+
+  EventHandler fire(JsValue name, JsValue arg1, JsValue arg2, JsValue arg3, JsValue arg4, JsValue arg5, JsValue arg6, JsValue arg7, JsValue arg8) {
+    if (!name.truthy()) return this;
+    string key = name as string;
+    EventHandle[]? callbacksInitial = this._callbacks.get(key);
+    if (callbacksInitial == null) return this;
+    EventHandle[]? callbacks = null;
+    if (!this._callbackActive.has(key)) this._callbackActive.set(key, callbacksInitial);
+    else callbacks = callbacksInitial.slice();
+    try {
+      int i = 0;
+      bool more = true;
+      while (more) {
+        EventHandle[]? current = callbacks ?? this._callbackActive.get(key);
+        more = false;
+        if (current != null) {
+          if (i < current.length) {
+            more = true;
+            EventHandle evt = current[i];
+            i++;
+            if (evt.callback.truthy() && !evt._onceFired) {
+              if (evt._once) {
+                evt._onceFired = true;
+                this.offByHandle(evt);
+              }
+              evt.callback.call(evt.scope, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8);
+            }
+          }
+        }
+      }
+    } finally {
+      if (callbacks == null) this._callbackActive.delete(key);
+    }
+    return this;
+  }
+
+  bool hasEvent(JsValue name) {
+    EventHandle[]? callbacks = this._callbacks.get(name as string);
+    return callbacks != null && callbacks.length > 0;
+  }
+}
+export constructor EventHandler;
+
+// A fire() in progress iterates `_callbackActive[name]`; when it is still the live list, give it a copy first.
+void unshare(EventHandler h, string name) {
+  if (h._callbackActive.has(name)) {
+    EventHandle[]? active = h._callbackActive.get(name);
+    if (active != null && active === h._callbacks.get(name)) h._callbackActive.set(name, active.slice());
+  }
+}

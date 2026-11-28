@@ -1,0 +1,132 @@
+// Port of src/core/math/curve-evaluator.js (playcanvas v2.24.2). Internal: typed fields, no allocation
+// per evaluation (the extrapolated end knots of the spline tangents are scalars).
+import { CurveType } from "./constants.lil";
+import { lerp } from "./math.lil";
+import { Curve } from "./curve.lil";
+
+bool finite(float x) { return x - x == 0.0; }
+
+float evaluateHermite(float p0, float p1, float m0, float m1, float t) {
+  float t2 = t * t;
+  float twot = t + t;
+  float omt = 1.0 - t;
+  float omt2 = omt * omt;
+  return p0 * ((1.0 + twot) * omt2) +
+         m0 * (t * omt2) +
+         p1 * (t2 * (3.0 - twot)) +
+         m1 * (t2 * (t - 1.0));
+}
+
+export class CurveEvaluator {
+  Curve curve;
+  float left;
+  float right;
+  float recip;
+  float p0;
+  float p1;
+  float m0;
+  float m1;
+
+  init(Curve curve, float time = 0.0) {
+    this.curve = curve;
+    this.left = -1.0 / 0.0;
+    this.right = 1.0 / 0.0;
+    this.recip = 0.0;
+    this.p0 = 0.0;
+    this.p1 = 0.0;
+    this.m0 = 0.0;
+    this.m1 = 0.0;
+    this.reset(time);
+  }
+
+  float evaluate(float time, bool forceReset = false) {
+    if (forceReset || time < this.left || time >= this.right) this.reset(time);
+
+    CurveType type = this.curve.type;
+    if (type == CurveType.Step) return this.p0;
+
+    // calculate normalized t
+    float t = if (this.recip == 0.0) { 0.0 } else { (time - this.left) * this.recip };
+    if (type == CurveType.Linear) return lerp(this.p0, this.p1, t);
+    if (type == CurveType.Smoothstep) return lerp(this.p0, this.p1, t * t * (3.0 - 2.0 * t));
+    return evaluateHermite(this.p0, this.p1, this.m0, this.m1, t);
+  }
+
+  void reset(float time) {
+    float[][] keys = this.curve.keys;
+    int len = keys.length;
+
+    if (len == 0) {
+      // curve is empty
+      this.left = -1.0 / 0.0;
+      this.right = 1.0 / 0.0;
+      this.recip = 0.0;
+      this.p0 = 0.0;
+      this.p1 = 0.0;
+      this.m0 = 0.0;
+      this.m1 = 0.0;
+    } else if (time < keys[0][0]) {
+      // left of the start of the curve
+      this.left = -1.0 / 0.0;
+      this.right = keys[0][0];
+      this.recip = 0.0;
+      this.p0 = keys[0][1];
+      this.p1 = this.p0;
+      this.m0 = 0.0;
+      this.m1 = 0.0;
+    } else if (time >= keys[len - 1][0]) {
+      // right of the end of the curve
+      this.left = keys[len - 1][0];
+      this.right = 1.0 / 0.0;
+      this.recip = 0.0;
+      this.p0 = keys[len - 1][1];
+      this.p1 = this.p0;
+      this.m0 = 0.0;
+      this.m1 = 0.0;
+    } else {
+      // within the curve: linear search for the key just left of the current time
+      int index = 0;
+      while (time >= keys[index + 1][0]) index++;
+      this.left = keys[index][0];
+      this.right = keys[index + 1][0];
+      float diff = 1.0 / (this.right - this.left);
+      this.recip = if (finite(diff)) { diff } else { 0.0 };
+      this.p0 = keys[index][1];
+      this.p1 = keys[index + 1][1];
+      if (this.curve.type == CurveType.Spline) this.calcTangents(keys, index);
+    }
+  }
+
+  // Upstream's non-spline branch is unreachable (only spline curves compute tangents) and is omitted.
+  void calcTangents(float[][] keys, int index) {
+    float[] b = keys[index];
+    float[] c = keys[index + 1];
+    float a0;
+    float a1;
+    float d0;
+    float d1;
+
+    if (index == 0) {
+      a0 = keys[0][0] + (keys[0][0] - keys[1][0]);
+      a1 = keys[0][1] + (keys[0][1] - keys[1][1]);
+    } else {
+      a0 = keys[index - 1][0];
+      a1 = keys[index - 1][1];
+    }
+
+    if (index == keys.length - 2) {
+      d0 = keys[index + 1][0] + (keys[index + 1][0] - keys[index][0]);
+      d1 = keys[index + 1][1] + (keys[index + 1][1] - keys[index][1]);
+    } else {
+      d0 = keys[index + 2][0];
+      d1 = keys[index + 2][1];
+    }
+
+    // tangent scale (due to non-uniform knot spacing)
+    float s1 = 2.0 * (c[0] - b[0]) / (c[0] - a0);
+    float s2 = 2.0 * (c[0] - b[0]) / (d0 - b[0]);
+
+    this.m0 = this.curve.tension * (if (finite(s1)) { s1 } else { 0.0 }) * (c[1] - a1);
+    this.m1 = this.curve.tension * (if (finite(s2)) { s2 } else { 0.0 }) * (d1 - b[1]);
+  }
+}
