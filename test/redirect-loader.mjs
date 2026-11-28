@@ -36,6 +36,8 @@ function exportNames(file) {
   return names;
 }
 const buildNames = config?.build ? exportNames(config.build) : new Set();
+// Public `playcanvas` names must come from the build: a redirected file may fall back to upstream only for internals.
+const publicNames = new Set(JSON.parse(readFileSync(resolvePath(root, 'test/upstream-exports.json'), 'utf8')).exports ?? []);
 
 export async function resolve(specifier, context, nextResolve) {
   if (buildUrl) {
@@ -55,6 +57,8 @@ export async function load(url, context, nextLoad) {
     if (rel !== 'playcanvas') {
       // Internal names the build does not export come from the upstream original (loaded unredirected).
       const missing = [...exportNames(fileURLToPath(upstreamSrc + rel))].filter((n) => !buildNames.has(n));
+      const publicMissing = missing.filter((n) => publicNames.has(n));
+      if (publicMissing.length) throw new Error(`playcanvaslil build lacks public ${publicMissing.join(', ')} of redirected ${rel}`);
       if (missing.length) source += `export { ${missing.join(', ')} } from ${JSON.stringify(upstreamSrc + rel + '?upstream')};\n`;
     }
     return { format: 'module', source, shortCircuit: true };

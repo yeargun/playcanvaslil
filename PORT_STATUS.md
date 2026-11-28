@@ -11,10 +11,10 @@ Statuses: `todo` (upstream JS), `converted` (LilScript, upstream tests redirecte
 
 | Phase | verified (files / bytes) | converted | todo | total |
 | --- | ---: | ---: | ---: | ---: |
-| 1 | 0 / 0 | 0 / 0 | 1184 / 8,055,202 | 1184 / 8,055,202 |
+| 1 | 0 / 0 | 17 / 242,659 | 1167 / 7,812,543 | 1184 / 8,055,202 |
 | 2 | 0 / 0 | 0 / 0 | 30 / 382,338 | 30 / 382,338 |
 | 3 | 0 / 0 | 0 / 0 | 177 / 1,257,513 | 177 / 1,257,513 |
-| total | 0 / 0 | 0 / 0 | 1391 / 9,695,053 | 1391 / 9,695,053 |
+| total | 0 / 0 | 17 / 242,659 | 1374 / 9,452,394 | 1391 / 9,695,053 |
 
 | Upstream file | Phase | Source bytes | Status | Evidence |
 | --- | ---: | ---: | --- | --- |
@@ -23,29 +23,29 @@ Statuses: `todo` (upstream JS), `converted` (LilScript, upstream tests redirecte
 | `src/core/constants.js` | 1 | 3,574 | todo |  |
 | `src/core/core.js` | 1 | 1,213 | todo |  |
 | `src/core/debug.js` | 1 | 6,159 | todo |  |
-| `src/core/event-handle.js` | 1 | 3,206 | todo |  |
-| `src/core/event-handler.js` | 1 | 13,156 | todo |  |
+| `src/core/event-handle.js` | 1 | 3,206 | converted | upstream suite; diff events+tags 249,489 checks |
+| `src/core/event-handler.js` | 1 | 13,156 | converted | upstream suite; diff events+tags 249,489 checks |
 | `src/core/guid.js` | 1 | 608 | todo |  |
 | `src/core/hash.js` | 1 | 1,304 | todo |  |
 | `src/core/indexed-list.js` | 1 | 2,499 | todo |  |
 | `src/core/map-utils.js` | 1 | 1,185 | todo |  |
-| `src/core/math/bit-packing.js` | 1 | 2,164 | todo |  |
-| `src/core/math/blue-noise.js` | 1 | 6,608 | todo |  |
-| `src/core/math/color.js` | 1 | 14,848 | todo |  |
-| `src/core/math/constants.js` | 1 | 479 | todo |  |
-| `src/core/math/curve-evaluator.js` | 1 | 6,732 | todo |  |
-| `src/core/math/curve-set.js` | 1 | 9,692 | todo |  |
-| `src/core/math/curve.js` | 1 | 8,342 | todo |  |
-| `src/core/math/float-packing.js` | 1 | 3,594 | todo |  |
-| `src/core/math/kernel.js` | 1 | 2,239 | todo |  |
-| `src/core/math/mat3.js` | 1 | 12,105 | todo |  |
-| `src/core/math/mat4.js` | 1 | 41,217 | todo |  |
-| `src/core/math/math.js` | 1 | 11,617 | todo |  |
-| `src/core/math/quat.js` | 1 | 30,746 | todo |  |
-| `src/core/math/random.js` | 1 | 4,453 | todo |  |
-| `src/core/math/vec2.js` | 1 | 25,753 | todo |  |
-| `src/core/math/vec3.js` | 1 | 27,006 | todo |  |
-| `src/core/math/vec4.js` | 1 | 24,185 | todo |  |
+| `src/core/math/bit-packing.js` | 1 | 2,164 | todo | LilScript written (src/core/math/bit-packing.lil); internal, wired when its importer converts |
+| `src/core/math/blue-noise.js` | 1 | 6,608 | todo | LilScript written (src/core/math/blue-noise.lil, diff 94,657 checks on an internal build); internal, wired when its importer converts |
+| `src/core/math/color.js` | 1 | 14,848 | converted | upstream suite; diff 60,130 checks |
+| `src/core/math/constants.js` | 1 | 479 | converted | upstream suite; diff via curve |
+| `src/core/math/curve-evaluator.js` | 1 | 6,732 | converted | internal; diff via curve+curve-set |
+| `src/core/math/curve-set.js` | 1 | 9,692 | converted | upstream suite; diff curve+curve-set 265,953 checks |
+| `src/core/math/curve.js` | 1 | 8,342 | converted | upstream suite; diff curve+curve-set 265,953 checks |
+| `src/core/math/float-packing.js` | 1 | 3,594 | converted | upstream suite; diff float-packing+kernel 600,241 checks |
+| `src/core/math/kernel.js` | 1 | 2,239 | converted | upstream suite; diff float-packing+kernel 600,241 checks |
+| `src/core/math/mat3.js` | 1 | 12,105 | converted | upstream suite; diff 60,044 checks |
+| `src/core/math/mat4.js` | 1 | 41,217 | converted | upstream suite; diff 66,085 checks |
+| `src/core/math/math.js` | 1 | 11,617 | converted | upstream suite (redirected); diff vec3+math 58,859 checks |
+| `src/core/math/quat.js` | 1 | 30,746 | converted | upstream suite; diff 60,072 checks |
+| `src/core/math/random.js` | 1 | 4,453 | todo | LilScript written (src/core/math/random.lil); internal, wired when its importer converts |
+| `src/core/math/vec2.js` | 1 | 25,753 | converted | upstream suite; diff 45,110 checks |
+| `src/core/math/vec3.js` | 1 | 27,006 | converted | upstream suite (redirected); diff vec3+math 58,859 checks |
+| `src/core/math/vec4.js` | 1 | 24,185 | converted | upstream suite; diff 40,087 checks |
 | `src/core/numeric-ids.js` | 1 | 411 | todo |  |
 | `src/core/object-pool.js` | 1 | 1,864 | todo |  |
 | `src/core/path.js` | 1 | 6,887 | todo |  |
@@ -69,7 +69,7 @@ Statuses: `todo` (upstream JS), `converted` (LilScript, upstream tests redirecte
 | `src/core/string-ids.js` | 1 | 655 | todo |  |
 | `src/core/string.js` | 1 | 7,579 | todo |  |
 | `src/core/tags-cache.js` | 1 | 4,406 | todo |  |
-| `src/core/tags.js` | 1 | 7,742 | todo |  |
+| `src/core/tags.js` | 1 | 7,742 | converted | upstream suite; diff events+tags 249,489 checks |
 | `src/core/time.js` | 1 | 359 | todo |  |
 | `src/core/tracing.js` | 1 | 2,315 | todo |  |
 | `src/core/uri.js` | 1 | 4,883 | todo |  |

@@ -1,0 +1,142 @@
+// Port of src/core/math/vec2.js (playcanvas v2.24.2).
+import { Object } from "../../host.lil";
+
+export class Vec2 {
+  float x;
+  float y;
+
+  // `x` may be a 2-element array, as upstream.
+  init(JsValue x = 0.0, float y = 0.0) {
+    if (x["length"] === 2) { y = x[1] as float; x = x[0]; }
+    this.x = x as float;
+    this.y = y;
+  }
+
+  Vec2 add(Vec2 rhs) { this.x += rhs.x; this.y += rhs.y; return this; }
+  Vec2 add2(Vec2 lhs, Vec2 rhs) { this.x = lhs.x + rhs.x; this.y = lhs.y + rhs.y; return this; }
+  Vec2 addScalar(float scalar) { this.x += scalar; this.y += scalar; return this; }
+  Vec2 addScaled(Vec2 rhs, float scalar) { this.x += rhs.x * scalar; this.y += rhs.y * scalar; return this; }
+
+  JsValue clone() {
+    JsValue cstr = (this as JsValue).constructor;
+    return new cstr(this.x, this.y);
+  }
+
+  Vec2 copy(Vec2 rhs) { this.x = rhs.x; this.y = rhs.y; return this; }
+  float cross(Vec2 rhs) { return this.x * rhs.y - this.y * rhs.x; }
+
+  float distance(Vec2 rhs) {
+    float x = this.x - rhs.x;
+    float y = this.y - rhs.y;
+    return (x * x + y * y).sqrt();
+  }
+
+  float distanceSq(Vec2 rhs) {
+    float x = this.x - rhs.x;
+    float y = this.y - rhs.y;
+    return x * x + y * y;
+  }
+
+  Vec2 div(Vec2 rhs) { this.x /= rhs.x; this.y /= rhs.y; return this; }
+  Vec2 div2(Vec2 lhs, Vec2 rhs) { this.x = lhs.x / rhs.x; this.y = lhs.y / rhs.y; return this; }
+  Vec2 divScalar(float scalar) { this.x /= scalar; this.y /= scalar; return this; }
+  float dot(Vec2 rhs) { return this.x * rhs.x + this.y * rhs.y; }
+  bool equals(Vec2 rhs) { return this.x == rhs.x && this.y == rhs.y; }
+
+  bool equalsApprox(Vec2 rhs, float epsilon = 1e-6) {
+    return (this.x - rhs.x).abs() < epsilon && (this.y - rhs.y).abs() < epsilon;
+  }
+
+  float length() { return (this.x * this.x + this.y * this.y).sqrt(); }
+  float lengthSq() { return this.x * this.x + this.y * this.y; }
+
+  Vec2 lerp(Vec2 lhs, Vec2 rhs, float alpha) {
+    this.x = lhs.x + alpha * (rhs.x - lhs.x);
+    this.y = lhs.y + alpha * (rhs.y - lhs.y);
+    return this;
+  }
+
+  Vec2 mul(Vec2 rhs) { this.x *= rhs.x; this.y *= rhs.y; return this; }
+  Vec2 mul2(Vec2 lhs, Vec2 rhs) { this.x = lhs.x * rhs.x; this.y = lhs.y * rhs.y; return this; }
+  Vec2 mulScalar(float scalar) { this.x *= scalar; this.y *= scalar; return this; }
+  Vec2 scale(float scalar) { return this.mulScalar(scalar); }
+
+  Vec2 normalize(Vec2? src = null) {
+    Vec2 s = src ?? this;
+    float lengthSq = s.x * s.x + s.y * s.y;
+    if (lengthSq > 0.0) {
+      float invLength = 1.0 / lengthSq.sqrt();
+      this.x = s.x * invLength;
+      this.y = s.y * invLength;
+    }
+    return this;
+  }
+
+  Vec2 rotate(float degrees) {
+    float angle = this.x.atan2(this.y) + (degrees * (3.141592653589793 / 180.0));
+    float len = (this.x * this.x + this.y * this.y).sqrt();
+    this.x = angle.sin() * len;
+    this.y = angle.cos() * len;
+    return this;
+  }
+
+  float angle() { return this.x.atan2(this.y) * (180.0 / 3.141592653589793); }
+
+  float angleTo(Vec2 rhs) {
+    return (this.x * rhs.y + this.y * rhs.x).atan2(this.x * rhs.x + this.y * rhs.y) * (180.0 / 3.141592653589793);
+  }
+
+  Vec2 floor(Vec2? src = null) { Vec2 s = src ?? this; this.x = s.x.floor(); this.y = s.y.floor(); return this; }
+  Vec2 ceil(Vec2? src = null) { Vec2 s = src ?? this; this.x = s.x.ceil(); this.y = s.y.ceil(); return this; }
+  Vec2 round(Vec2? src = null) { Vec2 s = src ?? this; this.x = s.x.round(); this.y = s.y.round(); return this; }
+
+  Vec2 min(Vec2 rhs) {
+    if (rhs.x < this.x) this.x = rhs.x;
+    if (rhs.y < this.y) this.y = rhs.y;
+    return this;
+  }
+
+  Vec2 max(Vec2 rhs) {
+    if (rhs.x > this.x) this.x = rhs.x;
+    if (rhs.y > this.y) this.y = rhs.y;
+    return this;
+  }
+
+  Vec2 set(float x, float y) { this.x = x; this.y = y; return this; }
+  Vec2 sub(Vec2 rhs) { this.x -= rhs.x; this.y -= rhs.y; return this; }
+  Vec2 sub2(Vec2 lhs, Vec2 rhs) { this.x = lhs.x - rhs.x; this.y = lhs.y - rhs.y; return this; }
+  Vec2 subScalar(float scalar) { this.x -= scalar; this.y -= scalar; return this; }
+
+  Vec2 fromArray(JsValue arr, int offset = 0) {
+    JsValue v = arr[offset];
+    if (v != null) this.x = v as float;
+    v = arr[offset + 1];
+    if (v != null) this.y = v as float;
+    return this;
+  }
+
+  string toString() { return "[" + this.x + ", " + this.y + "]"; }
+
+  JsValue toArray(JsValue arr = undefined, int offset = 0) {
+    if (arr === undefined) arr = [];
+    arr[offset] = this.x;
+    arr[offset + 1] = this.y;
+    return arr;
+  }
+}
+export constructor Vec2;
+
+float angleRad(Vec2 lhs, Vec2 rhs) {
+  return (lhs.x * rhs.y - lhs.y * rhs.x).atan2(lhs.x * rhs.x + lhs.y * rhs.y);
+}
+
+JsValue vec2Ctor = Vec2 as JsValue;
+// Upstream `static angleRad(lhs, rhs)`: a writable, non-enumerable, configurable method.
+Object.defineProperty(vec2Ctor, "angleRad", object { value: angleRad, writable: true, enumerable: false, configurable: true });
+vec2Ctor.ZERO = Object.freeze(new Vec2(0.0, 0.0));
+vec2Ctor.HALF = Object.freeze(new Vec2(0.5, 0.5));
+vec2Ctor.ONE = Object.freeze(new Vec2(1.0, 1.0));
+vec2Ctor.UP = Object.freeze(new Vec2(0.0, 1.0));
+vec2Ctor.DOWN = Object.freeze(new Vec2(0.0, -1.0));
+vec2Ctor.RIGHT = Object.freeze(new Vec2(1.0, 0.0));
+vec2Ctor.LEFT = Object.freeze(new Vec2(-1.0, 0.0));

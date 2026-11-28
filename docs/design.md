@@ -42,3 +42,50 @@ Each decision with the measurement behind it. Newest last.
   convert bottom-up (leaves first), and a converted file's upstream dependencies are converted too. Names
   a converted upstream file exports but the build does not (internals like `Debug`) fall back to the
   upstream original, loaded unredirected.
+
+## 2026-11-28 · Round 2: engine package plumbing, core/math, events, tags
+
+- **One engine package.** `lilscript.toml` now builds `src/playcanvaslil.lil` → `dist/playcanvaslil.mjs`
+  (effort 16, brotli objective, identifiers + properties mangled, compiler-owned delivery). The legacy
+  shader-processing port builds from `config/shader-legacy.toml` as before. `scripts/build.mjs` holds a
+  machine-wide compiler lock; `--dev` (no search) and `--engine` (published engine only) take
+  `--entry <wip.lil> --out <file>` so parallel agents build their own work-in-progress entries.
+  `package.json` `exports["."]` is the engine. The entry exports only converted modules; until phase 1 is
+  complete the upstream tests (redirect) and the browser suite fill the rest from upstream.
+- **Redirect safety.** `test/redirect-loader.mjs` now refuses a redirected upstream file whose *public*
+  names (`test/upstream-exports.json`) the build lacks. Measured why: the first entry forgot
+  `export constructor Vec3;`, and the old fallback silently served upstream's Vec3 while the suite passed.
+  `scripts/test-upstream.mjs --also a.js,b.js` redirects work-in-progress files without editing the ledger.
+- **Differential tests** (`test/differential/*.differential.mjs`, `npm run test:differential`): shared
+  harness with deterministic xorshift draws including specials (±0, NaN, ±Infinity, 1e±30), `Object.is`
+  on every number after every step, and a surface check (prototype own names, descriptors, method arity,
+  statics with descriptors and frozenness, constructor `.length`/`.name`). Upstream private prototype
+  members a port turns into module functions are listed per class (`dropped`), never public ones.
+- **Public class pattern** (R12 syntax only): `class X` + `export constructor X;` in the entry. Static
+  fields (`static ZERO = Object.freeze(...)`) are plain assignments on the constructor (writable,
+  enumerable, configurable as class fields are); static methods and accessors use `Object.defineProperty`
+  with receiver literals `(this X self) => ...` (non-enumerable, configurable). `clone()` reads
+  `(this as JsValue).constructor` as upstream. `src = this` defaults are `X? src = null` + `src ?? this`
+  (arity unchanged). Arguments upstream accepts as array-or-number stay `JsValue` and are read with
+  `x["length"]` (compiler issue 3).
+- **EventHandler**: `_callbacks` / `_callbackActive` stay `Map<name, EventHandle[]>`: upstream tests and
+  engine code read them (`asset._callbacks.get('remove').length`). Calls between EventHandle and
+  EventHandler are static; `fire` keeps upstream's re-entrancy rules (the active list is copied only when
+  a listener changes it during dispatch). `removed` is an accessor as upstream.
+- **Tags**: `_index` stays a plain object (tag names are user strings; upstream's `has('toString')` sees
+  inherited keys and the port keeps that). `_has` / `_processArguments` become module functions
+  (`flatTags`, `queryTags`, `hasAny`): dropped private prototype members.
+- **Curves** (group B): curve types are `enum CurveType: int` with upstream's values inside; the public
+  `CURVE_*` constants keep their names and values. `CurveEvaluator` (internal) has float fields and keeps
+  the spline end knots as scalars, so evaluation allocates nothing. `random.js` and `bit-packing.js` are
+  written in LilScript but stay `todo` in the ledger until a converted module imports them (they have no
+  public names, so the public build cannot carry them yet).
+- **Size, first measurement (loss).** The 19 converted public names, effort 16 brotli objective:
+  playcanvaslil 39,846 raw / 11,808 gzip / 9,851 brotli vs the same names from upstream sources through the
+  original lanes (best: Oxc 35,465 raw, Oxc 10,090 gzip, Vite 8,458 brotli;
+  `reports/original-lanes-converted.json`). Loses by 12% / 17% / 16%. Known contributors: the descriptor-based
+  statics and accessors (`Object.defineProperty` per member where a class body would do), `publishNames`
+  (issue 7), the `clone()` sequence (issue 2). Next: measure each by building variants and move statics into
+  class-body form where the language allows.
+- **Compiler lock.** `scripts/build.mjs` takes `~/eddocu-work/playcanvaslil/compiler.lock`, the same lock as
+  `with-lock` and the lanes' `lilc`, and treats a lock held by an ancestor (`with-lock npm run build`) as its own.
