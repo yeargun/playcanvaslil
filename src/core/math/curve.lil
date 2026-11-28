@@ -1,0 +1,117 @@
+// Port of src/core/math/curve.js (playcanvas v2.24.2).
+import { Object } from "../../host.lil";
+import { CurveType } from "./constants.lil";
+import { CurveEvaluator } from "./curve-evaluator.lil";
+
+float compareKeys(float[] a, float[] b) { return a[0] - b[0]; }
+
+export class Curve {
+  float[][] keys;
+  CurveType type;
+  float tension;
+  CurveEvaluator _eval;
+
+  // `data` is a flat [time, value, ...] array-like, as upstream.
+  init(JsValue data) {
+    this.keys = [];
+    this.type = CurveType.Smoothstep;
+    this.tension = 0.5;
+    this._eval = new CurveEvaluator(this);
+    if (data.truthy()) {
+      float n = (data["length"] as float) - 1.0;
+      for (int i = 0; i < n; i += 2) {
+        float[] key = [data[i] as float, data[i + 1] as float];
+        this.keys.push(key);
+      }
+    }
+    this.sort();
+  }
+
+  float[] add(float time, float value) {
+    float[][] keys = this.keys;
+    int len = keys.length;
+    int i = 0;
+    for (; i < len; i++) {
+      if (keys[i][0] > time) break;
+    }
+    float[] key = [time, value];
+    // insert at i (upstream splice(i, 0, key))
+    keys.push(key);
+    for (int j = len; j > i; j--) keys[j] = keys[j - 1];
+    keys[i] = key;
+    return key;
+  }
+
+  float[]? remove(int index) {
+    if (index < 0 || index >= this.keys.length) return null;
+    return this.keys.splice(index, 1)[0];
+  }
+
+  Curve clear() {
+    (this.keys as JsValue).length = 0;
+    return this;
+  }
+
+  JsValue get(int index) { return (this.keys as JsValue)[index]; }
+
+  void sort() { (this.keys as JsValue).sort(compareKeys); }
+
+  // we force reset the evaluation because keys may have changed since the last evaluate
+  float value(float time) { return this._eval.evaluate(time, true); }
+
+  float[]? closest(float time) {
+    float[][] keys = this.keys;
+    int length = keys.length;
+    if (length == 0) return null;
+
+    // clamp a time before or after the curve to its ends first
+    float t = time.max(keys[0][0]).min(keys[length - 1][0]);
+
+    float min = 1.0 / 0.0;
+    float[]? result = null;
+    for (int i = 0; i < length; i++) {
+      float diff = (t - keys[i][0]).abs();
+      if (min >= diff) {
+        min = diff;
+        result = keys[i];
+      } else {
+        break;
+      }
+    }
+    return result;
+  }
+
+  JsValue clone() {
+    JsValue cstr = (this as JsValue).constructor;
+    JsValue result = new cstr();
+    Curve r = result as Curve;
+    r.keys = this.keys.map((float[] key) => key.slice());
+    r.type = this.type;
+    r.tension = this.tension;
+    return result;
+  }
+
+  Float32Array quantize(float precision) {
+    precision = precision.max(2.0);
+    Float32Array values = new Float32Array(precision as JsValue as int);
+    float step = 1.0 / (precision - 1.0);
+
+    // quantize graph to table of interpolated values
+    values[0] = this._eval.evaluate(0.0, true);
+    for (int i = 1; i < precision; i++) values[i] = this._eval.evaluate(step * i);
+    return values;
+  }
+
+  Float32Array quantizeClamped(float precision, float min, float max) {
+    Float32Array result = this.quantize(precision);
+    for (int i = 0; i < result.length; ++i) result[i] = max.min(min.max(result[i]));
+    return result;
+  }
+}
+export constructor Curve;
+
+// Upstream `get length()`: a non-enumerable, configurable prototype accessor.
+Object.defineProperty((Curve as JsValue).prototype, "length", object {
+  get: (this Curve self) => self.keys.length,
+  configurable: true
+});

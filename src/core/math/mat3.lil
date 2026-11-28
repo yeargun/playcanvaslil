@@ -1,0 +1,232 @@
+// Port of src/core/math/mat3.js (playcanvas v2.24.2). `data` stays the public Float32Array field.
+import { Object } from "../../host.lil";
+import { Vec3 } from "./vec3.lil";
+import { Quat } from "./quat.lil";
+import { Mat4 } from "./mat4.lil";
+
+export class Mat3 {
+  Float32Array data;
+
+  init() {
+    this.data = new Float32Array(9);
+    this.data[0] = 1.0;
+    this.data[4] = 1.0;
+    this.data[8] = 1.0;
+  }
+
+  JsValue clone() {
+    JsValue cstr = (this as JsValue).constructor;
+    return new cstr().copy(this);
+  }
+
+  Mat3 copy(Mat3 rhs) {
+    Float32Array src = rhs.data;
+    Float32Array dst = this.data;
+    dst[0] = src[0];
+    dst[1] = src[1];
+    dst[2] = src[2];
+    dst[3] = src[3];
+    dst[4] = src[4];
+    dst[5] = src[5];
+    dst[6] = src[6];
+    dst[7] = src[7];
+    dst[8] = src[8];
+    return this;
+  }
+
+  // `src` is any indexable of 9 numbers, as upstream.
+  Mat3 set(JsValue src) {
+    Float32Array dst = this.data;
+    dst[0] = src[0] as float;
+    dst[1] = src[1] as float;
+    dst[2] = src[2] as float;
+    dst[3] = src[3] as float;
+    dst[4] = src[4] as float;
+    dst[5] = src[5] as float;
+    dst[6] = src[6] as float;
+    dst[7] = src[7] as float;
+    dst[8] = src[8] as float;
+    return this;
+  }
+
+  Vec3 getX(Vec3? x = null) { return (x ?? new Vec3()).set(this.data[0], this.data[1], this.data[2]); }
+  Vec3 getY(Vec3? y = null) { return (y ?? new Vec3()).set(this.data[3], this.data[4], this.data[5]); }
+  Vec3 getZ(Vec3? z = null) { return (z ?? new Vec3()).set(this.data[6], this.data[7], this.data[8]); }
+
+  bool equals(Mat3 rhs) {
+    Float32Array l = this.data;
+    Float32Array r = rhs.data;
+    return l[0] == r[0] &&
+      l[1] == r[1] &&
+      l[2] == r[2] &&
+      l[3] == r[3] &&
+      l[4] == r[4] &&
+      l[5] == r[5] &&
+      l[6] == r[6] &&
+      l[7] == r[7] &&
+      l[8] == r[8];
+  }
+
+  bool isIdentity() {
+    Float32Array m = this.data;
+    return m[0] == 1.0 &&
+      m[1] == 0.0 &&
+      m[2] == 0.0 &&
+      m[3] == 0.0 &&
+      m[4] == 1.0 &&
+      m[5] == 0.0 &&
+      m[6] == 0.0 &&
+      m[7] == 0.0 &&
+      m[8] == 1.0;
+  }
+
+  Mat3 setIdentity() {
+    Float32Array m = this.data;
+    m[0] = 1.0;
+    m[1] = 0.0;
+    m[2] = 0.0;
+    m[3] = 0.0;
+    m[4] = 1.0;
+    m[5] = 0.0;
+    m[6] = 0.0;
+    m[7] = 0.0;
+    m[8] = 1.0;
+    return this;
+  }
+
+  string toString() {
+    Float32Array d = this.data;
+    string s = "[";
+    for (int i = 0; i < d.length; i++) {
+      if (i > 0) s += ", ";
+      s += d[i];
+    }
+    return s + "]";
+  }
+
+  Mat3 transpose(Mat3? src = null) {
+    Float32Array s = (src ?? this).data;
+    Float32Array t = this.data;
+    if (s == t) {
+      float tmp = s[1]; t[1] = s[3]; t[3] = tmp;
+      tmp = s[2]; t[2] = s[6]; t[6] = tmp;
+      tmp = s[5]; t[5] = s[7]; t[7] = tmp;
+    } else {
+      t[0] = s[0];
+      t[1] = s[3];
+      t[2] = s[6];
+      t[3] = s[1];
+      t[4] = s[4];
+      t[5] = s[7];
+      t[6] = s[2];
+      t[7] = s[5];
+      t[8] = s[8];
+    }
+    return this;
+  }
+
+  Mat3 setFromMat4(Mat4 m) {
+    Float32Array src = m.data;
+    Float32Array dst = this.data;
+    dst[0] = src[0];
+    dst[1] = src[1];
+    dst[2] = src[2];
+    dst[3] = src[4];
+    dst[4] = src[5];
+    dst[5] = src[6];
+    dst[6] = src[8];
+    dst[7] = src[9];
+    dst[8] = src[10];
+    return this;
+  }
+
+  Mat3 setFromQuat(Quat r) {
+    float qx = r.x;
+    float qy = r.y;
+    float qz = r.z;
+    float qw = r.w;
+    float x2 = qx + qx;
+    float y2 = qy + qy;
+    float z2 = qz + qz;
+    float xx = qx * x2;
+    float xy = qx * y2;
+    float xz = qx * z2;
+    float yy = qy * y2;
+    float yz = qy * z2;
+    float zz = qz * z2;
+    float wx = qw * x2;
+    float wy = qw * y2;
+    float wz = qw * z2;
+    Float32Array m = this.data;
+    m[0] = 1.0 - (yy + zz);
+    m[1] = xy + wz;
+    m[2] = xz - wy;
+    m[3] = xy - wz;
+    m[4] = 1.0 - (xx + zz);
+    m[5] = yz + wx;
+    m[6] = xz + wy;
+    m[7] = yz - wx;
+    m[8] = 1.0 - (xx + yy);
+    return this;
+  }
+
+  Mat3 invertMat4(Mat4 src) {
+    Float32Array s = src.data;
+    float a0 = s[0];
+    float a1 = s[1];
+    float a2 = s[2];
+    float a4 = s[4];
+    float a5 = s[5];
+    float a6 = s[6];
+    float a8 = s[8];
+    float a9 = s[9];
+    float a10 = s[10];
+    float b11 = a10 * a5 - a6 * a9;
+    float b21 = -a10 * a1 + a2 * a9;
+    float b31 = a6 * a1 - a2 * a5;
+    float b12 = -a10 * a4 + a6 * a8;
+    float b22 = a10 * a0 - a2 * a8;
+    float b32 = -a6 * a0 + a2 * a4;
+    float b13 = a9 * a4 - a5 * a8;
+    float b23 = -a9 * a0 + a1 * a8;
+    float b33 = a5 * a0 - a1 * a4;
+    float det = a0 * b11 + a1 * b12 + a2 * b13;
+    if (det == 0.0) {
+      this.setIdentity();
+    } else {
+      float invDet = 1.0 / det;
+      Float32Array t = this.data;
+      t[0] = b11 * invDet;
+      t[1] = b21 * invDet;
+      t[2] = b31 * invDet;
+      t[3] = b12 * invDet;
+      t[4] = b22 * invDet;
+      t[5] = b32 * invDet;
+      t[6] = b13 * invDet;
+      t[7] = b23 * invDet;
+      t[8] = b33 * invDet;
+    }
+    return this;
+  }
+
+  Vec3 transformVector(Vec3 vec, Vec3? res = null) {
+    Vec3 out = res ?? new Vec3();
+    Float32Array m = this.data;
+    float x = vec.x;
+    float y = vec.y;
+    float z = vec.z;
+    out.x = x * m[0] + y * m[3] + z * m[6];
+    out.y = x * m[1] + y * m[4] + z * m[7];
+    out.z = x * m[2] + y * m[5] + z * m[8];
+    return out;
+  }
+}
+export constructor Mat3;
+
+JsValue mat3Ctor = Mat3 as JsValue;
+mat3Ctor.IDENTITY = Object.freeze(new Mat3());
+Mat3 mat3Zero = new Mat3();
+mat3Zero.data[0] = 0.0;
+mat3Zero.data[4] = 0.0;
+mat3Zero.data[8] = 0.0;
+mat3Ctor.ZERO = Object.freeze(mat3Zero);

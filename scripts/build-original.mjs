@@ -5,6 +5,9 @@
 // options of utils/esbuild-build-target.mjs (jscc rel values, Debug strip list, shader chunk compaction,
 // doc-comment stripping). Console calls are kept (behaviour-preserving); the shipped min.mjs drops them.
 //   node scripts/build-original.mjs     -> comparison/original/*.mjs + reports/original-lanes.json
+//   node scripts/build-original.mjs --subset <build.mjs> [--name converted]
+//        same lanes for an entry re-exporting only the names <build.mjs> exports (tree-shaken from src/index.js)
+//        -> comparison/original-<name>/*.mjs + reports/original-lanes-<name>.json (no shipped lane)
 import { readFileSync, writeFileSync, mkdirSync, rmSync, copyFileSync } from 'node:fs';
 import { resolve, dirname, join, relative } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -50,10 +53,18 @@ while (stack.length) {
   mkdirSync(dirname(outFile), { recursive: true });
   writeFileSync(outFile, applyTransforms(src, opts, f));
 }
-const entry = join(tree, 'src/index.js');
+const subsetIdx = process.argv.indexOf('--subset');
+const subsetBuild = subsetIdx >= 0 ? resolve(root, process.argv[subsetIdx + 1]) : null;
+const subsetName = process.argv.includes('--name') ? process.argv[process.argv.indexOf('--name') + 1] : 'converted';
+const subsetNames = subsetBuild ? Object.keys(await import(pathToFileURL(subsetBuild).href)).sort() : null;
+let entry = join(tree, 'src/index.js');
+if (subsetNames) {
+  entry = join(tree, `subset-${subsetName}.js`);
+  writeFileSync(entry, `export { ${subsetNames.join(', ')} } from './src/index.js';\n`);
+}
 
 // 2. Lanes.
-const outDir = join(root, 'comparison/original');
+const outDir = join(root, subsetNames ? `comparison/original-${subsetName}` : 'comparison/original');
 rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
 const esbuild = await import('esbuild');
@@ -101,10 +112,11 @@ const tools = { vite: ['Vite (Rolldown + Oxc)', `vite ${pkg('vite')}`], rolldown
   oxc: ['Oxc', `esbuild ${pkg('esbuild')} link + oxc-minify ${pkg('oxc-minify')}`],
   shipped: ['shipped playcanvas.min.mjs', `playcanvas@${pkg('playcanvas')} build/playcanvas.min.mjs (drops console)`] };
 
-const expected = JSON.parse(readFileSync(join(root, 'test/upstream-exports.json'), 'utf8')).exports;
+const expected = subsetNames ?? JSON.parse(readFileSync(join(root, 'test/upstream-exports.json'), 'utf8')).exports;
 const sizes = (buf) => ({ raw: buf.length, gzip9: gzipSync(buf, { level: 9 }).length,
   brotli11: brotliCompressSync(buf, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: buf.length } }).length });
 const results = [];
+if (subsetNames) delete lanes.shipped;
 for (const [name, run] of Object.entries(lanes)) {
   const file = join(outDir, `${name}.mjs`);
   const t0 = performance.now();
@@ -124,8 +136,9 @@ const best = Object.fromEntries(['raw', 'gzip9', 'brotli11'].map((m) => {
   return [m, { lane: r.lane, bytes: r.sizes[m] }];
 }));
 mkdirSync(join(root, 'reports'), { recursive: true });
-writeFileSync(join(root, 'reports/original-lanes.json'), JSON.stringify({ measuredAt: new Date().toISOString(),
-  upstream: `playcanvas@${upstreamVersion}`, revision, entry: 'src/index.js', target: TARGET,
+writeFileSync(join(root, subsetNames ? `reports/original-lanes-${subsetName}.json` : 'reports/original-lanes.json'), JSON.stringify({ measuredAt: new Date().toISOString(),
+  upstream: `playcanvas@${upstreamVersion}`, revision, entry: subsetNames ? `export { ${subsetNames.length} names of ${relative(root, subsetBuild)} } from src/index.js` : 'src/index.js', target: TARGET,
+  ...(subsetNames ? { names: subsetNames } : {}),
   transforms: 'upstream release pipeline (jscc rel, strip ' + STRIP.length + ' Debug functions, shader chunk compaction, doc-comment strip)',
   sourceFiles: seen.size, lanes: results, best }, null, 1) + '\n');
 console.log('best', JSON.stringify(best));

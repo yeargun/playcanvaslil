@@ -1,4 +1,4 @@
-# Compiler-owned delivery; no JavaScript post-minifier or export rewriting.
+# playcanvaslil public package: the `playcanvas` module API. Compiler-owned delivery; no post-pass.
 [policy]
 version = 3
 [policy.tactics]
@@ -10,16 +10,14 @@ strip_debug = true
 priority = "size-first"
 # Assumes unpatched platform builtins; disable when consumers replace them.
 assume_pristine_builtins = true
-# Plain-data reads must not run getters; disable for effectful accessor integrations.
-assume_pure_property_reads = true
+# User code may pass objects with getters (e.g. Vec3-likes); reads stay as written.
+assume_pure_property_reads = false
 # Callbacks handed to the host are only called, never constructed.
 assume_unconstructed_callbacks = true
 
-# Preserved effort setting. 13 favors size; 14/15 allow more expensive marginal searches.
 [effort]
-level = 15
+level = 16
 
-# Optimize the delivered files for this codec, independently of raw/gzip objectives.
 [objective]
 codecs = "brotli"
 [mangle]
@@ -32,14 +30,9 @@ mode = "single"
 directory = "."
 host_modules = "embed"
 select = ["public"]
-entry_names = "shader-processing.js"
+entry_names = "playcanvaslil.mjs"
 [delivery.entries]
-public = "src/shader-processing/package.lil"
-closed = "src/shader-processing/package-closed.lil"
-[[delivery.also]]
-name = "closed"
-entries = ["closed"]
-entry_names = "shader-processing.closed.js"
+public = "src/playcanvaslil.lil"
 
 [policy.resources]
 logical_work = 2000000000
