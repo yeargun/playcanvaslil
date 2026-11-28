@@ -1,0 +1,320 @@
+// Back-to-front splat ordering for one gaussian-splat resource (upstream
+// scene/gsplat/gsplat-sort-worker.js, the body of `SortWorker`).
+//
+// The sorter owns flat typed state only: centers (xyz per splat), one bounding
+// sphere per chunk (xyzr), the scene bound, the last camera, and the scratch key
+// and count buffers it reuses between sorts. Keys come from a 32-bin distance
+// histogram over the chunk spheres, so dense depth ranges get more key bits;
+// the sort itself is one counting pass.
+//
+// Float arithmetic keeps upstream's operation order, so keys, order and count are
+// bit-identical to upstream for the same inputs.
+
+extern class MathHost {
+  pure float log2(float value);
+}
+extern MathHost Math;
+
+const int NUM_BINS = 32;
+const int SPLATS_PER_CHUNK = 256;
+const float CAMERA_EPSILON = 0.001;
+const float FLAT_RANGE = 0.000001;
+const float INFINITY = 1.0 / 0.0;
+
+// x - x is 0 for every finite x and NaN for NaN and the infinities.
+bool isFinite(float x) {
+  return x - x == 0.0;
+}
+
+class SplatSorter {
+  Float32Array centers;
+  Float32Array chunks;
+  Uint32Array? mapping;
+  // minX, minY, minZ, maxX, maxY, maxZ
+  Float64Array bound;
+  // px, py, pz, dx, dy, dz of the last sort
+  Float64Array lastCamera;
+  bool forceUpdate;
+  Uint32Array distances;
+  Uint32Array countBuffer;
+  Int32Array binCount;
+  Int32Array binBase;
+  Int32Array binDivider;
+
+  init() {
+    this.centers = new Float32Array(0);
+    this.chunks = new Float32Array(0);
+    this.mapping = null;
+    this.bound = new Float64Array(6);
+    this.lastCamera = new Float64Array(6);
+    this.forceUpdate = false;
+    this.distances = new Uint32Array(0);
+    this.countBuffer = new Uint32Array(0);
+    this.binCount = new Int32Array(NUM_BINS);
+    this.binBase = new Int32Array(NUM_BINS);
+    this.binDivider = new Int32Array(NUM_BINS);
+  }
+
+  // Takes ownership of `centers`. `chunkBounds` holds min xyz and max xyz per
+  // chunk; when it is empty the sorter derives one sphere per 256 splats and
+  // zeroes non-finite center components in place, as upstream does.
+  void setCenters(Float32Array centers, Float32Array chunkBounds) {
+    this.centers = centers;
+    this.forceUpdate = true;
+    if (chunkBounds.length > 0) {
+      this.spheresFromChunkBounds(chunkBounds);
+    } else {
+      this.spheresFromCenters();
+    }
+  }
+
+  void setMapping(Uint32Array? mapping) {
+    this.mapping = mapping;
+    this.forceUpdate = true;
+  }
+
+  void spheresFromChunkBounds(Float32Array src) {
+    int numChunks = src.length / 6;
+    Float32Array chunks = new Float32Array(numChunks * 4);
+    Float64Array b = this.bound;
+    for (int k = 0; k < 6; k++) b[k] = src[k];
+    for (int i = 0; i < numChunks; i++) {
+      float mx = src[i * 6];
+      float my = src[i * 6 + 1];
+      float mz = src[i * 6 + 2];
+      float bx = src[i * 6 + 3];
+      float by = src[i * 6 + 4];
+      float bz = src[i * 6 + 5];
+      writeSphere(chunks, i, mx, my, mz, bx, by, bz);
+      if (mx < b[0]) b[0] = mx;
+      if (my < b[1]) b[1] = my;
+      if (mz < b[2]) b[2] = mz;
+      if (bx > b[3]) b[3] = bx;
+      if (by > b[4]) b[4] = by;
+      if (bz > b[5]) b[5] = bz;
+    }
+    this.chunks = chunks;
+  }
+
+  void spheresFromCenters() {
+    Float32Array c = this.centers;
+    int numSplats = c.length / 3;
+    int numChunks = (numSplats + SPLATS_PER_CHUNK - 1) / SPLATS_PER_CHUNK;
+    Float32Array chunks = new Float32Array(numChunks * 4);
+    Float64Array b = this.bound;
+    b[0] = INFINITY;
+    b[1] = INFINITY;
+    b[2] = INFINITY;
+    b[3] = -INFINITY;
+    b[4] = -INFINITY;
+    b[5] = -INFINITY;
+    for (int chunk = 0; chunk < numChunks; chunk++) {
+      float mx = INFINITY;
+      float my = INFINITY;
+      float mz = INFINITY;
+      float bx = -INFINITY;
+      float by = -INFINITY;
+      float bz = -INFINITY;
+      int end = (chunk + 1) * SPLATS_PER_CHUNK;
+      if (end > numSplats) end = numSplats;
+      for (int i = chunk * SPLATS_PER_CHUNK; i < end; i++) {
+        float x = c[i * 3];
+        float y = c[i * 3 + 1];
+        float z = c[i * 3 + 2];
+        bool validX = isFinite(x);
+        bool validY = isFinite(y);
+        bool validZ = isFinite(z);
+        if (!validX) c[i * 3] = 0.0;
+        if (!validY) c[i * 3 + 1] = 0.0;
+        if (!validZ) c[i * 3 + 2] = 0.0;
+        if (!validX || !validY || !validZ) continue;
+        // Upstream's else-if: a value that lowers the minimum never raises the maximum.
+        if (x < mx) mx = x; else if (x > bx) bx = x;
+        if (y < my) my = y; else if (y > by) by = y;
+        if (z < mz) mz = z; else if (z > bz) bz = z;
+        if (x < b[0]) b[0] = x; else if (x > b[3]) b[3] = x;
+        if (y < b[1]) b[1] = y; else if (y > b[4]) b[4] = y;
+        if (z < b[2]) b[2] = z; else if (z > b[5]) b[5] = z;
+      }
+      writeSphere(chunks, chunk, mx, my, mz, bx, by, bz);
+    }
+    this.chunks = chunks;
+  }
+
+  // Writes the back-to-front splat order into `order` and returns how many
+  // splats lie in front of the camera plane, or -1 when the camera moved less
+  // than the epsilon since the last sort and nothing was forced.
+  int sort(Uint32Array order, float px, float py, float pz, float dx, float dy, float dz) {
+    Float32Array centers = this.centers;
+    if (centers.length == 0) return -1;
+    if (!this.cameraChanged(px, py, pz, dx, dy, dz)) return -1;
+
+    int numSplats = centers.length / 3;
+    int compareBits = keyBits(numSplats);
+    int bucketCount = (1 << compareBits) + 1;
+    if (this.distances.length != numSplats) this.distances = new Uint32Array(numSplats);
+    if (this.countBuffer.length != bucketCount) {
+      this.countBuffer = new Uint32Array(bucketCount);
+    } else {
+      this.countBuffer.fill(0);
+    }
+    Uint32Array distances = this.distances;
+    Uint32Array counts = this.countBuffer;
+
+    float minDist = 0.0;
+    float maxDist = 0.0;
+    Float64Array b = this.bound;
+    for (int i = 0; i < 8; i++) {
+      float d = corner(b, i, 1, 0) * dx + corner(b, i, 2, 1) * dy + corner(b, i, 4, 2) * dz;
+      if (i == 0) {
+        minDist = d;
+        maxDist = d;
+      } else {
+        minDist = minDist.min(d);
+        maxDist = maxDist.max(d);
+      }
+    }
+
+    float range = maxDist - minDist;
+    if (range < FLAT_RANGE) {
+      for (int i = 0; i < numSplats; i++) distances[i] = 0;
+      counts[0] = numSplats;
+    } else {
+      this.buildHistogram(dx, dy, dz, minDist, range, bucketCount);
+      Int32Array base = this.binBase;
+      Int32Array divider = this.binDivider;
+      float binRange = range / NUM_BINS;
+      for (int i = 0; i < numSplats; i++) {
+        float d = (centers[i * 3] * dx + centers[i * 3 + 1] * dy + centers[i * 3 + 2] * dz - minDist) / binRange;
+        int bin = d.toInt();
+        // Upstream reads past its 32 bins as undefined, so the key becomes NaN, stored as 0.
+        int key = 0;
+        if (bin >= 0 && bin < NUM_BINS) key = (base[bin] + divider[bin] * (d - bin)).toInt();
+        distances[i] = key;
+        counts[key]++;
+      }
+    }
+
+    for (int i = 1; i < bucketCount; i++) counts[i] += counts[i - 1];
+    for (int i = 0; i < numSplats; i++) {
+      int slot = --counts[distances[i]];
+      order[slot] = i;
+    }
+
+    float cameraDist = px * dx + py * dy + pz * dz;
+    int count = numSplats;
+    if (planeDistance(centers, order, numSplats - 1, dx, dy, dz, cameraDist) >= 0.0) {
+      count = firstBehind(centers, order, numSplats, dx, dy, dz, cameraDist);
+    }
+
+    Uint32Array? mapping = this.mapping;
+    if (mapping != null) {
+      for (int i = 0; i < numSplats; i++) order[i] = mapping[order[i]];
+    }
+    return count;
+  }
+
+  bool cameraChanged(float px, float py, float pz, float dx, float dy, float dz) {
+    Float64Array last = this.lastCamera;
+    if (!this.forceUpdate
+      && (px - last[0]).abs() < CAMERA_EPSILON
+      && (py - last[1]).abs() < CAMERA_EPSILON
+      && (pz - last[2]).abs() < CAMERA_EPSILON
+      && (dx - last[3]).abs() < CAMERA_EPSILON
+      && (dy - last[4]).abs() < CAMERA_EPSILON
+      && (dz - last[5]).abs() < CAMERA_EPSILON) {
+      return false;
+    }
+    this.forceUpdate = false;
+    last[0] = px;
+    last[1] = py;
+    last[2] = pz;
+    last[3] = dx;
+    last[4] = dy;
+    last[5] = dz;
+    return true;
+  }
+
+  // Spreads the key space over 32 depth bins in proportion to how many chunk
+  // spheres overlap each bin.
+  void buildHistogram(float dx, float dy, float dz, float minDist, float range, int bucketCount) {
+    Int32Array count = this.binCount;
+    Int32Array base = this.binBase;
+    Int32Array divider = this.binDivider;
+    Float32Array chunks = this.chunks;
+    count.fill(0);
+    int numChunks = chunks.length / 4;
+    for (int i = 0; i < numChunks; i++) {
+      float r = chunks[i * 4 + 3];
+      float d = chunks[i * 4] * dx + chunks[i * 4 + 1] * dy + chunks[i * 4 + 2] * dz - minDist;
+      // Math.max/min propagate NaN, and a NaN bound visits no bin.
+      float lo = (0.0).max(((d - r) * NUM_BINS / range).floor());
+      float hi = (NUM_BINS * 1.0).min(((d + r) * NUM_BINS / range).ceil());
+      if (lo < hi) {
+        int end = hi.toInt();
+        for (int j = lo.toInt(); j < end; j++) count[j]++;
+      }
+    }
+    int total = 0;
+    for (int i = 0; i < NUM_BINS; i++) total += count[i];
+    float totalF = total;
+    float bucketsF = bucketCount;
+    for (int i = 0; i < NUM_BINS; i++) {
+      float share = count[i];
+      divider[i] = (share / totalF * bucketsF).toInt();
+    }
+    base[0] = 0;
+    for (int i = 1; i < NUM_BINS; i++) base[i] = base[i - 1] + divider[i - 1];
+  }
+}
+
+// One bound-box corner coordinate: the minimum when the corner's bit is set.
+float corner(Float64Array bound, int corner, int bit, int axis) {
+  if ((corner & bit) != 0) return bound[axis];
+  return bound[axis + 3];
+}
+
+// Key width: 10..20 bits, about log2(splats / 4).
+int keyBits(int numSplats) {
+  float quarter = numSplats;
+  float bits = Math.log2(quarter / 4.0).round();
+  return (10.0).max((20.0).min(bits)).toInt();
+}
+
+void writeSphere(Float32Array chunks, int i, float mx, float my, float mz, float bx, float by, float bz) {
+  float ex = bx - mx;
+  float ey = by - my;
+  float ez = bz - mz;
+  chunks[i * 4] = (mx + bx) * 0.5;
+  chunks[i * 4 + 1] = (my + by) * 0.5;
+  chunks[i * 4 + 2] = (mz + bz) * 0.5;
+  chunks[i * 4 + 3] = (ex * ex + ey * ey + ez * ez).sqrt() * 0.5;
+}
+
+float planeDistance(Float32Array centers, Uint32Array order, int i, float dx, float dy, float dz, float cameraDist) {
+  int o = order[i] * 3;
+  return centers[o] * dx + centers[o + 1] * dy + centers[o + 2] * dz - cameraDist;
+}
+
+// Upstream's binary search for the first splat behind the camera plane:
+// the index of an exact zero, else the insertion point plus one, capped at n.
+int firstBehind(Float32Array centers, Uint32Array order, int n, float dx, float dy, float dz, float cameraDist) {
+  int lo = 0;
+  int hi = n - 1;
+  while (lo <= hi) {
+    int k = (lo + hi) >> 1;
+    float cmp = -planeDistance(centers, order, k, dx, dy, dz, cameraDist);
+    if (cmp > 0.0) {
+      lo = k + 1;
+    } else if (cmp < 0.0) {
+      hi = k - 1;
+    } else {
+      return k;
+    }
+  }
+  int notFound = lo + 1;
+  if (notFound > n) return n;
+  return notFound;
+}
+
+export constructor SplatSorter;
