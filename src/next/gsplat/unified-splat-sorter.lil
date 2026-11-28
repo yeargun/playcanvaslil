@@ -53,47 +53,33 @@ enum SortKeys: int {
 }
 
 class UnifiedSplatSorter {
-  Map<int, Float32Array> centersById;
+  Map<int, Float32Array> centersById = new Map<int, Float32Array>();
 
   // Layout of the active splats, set per world-state change. Placement p owns
   // spans spanStart[p] .. spanStart[p + 1]; a span covers splats
   // spanFirst .. spanEnd of its placement's centers.
-  Int32Array placementIds;
-  Int32Array spanStart;
-  Int32Array spanFirst;
-  Int32Array spanEnd;
-  Int32Array indexMap;
-  int totalActiveSplats;
-  int version;
+  Int32Array placementIds = new Int32Array(0);
+  Int32Array spanStart = new Int32Array(1);
+  Int32Array spanFirst = new Int32Array(0);
+  Int32Array spanEnd = new Int32Array(0);
+  Int32Array indexMap = new Int32Array(0);
+  int totalActiveSplats = 0;
+  int version = 0;
 
   // Per-sort scratch, reused while the sizes hold. `keys` doubles as float
   // distances (`distances` views the same memory) before they become keys.
-  Int32Array keys;
-  Float32Array distances;
-  Int32Array counts;
-  Float64Array binBase;
-  Float64Array binDivider;
-  SortBinWeights binWeights;
+  Int32Array keys = new Int32Array(0);
+  Float32Array distances = new Float32Array(0);
+  Int32Array counts = new Int32Array(0);
+  // Two entries past the bins: bin 32, which a distance at the very end of
+  // the range can truncate to, and NO_BIN for distances outside the bins.
+  Float64Array binBase = new Float64Array(NO_BIN + 1);
+  Float64Array binDivider = new Float64Array(NO_BIN + 1);
+  SortBinWeights binWeights = new SortBinWeights();
   Float32Array floatBits;
   Int32Array floatBitsInt;
 
   init() {
-    this.centersById = new Map<int, Float32Array>();
-    this.placementIds = new Int32Array(0);
-    this.spanStart = new Int32Array(1);
-    this.spanFirst = new Int32Array(0);
-    this.spanEnd = new Int32Array(0);
-    this.indexMap = new Int32Array(0);
-    this.totalActiveSplats = 0;
-    this.version = 0;
-    this.keys = new Int32Array(0);
-    this.distances = new Float32Array(0);
-    this.counts = new Int32Array(0);
-    // Two entries past the bins: bin 32, which a distance at the very end of
-    // the range can truncate to, and NO_BIN for distances outside the bins.
-    this.binBase = new Float64Array(NO_BIN + 1);
-    this.binDivider = new Float64Array(NO_BIN + 1);
-    this.binWeights = new SortBinWeights();
     ArrayBuffer bitsBuffer = new ArrayBuffer(4);
     this.floatBits = new Float32Array(bitsBuffer);
     this.floatBitsInt = new Int32Array(bitsBuffer);

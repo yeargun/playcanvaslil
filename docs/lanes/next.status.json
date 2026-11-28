@@ -4,8 +4,8 @@
   "totalFiles": 104,
   "totalBytes": 1414896,
   "counts": {
-    "todo": 103,
-    "converted": 1,
+    "todo": 102,
+    "converted": 2,
     "verified": 0
   },
   "files": {
@@ -221,11 +221,13 @@
     },
     "src/scene/gsplat/gsplat-sort-worker.js": {
       "bytes": 11862,
-      "status": "todo",
+      "status": "converted",
       "evidence": [
-        "kernel src/next/gsplat/splat-sorter.lil: test/lanes/next/splat-sorter.differential.mjs 300 sorts + 60 skips bit-identical",
-        "benchmarks/lanes/next/splat-sort.bench.mjs: 0.73x/0.81x/0.75x of upstream time at 100k/1M/3M",
-        "not wired: worker entry pending (lane doc request 1)"
+        "worker entry src/next/gsplat/sort-worker.lil over kernel splat-sorter.lil, compiled as a bare script (free name `myself`); test/lanes/next/sort-worker-shell.mjs serves it as `SortWorker` (new Function, so GSplatSorter`s toString() delivery runs unchanged)",
+        "upstream: 27 gsplat test files incl. test/scene/gsplat-sorter.test.mjs, 308/308 pass with both sort workers redirected, same pass list (scripts/lanes/next/test-upstream-lane.mjs)",
+        "differential test/lanes/next/sort-worker.differential.mjs: 960 messages / 214 sorted replies identical (GSplatSorter message sequences, mapping on/off, order handback, skips) + 8 sorts of 50k splats in real worker_threads workers; kernel differential splat-sorter.differential.mjs 300 sorts + 60 skips",
+        "benchmarks/lanes/next/sort-worker.bench.mjs (whole message path): 0.78-0.82x at 100k, 0.66-0.80x at 1M, 0.50-0.88x at 3M",
+        "size loss: 4,022 / 1,828 / 1,597 B (raw/gzip/brotli, effort 16) vs upstream esbuild-minified 3,173 / 1,596 / 1,424 B; compiler issues in lane doc"
       ]
     },
     "src/scene/gsplat/gsplat-sorter.js": {

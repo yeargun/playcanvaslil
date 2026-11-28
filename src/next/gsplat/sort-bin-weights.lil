@@ -30,17 +30,10 @@ export float cameraBin(float minDist, float range) {
 
 class SortBinWeights {
   // Interleaved base and divider per bin.
-  Float32Array weights;
-  Float32Array bitsPerBin;
-  float lastCameraBin;
-  int lastBucketCount;
-
-  init() {
-    this.weights = new Float32Array(SORT_BINS * 2);
-    this.bitsPerBin = new Float32Array(SORT_BINS);
-    this.lastCameraBin = -1.0;
-    this.lastBucketCount = -1;
-  }
+  Float32Array weights = new Float32Array(SORT_BINS * 2);
+  Float32Array bitsPerBin = new Float32Array(SORT_BINS);
+  float lastCameraBin = -1.0;
+  int lastBucketCount = -1;
 
   // Fills the table for `cameraBin` and `bucketCount` keys and returns it; a
   // repeat of the last inputs returns the cached table.

@@ -14,20 +14,26 @@ const out = join(root, '.tmp/lane-next');
 mkdirSync(out, { recursive: true });
 
 // upstream file -> lane module serving it, and the upstream tests touching those files
-const redirects = [
-    { file: 'src/scene/gsplat-unified/gsplat-unified-sort-worker.js', build: 'test/lanes/next/unified-sort-worker-shell.mjs' }
-];
+const redirects = [{
+    name: 'lane',
+    build: 'test/lanes/next/lane-build.mjs',
+    files: ['src/scene/gsplat/gsplat-sort-worker.js', 'src/scene/gsplat-unified/gsplat-unified-sort-worker.js']
+}];
 // every upstream test that mentions gsplat (bundles excluded, as in scripts/test-upstream.mjs)
 const tests = readdirSync(join(engine, 'test'), { recursive: true })
     .filter(f => f.endsWith('.test.mjs') && !f.startsWith('bundles/') && readFileSync(join(engine, 'test', f), 'utf8').includes('gsplat'))
     .map(f => `test/${f}`).sort();
 
 function run(label, redirect) {
-    const env = { ...process.env, PLAYCANVASLIL_LANE_NEXT_KERNEL: join(out, 'unified-splat-sorter.mjs') };
+    const env = {
+        ...process.env,
+        PLAYCANVASLIL_LANE_NEXT_KERNEL: join(out, 'unified-splat-sorter.mjs'),
+        PLAYCANVASLIL_LANE_NEXT_WORKER: join(out, 'sort-worker.js')
+    };
     const nodeArgs = ['--expose-gc', '--no-warnings'];
     if (redirect) {
-        const cfg = join(out, `redirect-${redirect.file.split('/').pop()}.json`);
-        writeFileSync(cfg, JSON.stringify({ build: join(root, redirect.build), files: [redirect.file] }));
+        const cfg = join(out, `redirect-${redirect.name}.json`);
+        writeFileSync(cfg, JSON.stringify({ build: join(root, redirect.build), files: redirect.files }));
         env.PLAYCANVASLIL_REDIRECT = cfg;
         nodeArgs.push('--import', join(root, 'test/register-loader.mjs'));
     }
@@ -45,7 +51,7 @@ for (const redirect of redirects) {
     const lane = run('lane', redirect);
     const same = JSON.stringify(lane.passes) === JSON.stringify(base.passes);
     ok &&= same;
-    console.log(`${redirect.file}: upstream ${base.passes.length} pass / ${base.failures.length} fail, lane ${lane.passes.length} pass / ${lane.failures.length} fail${same ? ', same pass list' : ', DIFFERENT'}`);
+    console.log(`${redirect.files.join(', ')}: upstream ${base.passes.length} pass / ${base.failures.length} fail, lane ${lane.passes.length} pass / ${lane.failures.length} fail${same ? ', same pass list' : ', DIFFERENT'}`);
     for (const f of lane.failures) console.log(`  lane failure: ${f}`);
 }
 process.exit(ok ? 0 : 1);

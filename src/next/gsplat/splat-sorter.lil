@@ -27,33 +27,19 @@ bool isFinite(float x) {
 }
 
 class SplatSorter {
-  Float32Array centers;
-  Float32Array chunks;
-  Uint32Array? mapping;
+  Float32Array centers = new Float32Array(0);
+  Float32Array chunks = new Float32Array(0);
+  Uint32Array? mapping = null;
   // minX, minY, minZ, maxX, maxY, maxZ
-  Float64Array bound;
+  Float64Array bound = new Float64Array(6);
   // px, py, pz, dx, dy, dz of the last sort
-  Float64Array lastCamera;
-  bool forceUpdate;
-  Uint32Array distances;
-  Uint32Array countBuffer;
-  Int32Array binCount;
-  Int32Array binBase;
-  Int32Array binDivider;
-
-  init() {
-    this.centers = new Float32Array(0);
-    this.chunks = new Float32Array(0);
-    this.mapping = null;
-    this.bound = new Float64Array(6);
-    this.lastCamera = new Float64Array(6);
-    this.forceUpdate = false;
-    this.distances = new Uint32Array(0);
-    this.countBuffer = new Uint32Array(0);
-    this.binCount = new Int32Array(NUM_BINS);
-    this.binBase = new Int32Array(NUM_BINS);
-    this.binDivider = new Int32Array(NUM_BINS);
-  }
+  Float64Array lastCamera = new Float64Array(6);
+  bool forceUpdate = false;
+  Uint32Array distances = new Uint32Array(0);
+  Uint32Array countBuffer = new Uint32Array(0);
+  Int32Array binCount = new Int32Array(NUM_BINS);
+  Int32Array binBase = new Int32Array(NUM_BINS);
+  Int32Array binDivider = new Int32Array(NUM_BINS);
 
   // Takes ownership of `centers`. `chunkBounds` holds min xyz and max xyz per
   // chunk; when it is empty the sorter derives one sphere per 256 splats and
@@ -317,4 +303,5 @@ int firstBehind(Float32Array centers, Uint32Array order, int n, float dx, float 
   return notFound;
 }
 
+export { SplatSorter };
 export constructor SplatSorter;

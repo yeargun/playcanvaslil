@@ -19,7 +19,7 @@ Public symbols from this scope (`src/index.js`):
 | Area | Files | Converted | Verified | Notes |
 | --- | --- | --- | --- | --- |
 | WebGPU | 30 | 0 | 0 | design below |
-| gsplat (scene, unified, framework, component) | 53 | 1 | 0 | both sort kernels bit-exact (below); unified sort worker converted |
+| gsplat (scene, unified, framework, component) | 53 | 2 | 0 | both sort workers converted (kernels + message edges bit-exact, below) |
 | XR | 21 | 0 | 0 | design below |
 
 Main has no lane scaffolding yet (no `src/next/index.lil`, no shared constant enums, no lane config), so nothing
@@ -47,8 +47,42 @@ zeroing of non-finite centers, the binary search's `Math.abs(~m)` result, and th
   | 1,000,000 | 8.666 | 7.033 | 0.812 |
   | 3,000,000 | 39.210 | 29.422 | 0.750 |
 
-Still to do: the worker entry (message edge; see "Workers" below) and `GSplatSorter`, then run
-`test/scene/gsplat-sorter.test.mjs` redirected.
+### Splat sort worker (`src/next/gsplat/sort-worker.lil`), converted in round 3
+
+The message edge of upstream `SortWorker` in LilScript: a `SortWorkerState` holding the kernel, the order
+buffer on loan from `GSplatSorter`, and the camera as six floats. Each message is read once (R12 `JsValue` at
+the edge only: `order`, `centers`/`chunks`, `hasOwnProperty('mapping')`, `cameraPosition`, `cameraDirection`),
+then the same `update()` rules as upstream: no sort without an order buffer and both camera halves, a skip when
+the camera moved less than the epsilon, and the buffer handed back (`{order, count, sortTime}`, transferred).
+
+Delivery until request 1 lands: the entry is compiled as a **bare script** (`--target js --format bare`) whose
+one free name is `myself` (`extern JsValue myself;`). `test/lanes/next/sort-worker-shell.mjs` serves it as
+`SortWorker = new Function('myself', script)`, a real function whose `toString()` is source, so upstream's
+`GSplatSorter` builds `(${SortWorker.toString()})(port)` and runs it in a web or Node worker unchanged.
+
+    ~/eddocu-work/playcanvaslil/lilc --config scripts/lanes/next/kernel.toml --target js --format bare \
+      -o .tmp/lane-next/sort-worker.js src/next/gsplat/sort-worker.lil
+
+- Upstream tests: both sort workers redirected in one run (`test/lanes/next/lane-build.mjs`), 27 gsplat test
+  files incl. `test/scene/gsplat-sorter.test.mjs`: **308/308, same pass list**. A missing worker script fails
+  the run (redirect live).
+- Differential (`test/lanes/next/sort-worker.differential.mjs`): 64 seeded GSplatSorter-style message scripts
+  (init with and without chunks, camera updates with and without the order buffer back, mapping on and off,
+  `data`-wrapped and bare messages): **960 messages, 214 sorted replies identical** (reply keys, order bytes,
+  count). Plus 8 sorts of 50,000 splats in **real `worker_threads` workers** built from both functions'
+  `toString()`: identical.
+- Benchmark (`benchmarks/lanes/next/sort-worker.bench.mjs`, whole message path on an in-thread port, median of
+  21 alternating runs, two runs on the shared Mac): **0.78–0.82× at 100k, 0.66–0.80× at 1M, 0.50–0.88× at 3M**.
+- **Size is a loss**: effort 16, 4,022 / 1,828 / 1,597 B raw/gzip/brotli vs upstream's `SortWorker` minified
+  by esbuild 3,173 / 1,596 / 1,424 B (+12% brotli). With the `|0`, `__proto__:null` and `-(1/0)` noise
+  removed by hand (estimate only) it is still 1,555 B: the rest is the single sorter living on mangled object
+  fields (`a.c`, `a.e`) where upstream keeps closure locals. Filed below (C-W1); not hand-flattened, since the
+  kernel is a reusable class the unified path and tests use too.
+
+Field defaults moved from `init()` into the field declarations in all four classes (cleaner, and it avoids the
+duplicate-key constructor codegen): splat-sorter worker 4,274 → 4,022 B raw at effort 16, unified kernel
+5,557 → 5,535 B at effort 4 (5,529 at 16, 2,241 gzip, 1,973 brotli vs upstream esbuild-minified unified worker
++ bin weights 5,302 / 2,538 / 2,239: **a win on gzip and brotli**).
 
 ### Unified sort kernel (`src/next/gsplat/unified-splat-sorter.lil`, `sort-bin-weights.lil`)
 
@@ -388,10 +422,11 @@ Nothing is wired yet. Planned, so other lanes can design against it:
 ## Requests to the integrator
 
 1. **Worker delivery entries.** The splat sorters run in workers that upstream creates from
-   `SortWorker.toString()`. We need delivery entries for `src/next/gsplat/sort-worker.lil` and
-   `src/next/gsplat/unified-sort-worker.lil` in the package build, plus a way for the main bundle to get each
-   worker's code (a URL next to the bundle, or the compiled worker text as a `const` string the main bundle
-   turns into a `Blob` URL; upstream ships one file, so the string is the closer match).
+   `SortWorker.toString()`. `src/next/gsplat/sort-worker.lil` now exists and builds as a bare script
+   (`--target js --format bare`, one free name `myself`); the unified one follows. The package build needs to
+   compile each as its own bare script and embed the text as a `const` string the main bundle turns into a
+   `Blob` URL (or `new Worker(src, {eval: true})` in Node); upstream ships one file, so the string is the closer
+   match. Until then the lane's shell wraps the script in `new Function('myself', script)`.
 2. **Shared enums this lane needs from the constants modules:** `PixelFormat`, `TextureDimension` (int, with
    the public strings at the edge), `SampleType`, `ShaderStage` flags, `UniformType`, `PrimitiveType`, blend/
    compare/cull/stencil enums, `BufferUsage` flags, `DeviceType`; gsplat constants
@@ -426,6 +461,22 @@ Nothing is wired yet. Planned, so other lanes can design against it:
 - **Codegen: inlined constructor keeps field defaults next to the init values**: a `SortBinWeights` field
   initialised by `new SortBinWeights()` emits `{weights:new Float32Array(0),…,lastBucketCount:0,weights:new
   Float32Array(64),…}`, one dead allocation and the keys twice (≈80 raw bytes here).
+- **C-W1 Codegen: a single class instance in an application is not dissolved into locals.** The sort worker
+  script holds one `SortWorkerState` and one `SplatSorter` for its whole life; every field access stays a
+  mangled property read (`a.c`, `a.e`, 11 fields) where upstream's closure keeps them as locals. Costs about
+  130 B brotli of the 173 B loss vs upstream's minified `SortWorker` (above). Repro: `class S { int n = 0;
+  void bump() { this.n++; } } S s = new S(); extern JsValue myself; myself.addEventListener("message",
+  (JsValue m) => s.bump());` built `--target js --format bare` keeps `s.n`.
+- **Codegen: an object literal converted to `JsValue` gets `__proto__:null`**: `{ order: b, count: c } as
+  JsValue` emits `{__proto__:null,order:b,count:c}`. Upstream's reply has `Object.prototype` (observable on an
+  in-thread port: `reply.hasOwnProperty` throws; a real worker's structured clone hides it), and it costs 15 raw
+  bytes. Repro: `extern JsValue sink; void f(int c) { sink.postMessage({ count: c } as JsValue); }`.
+- **Codegen: `-Infinity` is emitted as `-(1/0)`** (6 times in the worker; `-1/0` is the same value, 2 bytes
+  shorter each).
+- **Codegen: index arithmetic keeps `|0` on every product and sum** (85 in the 4 KB worker, e.g.
+  `b[(c*3|0)+1|0]`), where the operands are small non-negative ints bounded by a typed-array length.
+- **No `final` modifier** still (round 3, compiler `2a3ed25d`: `final class` is a parse error); classes stay
+  plain.
 - **Codegen: `x + 0` index offsets are kept**: with `const int PARAM_DIR_X = 0;`, `params[o + PARAM_DIR_X]`
   emits `b[n+0]`.
 
