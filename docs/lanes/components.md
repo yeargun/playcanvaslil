@@ -14,7 +14,39 @@ Round 1 (2026-11-28) was design only. Round 2: `main` still has no lane scaffold
 status folding, shared constant enums), so the lane converts leaves that need no cross-lane internals and keeps
 them out of the exports.
 
-Converted: 1 / 70 files (`layout-group/layout-calculator.js`, 11.8 KB upstream), as
+Round 3: `main` (`d82d8e6`) has the package entry and core/math but still no lane scaffolding, so the lane
+converted the next leaf, `element/markup.js`.
+
+Converted: 2 / 70 files (42,184 B of upstream source by the ledger's byte count).
+
+`element/markup.js` (15.0 KB) became `src/components/element/markup.lil`:
+- one reader scans the symbols once, int `Token` and `Problem` enums, no per-token arrays;
+- tags are struct-of-arrays by tag id, edges are visited in position order over a `Uint8Array` and an `Int32Array`
+  stack;
+- only the per-symbol style objects are host objects (the text element and user code read them).
+
+Upstream quirks it keeps: a zero-length tag stays on the stack to the end; `__proto__` names add no key;
+substring whitespace tests on multi-character symbols; the warning text. On a markup error the input array
+itself is returned.
+
+| Markup.evaluate | Symbols | Upstream µs | LilScript µs | Ratio |
+| --- | ---: | ---: | ---: | ---: |
+| plain text, 100 words | 682 | 8.24 | 3.17 | 0.384 |
+| styled, 20 words | 501 | 91.26 | 11.39 | 0.125 |
+| styled, 200 words | 4990 | 438.95 | 115.94 | 0.264 |
+| styled, 2000 words | 48952 | 4999.49 | 1089.29 | 0.218 |
+
+(`benchmarks/lanes/components/markup.bench.mjs`, Node 26, median of 15 alternating runs.) Standalone module size:
+3,195 / 1,456 / 1,321 B raw / gzip / brotli (effort 4), vs upstream `markup.js` minified by esbuild at
+4,839 / 1,801 / 1,638 B. Differential: `test/lanes/components/markup.differential.mjs`, 200,000 seeded cases
+(well-formed, overlapping, edited, tag soup, multi-character symbols) identical in symbols, style JSON with key
+order, style-object sharing, input identity and warnings.
+
+Build: `~/eddocu-work/playcanvaslil/lilc src/components/element/markup.lil --config
+scripts/lanes/components/kernel.toml --target js-module --out-dir .tmp/lane-components/r3`, then copy
+`markup.js` to `markup.mjs`.
+
+Round 2 converted `layout-group/layout-calculator.js` (11.8 KB upstream), as
 `src/components/layout-group/layout-solver.lil` (native, flat typed storage, int axes) plus
 `layout-calculator.lil` (the public `calculateLayout` JsValue edge). Lane-local constant enums live in
 `src/components/enums.lil` until the shared modules land; built with `scripts/lanes/components/kernel.toml`:
@@ -332,7 +364,10 @@ Stable once slice A lands. Everything here is also reachable as upstream's JS su
 
 ## Compiler issues
 
-None yet.
+- **L1. No conditional expression.** `return a ? b : c;` is a parse error (`expected ';'`). Workaround: `if`
+  statements or a tiny helper (`textOr`). Cost: none in output; the compiler emits `?:` itself.
+- **L2. `for (;;)` without a `break` does not count as non-terminating.** `Token f() { for (;;) { if (x) return
+  A; } }` is refused with "must return a value". Workaround: `while (cond) {...} return ...;`. Cost: none.
 
 ## Integrator notes
 
