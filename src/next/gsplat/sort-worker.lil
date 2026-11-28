@@ -1,0 +1,83 @@
+// Worker entry of the splat sorter (upstream scene/gsplat/gsplat-sort-worker.js,
+// the message edge of `SortWorker`).
+//
+// Compiled as a bare script whose only free name is `myself`, the worker's
+// message port (`self` in a web worker, the parentPort of a Node worker). The
+// messages are upstream's: any of `order`, `centers` (+ `chunks`), `mapping`,
+// `cameraPosition`, `cameraDirection`, and every message tries a sort. Each one
+// is read once here into typed arrays and floats; the kernel sees nothing else.
+
+import { SplatSorter } from "./splat-sorter";
+
+extern class Clock {
+  float now();
+}
+extern Clock performance;
+extern JsValue myself;
+
+class SortWorkerState {
+  SplatSorter sorter = new SplatSorter();
+  Uint32Array? order = null;
+  bool hasPosition = false;
+  bool hasDirection = false;
+  float px = 0.0;
+  float py = 0.0;
+  float pz = 0.0;
+  float dx = 0.0;
+  float dy = 0.0;
+  float dz = 0.0;
+
+  void receive(JsValue message) {
+    JsValue msg = message.data;
+    if (msg == null) msg = message;
+
+    JsValue order = msg.order;
+    if (order != null) this.order = new Uint32Array(order as ArrayBuffer);
+
+    JsValue centers = msg.centers;
+    if (centers != null) {
+      JsValue chunks = msg.chunks;
+      Float32Array bounds = if (chunks != null) { new Float32Array(chunks as ArrayBuffer) } else { new Float32Array(0) };
+      this.sorter.setCenters(new Float32Array(centers as ArrayBuffer), bounds);
+    }
+    if (msg.hasOwnProperty("mapping") as bool) {
+      JsValue mapping = msg.mapping;
+      this.sorter.setMapping(if (mapping != null) { new Uint32Array(mapping as ArrayBuffer) } else { null });
+    }
+
+    JsValue position = msg.cameraPosition;
+    if (position != null) {
+      this.px = position.x as float;
+      this.py = position.y as float;
+      this.pz = position.z as float;
+      this.hasPosition = true;
+    }
+    JsValue direction = msg.cameraDirection;
+    if (direction != null) {
+      this.dx = direction.x as float;
+      this.dy = direction.y as float;
+      this.dz = direction.z as float;
+      this.hasDirection = true;
+    }
+
+    this.update();
+  }
+
+  // Sorts into the held order buffer and hands it back, as upstream's update():
+  // nothing happens without an order buffer, centers and a camera, or when the
+  // camera barely moved.
+  void update() {
+    Uint32Array? order = this.order;
+    if (order == null || !this.hasPosition || !this.hasDirection) return;
+    float start = performance.now();
+    int count = this.sorter.sort(order, this.px, this.py, this.pz, this.dx, this.dy, this.dz);
+    if (count < 0) return;
+    JsValue buffer = order.buffer as JsValue;
+    JsValue reply = { order: buffer, count: count, sortTime: performance.now() - start } as JsValue;
+    myself.postMessage(reply, [buffer] as JsValue);
+    this.order = null;
+  }
+}
+
+SortWorkerState state = new SortWorkerState();
+myself.addEventListener("message", (JsValue message) => state.receive(message));
