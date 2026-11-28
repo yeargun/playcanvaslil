@@ -1,0 +1,238 @@
+# Lane `scene`
+
+Upstream scope: `src/scene/**` (playcanvas v2.24.2) except `shader-lib/`, `materials/`, `gsplat*/`, `shader-pass.js`,
+`camera-shader-params.js`. **104 files, 1,264,725 B.** LilScript dir `src/scene/`, branch `lane/scene`.
+
+Upstream test baseline for the lane (`test/upstream-baseline.json`, files under `test/scene/` in scope): **51 files,
+648 passed, 12 pending, 0 failed**. Almost every `test/framework/**` file also builds scenes (Application, entities,
+components), so "every test touching a file" means the **full suite** (311 files, 4,771 passed, 44 pending) with the lane
+redirected; the 51 scene files are the fast loop.
+
+Status: round 1 (2026-11-28): design only. `main` has no lane scaffolding yet (`src/scene/index.lil`, `docs/lanes/*.status.json`
+support, shared constant enums), so nothing is converted or wired.
+
+## 1. Constraints found while reading upstream and its tests
+
+Public behaviour is fixed; the tests also pin a set of **private** members. They are ABI for this lane.
+
+| Pinned by tests | Members |
+| --- | --- |
+| `GraphNode` (entity, mesh-instance-node, renderer tests) | `_enabled`, `_enabledInHierarchy` (written), `_aabbVer` (written: -1, `1-v`, 0), `_dirtyWorld`, `_dirtyLocal`, `_dirtyNormal`, `_children`, `_parent`; `_sync` and `setPosition`/`setLocalPosition` are **replaced as own properties** by `ElementComponent`, so `syncHierarchy`/`getWorldTransform` call `this._sync()` dynamically; `Entity` overrides `_onHierarchyStateChanged`, `_notifyHierarchyStateChanged`, `_cloneInternal` |
+| `MeshInstance` | `_shaderDefs` (int bits), `_updateShaderDefs`, `_shaderCache` (a `Map`; `.values()` items have `.shader`), `_scopeParameters`/`_materialOverrides` (arrays of `{name,...}`; `.length = 0` written), `_materialLayoutVersion`, `_materialUniformBuffer`, `_materialBindGroup`, `_syncedMaterialDataVersion`, `_debugOverrideSnapshots`, `_materialTextureOverrides`, `_aabb.halfExtents`, `_aabbVer`, `_sortKeyForward` (bucket<<23 \| alphaTest bit \| matId), `storageSlot`, `storageSlotVersion`; `_customAabb`, `_updateAabb`, `_updateAabbFunc`, `_layer`, `_sortKeyDynamic` are written by sprite/element/particle/batch code |
+| `Layer` | `meshInstancesSet` and `shadowCastersSet` **stay real `Set`s** (sinon spies on `Symbol.iterator`: adding never iterates, the first read after a removal iterates once); `meshInstances`/`shadowCasters` keep array identity; `_shaderVersion`; `_visibleInstances`; `getCulledInstances(cam).opaque` is a `MeshInstance[]` |
+| `LayerComposition`, `Camera`, `Light` | public members, `camera._clipPlanes.planesData/paramsData`, `camera._xrViews`; light `_colorLinear` (identity with the slot uniform's `.color.value`), `_shadowCascadeDistances`, `_shadowCascadeParams`, `_isVsm`, `_shadowMap.renderTargets`, `getRenderData`, `releaseRenderData`, `atlasSlotUpdated`, `atlasViewportAllocated`, `_type`, `key` |
+| `Renderer` / `ForwardRenderer` | `_shadowRendererDirectional.{cull, cullBounds, getLightRenderPass, prepareShadowMap}`, `_shadowRendererLocal.cull`, `shadowRenderer.{submitCasters, renderFace, viewUniformFormat}` (replaced by wrappers), `_shadowMapUpdates`, `culler.requestDirectionalShadowCull`, `_isMultiview`, `renderForward(camera, rt, drawCalls, ...)` argument order, `debugDrawLimit*`, `getViewUniformFormat(isClustered, lightList)`, `getLightSlotUniforms(i)`, `_lightSlotUniforms`, `dispatchLights`, `setCameraUniforms`, `setupViewUniformBuffers`, `setupViewBindGroup`, `setupMeshUniformBuffers`, `_viewBindGroups`, `_viewBindGroupOffsets`, `restoreMaterialOverrides`, `setupMaterialOverrideBindGroup`, `_boundMaterialBindGroup`, `setMeshInstanceMatrices`, `alphaTestId`, `worldClustersAllocator`, `_renderPassUpdateClustered.beforePasses`; `app-stats` reads `_forwardTime`, `_cullTime`, ... |
+| Lighting internals | `WorldClustersAllocator.{reset, request, upload, count, empty, _empty, _allocated, _clusters.size}` on a duck-typed layer; `MeshInstanceSorter.{sortMaterialMesh, _prepare, _sort, _sorted}` on plain `{mesh:{id}, _sortKeyForward}` items (stable LSD radix); `LightList.{update, slots, directional, key, hash}` on plain lights (array identity kept); `LightSlotUniforms.prototype._dispatchDirectional` (stubbed); `WorldClustersDebug.render` on a fake clusters object (`cells`, `_cells`, `_maxCellLightCount`, `counts`, `lightsBuffer.boundsMin/boundsDelta`); `LightingParams.areaLightShapes` and the dirty-callback count |
+| FrameGraph / passes | `addPass` (stubbed on the prototype), `passes`, `compile`, `render`, `beginMultiView`/`endMultiView`, `_skipStart`/`_skipEnd`, `executeEnabled`, `perView`, `layerRenderSteps`, `internalBeforePasses`, `firstCameraUse`/`lastCameraUse`; `RenderPassShadowLocal*` prototypes stubbed |
+| Other | `ParticleEmitter.calculateLocalBounds` replaced per instance before `addTime`; `ImmediateBatch`/`LineWriter` `_positions`, `_colors` (`Float32Array`, capacity×3/×4, start 256, doubling), `_vertexCount`, `_capacity`; `RenderPassShaderQuad.quadRender/shader/numInstances` (default `undefined`); `BatchManager._batchList[i].meshInstance`, `_dirtyGroups` (plain array), `batch.origMeshInstances`; `calculateNormals/Tangents` return plain `Array`s; `Debug.assert(false, ...)` with a literal `false` (mask setter, >8 clip planes); `Debug.warnOnce` text containing `'meshInstance.mesh = mesh'`; ~20 `Debug.deprecated` messages verbatim |
+
+Consequences for the design:
+1. **Members that tests or other upstream code read stay as real fields with their upstream names** (no accessor
+   shims on hot fields: a `defineProperty` accessor costs more than the int packing saves). Internal-only state is
+   free to be redesigned.
+2. **Dynamic dispatch is kept exactly where upstream code or tests replace a method**: `GraphNode._sync`,
+   `_onHierarchyStateChanged`, `_notifyHierarchyStateChanged`, `_cloneInternal`, `ParticleEmitter.calculateLocalBounds`,
+   `ShadowRenderer.submitCasters/renderFace`, `Renderer.renderForward`, `setMeshInstanceMatrices`,
+   `FrameGraph.addPass`, the shadow-pass prototypes, `MeshInstance.isVisibleFunc`, `Layer.customSortCallback`/
+   `customCalculateSortValues`, `onPreRender`/`onPostRender` hooks. These go through `(x as JsValue).name(...)`
+   (R12). Everything else is a static call.
+3. Object-keyed `Map`/`Set`s that tests observe (`_shaderCache`, layer sets) stay; the hot path uses an int-indexed
+   side structure next to them (see section 3).
+
+## 2. Data layout, enums, flags, structs
+
+### Enums (internal; public constants stay the shared `const` ABI from the integrator's constants module)
+Integer families already ints upstream become `enum X: int` with upstream values as ABI: `BlendType`, `SortMode`,
+`Projection`, `LightType`, `LightShape`, `LightFalloff`, `ShadowType`, `ShadowUpdate`, `Tonemap`, `Gamma`,
+`RenderStyle`, `Aspect`, `ParticleSort`, `EmitterShape`, `ParticleOrientation`, `ParticleMode`, `SpriteRenderMode`,
+`BatchGroupType`, `FrameGraphStore`, `CullMode` (from graphics), `PrimitiveType` (from graphics).
+
+Flags: `flags enum ShaderDef: int` (SHADERDEF_* bits; `_shaderDefs` keeps holding the raw int), `flags enum Mask: int`
+(MASK_AFFECT_DYNAMIC/LIGHTMAPPED/BAKE), `flags enum ShadowCascadeMask`, `flags enum NodeDirty: int { Local, World,
+Normal, ScaleSign }` (internal only), `flags enum ActionFlags: int` (RenderAction's seven booleans:
+clearColor/Depth/Stencil, triggerPostprocess, firstCameraUse, lastCameraUse, useCameraPasses), `flags enum
+AreaLightShape: int`.
+
+String-valued public constants (14 families: FOG_*, SKYTYPE_*, DITHER_*, DETAILMODE_*, REFLECTIONSRC_*,
+AMBIENTSRC_*, PARALLAX_*, SHADERPASS_*, EVENT_*, SHADOWCAMERA_NAME, SCENETEXTURE_DEPTH, BatchGroup MODEL/ELEMENT/
+SPRITE/RENDER, `reprojectTexture` distribution, `Light.cookieChannel`) get internal `enum FogType: int`,
+`SkyType: int`, `DitherMode: int`, `DetailMode: int`, `ReflectionSource: int`, `AmbientSource: int`,
+`ParallaxMode: int`, `BatchGroupType: int`, `ReprojectDistribution: int`, plus a 3-bit-per-channel `CookieChannel`
+int. Conversion happens once in the setter (`fromName`), the getter returns the stored public string. Where upstream
+feeds the string into GLSL or a cache key (`FOG` define, `cookieChannel` in `light.key`), the string is produced
+from the int by a `const string[]` table, so the program sources stay byte-identical. Event names stay strings
+(they are `on()` keys).
+
+### GraphNode (the hottest structure)
+- Public class `GraphNode extends EventHandler` (EventHandler from core: external until the integrator converts it).
+- Keeps public `Vec3`/`Quat`/`Mat4` fields as upstream (`localPosition`, `localRotation`, `localScale`,
+  `localTransform`, `worldTransform`, ...), because users hold these objects.
+- Pinned bools (`_dirtyLocal`, `_dirtyWorld`, `_dirtyNormal`, `_enabled`, `_enabledInHierarchy`, `_frozen`) stay
+  `bool` fields; `_aabbVer`, `_graphDepth`, `_worldScaleSign` are `int` fields.
+- `_sync` keeps upstream's order of float operations (TRS compose from `localPosition/Rotation/Scale`, then
+  `mul2(parent.worldTransform, localTransform)` with scale compensation) but is written as scalar code on the
+  `Mat4.data` `Float32Array`s, with no temporaries.
+- `syncHierarchy` becomes an iterative depth-first walk with a module-level reusable `GraphNode[]` stack (no
+  recursion, no closure); each node is visited with the dynamic `_sync()` call only when the instance or its class
+  overrides it (one prototype-identity check per node, `hasDefaultSync`), otherwise the static scalar body.
+- `_dirtifyWorldInternal` is iterative with the same stack; it still bumps `_aabbVer` and sets `_dirtyNormal`
+  per node in upstream order.
+- `find*`/`forEach` take callbacks: they stay closures at the API edge only.
+
+### MeshInstance
+- Public class, pinned fields kept. Internal additions: `int _shaderKey0.._3` replace the `Uint32Array(4)` hash
+  input; `getShaderInstance` first probes an int-keyed open-addressing table (`Int32Array` keys + `ShaderInstance[]`
+  values) and only on a miss touches the pinned `_shaderCache` `Map` (which stays the source of truth tests read).
+- `aabb` for non-skinned meshes: scalar transform of `mesh.aabb` center/half-extents by `node.worldTransform.data`
+  straight into `_aabb`, gated on `_aabbVer` equality (no `BoundingBox` copy).
+- Skinned: per-bone min/max as one `Float32Array(6·bones)` on the mesh (`_boneAabbData`), filled once.
+- `setParameters`/`restoreReplacedParameters`: parallel arrays `ScopeId[]` + data, alongside the pinned
+  `_scopeParameters` object list.
+
+### Frame path (renderer, culler, layers, lights)
+- **Dense ids.** Every `MeshInstance`, `Light`, `Camera`, `Layer` and `Material` gets an int id from a per-kind
+  free-list allocator at construction (released in `destroy`). Per-frame membership uses **frame stamps**
+  (`Int32Array stamp` indexed by id, compared with a frame counter) instead of `_tempLightSet`, `_tempLayerSet`,
+  `processingMeshInstances`, `_tempMaterials`, `Camera._cullLayers` Sets.
+- **Visible lists.** `Layer._visibleInstances` stays (pinned); its `opaque`/`transparent` arrays are reused per
+  (layer, camera slot) instead of rebuilt, and a parallel `Int32Array` of mesh-instance ids plus a `Float32Array` of
+  sort distances feed the sorter. `cullMeshInstances` is a typed loop over the frustum planes (6×4 floats) and each
+  instance's cached world AABB.
+- **Sorter.** `MeshInstanceSorter` already does an LSD radix sort on `_sortKeyForward`/`mesh.id`; keep the pinned
+  `_prepare/_sort/_sorted` API, use `Uint32Array` key planes and an `Int32Array` permutation.
+- **Draw calls.** `renderForwardPrepareMaterials` writes into preallocated parallel arrays (`MeshInstance[]`,
+  `Int32Array shaderInstanceIndex`, `Uint8Array isNewMaterial`, `Int32Array lightMaskChanged`) grown by doubling;
+  no `addCall` closure and no per-layer `options` object.
+- **Passes.** `RenderPassForward`, `LayerRenderStep`, `FramePassPostprocessing`, `FramePassMultiView`,
+  `RenderPassShadowDirectional`/`LocalNonClustered` come from pools indexed by (render-action index) and (light id,
+  camera id, face), reset at `frameUpdate`; the pass objects stay real class instances because tests and extras
+  inspect them.
+- **Light list.** `LightList.update` computes `hash` as an int (FNV over light ids and keys); the `key` string
+  (pinned) is rebuilt only when the hash changes.
+- **Clusters.** `WorldClusters.collectLights`: SoA `Float32Array` bounds (6 per light), `Int32Array` cell counts
+  (already pinned `counts`), no `ClusterLight` objects; `LightsBuffer.addLightData` writes straight into the
+  texture's `Float32Array`/`Uint8Array`. `WorldClustersAllocator._clusters` stays a `Map` (pinned `.size`) keyed by
+  the int light-id hash.
+- **Shadow cascades and render data.** `Light._renderData` lookup by (camera id, face) in an `Int32Array` index into
+  a pooled `LightRenderData[]`, instead of a linear search over objects.
+- **Light texture atlas.** typed slot table (`Float32Array` 4 per slot) replacing `Slot`/`Vec4` objects; sorting with
+  an in-place insertion sort on an `Int32Array` (light counts are small) instead of a comparator closure.
+
+### Particles
+- CPU updater state in the existing `Float32Array`s; `vbToSort` becomes `Int32Array` indices + `Float32Array`
+  distances sorted by a typed in-place sort (no `[i, dist]` pairs, no comparator closure); the lock view is cached
+  per vertex buffer instead of `new Float32Array(lock())` each frame; `_compParticleFaceParams` scratch hoisted.
+
+### Batching, immediate, sky, misc
+- `BatchGroup` keeps the public `MODEL/ELEMENT/SPRITE/RENDER` strings; internally `_obj` becomes
+  `MeshInstance-owner[][]` indexed by `BatchGroupType`. `_batchList`/`_dirtyGroups` stay plain arrays (pinned).
+- `Immediate`: two-level arrays indexed by layer id slot and depth-test flag instead of `Map<Layer>` → `Map<Material>`.
+- `Mesh` vertex streams: fixed array indexed by semantic id; descriptor order kept by recording first-set order.
+- `Skeleton`: target nodes and keys resolved to int indices once (`addTime` no string lookups).
+- `MorphInstance._weights` as `Float32Array`.
+
+### Structs
+`struct Aabb6 { float minX, minY, minZ, maxX, maxY, maxZ }` (scratch only, scalar-replaced),
+`struct Frustum4 { float nx, ny, nz, d }` used through `Float32Array(24)` storage, `struct ClusterRange
+{ int minX, minY, minZ, maxX, maxY, maxZ }`, `struct ShadowViewport { float x, y, w, h }`.
+
+## 3. Internal API (what other lanes may call natively)
+
+Lanes call these through `import { ... } from "../scene/<module>"` once they exist; until then, through the upstream
+module. Names are planned; this section is updated when a module lands.
+
+- `graph-node`: `GraphNode` class; native helpers `syncNodeWorld(GraphNode)`, `worldMatrixData(GraphNode) ->
+  Float32Array`, `markLocalDirty(GraphNode)`. Used by framework (Entity), components (element, anim targets),
+  extras (gizmos).
+- `mesh`, `mesh-instance`: `Mesh`, `MeshInstance`; native `meshInstanceWorldAabb(MeshInstance) -> BoundingBox`,
+  `meshInstanceId(MeshInstance) -> int`, `setShaderDefs(MeshInstance, ShaderDef)`. Used by components (render,
+  model, sprite, element, particlesystem), shaderlib (shader variant keys read `_shaderDefs`).
+- `layer`, `composition`: `Layer`, `LayerComposition`; native `layerSlot(Layer) -> int`.
+- `camera`, `light`: `Camera`, `Light`; native `lightSlot(Light) -> int`, `cameraSlot(Camera) -> int`;
+  `FogType`/`SkyType`/... enums with `fromName`/`name` for shaderlib's `camera-shader-params` and materials.
+- `renderer`: `ForwardRenderer` (constructed by framework's AppBase), `Renderer.renderForwardLayer` (lightmapper),
+  `ShadowRenderer`, `LightCamera`, `WorldClusters`, `LightList`, `FrameGraph`, `RenderPassForward`.
+- `constants`: the scene `enum`s above (beside the integrator's public constants).
+
+This lane depends on: graphics lane (`GraphicsDevice`, `VertexBuffer`, `IndexBuffer`, `VertexFormat`, `RenderTarget`,
+`RenderPass`, `FramePass`, `UniformBuffer(Format)`, `BindGroup`, `Texture`, `ScopeId`, `BlendState`, `DepthState`,
+`DrawCommands`), shaderlib lane (`ShaderUtils`, `ShaderChunks`, `getProgramLibrary`, `ShaderPass`, `Material`,
+`StandardMaterial`, `default-material`, `material-debug`, `CameraShaderParams`), core (integrator: `EventHandler`,
+`Tags`, `Debug`, math `Vec2/3/4`, `Quat`, `Mat3/4`, `Color`, shapes `BoundingBox`/`BoundingSphere`/`Frustum`/`Plane`/
+`Ray`, `hash`, `sort`, `RefCountedObject`, `RefCountedCache`, `now`, `NumericIds`), framework (`CameraComponent`
+type, `Entity` for skinning roots) and next (`gsplat-unified` director hooks).
+
+## 4. Conversion order (import-closed slices, leaves first)
+
+Upstream runtime imports in scope have **no cycles** (DFS over all 104 files); coupling is through back-references
+(`Culler.renderer`, `RenderPassForward.renderer`). Slices, each converted and tested as a unit:
+
+| Slice | Files | Upstream B |
+| --- | --- | ---: |
+| A. leaves | picker-id, light-mask, compress/*, geometry/* (13 files), animation/*, morph-target, skin, area-light-luts, fog-params, clip-planes, render-view, lighting/lighting-params, immediate/line-writer, texture-atlas | ~125 KB, 30 files |
+| B. graph | graph-node, mesh, mesh-instance, model, render, skin-instance, skin-instance-cache, morph, morph-instance, sprite | ~245 KB, 10 files |
+| C. layers & views | layer, composition/*, renderer/mesh-instance-sorter, lighting/light-list, camera, light, renderer/light-camera, renderer/view-textures | ~170 KB, 9 files |
+| D. renderer | renderer/* (rest), frame-graph, lighting/* (rest) | ~380 KB, 27 files |
+| E. scene & effects | scene, skybox/*, immediate/*, graphics/* (non-compute), batching/*, particle-system/* | ~260 KB, 25 files |
+| F. compute (WebGPU only, used by gsplat) | graphics/prefix-sum-kernel, graphics/radix-sort/* | ~93 KB, 5 files |
+
+A and B together are the first round of conversion (40 files, ~370 KB), B is the GraphNode benchmark. Unconverted
+dependencies (core math, EventHandler, graphics, shaderlib) are imported from the upstream module as external
+imports (`config/external-hosts.toml` style), never embedded.
+
+## 5. Test, differential and benchmark plan
+
+- **Upstream tests.** Fast loop: `node scripts/test-upstream.mjs test/scene` with the lane redirected (option the
+  integrator adds); gate: the full suite with the lane redirected must equal `test/upstream-baseline.json`.
+- **Differential (bit-exact, `test/lanes/scene/`).** Seeded random programs run against upstream and the lane build,
+  every float compared with `Object.is`:
+  - GraphNode: random trees (depth ≤ 12), random set/translate/rotate/lookAt/reparent/enable sequences, then
+    `getPosition/getRotation/getWorldTransform/normalMatrix/worldScaleSign/_aabbVer` per node; event logs
+    (`insert`, `inserthierarchy`, `childinsert`, `remove*`, `destroy`) compared as sequences.
+  - Geometry: every procedural geometry over a parameter grid (positions, normals, uvs, indices, tangents).
+  - MeshInstance AABB (static, skinned, morphed), sort keys, culling results per camera, `LightList.key/hash`,
+    sorter output order, cluster cell counts and light texture bytes, shadow cascade matrices.
+  - Particles: CPU updater state after N steps with a fixed seed (upstream uses `Math.random`: both sides run with
+    the same seeded replacement).
+- **Rendering/UX.** The integrator's headless suite (shader sources, GL call stream, screenshots); this lane adds
+  scenes isolating its features (cascaded shadows, clustered lights, skinning, morph, particles, batching, sky).
+- **Benchmarks (`benchmarks/lanes/scene/`, median of 7 alternating processes, upstream vs lane, Node 26 prod build):**
+  GraphNode sync 10k/100k nodes (wide and deep trees, all dirty and 1% dirty), `_dirtifyWorld` on deep chains,
+  MeshInstance aabb 10k, `cullMeshInstances` 10k/50k, `MeshInstanceSorter` 10k/50k, `LightList.update`,
+  `WorldClusters.update` with 64/256 lights, CPU particle `addTime` 10k particles, `Skeleton.addTime` 1k characters.
+  Browser frame CPU time for 1k/10k/50k mesh instances uses the integrator's runner.
+
+## 6. Compiler issues (lane-local; for the integrator to fold into `docs/compiler-issues.md`)
+
+Probed with compiler `~/lilscript/target/release/lilscript` on 2026-11-28 (`--profile dev --target js-module`).
+
+1. **No `get`/`set` accessors in classes.** `export class Node { float x; get float px() { return this.x; } }` →
+   "expected `;` after statement". PlayCanvas's public classes carry hundreds of accessors (GraphNode, MeshInstance,
+   Layer, Camera, Light, Scene, ParticleEmitter). Workaround that compiles and runs: `Object.defineProperty(
+   (Node as JsValue).prototype, "px", object { get: (this Node self) => self.x, set: (this Node self, float v) =>
+   {...}, configurable: true })` at module start. Cost: startup defineProperty calls and anonymous accessor names
+   (upstream's are `get px`). Same as threelil issue 1.
+2. **`virtual` dispatch ignores JS subclass overrides of a published class.** `export sealed class Node { virtual int
+   sync() { return 1; } }`, JS `class Sub extends Node { sync() { return 7 } }`, LilScript `n.sync()` on a `Sub`
+   returns 1. Upstream code replaces `_sync` per instance and tests stub prototypes, so those call sites use
+   `(n as JsValue)._sync()`. Wanted: an `open` method modifier that dispatches through the prototype. Same as
+   threelil issue 3.
+3. Match arms over an enum need qualified names (`Projection.Perspective => ...`); bare variant names give "expected
+   `.` in enum pattern". Not a bug; noted for agents.
+
+## 7. Requests to the integrator
+
+1. Lane scaffolding (brief, integrator job 1): `src/scene/index.lil`, `docs/lanes/scene.status.json` folded into
+   `PORT_STATUS.md`, `scripts/test-upstream.mjs --lane scene`, `config/lanes/scene.toml`.
+2. Shared constants: `src/scene/constants` public names come from upstream `scene/constants.js` (14 string families
+   above must stay strings at the export; internal enums live in this lane). Please generate the public `const`s so
+   the lane can add its `enum`s next to them without duplicating values, or tell this lane to own
+   `scene/constants.js` conversion.
+3. External-import mechanism for unconverted upstream modules (core math, EventHandler, graphics, shaderlib): one
+   documented way (extern module declarations) all lanes use.
+4. A per-test filter for `scripts/test-upstream.mjs` output: the lane needs "same pass list as baseline for these
+   files" as a single exit code.
+
+## Integrator notes
+
+(none yet)
