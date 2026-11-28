@@ -1,6 +1,6 @@
 # playcanvaslil port status
 
-Upstream: `playcanvas@2.24.2` (`playcanvas/engine` tag `v2.24.2`), submodule `upstream/engine`.
+Upstream: `playcanvas@2.24.3` (`playcanvas/engine` tag `v2.24.3`), submodule `upstream/engine`.
 Scope: every `src/**/*.js` file reachable from `src/index.js` (1,390 exports, listed in
 `test/upstream-exports.json`). Regenerate with `npm run status`; statuses and evidence are kept across runs.
 
@@ -11,1401 +11,1414 @@ Statuses: `todo` (upstream JS), `converted` (LilScript, upstream tests redirecte
 
 | Phase | verified (files / bytes) | converted | todo | total |
 | --- | ---: | ---: | ---: | ---: |
-| 1 | 0 / 0 | 0 / 0 | 1184 / 8,055,202 | 1184 / 8,055,202 |
+| 1 | 0 / 0 | 17 / 242,659 | 1167 / 7,814,084 | 1184 / 8,056,743 |
 | 2 | 0 / 0 | 0 / 0 | 30 / 382,338 | 30 / 382,338 |
-| 3 | 0 / 0 | 0 / 0 | 177 / 1,257,513 | 177 / 1,257,513 |
-| total | 0 / 0 | 0 / 0 | 1391 / 9,695,053 | 1391 / 9,695,053 |
+| 3 | 0 / 0 | 0 / 0 | 177 / 1,258,613 | 177 / 1,258,613 |
+| total | 0 / 0 | 17 / 242,659 | 1374 / 9,455,035 | 1391 / 9,697,694 |
 
-| Upstream file | Phase | Source bytes | Status | Evidence |
-| --- | ---: | ---: | --- | --- |
-| `src/core/array-utils.js` | 1 | 370 | todo |  |
-| `src/core/block-allocator.js` | 1 | 24,558 | todo |  |
-| `src/core/constants.js` | 1 | 3,574 | todo |  |
-| `src/core/core.js` | 1 | 1,213 | todo |  |
-| `src/core/debug.js` | 1 | 6,159 | todo |  |
-| `src/core/event-handle.js` | 1 | 3,206 | todo |  |
-| `src/core/event-handler.js` | 1 | 13,156 | todo |  |
-| `src/core/guid.js` | 1 | 608 | todo |  |
-| `src/core/hash.js` | 1 | 1,304 | todo |  |
-| `src/core/indexed-list.js` | 1 | 2,499 | todo |  |
-| `src/core/map-utils.js` | 1 | 1,185 | todo |  |
-| `src/core/math/bit-packing.js` | 1 | 2,164 | todo |  |
-| `src/core/math/blue-noise.js` | 1 | 6,608 | todo |  |
-| `src/core/math/color.js` | 1 | 14,848 | todo |  |
-| `src/core/math/constants.js` | 1 | 479 | todo |  |
-| `src/core/math/curve-evaluator.js` | 1 | 6,732 | todo |  |
-| `src/core/math/curve-set.js` | 1 | 9,692 | todo |  |
-| `src/core/math/curve.js` | 1 | 8,342 | todo |  |
-| `src/core/math/float-packing.js` | 1 | 3,594 | todo |  |
-| `src/core/math/kernel.js` | 1 | 2,239 | todo |  |
-| `src/core/math/mat3.js` | 1 | 12,105 | todo |  |
-| `src/core/math/mat4.js` | 1 | 41,217 | todo |  |
-| `src/core/math/math.js` | 1 | 11,617 | todo |  |
-| `src/core/math/quat.js` | 1 | 30,746 | todo |  |
-| `src/core/math/random.js` | 1 | 4,453 | todo |  |
-| `src/core/math/vec2.js` | 1 | 25,753 | todo |  |
-| `src/core/math/vec3.js` | 1 | 27,006 | todo |  |
-| `src/core/math/vec4.js` | 1 | 24,185 | todo |  |
-| `src/core/numeric-ids.js` | 1 | 411 | todo |  |
-| `src/core/object-pool.js` | 1 | 1,864 | todo |  |
-| `src/core/path.js` | 1 | 6,887 | todo |  |
-| `src/core/platform.js` | 1 | 4,273 | todo |  |
-| `src/core/preprocessor.js` | 1 | 30,000 | todo | prior port vs dbd2f58 in legacy LilScript (src/shader-processing); rewrite in current LilScript and re-verify on 2.24.2 pending |
-| `src/core/read-stream.js` | 1 | 3,834 | todo |  |
-| `src/core/ref-counted-cache.js` | 1 | 1,660 | todo |  |
-| `src/core/ref-counted-key-cache.js` | 1 | 2,855 | todo |  |
-| `src/core/ref-counted-object.js` | 1 | 557 | todo |  |
-| `src/core/secure-context-warning.js` | 1 | 824 | todo |  |
-| `src/core/set-utils.js` | 1 | 741 | todo |  |
-| `src/core/shape/bounding-box.js` | 1 | 17,828 | todo |  |
-| `src/core/shape/bounding-sphere.js` | 1 | 4,663 | todo |  |
-| `src/core/shape/frustum.js` | 1 | 13,461 | todo |  |
-| `src/core/shape/oriented-box.js` | 1 | 4,658 | todo |  |
-| `src/core/shape/plane.js` | 1 | 5,045 | todo |  |
-| `src/core/shape/ray.js` | 1 | 2,794 | todo |  |
-| `src/core/shape/tri.js` | 1 | 4,254 | todo |  |
-| `src/core/sort.js` | 1 | 550 | todo |  |
-| `src/core/sorted-loop-array.js` | 1 | 4,427 | todo |  |
-| `src/core/string-ids.js` | 1 | 655 | todo |  |
-| `src/core/string.js` | 1 | 7,579 | todo |  |
-| `src/core/tags-cache.js` | 1 | 4,406 | todo |  |
-| `src/core/tags.js` | 1 | 7,742 | todo |  |
-| `src/core/time.js` | 1 | 359 | todo |  |
-| `src/core/tracing.js` | 1 | 2,315 | todo |  |
-| `src/core/uri.js` | 1 | 4,883 | todo |  |
-| `src/core/wasm-module.js` | 1 | 7,035 | todo |  |
-| `src/deprecated/deprecated.js` | 1 | 14,970 | todo |  |
-| `src/extras/effects/auto-exposure/auto-exposure-effect.js` | 1 | 15,100 | todo |  |
-| `src/extras/effects/auto-exposure/auto-exposure-metering.js` | 1 | 1,518 | todo |  |
-| `src/extras/effects/auto-exposure/glsl/compose-ps.js` | 1 | 2,130 | todo |  |
-| `src/extras/effects/auto-exposure/glsl/histogram-ps.js` | 1 | 1,688 | todo |  |
-| `src/extras/effects/auto-exposure/glsl/meter-ps.js` | 1 | 2,265 | todo |  |
-| `src/extras/effects/auto-exposure/glsl/sum-ps.js` | 1 | 491 | todo |  |
-| `src/extras/effects/auto-exposure/passes/frame-pass-luminance-histogram.js` | 1 | 9,229 | todo |  |
-| `src/extras/effects/auto-exposure/passes/render-pass-histogram-step.js` | 1 | 3,076 | todo |  |
-| `src/extras/effects/auto-exposure/wgsl/compose-ps.js` | 1 | 2,282 | todo |  |
-| `src/extras/effects/auto-exposure/wgsl/histogram-ps.js` | 1 | 1,798 | todo |  |
-| `src/extras/effects/auto-exposure/wgsl/meter-ps.js` | 1 | 2,489 | todo |  |
-| `src/extras/effects/auto-exposure/wgsl/sum-ps.js` | 1 | 603 | todo |  |
-| `src/extras/effects/bloom/bloom-effect.js` | 1 | 6,124 | todo |  |
-| `src/extras/effects/bloom/glsl/compose-ps.js` | 1 | 458 | todo |  |
-| `src/extras/effects/bloom/passes/frame-pass-bloom.js` | 1 | 8,142 | todo |  |
-| `src/extras/effects/bloom/wgsl/compose-ps.js` | 1 | 574 | todo |  |
-| `src/extras/effects/cas/cas-effect.js` | 1 | 2,230 | todo |  |
-| `src/extras/effects/cas/glsl/compose-ps.js` | 1 | 1,947 | todo |  |
-| `src/extras/effects/cas/wgsl/compose-ps.js` | 1 | 2,226 | todo |  |
-| `src/extras/effects/color-enhance/color-enhance-effect.js` | 1 | 3,169 | todo |  |
-| `src/extras/effects/color-enhance/glsl/compose-ps.js` | 1 | 3,249 | todo |  |
-| `src/extras/effects/color-enhance/wgsl/compose-ps.js` | 1 | 3,384 | todo |  |
-| `src/extras/effects/color-lut/color-lut-effect.js` | 1 | 5,434 | todo |  |
-| `src/extras/effects/color-lut/glsl/compose-ps.js` | 1 | 3,876 | todo |  |
-| `src/extras/effects/color-lut/wgsl/compose-ps.js` | 1 | 4,217 | todo |  |
-| `src/extras/effects/dof/dof-effect.js` | 1 | 5,144 | todo |  |
-| `src/extras/effects/dof/glsl/blur-ps.js` | 1 | 2,218 | todo |  |
-| `src/extras/effects/dof/glsl/coc-ps.js` | 1 | 773 | todo |  |
-| `src/extras/effects/dof/glsl/compose-ps.js` | 1 | 1,939 | todo |  |
-| `src/extras/effects/dof/passes/frame-pass-dof.js` | 1 | 7,638 | todo |  |
-| `src/extras/effects/dof/passes/render-pass-coc.js` | 1 | 2,427 | todo |  |
-| `src/extras/effects/dof/passes/render-pass-dof-blur.js` | 1 | 5,017 | todo |  |
-| `src/extras/effects/dof/wgsl/blur-ps.js` | 1 | 2,609 | todo |  |
-| `src/extras/effects/dof/wgsl/coc-ps.js` | 1 | 843 | todo |  |
-| `src/extras/effects/dof/wgsl/compose-ps.js` | 1 | 2,194 | todo |  |
-| `src/extras/effects/dynamic-sky/dynamic-sky-effect.js` | 1 | 78,438 | todo |  |
-| `src/extras/effects/dynamic-sky/dynamic-sky-noise.js` | 1 | 17,644 | todo |  |
-| `src/extras/effects/dynamic-sky/glsl/atmosphere-ps.js` | 1 | 7,639 | todo |  |
-| `src/extras/effects/dynamic-sky/glsl/bake-ps.js` | 1 | 1,982 | todo |  |
-| `src/extras/effects/dynamic-sky/glsl/cloud-buffer-ps.js` | 1 | 1,696 | todo |  |
-| `src/extras/effects/dynamic-sky/glsl/clouds-ps.js` | 1 | 15,986 | todo |  |
-| `src/extras/effects/dynamic-sky/glsl/haze-fog-ps.js` | 1 | 1,243 | todo |  |
-| `src/extras/effects/dynamic-sky/glsl/haze-ps.js` | 1 | 2,119 | todo |  |
-| `src/extras/effects/dynamic-sky/glsl/lighting-blend-ps.js` | 1 | 913 | todo |  |
-| `src/extras/effects/dynamic-sky/glsl/sky-ps.js` | 1 | 4,469 | todo |  |
-| `src/extras/effects/dynamic-sky/passes/frame-pass-dynamic-sky-lighting.js` | 1 | 903 | todo |  |
-| `src/extras/effects/dynamic-sky/passes/render-pass-dynamic-sky-clouds.js` | 1 | 1,011 | todo |  |
-| `src/extras/effects/dynamic-sky/wgsl/atmosphere-ps.js` | 1 | 5,580 | todo |  |
-| `src/extras/effects/dynamic-sky/wgsl/bake-ps.js` | 1 | 1,698 | todo |  |
-| `src/extras/effects/dynamic-sky/wgsl/cloud-buffer-ps.js` | 1 | 1,256 | todo |  |
-| `src/extras/effects/dynamic-sky/wgsl/clouds-ps.js` | 1 | 11,426 | todo |  |
-| `src/extras/effects/dynamic-sky/wgsl/haze-fog-ps.js` | 1 | 1,303 | todo |  |
-| `src/extras/effects/dynamic-sky/wgsl/haze-ps.js` | 1 | 2,253 | todo |  |
-| `src/extras/effects/dynamic-sky/wgsl/lighting-blend-ps.js` | 1 | 753 | todo |  |
-| `src/extras/effects/dynamic-sky/wgsl/sky-ps.js` | 1 | 3,487 | todo |  |
-| `src/extras/effects/fringing/fringing-effect.js` | 1 | 1,756 | todo |  |
-| `src/extras/effects/fringing/glsl/compose-ps.js` | 1 | 433 | todo |  |
-| `src/extras/effects/fringing/wgsl/compose-ps.js` | 1 | 538 | todo |  |
-| `src/extras/effects/grading/glsl/compose-ps.js` | 1 | 1,078 | todo |  |
-| `src/extras/effects/grading/grading-effect.js` | 1 | 4,921 | todo |  |
-| `src/extras/effects/grading/wgsl/compose-ps.js` | 1 | 1,257 | todo |  |
-| `src/extras/effects/lens-flare/glsl/compose-ps.js` | 1 | 489 | todo |  |
-| `src/extras/effects/lens-flare/glsl/occlusion-ps.js` | 1 | 2,313 | todo |  |
-| `src/extras/effects/lens-flare/glsl/shape-ps.js` | 1 | 503 | todo |  |
-| `src/extras/effects/lens-flare/glsl/sprite-ps.js` | 1 | 636 | todo |  |
-| `src/extras/effects/lens-flare/glsl/sprite-vs.js` | 1 | 2,574 | todo |  |
-| `src/extras/effects/lens-flare/lens-flare-effect.js` | 1 | 20,330 | todo |  |
-| `src/extras/effects/lens-flare/lens-flare-shapes.js` | 1 | 8,248 | todo |  |
-| `src/extras/effects/lens-flare/lens-flare.js` | 1 | 8,526 | todo |  |
-| `src/extras/effects/lens-flare/passes/frame-pass-lens-flare.js` | 1 | 7,710 | todo |  |
-| `src/extras/effects/lens-flare/passes/render-pass-lens-flare-occlusion.js` | 1 | 3,393 | todo |  |
-| `src/extras/effects/lens-flare/passes/render-pass-lens-flare-sprites.js` | 1 | 3,809 | todo |  |
-| `src/extras/effects/lens-flare/wgsl/compose-ps.js` | 1 | 605 | todo |  |
-| `src/extras/effects/lens-flare/wgsl/occlusion-ps.js` | 1 | 2,455 | todo |  |
-| `src/extras/effects/lens-flare/wgsl/shape-ps.js` | 1 | 712 | todo |  |
-| `src/extras/effects/lens-flare/wgsl/sprite-ps.js` | 1 | 831 | todo |  |
-| `src/extras/effects/lens-flare/wgsl/sprite-vs.js` | 1 | 2,766 | todo |  |
-| `src/extras/effects/smaa/glsl/blend-ps.js` | 1 | 3,180 | todo |  |
-| `src/extras/effects/smaa/glsl/compose-ps.js` | 1 | 1,033 | todo |  |
-| `src/extras/effects/smaa/glsl/edge-ps.js` | 1 | 2,860 | todo |  |
-| `src/extras/effects/smaa/glsl/weights-ps.js` | 1 | 12,435 | todo |  |
-| `src/extras/effects/smaa/passes/frame-pass-smaa.js` | 1 | 8,770 | todo |  |
-| `src/extras/effects/smaa/passes/render-pass-smaa.js` | 1 | 2,617 | todo |  |
-| `src/extras/effects/smaa/smaa-effect.js` | 1 | 6,392 | todo |  |
-| `src/extras/effects/smaa/smaa-lookup.js` | 1 | 11,881 | todo |  |
-| `src/extras/effects/smaa/wgsl/blend-ps.js` | 1 | 3,678 | todo |  |
-| `src/extras/effects/smaa/wgsl/compose-ps.js` | 1 | 1,228 | todo |  |
-| `src/extras/effects/smaa/wgsl/edge-ps.js` | 1 | 3,119 | todo |  |
-| `src/extras/effects/smaa/wgsl/weights-ps.js` | 1 | 13,761 | todo |  |
-| `src/extras/effects/ssao/glsl/compose-ps.js` | 1 | 722 | todo |  |
-| `src/extras/effects/ssao/glsl/depth-aware-blur-ps.js` | 1 | 2,017 | todo |  |
-| `src/extras/effects/ssao/glsl/ssao-ps.js` | 1 | 8,190 | todo |  |
-| `src/extras/effects/ssao/passes/render-pass-depth-aware-blur.js` | 1 | 2,403 | todo |  |
-| `src/extras/effects/ssao/passes/render-pass-ssao.js` | 1 | 8,663 | todo |  |
-| `src/extras/effects/ssao/ssao-effect.js` | 1 | 6,401 | todo |  |
-| `src/extras/effects/ssao/wgsl/compose-ps.js` | 1 | 845 | todo |  |
-| `src/extras/effects/ssao/wgsl/depth-aware-blur-ps.js` | 1 | 2,105 | todo |  |
-| `src/extras/effects/ssao/wgsl/ssao-ps.js` | 1 | 8,343 | todo |  |
-| `src/extras/effects/taa/glsl/resolve-ps.js` | 1 | 8,105 | todo |  |
-| `src/extras/effects/taa/glsl/sample-catmull-rom-ps.js` | 1 | 2,579 | todo |  |
-| `src/extras/effects/taa/passes/render-pass-taa.js` | 1 | 10,001 | todo |  |
-| `src/extras/effects/taa/taa-effect.js` | 1 | 4,879 | todo |  |
-| `src/extras/effects/taa/wgsl/resolve-ps.js` | 1 | 9,303 | todo |  |
-| `src/extras/effects/taa/wgsl/sample-catmull-rom-ps.js` | 1 | 2,928 | todo |  |
-| `src/extras/effects/vignette/glsl/compose-ps.js` | 1 | 928 | todo |  |
-| `src/extras/effects/vignette/vignette-effect.js` | 1 | 3,619 | todo |  |
-| `src/extras/effects/vignette/wgsl/compose-ps.js` | 1 | 1,000 | todo |  |
-| `src/extras/effects/volumetric-fog/glsl/combine-ps.js` | 1 | 1,482 | todo |  |
-| `src/extras/effects/volumetric-fog/glsl/fog-ps.js` | 1 | 5,753 | todo |  |
-| `src/extras/effects/volumetric-fog/glsl/local-ps.js` | 1 | 13,912 | todo |  |
-| `src/extras/effects/volumetric-fog/glsl/local-vs.js` | 1 | 717 | todo |  |
-| `src/extras/effects/volumetric-fog/passes/frame-pass-volumetric-fog.js` | 1 | 15,388 | todo |  |
-| `src/extras/effects/volumetric-fog/passes/render-pass-volumetric-fog-combine.js` | 1 | 2,124 | todo |  |
-| `src/extras/effects/volumetric-fog/passes/render-pass-volumetric-fog-local.js` | 1 | 16,491 | todo |  |
-| `src/extras/effects/volumetric-fog/passes/render-pass-volumetric-fog.js` | 1 | 8,879 | todo |  |
-| `src/extras/effects/volumetric-fog/volumetric-fog-effect.js` | 1 | 10,512 | todo |  |
-| `src/extras/effects/volumetric-fog/wgsl/combine-ps.js` | 1 | 1,797 | todo |  |
-| `src/extras/effects/volumetric-fog/wgsl/fog-ps.js` | 1 | 6,258 | todo |  |
-| `src/extras/effects/volumetric-fog/wgsl/local-ps.js` | 1 | 15,223 | todo |  |
-| `src/extras/effects/volumetric-fog/wgsl/local-vs.js` | 1 | 858 | todo |  |
-| `src/extras/exporters/core-exporter.js` | 1 | 8,450 | todo |  |
-| `src/extras/exporters/gltf-exporter.js` | 1 | 49,236 | todo |  |
-| `src/extras/exporters/usdz-exporter.js` | 1 | 21,380 | todo |  |
-| `src/extras/gizmo/color.js` | 1 | 901 | todo |  |
-| `src/extras/gizmo/constants.js` | 1 | 2,509 | todo |  |
-| `src/extras/gizmo/drag-gizmo.js` | 1 | 4,489 | todo |  |
-| `src/extras/gizmo/gizmo.js` | 1 | 24,239 | todo |  |
-| `src/extras/gizmo/handle/bounding-box-gizmo.js` | 1 | 10,921 | todo |  |
-| `src/extras/gizmo/handle/box-gizmo.js` | 1 | 3,588 | todo |  |
-| `src/extras/gizmo/handle/camera-gizmo.js` | 1 | 7,823 | todo |  |
-| `src/extras/gizmo/handle/capsule-gizmo.js` | 1 | 8,782 | todo |  |
-| `src/extras/gizmo/handle/cone-gizmo.js` | 1 | 5,137 | todo |  |
-| `src/extras/gizmo/handle/cylinder-gizmo.js` | 1 | 5,607 | todo |  |
-| `src/extras/gizmo/handle/handle-gizmo.js` | 1 | 33,233 | todo |  |
-| `src/extras/gizmo/handle/light-gizmo.js` | 1 | 18,745 | todo |  |
-| `src/extras/gizmo/handle/shape-gizmo.js` | 1 | 1,419 | todo |  |
-| `src/extras/gizmo/handle/sphere-gizmo.js` | 1 | 2,085 | todo |  |
-| `src/extras/gizmo/icon-gizmo.js` | 1 | 6,488 | todo |  |
-| `src/extras/gizmo/mesh/mesh-line-batch.js` | 1 | 10,323 | todo |  |
-| `src/extras/gizmo/mesh/mesh-line.js` | 1 | 3,140 | todo |  |
-| `src/extras/gizmo/mesh/mesh-sector.js` | 1 | 4,006 | todo |  |
-| `src/extras/gizmo/overlay/icon-glyphs.js` | 1 | 2,428 | todo |  |
-| `src/extras/gizmo/overlay/icon-textures.js` | 1 | 2,312 | todo |  |
-| `src/extras/gizmo/overlay/overlay-icons.js` | 1 | 3,815 | todo |  |
-| `src/extras/gizmo/overlay/overlay-renderer.js` | 1 | 34,010 | todo |  |
-| `src/extras/gizmo/overlay/readout.js` | 1 | 1,842 | todo |  |
-| `src/extras/gizmo/overlay/shape-pool.js` | 1 | 2,439 | todo |  |
-| `src/extras/gizmo/pool.js` | 1 | 715 | todo |  |
-| `src/extras/gizmo/shaders.js` | 1 | 9,141 | todo |  |
-| `src/extras/gizmo/shape/arc-shape.js` | 1 | 6,019 | todo |  |
-| `src/extras/gizmo/shape/arrow-shape.js` | 1 | 6,215 | todo |  |
-| `src/extras/gizmo/shape/box-shape.js` | 1 | 1,658 | todo |  |
-| `src/extras/gizmo/shape/boxline-shape.js` | 1 | 6,211 | todo |  |
-| `src/extras/gizmo/shape/capsule-shape.js` | 1 | 2,614 | todo |  |
-| `src/extras/gizmo/shape/cone-shape.js` | 1 | 3,433 | todo |  |
-| `src/extras/gizmo/shape/glyph-shape.js` | 1 | 1,326 | todo |  |
-| `src/extras/gizmo/shape/plane-shape.js` | 1 | 8,593 | todo |  |
-| `src/extras/gizmo/shape/shape.js` | 1 | 11,959 | todo |  |
-| `src/extras/gizmo/shape/sphere-shape.js` | 1 | 1,837 | todo |  |
-| `src/extras/gizmo/shape/tri-data.js` | 1 | 2,449 | todo |  |
-| `src/extras/gizmo/transform/rotate-gizmo.js` | 1 | 27,842 | todo |  |
-| `src/extras/gizmo/transform/scale-gizmo.js` | 1 | 16,316 | todo |  |
-| `src/extras/gizmo/transform/transform-gizmo.js` | 1 | 28,778 | todo |  |
-| `src/extras/gizmo/transform/translate-gizmo.js` | 1 | 17,055 | todo |  |
-| `src/extras/gizmo/view-cube.js` | 1 | 13,076 | todo |  |
-| `src/extras/grid/grid.js` | 1 | 17,289 | todo |  |
-| `src/extras/grid/shaders.js` | 1 | 14,693 | todo |  |
-| `src/extras/index.js` | 1 | 5,433 | todo |  |
-| `src/extras/input/constants.js` | 1 | 108 | todo |  |
-| `src/extras/input/controllers/fly-controller.js` | 1 | 3,172 | todo |  |
-| `src/extras/input/controllers/focus-controller.js` | 1 | 3,138 | todo |  |
-| `src/extras/input/controllers/orbit-controller.js` | 1 | 5,238 | todo |  |
-| `src/extras/input/input.js` | 1 | 8,326 | todo |  |
-| `src/extras/input/math.js` | 1 | 230 | todo |  |
-| `src/extras/input/pose.js` | 1 | 7,087 | todo |  |
-| `src/extras/input/sources/dual-gesture-source.js` | 1 | 8,381 | todo |  |
-| `src/extras/input/sources/gamepad-source.js` | 1 | 2,640 | todo |  |
-| `src/extras/input/sources/keyboard-mouse-source.js` | 1 | 10,116 | todo |  |
-| `src/extras/input/sources/multi-touch-source.js` | 1 | 6,795 | todo |  |
-| `src/extras/input/sources/single-gesture-source.js` | 1 | 6,033 | todo |  |
-| `src/extras/input/sources/virtual-joystick.js` | 1 | 1,913 | todo |  |
-| `src/extras/input/utils.js` | 1 | 949 | todo |  |
-| `src/extras/mini-stats/cpu-timer.js` | 1 | 1,187 | todo |  |
-| `src/extras/mini-stats/gpu-timer.js` | 1 | 442 | todo |  |
-| `src/extras/mini-stats/graph.js` | 1 | 3,765 | todo |  |
-| `src/extras/mini-stats/mini-stats.js` | 1 | 43,148 | todo |  |
-| `src/extras/mini-stats/render2d.js` | 1 | 11,624 | todo |  |
-| `src/extras/mini-stats/stats-timer.js` | 1 | 1,038 | todo |  |
-| `src/extras/mini-stats/word-atlas.js` | 1 | 5,029 | todo |  |
-| `src/extras/render-passes/camera-frame-effect.js` | 1 | 32,009 | todo |  |
-| `src/extras/render-passes/camera-frame.js` | 1 | 26,723 | todo |  |
-| `src/extras/render-passes/constants.js` | 1 | 4,896 | todo |  |
-| `src/extras/render-passes/frame-pass-camera-frame.js` | 1 | 46,571 | todo |  |
-| `src/extras/render-passes/glsl/downsample-ps.js` | 1 | 2,740 | todo |  |
-| `src/extras/render-passes/glsl/upsample-ps.js` | 1 | 1,081 | todo |  |
-| `src/extras/render-passes/render-pass-compose.js` | 1 | 18,749 | todo |  |
-| `src/extras/render-passes/render-pass-downsample.js` | 1 | 5,605 | todo |  |
-| `src/extras/render-passes/render-pass-prepass.js` | 1 | 6,827 | todo |  |
-| `src/extras/render-passes/render-pass-upsample.js` | 1 | 1,761 | todo |  |
-| `src/extras/render-passes/wgsl/downsample-ps.js` | 1 | 3,786 | todo |  |
-| `src/extras/render-passes/wgsl/upsample-ps.js` | 1 | 1,745 | todo |  |
-| `src/extras/renderers/outline-renderer.js` | 1 | 23,526 | todo |  |
-| `src/extras/renderers/texture-renderer-shaders.js` | 1 | 10,342 | todo |  |
-| `src/extras/renderers/texture-renderer.js` | 1 | 21,478 | todo |  |
-| `src/extras/renderers/wide-line-renderer.js` | 1 | 37,250 | todo |  |
-| `src/extras/renderers/wide-line.js` | 1 | 11,432 | todo |  |
-| `src/extras/renderers/wire-renderer.js` | 1 | 34,418 | todo |  |
-| `src/extras/voxel/voxel-occupancy.js` | 1 | 23,236 | todo |  |
-| `src/framework/anim/binder/anim-binder.js` | 1 | 3,371 | todo |  |
-| `src/framework/anim/binder/default-anim-binder.js` | 1 | 10,064 | todo |  |
-| `src/framework/anim/constants.js` | 1 | 327 | todo |  |
-| `src/framework/anim/controller/anim-blend-tree-1d.js` | 1 | 3,695 | todo |  |
-| `src/framework/anim/controller/anim-blend-tree-2d-cartesian.js` | 1 | 2,576 | todo |  |
-| `src/framework/anim/controller/anim-blend-tree-2d-directional.js` | 1 | 3,051 | todo |  |
-| `src/framework/anim/controller/anim-blend-tree-direct.js` | 1 | 1,549 | todo |  |
-| `src/framework/anim/controller/anim-blend-tree.js` | 1 | 4,873 | todo |  |
-| `src/framework/anim/controller/anim-controller.js` | 1 | 29,583 | todo |  |
-| `src/framework/anim/controller/anim-node.js` | 1 | 3,025 | todo |  |
-| `src/framework/anim/controller/anim-state.js` | 1 | 6,562 | todo |  |
-| `src/framework/anim/controller/anim-transition.js` | 1 | 3,686 | todo |  |
-| `src/framework/anim/controller/constants.js` | 1 | 3,718 | todo |  |
-| `src/framework/anim/evaluator/anim-blend.js` | 1 | 2,269 | todo |  |
-| `src/framework/anim/evaluator/anim-cache.js` | 1 | 5,178 | todo |  |
-| `src/framework/anim/evaluator/anim-clip.js` | 1 | 8,100 | todo |  |
-| `src/framework/anim/evaluator/anim-curve.js` | 1 | 2,550 | todo |  |
-| `src/framework/anim/evaluator/anim-data.js` | 1 | 1,156 | todo |  |
-| `src/framework/anim/evaluator/anim-evaluator.js` | 1 | 9,937 | todo |  |
-| `src/framework/anim/evaluator/anim-events.js` | 1 | 1,231 | todo |  |
-| `src/framework/anim/evaluator/anim-snapshot.js` | 1 | 1,231 | todo |  |
-| `src/framework/anim/evaluator/anim-target-value.js` | 1 | 4,868 | todo |  |
-| `src/framework/anim/evaluator/anim-target.js` | 1 | 2,183 | todo |  |
-| `src/framework/anim/evaluator/anim-track.js` | 1 | 4,002 | todo |  |
-| `src/framework/anim/state-graph/anim-state-graph.js` | 1 | 5,716 | todo |  |
-| `src/framework/app-base.js` | 1 | 79,380 | todo |  |
-| `src/framework/app-options.js` | 1 | 4,084 | todo |  |
-| `src/framework/app-stats.js` | 1 | 17,881 | todo |  |
-| `src/framework/application.js` | 1 | 12,697 | todo |  |
-| `src/framework/asset/asset-file.js` | 1 | 762 | todo |  |
-| `src/framework/asset/asset-list-loader.js` | 1 | 8,285 | todo |  |
-| `src/framework/asset/asset-localized.js` | 1 | 6,623 | todo |  |
-| `src/framework/asset/asset-reference.js` | 1 | 6,744 | todo |  |
-| `src/framework/asset/asset-registry.js` | 1 | 34,785 | todo |  |
-| `src/framework/asset/asset.js` | 1 | 30,871 | todo |  |
-| `src/framework/asset/constants.js` | 1 | 2,790 | todo |  |
-| `src/framework/bundle/bundle-registry.js` | 1 | 12,095 | todo |  |
-| `src/framework/bundle/bundle.js` | 1 | 2,641 | todo |  |
-| `src/framework/components/anim/component-binder.js` | 1 | 11,053 | todo |  |
-| `src/framework/components/anim/component-layer.js` | 1 | 12,696 | todo |  |
-| `src/framework/components/anim/component.js` | 1 | 29,545 | todo |  |
-| `src/framework/components/anim/system.js` | 1 | 8,179 | todo |  |
-| `src/framework/components/animation/component.js` | 1 | 24,725 | todo |  |
-| `src/framework/components/animation/system.js` | 1 | 4,254 | todo |  |
-| `src/framework/components/audio-listener/component.js` | 1 | 1,641 | todo |  |
-| `src/framework/components/audio-listener/system.js` | 1 | 1,653 | todo |  |
-| `src/framework/components/button/component.js` | 1 | 35,604 | todo |  |
-| `src/framework/components/button/constants.js` | 1 | 334 | todo |  |
-| `src/framework/components/button/system.js` | 1 | 3,234 | todo |  |
-| `src/framework/components/camera/component.js` | 1 | 58,180 | todo |  |
-| `src/framework/components/camera/post-effect-queue.js` | 1 | 13,241 | todo |  |
-| `src/framework/components/camera/system.js` | 1 | 6,085 | todo |  |
-| `src/framework/components/collision/component.js` | 1 | 27,145 | todo |  |
-| `src/framework/components/collision/system.js` | 1 | 34,130 | todo |  |
-| `src/framework/components/collision/trigger.js` | 1 | 2,696 | todo |  |
-| `src/framework/components/component.js` | 1 | 6,885 | todo |  |
-| `src/framework/components/element/component.js` | 1 | 92,556 | todo |  |
-| `src/framework/components/element/constants.js` | 1 | 905 | todo |  |
-| `src/framework/components/element/element-drag-helper.js` | 1 | 10,155 | todo |  |
-| `src/framework/components/element/image-element.js` | 1 | 47,172 | todo |  |
-| `src/framework/components/element/markup.js` | 1 | 15,018 | todo |  |
-| `src/framework/components/element/system.js` | 1 | 29,670 | todo |  |
-| `src/framework/components/element/text-element.js` | 1 | 89,045 | todo |  |
-| `src/framework/components/gsplat/component.js` | 3 | 34,675 | todo |  |
-| `src/framework/components/gsplat/gsplat-asset-loader.js` | 3 | 12,908 | todo |  |
-| `src/framework/components/gsplat/system.js` | 3 | 12,185 | todo |  |
-| `src/framework/components/joint/component.js` | 1 | 44,235 | todo |  |
-| `src/framework/components/joint/constants.js` | 1 | 1,506 | todo |  |
-| `src/framework/components/joint/system.js` | 1 | 4,234 | todo |  |
-| `src/framework/components/layout-child/component.js` | 1 | 5,361 | todo |  |
-| `src/framework/components/layout-child/system.js` | 1 | 2,265 | todo |  |
-| `src/framework/components/layout-group/component.js` | 1 | 14,666 | todo |  |
-| `src/framework/components/layout-group/constants.js` | 1 | 492 | todo |  |
-| `src/framework/components/layout-group/layout-calculator.js` | 1 | 27,166 | todo |  |
-| `src/framework/components/layout-group/system.js` | 1 | 5,477 | todo |  |
-| `src/framework/components/light/component.js` | 1 | 45,427 | todo |  |
-| `src/framework/components/light/system.js` | 1 | 3,904 | todo |  |
-| `src/framework/components/model/component.js` | 1 | 39,189 | todo |  |
-| `src/framework/components/model/system.js` | 1 | 5,862 | todo |  |
-| `src/framework/components/particle-system/component.js` | 1 | 61,834 | todo |  |
-| `src/framework/components/particle-system/system.js` | 1 | 12,155 | todo |  |
-| `src/framework/components/registry.js` | 1 | 11,047 | todo |  |
-| `src/framework/components/render/component.js` | 1 | 42,299 | todo |  |
-| `src/framework/components/render/system.js` | 1 | 4,547 | todo |  |
-| `src/framework/components/rigid-body/component.js` | 1 | 42,743 | todo |  |
-| `src/framework/components/rigid-body/constants.js` | 1 | 1,325 | todo |  |
-| `src/framework/components/rigid-body/contact-point.js` | 1 | 4,317 | todo |  |
-| `src/framework/components/rigid-body/contact-result.js` | 1 | 2,110 | todo |  |
-| `src/framework/components/rigid-body/raycast-result.js` | 1 | 1,932 | todo |  |
-| `src/framework/components/rigid-body/single-contact-result.js` | 1 | 3,446 | todo |  |
-| `src/framework/components/rigid-body/system.js` | 1 | 44,203 | todo |  |
-| `src/framework/components/screen/component.js` | 1 | 11,795 | todo |  |
-| `src/framework/components/screen/constants.js` | 1 | 386 | todo |  |
-| `src/framework/components/screen/system.js` | 1 | 5,824 | todo |  |
-| `src/framework/components/script/component.js` | 1 | 44,105 | todo |  |
-| `src/framework/components/script/system.js` | 1 | 9,689 | todo |  |
-| `src/framework/components/scroll-view/component.js` | 1 | 42,560 | todo |  |
-| `src/framework/components/scroll-view/constants.js` | 1 | 704 | todo |  |
-| `src/framework/components/scroll-view/system.js` | 1 | 3,886 | todo |  |
-| `src/framework/components/scrollbar/component.js` | 1 | 12,177 | todo |  |
-| `src/framework/components/scrollbar/system.js` | 1 | 1,806 | todo |  |
-| `src/framework/components/sound/component.js` | 1 | 21,186 | todo |  |
-| `src/framework/components/sound/slot.js` | 1 | 23,724 | todo |  |
-| `src/framework/components/sound/system.js` | 1 | 5,425 | todo |  |
-| `src/framework/components/sprite/component.js` | 1 | 33,287 | todo |  |
-| `src/framework/components/sprite/constants.js` | 1 | 297 | todo |  |
-| `src/framework/components/sprite/sprite-animation-clip.js` | 1 | 15,576 | todo |  |
-| `src/framework/components/sprite/system.js` | 1 | 9,319 | todo |  |
-| `src/framework/components/system.js` | 1 | 12,047 | todo |  |
-| `src/framework/components/zone/component.js` | 1 | 3,487 | todo |  |
-| `src/framework/components/zone/system.js` | 1 | 1,412 | todo |  |
-| `src/framework/constants.js` | 1 | 817 | todo |  |
-| `src/framework/entity.js` | 1 | 33,062 | todo |  |
-| `src/framework/font/canvas-font.js` | 1 | 17,167 | todo |  |
-| `src/framework/font/constants.js` | 1 | 70 | todo |  |
-| `src/framework/font/font.js` | 1 | 2,925 | todo |  |
-| `src/framework/globals.js` | 1 | 202 | todo |  |
-| `src/framework/graphics/picker.js` | 1 | 21,287 | todo |  |
-| `src/framework/graphics/primitive-cache.js` | 1 | 3,349 | todo |  |
-| `src/framework/graphics/render-pass-picker.js` | 1 | 8,362 | todo |  |
-| `src/framework/graphics/scene-depth-reader.js` | 1 | 20,854 | todo |  |
-| `src/framework/gsplat/gsplat-processor.js` | 3 | 19,151 | todo |  |
-| `src/framework/handlers/anim-clip.js` | 1 | 641 | todo |  |
-| `src/framework/handlers/anim-state-graph.js` | 1 | 702 | todo |  |
-| `src/framework/handlers/animation.js` | 1 | 1,006 | todo |  |
-| `src/framework/handlers/audio.js` | 1 | 919 | todo |  |
-| `src/framework/handlers/basis-worker.js` | 1 | 18,275 | todo |  |
-| `src/framework/handlers/basis.js` | 1 | 13,226 | todo |  |
-| `src/framework/handlers/binary.js` | 1 | 1,059 | todo |  |
-| `src/framework/handlers/bundle.js` | 1 | 3,725 | todo |  |
-| `src/framework/handlers/container.js` | 1 | 8,882 | todo |  |
-| `src/framework/handlers/css.js` | 1 | 859 | todo |  |
-| `src/framework/handlers/cubemap.js` | 1 | 14,692 | todo |  |
-| `src/framework/handlers/folder.js` | 1 | 391 | todo |  |
-| `src/framework/handlers/font.js` | 1 | 6,022 | todo |  |
-| `src/framework/handlers/gsplat.js` | 3 | 1,833 | todo |  |
-| `src/framework/handlers/handler.js` | 1 | 13,768 | todo |  |
-| `src/framework/handlers/hierarchy.js` | 1 | 1,105 | todo |  |
-| `src/framework/handlers/html.js` | 1 | 809 | todo |  |
-| `src/framework/handlers/json.js` | 1 | 1,129 | todo |  |
-| `src/framework/handlers/loader.js` | 1 | 16,207 | todo |  |
-| `src/framework/handlers/material.js` | 1 | 14,487 | todo |  |
-| `src/framework/handlers/model.js` | 1 | 3,309 | todo |  |
-| `src/framework/handlers/placeholder-textures.js` | 1 | 9,702 | todo |  |
-| `src/framework/handlers/render.js` | 1 | 6,244 | todo |  |
-| `src/framework/handlers/scene-settings.js` | 1 | 594 | todo |  |
-| `src/framework/handlers/scene-utils.js` | 1 | 1,193 | todo |  |
-| `src/framework/handlers/scene.js` | 1 | 1,304 | todo |  |
-| `src/framework/handlers/script.js` | 1 | 7,391 | todo |  |
-| `src/framework/handlers/shader.js` | 1 | 858 | todo |  |
-| `src/framework/handlers/sprite.js` | 1 | 5,041 | todo |  |
-| `src/framework/handlers/template.js` | 1 | 1,358 | todo |  |
-| `src/framework/handlers/text.js` | 1 | 1,019 | todo |  |
-| `src/framework/handlers/texture-atlas.js` | 1 | 14,305 | todo |  |
-| `src/framework/handlers/texture.js` | 1 | 11,789 | todo |  |
-| `src/framework/handlers/untar.js` | 1 | 4,564 | todo |  |
-| `src/framework/i18n/constants.js` | 1 | 541 | todo |  |
-| `src/framework/i18n/i18n-parser.js` | 1 | 1,464 | todo |  |
-| `src/framework/i18n/i18n.js` | 1 | 14,565 | todo |  |
-| `src/framework/i18n/utils.js` | 1 | 4,261 | todo |  |
-| `src/framework/input/element-input.js` | 1 | 42,460 | todo |  |
-| `src/framework/lightmapper/bake-light-ambient.js` | 1 | 2,107 | todo |  |
-| `src/framework/lightmapper/bake-light-simple.js` | 1 | 1,601 | todo |  |
-| `src/framework/lightmapper/bake-light.js` | 1 | 2,799 | todo |  |
-| `src/framework/lightmapper/bake-mesh-node.js` | 1 | 757 | todo |  |
-| `src/framework/lightmapper/lightmap-filters.js` | 1 | 5,228 | todo |  |
-| `src/framework/lightmapper/lightmapper.js` | 1 | 43,323 | todo |  |
-| `src/framework/lightmapper/render-pass-lightmapper.js` | 1 | 1,151 | todo |  |
-| `src/framework/parsers/anim-clip.js` | 1 | 1,746 | todo |  |
-| `src/framework/parsers/anim-state-graph.js` | 1 | 1,028 | todo |  |
-| `src/framework/parsers/audio.js` | 1 | 1,663 | todo |  |
-| `src/framework/parsers/binary.js` | 1 | 666 | todo |  |
-| `src/framework/parsers/draco-decoder.js` | 1 | 9,211 | todo |  |
-| `src/framework/parsers/draco-worker.js` | 1 | 12,071 | todo |  |
-| `src/framework/parsers/glb-animation.js` | 1 | 1,462 | todo |  |
-| `src/framework/parsers/glb-container-parser.js` | 1 | 2,241 | todo |  |
-| `src/framework/parsers/glb-container-resource.js` | 1 | 16,015 | todo |  |
-| `src/framework/parsers/glb-model.js` | 1 | 1,778 | todo |  |
-| `src/framework/parsers/glb-parser.js` | 1 | 70,020 | todo |  |
-| `src/framework/parsers/glb-resource-extension.js` | 1 | 2,645 | todo |  |
-| `src/framework/parsers/glb/extensions/ext-mesh-gpu-instancing.js` | 1 | 2,669 | todo |  |
-| `src/framework/parsers/glb/extensions/index.js` | 1 | 2,015 | todo |  |
-| `src/framework/parsers/glb/extensions/khr-draco-mesh-compression.js` | 1 | 6,325 | todo |  |
-| `src/framework/parsers/glb/extensions/khr-gaussian-splatting.js` | 1 | 7,618 | todo |  |
-| `src/framework/parsers/glb/extensions/khr-lights-punctual.js` | 1 | 4,627 | todo |  |
-| `src/framework/parsers/glb/extensions/khr-materials-anisotropy.js` | 1 | 1,082 | todo |  |
-| `src/framework/parsers/glb/extensions/khr-materials-clearcoat.js` | 1 | 2,042 | todo |  |
-| `src/framework/parsers/glb/extensions/khr-materials-diffuse-transmission.js` | 1 | 1,476 | todo |  |
-| `src/framework/parsers/glb/extensions/khr-materials-dispersion.js` | 1 | 328 | todo |  |
-| `src/framework/parsers/glb/extensions/khr-materials-emissive-strength.js` | 1 | 368 | todo |  |
-| `src/framework/parsers/glb/extensions/khr-materials-ior.js` | 1 | 304 | todo |  |
-| `src/framework/parsers/glb/extensions/khr-materials-iridescence.js` | 1 | 1,530 | todo |  |
-| `src/framework/parsers/glb/extensions/khr-materials-pbr-specular-glossiness.js` | 1 | 2,291 | todo |  |
-| `src/framework/parsers/glb/extensions/khr-materials-sheen.js` | 1 | 1,411 | todo |  |
-| `src/framework/parsers/glb/extensions/khr-materials-specular.js` | 1 | 1,471 | todo |  |
-| `src/framework/parsers/glb/extensions/khr-materials-transmission.js` | 1 | 859 | todo |  |
-| `src/framework/parsers/glb/extensions/khr-materials-unlit.js` | 1 | 1,118 | todo |  |
-| `src/framework/parsers/glb/extensions/khr-materials-variants.js` | 1 | 1,157 | todo |  |
-| `src/framework/parsers/glb/extensions/khr-materials-volume.js` | 1 | 1,131 | todo |  |
-| `src/framework/parsers/glb/extensions/khr-texture-transform.js` | 1 | 1,371 | todo |  |
-| `src/framework/parsers/glb/extensions/meshopt-compression.js` | 1 | 2,543 | todo |  |
-| `src/framework/parsers/glb/extensions/texture-source.js` | 1 | 497 | todo |  |
-| `src/framework/parsers/glb/gltf-accessor.js` | 1 | 10,254 | todo |  |
-| `src/framework/parsers/gsplat-lcc2.js` | 3 | 4,908 | todo |  |
-| `src/framework/parsers/gsplat-octree.js` | 3 | 2,040 | todo |  |
-| `src/framework/parsers/json-animation.js` | 1 | 3,045 | todo |  |
-| `src/framework/parsers/json-model.js` | 1 | 16,584 | todo |  |
-| `src/framework/parsers/json.js` | 1 | 633 | todo |  |
-| `src/framework/parsers/material/json-standard-material.js` | 1 | 7,428 | todo |  |
-| `src/framework/parsers/meshopt-decoder.js` | 1 | 5,068 | todo |  |
-| `src/framework/parsers/ply.js` | 1 | 24,046 | todo |  |
-| `src/framework/parsers/scene.js` | 1 | 3,606 | todo |  |
-| `src/framework/parsers/sog-bundle.js` | 1 | 15,823 | todo |  |
-| `src/framework/parsers/sog.js` | 1 | 12,257 | todo |  |
-| `src/framework/parsers/sprite-sheet.js` | 1 | 5,618 | todo |  |
-| `src/framework/parsers/template.js` | 1 | 935 | todo |  |
-| `src/framework/parsers/text.js` | 1 | 781 | todo |  |
-| `src/framework/parsers/texture/basis.js` | 1 | 2,338 | todo |  |
-| `src/framework/parsers/texture/dds.js` | 1 | 6,273 | todo |  |
-| `src/framework/parsers/texture/hdr.js` | 1 | 6,377 | todo |  |
-| `src/framework/parsers/texture/img-alpha-test.js` | 1 | 2,761 | todo |  |
-| `src/framework/parsers/texture/img.js` | 1 | 5,627 | todo |  |
-| `src/framework/parsers/texture/ktx.js` | 1 | 5,854 | todo |  |
-| `src/framework/parsers/texture/ktx2.js` | 1 | 4,861 | todo |  |
-| `src/framework/parsers/texture/texture.js` | 1 | 1,727 | todo |  |
-| `src/framework/physics/ammo/ammo-physics-body.js` | 1 | 8,388 | todo |  |
-| `src/framework/physics/ammo/ammo-physics-joint.js` | 1 | 15,646 | todo |  |
-| `src/framework/physics/ammo/ammo-physics-shape.js` | 1 | 15,493 | todo |  |
-| `src/framework/physics/ammo/ammo-physics-world.js` | 1 | 21,980 | todo |  |
-| `src/framework/physics/ammo/constants.js` | 1 | 560 | todo |  |
-| `src/framework/physics/null/null-physics-world.js` | 1 | 781 | todo |  |
-| `src/framework/physics/physics-body.js` | 1 | 5,476 | todo |  |
-| `src/framework/physics/physics-joint.js` | 1 | 2,069 | todo |  |
-| `src/framework/physics/physics-world.js` | 1 | 17,430 | todo |  |
-| `src/framework/scene-registry-item.js` | 1 | 1,028 | todo |  |
-| `src/framework/scene-registry.js` | 1 | 16,531 | todo |  |
-| `src/framework/script.js` | 1 | 1,729 | todo |  |
-| `src/framework/script/constants.js` | 1 | 1,091 | todo |  |
-| `src/framework/script/script-attributes.js` | 1 | 15,781 | todo |  |
-| `src/framework/script/script-create.js` | 1 | 6,858 | todo |  |
-| `src/framework/script/script-registry.js` | 1 | 11,450 | todo |  |
-| `src/framework/script/script-type.js` | 1 | 3,723 | todo |  |
-| `src/framework/script/script-types.js` | 1 | 141 | todo |  |
-| `src/framework/script/script.js` | 1 | 16,297 | todo |  |
-| `src/framework/template.js` | 1 | 1,433 | todo |  |
-| `src/framework/xr/constants.js` | 3 | 5,964 | todo |  |
-| `src/framework/xr/xr-anchor.js` | 3 | 7,515 | todo |  |
-| `src/framework/xr/xr-anchors.js` | 3 | 15,144 | todo |  |
-| `src/framework/xr/xr-dom-overlay.js` | 3 | 3,556 | todo |  |
-| `src/framework/xr/xr-finger.js` | 3 | 1,581 | todo |  |
-| `src/framework/xr/xr-hand.js` | 3 | 9,103 | todo |  |
-| `src/framework/xr/xr-hit-test-source.js` | 3 | 5,738 | todo |  |
-| `src/framework/xr/xr-hit-test.js` | 3 | 13,267 | todo |  |
-| `src/framework/xr/xr-image-tracking.js` | 3 | 6,751 | todo |  |
-| `src/framework/xr/xr-input-source.js` | 3 | 23,372 | todo |  |
-| `src/framework/xr/xr-input.js` | 3 | 10,256 | todo |  |
-| `src/framework/xr/xr-joint.js` | 3 | 5,390 | todo |  |
-| `src/framework/xr/xr-light-estimation.js` | 3 | 7,384 | todo |  |
-| `src/framework/xr/xr-manager.js` | 3 | 42,380 | todo |  |
-| `src/framework/xr/xr-mesh-detection.js` | 3 | 5,184 | todo |  |
-| `src/framework/xr/xr-mesh.js` | 3 | 3,962 | todo |  |
-| `src/framework/xr/xr-plane-detection.js` | 3 | 5,571 | todo |  |
-| `src/framework/xr/xr-plane.js` | 3 | 6,170 | todo |  |
-| `src/framework/xr/xr-tracked-image.js` | 3 | 5,542 | todo |  |
-| `src/framework/xr/xr-view.js` | 3 | 12,449 | todo |  |
-| `src/framework/xr/xr-views.js` | 3 | 7,802 | todo |  |
-| `src/index.js` | 1 | 25,275 | todo |  |
-| `src/platform/graphics/bind-group-format.js` | 1 | 16,363 | todo |  |
-| `src/platform/graphics/bind-group.js` | 1 | 16,640 | todo |  |
-| `src/platform/graphics/blend-state-utils.js` | 1 | 2,265 | todo |  |
-| `src/platform/graphics/blend-state.js` | 1 | 19,180 | todo |  |
-| `src/platform/graphics/buffer-utils.js` | 1 | 2,285 | todo |  |
-| `src/platform/graphics/built-in-textures.js` | 1 | 1,509 | todo |  |
-| `src/platform/graphics/compute-pass.js` | 1 | 6,351 | todo |  |
-| `src/platform/graphics/compute.js` | 1 | 28,241 | todo |  |
-| `src/platform/graphics/constants.js` | 1 | 66,553 | todo |  |
-| `src/platform/graphics/debug-graphics.js` | 1 | 1,539 | todo |  |
-| `src/platform/graphics/depth-state.js` | 1 | 7,291 | todo |  |
-| `src/platform/graphics/device-cache.js` | 1 | 1,631 | todo |  |
-| `src/platform/graphics/draw-commands.js` | 1 | 5,541 | todo |  |
-| `src/platform/graphics/dynamic-buffer.js` | 1 | 3,168 | todo |  |
-| `src/platform/graphics/dynamic-buffers.js` | 1 | 6,235 | todo |  |
-| `src/platform/graphics/frame-pass.js` | 1 | 12,207 | todo |  |
-| `src/platform/graphics/gpu-profiler.js` | 1 | 9,165 | todo |  |
-| `src/platform/graphics/graphics-device-create.js` | 1 | 8,710 | todo |  |
-| `src/platform/graphics/graphics-device.js` | 1 | 71,292 | todo |  |
-| `src/platform/graphics/index-buffer.js` | 1 | 10,631 | todo |  |
-| `src/platform/graphics/mesh-instance-storage.js` | 1 | 9,505 | todo |  |
-| `src/platform/graphics/multi-sampled-texture-cache.js` | 1 | 1,003 | todo |  |
-| `src/platform/graphics/null/null-bind-group-format.js` | 1 | 156 | todo |  |
-| `src/platform/graphics/null/null-bind-group.js` | 1 | 169 | todo |  |
-| `src/platform/graphics/null/null-draw-commands.js` | 1 | 193 | todo |  |
-| `src/platform/graphics/null/null-dynamic-buffers.js` | 1 | 1,735 | todo |  |
-| `src/platform/graphics/null/null-graphics-device.js` | 1 | 4,449 | todo |  |
-| `src/platform/graphics/null/null-index-buffer.js` | 1 | 205 | todo |  |
-| `src/platform/graphics/null/null-render-target.js` | 1 | 271 | todo |  |
-| `src/platform/graphics/null/null-shader.js` | 1 | 206 | todo |  |
-| `src/platform/graphics/null/null-texture.js` | 1 | 256 | todo |  |
-| `src/platform/graphics/null/null-uniform-buffer.js` | 1 | 218 | todo |  |
-| `src/platform/graphics/null/null-vertex-buffer.js` | 1 | 238 | todo |  |
-| `src/platform/graphics/primitive-utils.js` | 1 | 1,136 | todo |  |
-| `src/platform/graphics/render-pass.js` | 1 | 36,590 | todo |  |
-| `src/platform/graphics/render-target.js` | 1 | 52,513 | todo |  |
-| `src/platform/graphics/scene-color-map-handle.js` | 1 | 2,787 | todo |  |
-| `src/platform/graphics/scene-depth-map-handle.js` | 1 | 4,984 | todo |  |
-| `src/platform/graphics/scope-id.js` | 1 | 1,205 | todo |  |
-| `src/platform/graphics/scope-space.js` | 1 | 1,335 | todo |  |
-| `src/platform/graphics/shader-chunks/compute/dispatch-threads.js` | 1 | 1,776 | todo |  |
-| `src/platform/graphics/shader-chunks/compute/scene-color.js` | 1 | 2,917 | todo |  |
-| `src/platform/graphics/shader-chunks/compute/scene-depth.js` | 1 | 3,946 | todo |  |
-| `src/platform/graphics/shader-chunks/frag/gles3.js` | 1 | 2,877 | todo |  |
-| `src/platform/graphics/shader-chunks/frag/half-types.js` | 1 | 847 | todo |  |
-| `src/platform/graphics/shader-chunks/frag/shared-wgsl.js` | 1 | 998 | todo |  |
-| `src/platform/graphics/shader-chunks/frag/shared.js` | 1 | 553 | todo |  |
-| `src/platform/graphics/shader-chunks/frag/webgpu-clear.js` | 1 | 1,566 | todo |  |
-| `src/platform/graphics/shader-chunks/frag/webgpu-depth-resolve.js` | 1 | 1,532 | todo |  |
-| `src/platform/graphics/shader-chunks/frag/webgpu-mipmap-3d.js` | 1 | 3,305 | todo |  |
-| `src/platform/graphics/shader-chunks/frag/webgpu-mipmap.js` | 1 | 3,828 | todo |  |
-| `src/platform/graphics/shader-chunks/frag/webgpu-wgsl.js` | 1 | 30 | todo |  |
-| `src/platform/graphics/shader-chunks/frag/webgpu.js` | 1 | 3,136 | todo |  |
-| `src/platform/graphics/shader-chunks/vert/gles3.js` | 1 | 379 | todo |  |
-| `src/platform/graphics/shader-chunks/vert/webgpu-wgsl.js` | 1 | 51 | todo |  |
-| `src/platform/graphics/shader-chunks/vert/webgpu.js` | 1 | 631 | todo |  |
-| `src/platform/graphics/shader-definition-utils.js` | 1 | 15,966 | todo | prior port vs dbd2f58 in legacy LilScript (src/shader-processing); rewrite in current LilScript and re-verify on 2.24.2 pending |
-| `src/platform/graphics/shader-processor-glsl.js` | 1 | 24,189 | todo | prior port vs dbd2f58 in legacy LilScript (src/shader-processing); rewrite in current LilScript and re-verify on 2.24.2 pending |
-| `src/platform/graphics/shader-processor-options.js` | 1 | 6,038 | todo |  |
-| `src/platform/graphics/shader.js` | 1 | 15,242 | todo |  |
-| `src/platform/graphics/stencil-parameters.js` | 1 | 7,178 | todo |  |
-| `src/platform/graphics/storage-buffer.js` | 1 | 7,769 | todo |  |
-| `src/platform/graphics/texture-utils.js` | 1 | 4,593 | todo |  |
-| `src/platform/graphics/texture-view.js` | 1 | 2,946 | todo |  |
-| `src/platform/graphics/texture.js` | 1 | 68,919 | todo |  |
-| `src/platform/graphics/transform-feedback.js` | 1 | 15,930 | todo |  |
-| `src/platform/graphics/uniform-buffer-format.js` | 1 | 11,417 | todo |  |
-| `src/platform/graphics/uniform-buffer.js` | 1 | 16,007 | todo |  |
-| `src/platform/graphics/upload-stream.js` | 1 | 3,130 | todo |  |
-| `src/platform/graphics/version.js` | 1 | 383 | todo |  |
-| `src/platform/graphics/versioned-object.js` | 1 | 475 | todo |  |
-| `src/platform/graphics/vertex-buffer.js` | 1 | 8,042 | todo |  |
-| `src/platform/graphics/vertex-format.js` | 1 | 14,438 | todo |  |
-| `src/platform/graphics/vertex-iterator.js` | 1 | 17,247 | todo |  |
-| `src/platform/graphics/view-bind-group-format.js` | 1 | 2,131 | todo |  |
-| `src/platform/graphics/webgl/webgl-bind-group-format.js` | 1 | 402 | todo |  |
-| `src/platform/graphics/webgl/webgl-bind-group.js` | 1 | 1,676 | todo |  |
-| `src/platform/graphics/webgl/webgl-buffer.js` | 1 | 2,554 | todo |  |
-| `src/platform/graphics/webgl/webgl-draw-commands.js` | 1 | 2,538 | todo |  |
-| `src/platform/graphics/webgl/webgl-dynamic-buffer.js` | 1 | 2,427 | todo |  |
-| `src/platform/graphics/webgl/webgl-dynamic-buffers.js` | 1 | 4,000 | todo |  |
-| `src/platform/graphics/webgl/webgl-gpu-profiler.js` | 1 | 5,434 | todo |  |
-| `src/platform/graphics/webgl/webgl-graphics-device.js` | 1 | 137,067 | todo |  |
-| `src/platform/graphics/webgl/webgl-index-buffer.js` | 1 | 951 | todo |  |
-| `src/platform/graphics/webgl/webgl-mipmap-renderer.js` | 1 | 12,004 | todo |  |
-| `src/platform/graphics/webgl/webgl-render-target.js` | 1 | 20,584 | todo |  |
-| `src/platform/graphics/webgl/webgl-shader-input.js` | 1 | 3,234 | todo |  |
-| `src/platform/graphics/webgl/webgl-shader-processor-glsl.js` | 1 | 5,260 | todo |  |
-| `src/platform/graphics/webgl/webgl-shader.js` | 1 | 18,748 | todo |  |
-| `src/platform/graphics/webgl/webgl-texture.js` | 1 | 41,440 | todo |  |
-| `src/platform/graphics/webgl/webgl-uniform-buffer.js` | 1 | 552 | todo |  |
-| `src/platform/graphics/webgl/webgl-upload-stream.js` | 1 | 8,606 | todo |  |
-| `src/platform/graphics/webgl/webgl-vertex-buffer.js` | 1 | 5,676 | todo |  |
-| `src/platform/graphics/webgl/webgl-xr-bridge.js` | 1 | 10,118 | todo |  |
-| `src/platform/graphics/webgl/webgl-xr-msaa-copy.js` | 1 | 6,793 | todo |  |
-| `src/platform/graphics/webgpu/constants.js` | 2 | 5,536 | todo |  |
-| `src/platform/graphics/webgpu/navigator-gpu.js` | 2 | 1,173 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-bind-group-format.js` | 2 | 8,981 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-bind-group.js` | 2 | 9,085 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-buffer.js` | 2 | 5,411 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-clear-renderer.js` | 2 | 4,846 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-compute-pipeline.js` | 2 | 4,187 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-compute.js` | 2 | 12,904 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-debug.js` | 2 | 5,978 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-draw-commands.js` | 2 | 4,045 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-dynamic-buffer.js` | 2 | 1,732 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-dynamic-buffers.js` | 2 | 4,507 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-gpu-profiler.js` | 2 | 1,446 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-graphics-device.js` | 2 | 89,644 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-index-buffer.js` | 2 | 889 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-mipmap-renderer.js` | 2 | 13,400 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-pipeline.js` | 2 | 2,695 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-query-set.js` | 2 | 6,067 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-render-pipeline.js` | 2 | 20,767 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-render-target.js` | 2 | 29,513 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-resolver.js` | 2 | 7,075 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-shader-processor-wgsl.js` | 2 | 66,395 | todo | prior port vs dbd2f58 in legacy LilScript (src/shader-processing); rewrite in current LilScript and re-verify on 2.24.2 pending |
-| `src/platform/graphics/webgpu/webgpu-shader.js` | 2 | 12,288 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-texture.js` | 2 | 31,776 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-uniform-buffer.js` | 2 | 483 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-upload-stream.js` | 2 | 8,137 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-utils.js` | 2 | 510 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-vertex-buffer-layout.js` | 2 | 4,357 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-vertex-buffer.js` | 2 | 595 | todo |  |
-| `src/platform/graphics/webgpu/webgpu-xr-bridge.js` | 2 | 17,916 | todo |  |
-| `src/platform/graphics/xr-bridge.js` | 1 | 6,082 | todo |  |
-| `src/platform/input/constants.js` | 1 | 12,558 | todo |  |
-| `src/platform/input/controller.js` | 1 | 12,939 | todo |  |
-| `src/platform/input/game-pads.js` | 1 | 32,967 | todo |  |
-| `src/platform/input/keyboard-event.js` | 1 | 1,445 | todo |  |
-| `src/platform/input/keyboard.js` | 1 | 12,304 | todo |  |
-| `src/platform/input/mouse-event.js` | 1 | 5,306 | todo |  |
-| `src/platform/input/mouse.js` | 1 | 13,411 | todo |  |
-| `src/platform/input/touch-device.js` | 1 | 6,106 | todo |  |
-| `src/platform/input/touch-event.js` | 1 | 3,916 | todo |  |
-| `src/platform/net/http.js` | 1 | 30,674 | todo |  |
-| `src/platform/sound/constants.js` | 1 | 311 | todo |  |
-| `src/platform/sound/instance.js` | 1 | 34,405 | todo |  |
-| `src/platform/sound/instance3d.js` | 1 | 7,312 | todo |  |
-| `src/platform/sound/listener.js` | 1 | 2,712 | todo |  |
-| `src/platform/sound/manager.js` | 1 | 5,899 | todo |  |
-| `src/platform/sound/sound.js` | 1 | 1,034 | todo |  |
-| `src/scene/animation/animation.js` | 1 | 2,055 | todo |  |
-| `src/scene/animation/skeleton.js` | 1 | 10,338 | todo |  |
-| `src/scene/area-light-luts.js` | 1 | 3,405 | todo |  |
-| `src/scene/batching/batch-group.js` | 1 | 2,317 | todo |  |
-| `src/scene/batching/batch-manager.js` | 1 | 37,355 | todo |  |
-| `src/scene/batching/batch.js` | 1 | 3,138 | todo |  |
-| `src/scene/batching/skin-batch-instance.js` | 1 | 1,417 | todo |  |
-| `src/scene/camera-shader-params.js` | 1 | 10,402 | todo |  |
-| `src/scene/camera.js` | 1 | 46,821 | todo |  |
-| `src/scene/clip-planes.js` | 1 | 4,814 | todo |  |
-| `src/scene/composition/layer-composition.js` | 1 | 29,499 | todo |  |
-| `src/scene/composition/render-action.js` | 1 | 1,641 | todo |  |
-| `src/scene/compress/compress-utils.js` | 1 | 1,844 | todo |  |
-| `src/scene/compress/decompress.js` | 1 | 1,612 | todo |  |
-| `src/scene/constants.js` | 1 | 35,232 | todo |  |
-| `src/scene/fog-params.js` | 1 | 1,213 | todo |  |
-| `src/scene/frame-graph.js` | 1 | 10,854 | todo |  |
-| `src/scene/geometry/box-geometry.js` | 1 | 6,401 | todo |  |
-| `src/scene/geometry/capsule-geometry.js` | 1 | 2,733 | todo |  |
-| `src/scene/geometry/circle-geometry.js` | 1 | 4,699 | todo |  |
-| `src/scene/geometry/cone-base-geometry.js` | 1 | 11,278 | todo |  |
-| `src/scene/geometry/cone-geometry.js` | 1 | 2,708 | todo |  |
-| `src/scene/geometry/cylinder-geometry.js` | 1 | 2,733 | todo |  |
-| `src/scene/geometry/dome-geometry.js` | 1 | 3,111 | todo |  |
-| `src/scene/geometry/geometry-utils.js` | 1 | 6,726 | todo |  |
-| `src/scene/geometry/geometry.js` | 1 | 2,135 | todo |  |
-| `src/scene/geometry/plane-geometry.js` | 1 | 3,811 | todo |  |
-| `src/scene/geometry/rounded-box-geometry.js` | 1 | 10,214 | todo |  |
-| `src/scene/geometry/sphere-geometry.js` | 1 | 4,640 | todo |  |
-| `src/scene/geometry/torus-geometry.js` | 1 | 4,454 | todo |  |
-| `src/scene/graph-node.js` | 1 | 63,395 | todo |  |
-| `src/scene/graphics/env-lighting.js` | 1 | 10,850 | todo |  |
-| `src/scene/graphics/fisheye-projection.js` | 1 | 3,896 | todo |  |
-| `src/scene/graphics/frame-pass-color-grab.js` | 1 | 5,882 | todo |  |
-| `src/scene/graphics/frame-pass-depth-grab.js` | 1 | 5,361 | todo |  |
-| `src/scene/graphics/light-cube.js` | 1 | 1,413 | todo |  |
-| `src/scene/graphics/lightmap-cache.js` | 1 | 674 | todo |  |
-| `src/scene/graphics/noise-textures.js` | 1 | 1,247 | todo |  |
-| `src/scene/graphics/post-effect.js` | 1 | 3,280 | todo |  |
-| `src/scene/graphics/prefix-sum-kernel.js` | 1 | 11,377 | todo |  |
-| `src/scene/graphics/quad-render-utils.js` | 1 | 4,041 | todo |  |
-| `src/scene/graphics/quad-render.js` | 1 | 6,278 | todo |  |
-| `src/scene/graphics/radix-sort/compute-radix-sort-base.js` | 1 | 12,269 | todo |  |
-| `src/scene/graphics/radix-sort/compute-radix-sort-multipass.js` | 1 | 25,416 | todo |  |
-| `src/scene/graphics/radix-sort/compute-radix-sort-onesweep.js` | 1 | 31,599 | todo |  |
-| `src/scene/graphics/radix-sort/compute-radix-sort.js` | 1 | 12,743 | todo |  |
-| `src/scene/graphics/render-pass-shader-quad.js` | 1 | 10,235 | todo |  |
-| `src/scene/graphics/reproject-texture.js` | 1 | 19,040 | todo |  |
-| `src/scene/gsplat-unified/constants.js` | 3 | 365 | todo |  |
-| `src/scene/gsplat-unified/gsplat-alloc-id.js` | 3 | 366 | todo |  |
-| `src/scene/gsplat-unified/gsplat-asset-loader-base.js` | 3 | 1,903 | todo |  |
-| `src/scene/gsplat-unified/gsplat-budget-balancer.js` | 3 | 9,752 | todo |  |
-| `src/scene/gsplat-unified/gsplat-director.js` | 3 | 19,671 | todo |  |
-| `src/scene/gsplat-unified/gsplat-frustum-culler.js` | 3 | 9,016 | todo |  |
-| `src/scene/gsplat-unified/gsplat-hybrid-renderer-scratch.js` | 3 | 2,847 | todo |  |
-| `src/scene/gsplat-unified/gsplat-hybrid-renderer.js` | 3 | 43,876 | todo |  |
-| `src/scene/gsplat-unified/gsplat-info.js` | 3 | 19,975 | todo |  |
-| `src/scene/gsplat-unified/gsplat-interval-compaction.js` | 3 | 22,685 | todo |  |
-| `src/scene/gsplat-unified/gsplat-interval-data.js` | 3 | 2,248 | todo |  |
-| `src/scene/gsplat-unified/gsplat-lod-colors.js` | 3 | 2,004 | todo |  |
-| `src/scene/gsplat-unified/gsplat-lod-tree.js` | 3 | 7,742 | todo |  |
-| `src/scene/gsplat-unified/gsplat-manager.js` | 3 | 41,935 | todo |  |
-| `src/scene/gsplat-unified/gsplat-octree-instance.js` | 3 | 50,883 | todo |  |
-| `src/scene/gsplat-unified/gsplat-octree-node.js` | 3 | 1,674 | todo |  |
-| `src/scene/gsplat-unified/gsplat-octree.js` | 3 | 29,674 | todo |  |
-| `src/scene/gsplat-unified/gsplat-octree.resource.js` | 3 | 4,785 | todo |  |
-| `src/scene/gsplat-unified/gsplat-params.js` | 3 | 42,248 | todo |  |
-| `src/scene/gsplat-unified/gsplat-placement-state-tracker.js` | 3 | 2,858 | todo |  |
-| `src/scene/gsplat-unified/gsplat-placement.js` | 3 | 10,928 | todo |  |
-| `src/scene/gsplat-unified/gsplat-projector-constants.js` | 3 | 2,539 | todo |  |
-| `src/scene/gsplat-unified/gsplat-projector.js` | 3 | 42,779 | todo |  |
-| `src/scene/gsplat-unified/gsplat-quad-renderer.js` | 3 | 19,011 | todo |  |
-| `src/scene/gsplat-unified/gsplat-renderer.js` | 3 | 10,539 | todo |  |
-| `src/scene/gsplat-unified/gsplat-shadow-renderer.js` | 3 | 39,563 | todo |  |
-| `src/scene/gsplat-unified/gsplat-sort-bin-weights.js` | 3 | 5,706 | todo |  |
-| `src/scene/gsplat-unified/gsplat-unified-sort-worker.js` | 3 | 21,979 | todo |  |
-| `src/scene/gsplat-unified/gsplat-unified-sorter.js` | 3 | 9,054 | todo |  |
-| `src/scene/gsplat-unified/gsplat-varyings.js` | 3 | 12,110 | todo |  |
-| `src/scene/gsplat-unified/gsplat-work-buffer-render-pass.js` | 3 | 14,074 | todo |  |
-| `src/scene/gsplat-unified/gsplat-work-buffer.js` | 3 | 17,939 | todo |  |
-| `src/scene/gsplat-unified/gsplat-world-state.js` | 3 | 13,231 | todo |  |
-| `src/scene/gsplat-unified/gsplat-world.js` | 3 | 54,926 | todo |  |
-| `src/scene/gsplat/gsplat-compressed-data.js` | 3 | 11,640 | todo |  |
-| `src/scene/gsplat/gsplat-compressed-resource.js` | 3 | 4,889 | todo |  |
-| `src/scene/gsplat/gsplat-container.js` | 3 | 7,331 | todo |  |
-| `src/scene/gsplat/gsplat-data.js` | 3 | 15,330 | todo |  |
-| `src/scene/gsplat/gsplat-format.js` | 3 | 23,109 | todo |  |
-| `src/scene/gsplat/gsplat-instance.js` | 3 | 8,969 | todo |  |
-| `src/scene/gsplat/gsplat-resource-base.js` | 3 | 13,144 | todo |  |
-| `src/scene/gsplat/gsplat-resource-cleanup.js` | 3 | 1,699 | todo |  |
-| `src/scene/gsplat/gsplat-resource.js` | 3 | 12,017 | todo |  |
-| `src/scene/gsplat/gsplat-sog-blind.js` | 3 | 5,495 | todo |  |
-| `src/scene/gsplat/gsplat-sog-data.js` | 3 | 21,807 | todo |  |
-| `src/scene/gsplat/gsplat-sog-resource.js` | 3 | 8,613 | todo |  |
-| `src/scene/gsplat/gsplat-sort-worker.js` | 3 | 11,862 | todo |  |
-| `src/scene/gsplat/gsplat-sorter.js` | 3 | 6,481 | todo |  |
-| `src/scene/gsplat/gsplat-streams.js` | 3 | 6,287 | todo |  |
-| `src/scene/immediate/immediate-batch.js` | 1 | 9,222 | todo |  |
-| `src/scene/immediate/immediate-batches.js` | 1 | 801 | todo |  |
-| `src/scene/immediate/immediate.js` | 1 | 8,551 | todo |  |
-| `src/scene/immediate/line-writer.js` | 1 | 6,083 | todo |  |
-| `src/scene/layer.js` | 1 | 31,196 | todo |  |
-| `src/scene/light-mask.js` | 1 | 1,348 | todo |  |
-| `src/scene/light.js` | 1 | 43,988 | todo |  |
-| `src/scene/lighting/light-list.js` | 1 | 4,682 | todo |  |
-| `src/scene/lighting/light-slot-uniforms.js` | 1 | 20,979 | todo |  |
-| `src/scene/lighting/light-texture-atlas.js` | 1 | 14,277 | todo |  |
-| `src/scene/lighting/lighting-params.js` | 1 | 10,944 | todo |  |
-| `src/scene/lighting/lights-buffer.js` | 1 | 11,668 | todo |  |
-| `src/scene/lighting/world-clusters-debug.js` | 1 | 8,429 | todo |  |
-| `src/scene/lighting/world-clusters.js` | 1 | 15,785 | todo |  |
-| `src/scene/materials/default-material.js` | 1 | 1,206 | todo |  |
-| `src/scene/materials/lit-material-options-builder.js` | 1 | 9,547 | todo |  |
-| `src/scene/materials/lit-material-options.js` | 1 | 456 | todo |  |
-| `src/scene/materials/lit-material.js` | 1 | 3,673 | todo |  |
-| `src/scene/materials/material-debug.js` | 1 | 10,766 | todo |  |
-| `src/scene/materials/material-property.js` | 1 | 3,813 | todo |  |
-| `src/scene/materials/material-uniform-buffer-layout.js` | 1 | 5,176 | todo |  |
-| `src/scene/materials/material.js` | 1 | 58,949 | todo |  |
-| `src/scene/materials/shader-material.js` | 1 | 7,801 | todo |  |
-| `src/scene/materials/standard-material-map-transforms.js` | 1 | 12,270 | todo |  |
-| `src/scene/materials/standard-material-options-builder.js` | 1 | 22,160 | todo |  |
-| `src/scene/materials/standard-material-options.js` | 1 | 3,442 | todo |  |
-| `src/scene/materials/standard-material-parameters.js` | 1 | 6,119 | todo |  |
-| `src/scene/materials/standard-material-textures.js` | 1 | 3,209 | todo |  |
-| `src/scene/materials/standard-material-validator.js` | 1 | 6,882 | todo |  |
-| `src/scene/materials/standard-material.js` | 1 | 109,680 | todo |  |
-| `src/scene/mesh-instance.js` | 1 | 78,339 | todo |  |
-| `src/scene/mesh.js` | 1 | 46,801 | todo |  |
-| `src/scene/model.js` | 1 | 6,383 | todo |  |
-| `src/scene/morph-instance.js` | 1 | 9,967 | todo |  |
-| `src/scene/morph-target.js` | 1 | 3,167 | todo |  |
-| `src/scene/morph.js` | 1 | 12,207 | todo |  |
-| `src/scene/particle-system/cpu-updater.js` | 1 | 19,593 | todo |  |
-| `src/scene/particle-system/gpu-updater.js` | 1 | 7,944 | todo |  |
-| `src/scene/particle-system/particle-emitter.js` | 1 | 47,390 | todo |  |
-| `src/scene/particle-system/particle-material.js` | 1 | 3,078 | todo |  |
-| `src/scene/picker-id.js` | 1 | 292 | todo |  |
-| `src/scene/render-view.js` | 1 | 5,673 | todo |  |
-| `src/scene/render.js` | 1 | 2,217 | todo |  |
-| `src/scene/renderer/culler.js` | 1 | 22,688 | todo |  |
-| `src/scene/renderer/forward-renderer.js` | 1 | 39,328 | todo |  |
-| `src/scene/renderer/frame-pass-multi-view.js` | 1 | 5,705 | todo |  |
-| `src/scene/renderer/frame-pass-postprocessing.js` | 1 | 689 | todo |  |
-| `src/scene/renderer/frame-pass-update-clustered.js` | 1 | 2,892 | todo |  |
-| `src/scene/renderer/layer-render-step.js` | 1 | 2,071 | todo |  |
-| `src/scene/renderer/light-camera.js` | 1 | 3,122 | todo |  |
-| `src/scene/renderer/mesh-instance-sorter.js` | 1 | 6,250 | todo |  |
-| `src/scene/renderer/render-pass-cookie-renderer.js` | 1 | 7,304 | todo |  |
-| `src/scene/renderer/render-pass-forward.js` | 1 | 28,286 | todo |  |
-| `src/scene/renderer/render-pass-shadow-directional.js` | 1 | 2,539 | todo |  |
-| `src/scene/renderer/render-pass-shadow-local-clustered.js` | 1 | 2,064 | todo |  |
-| `src/scene/renderer/render-pass-shadow-local-non-clustered.js` | 1 | 1,384 | todo |  |
-| `src/scene/renderer/renderer.js` | 1 | 57,839 | todo |  |
-| `src/scene/renderer/shadow-map-cache.js` | 1 | 2,139 | todo |  |
-| `src/scene/renderer/shadow-map.js` | 1 | 6,074 | todo |  |
-| `src/scene/renderer/shadow-renderer-directional.js` | 1 | 20,977 | todo |  |
-| `src/scene/renderer/shadow-renderer-local.js` | 1 | 6,018 | todo |  |
-| `src/scene/renderer/shadow-renderer.js` | 1 | 38,478 | todo |  |
-| `src/scene/renderer/view-textures.js` | 1 | 3,206 | todo |  |
-| `src/scene/renderer/world-clusters-allocator.js` | 1 | 7,100 | todo |  |
-| `src/scene/scene.js` | 1 | 37,393 | todo |  |
-| `src/scene/shader-lib/chunk-utils.js` | 1 | 686 | todo |  |
-| `src/scene/shader-lib/get-program-library.js` | 1 | 1,193 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/chunk-validation.js` | 1 | 5,068 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/bayer.js` | 1 | 923 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/clipPlanes.js` | 1 | 2,158 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/decode.js` | 1 | 1,313 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/encode.js` | 1 | 1,431 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/envAtlas.js` | 1 | 901 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/envProc.js` | 1 | 256 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/flat-normal.js` | 1 | 2,304 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/float-as-uint.js` | 1 | 1,269 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/fog.js` | 1 | 1,159 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/gamma.js` | 1 | 951 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/linearizeDepth.js` | 1 | 627 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/msdf.js` | 1 | 3,483 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/outputTex2D.js` | 1 | 141 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/pick.js` | 1 | 931 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/reversibleTonemap.js` | 1 | 900 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/scene-textures.js` | 1 | 1,946 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/screenDepth.js` | 1 | 2,716 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/shadow-caster.js` | 1 | 1,888 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/shadow-evsm-exponent.js` | 1 | 481 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/spherical.js` | 1 | 343 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemapping.js` | 1 | 767 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingAces.js` | 1 | 243 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingAces2.js` | 1 | 843 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingAgx.js` | 1 | 2,580 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingFilmic.js` | 1 | 473 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingHejl.js` | 1 | 377 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingLinear.js` | 1 | 93 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingNeutral.js` | 1 | 687 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingNone.js` | 1 | 77 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/vert/fullscreenQuad.js` | 1 | 197 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/vert/msdf.js` | 1 | 907 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/vert/normalCore.js` | 1 | 1,276 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/vert/quad.js` | 1 | 394 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/vert/skin.js` | 1 | 1,513 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/vert/skinBatch.js` | 1 | 712 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/vert/transform.js` | 1 | 2,082 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/vert/transformCore.js` | 1 | 1,879 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/common/vert/transformInstancing.js` | 1 | 278 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/frag/formats/containerCompactWrite.js` | 3 | 2,564 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/frag/formats/containerPackedWrite.js` | 3 | 1,625 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplat.js` | 3 | 4,113 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplatCopyToWorkbuffer.js` | 3 | 4,897 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplatModify.js` | 3 | 511 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplatPacking.js` | 3 | 1,166 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplatProcess.js` | 3 | 1,461 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplatSogCenters.js` | 3 | 721 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplatWorkBufferGeometry.js` | 3 | 4,209 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/varyings/gsplatVaryingDeclPS.js` | 3 | 238 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/varyings/gsplatVaryingDeclVS.js` | 3 | 247 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/compressed.js` | 3 | 2,669 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/compressedSH.js` | 3 | 1,504 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/containerCompactRead.js` | 3 | 2,360 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/containerDecl.js` | 3 | 304 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/containerFloatRead.js` | 3 | 300 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/containerPackedRead.js` | 3 | 1,729 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/containerRead.js` | 3 | 300 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/containerSimpleRead.js` | 3 | 249 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/sog.js` | 3 | 3,408 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/sogBlind.js` | 3 | 851 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/sogBlindField.js` | 3 | 336 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/sogSH.js` | 3 | 1,274 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/uncompressed.js` | 3 | 830 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/uncompressedSH.js` | 3 | 2,138 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplat.js` | 3 | 3,932 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatCenter.js` | 3 | 3,647 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatCommon.js` | 3 | 1,214 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatCopyInstancedQuad.js` | 3 | 1,692 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatCorner.js` | 3 | 6,896 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatEvalSH.js` | 3 | 3,634 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatFormat.js` | 3 | 89 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatHelpers.js` | 3 | 2,660 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatModify.js` | 3 | 1,163 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatOutput.js` | 3 | 988 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatQuatToMat3.js` | 3 | 742 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatSource.js` | 3 | 1,026 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatSplat.js` | 3 | 543 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatStreamDecl.js` | 3 | 409 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatStreamOutput.js` | 3 | 316 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatStructs.js` | 3 | 1,438 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/internal/frag/cookie-blit-2d.js` | 1 | 167 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/internal/frag/cookie-blit-cube.js` | 1 | 313 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/internal/frag/immediateLine.js` | 1 | 207 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/internal/frag/reproject.js` | 1 | 8,407 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/internal/morph/frag/morph.js` | 1 | 1,073 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/internal/morph/vert/morph.js` | 1 | 342 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/internal/vert/cookie-blit.js` | 1 | 288 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/internal/vert/immediateLine.js` | 1 | 330 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/internal/vert/reproject.js` | 1 | 258 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lightmapper/frag/bakeDirLmEnd.js` | 1 | 647 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lightmapper/frag/bakeLmEnd.js` | 1 | 891 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lightmapper/frag/bilateralDeNoise.js` | 1 | 3,444 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lightmapper/frag/dilate.js` | 1 | 1,001 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/TBN.js` | 1 | 2,122 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/ambient.js` | 1 | 1,337 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/aoDiffuseOcc.js` | 1 | 178 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/aoSpecOcc.js` | 1 | 1,192 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/base.js` | 1 | 266 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/baseNineSliced.js` | 1 | 213 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/baseNineSlicedTiled.js` | 1 | 236 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/blurVSM.js` | 1 | 645 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/clusteredLight.js` | 1 | 27,610 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/clusteredLightCookies.js` | 1 | 1,134 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/clusteredLightShadows.js` | 1 | 3,186 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/clusteredLightUtils.js` | 1 | 2,172 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/combine.js` | 1 | 842 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/cookie.js` | 1 | 1,646 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/cubeMapProject.js` | 1 | 754 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/cubeMapRotate.js` | 1 | 233 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/debug-output.js` | 1 | 798 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/debug-process-frontend.js` | 1 | 299 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/end.js` | 1 | 344 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/falloffInvSquared.js` | 1 | 563 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/falloffLinear.js` | 1 | 179 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/fresnelSchlick.js` | 1 | 1,047 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/iridescenceDiffraction.js` | 1 | 3,522 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lightDiffuseLambert.js` | 1 | 161 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lightDirPoint.js` | 1 | 104 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lightSheen.js` | 1 | 898 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lightSpecularAnisoGGX.js` | 1 | 1,587 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lightSpecularBlinn.js` | 1 | 662 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lightSpecularGGX.js` | 1 | 1,097 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/lightDeclaration.js` | 1 | 3,712 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/lightEvaluation.js` | 1 | 230 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/lightFunctionLight.js` | 1 | 12,086 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/lightFunctionShadow.js` | 1 | 9,916 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/lighting.js` | 1 | 1,848 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowCascades.js` | 1 | 1,604 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowEVSM.js` | 1 | 3,424 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowPCF1.js` | 1 | 655 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowPCF3.js` | 1 | 2,611 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowPCF5.js` | 1 | 2,229 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowPCSS.js` | 1 | 5,755 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowSoft.js` | 1 | 5,552 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/lightmapAdd.js` | 1 | 1,466 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/litMain.js` | 1 | 767 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/ltc.js` | 1 | 14,293 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/metalnessModulate.js` | 1 | 566 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/outline-declaration.js` | 1 | 88 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/outline-output.js` | 1 | 114 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/output.js` | 1 | 30 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/outputAlpha.js` | 1 | 329 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-forward/litForwardBackend.js` | 1 | 9,599 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-forward/litForwardDeclaration.js` | 1 | 1,773 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-forward/litForwardMain.js` | 1 | 1,799 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-forward/litForwardPostCode.js` | 1 | 2,587 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-forward/litForwardPreCode.js` | 1 | 678 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-other/litOtherMain.js` | 1 | 639 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-shadow/litShadowMain.js` | 1 | 2,558 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/reflDir.js` | 1 | 164 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/reflDirAniso.js` | 1 | 843 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionCC.js` | 1 | 162 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionCube.js` | 1 | 437 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionEnv.js` | 1 | 1,953 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionEnvHQ.js` | 1 | 990 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionPlanar.js` | 1 | 3,345 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionSheen.js` | 1 | 719 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionSphere.js` | 1 | 641 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/refractionCube.js` | 1 | 916 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/refractionDynamic.js` | 1 | 3,281 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/spot.js` | 1 | 275 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/startNineSliced.js` | 1 | 77 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/startNineSlicedTiled.js` | 1 | 498 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/twoSidedLighting.js` | 1 | 615 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/frag/viewDir.js` | 1 | 107 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/vert/litMain.js` | 1 | 3,497 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/vert/normal.js` | 1 | 228 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/vert/uv0.js` | 1 | 697 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/vert/uv1.js` | 1 | 77 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/vert/uvSet.js` | 1 | 185 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/vert/uvSetAttribute.js` | 1 | 164 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/vert/uvSetVarying.js` | 1 | 172 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/vert/uvTransform.js` | 1 | 280 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/lit/vert/uvTransformUniforms.js` | 1 | 169 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particle-shader.js` | 1 | 1,269 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particle-simulation.js` | 1 | 646 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particle.js` | 1 | 719 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particleInput.js` | 1 | 841 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particleOutput.js` | 1 | 577 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterAABB.js` | 1 | 795 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterEnd.js` | 1 | 51 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterInit.js` | 1 | 1,045 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterNoRespawn.js` | 1 | 154 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterOnStop.js` | 1 | 74 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterRespawn.js` | 1 | 196 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterSphere.js` | 1 | 621 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterStart.js` | 1 | 2,932 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_blendAdd.js` | 1 | 167 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_blendMultiply.js` | 1 | 117 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_blendNormal.js` | 1 | 57 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_end.js` | 1 | 147 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_halflambert.js` | 1 | 169 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_lambert.js` | 1 | 121 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_lighting.js` | 1 | 275 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_normalMap.js` | 1 | 199 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_soft.js` | 1 | 198 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle-shader.js` | 1 | 2,118 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle.js` | 1 | 3,156 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particleAnimFrameClamp.js` | 1 | 139 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particleAnimFrameLoop.js` | 1 | 145 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particleAnimTex.js` | 1 | 560 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_TBN.js` | 1 | 259 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_billboard.js` | 1 | 131 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_cpu.js` | 1 | 3,353 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_cpu_end.js` | 1 | 566 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_customFace.js` | 1 | 132 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_end.js` | 1 | 553 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_init.js` | 1 | 1,564 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_localShift.js` | 1 | 93 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_mesh.js` | 1 | 219 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_normal.js` | 1 | 92 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_pointAlong.js` | 1 | 171 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_soft.js` | 1 | 69 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_stretch.js` | 1 | 349 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_wrap.js` | 1 | 271 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/render-pass/frag/compose/compose.js` | 1 | 3,241 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/render-pass/frag/scene-depth-read.js` | 1 | 1,958 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/skybox/frag/skybox.js` | 1 | 3,377 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/skybox/vert/skybox.js` | 1 | 2,420 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/alphaTest.js` | 1 | 116 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/anisotropy.js` | 1 | 910 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/ao.js` | 1 | 934 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/clearCoat.js` | 1 | 440 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/clearCoatGloss.js` | 1 | 607 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/clearCoatNormal.js` | 1 | 517 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/detailModes.js` | 1 | 686 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/diffuse.js` | 1 | 921 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/diffuseTransmission.js` | 1 | 603 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/diffuseTransmissionColor.js` | 1 | 718 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/emissive.js` | 1 | 662 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/gloss.js` | 1 | 610 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/ior.js` | 1 | 216 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/iridescence.js` | 1 | 481 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/iridescenceThickness.js` | 1 | 696 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/lightmap.js` | 1 | 782 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/litShaderArgs.js` | 1 | 1,928 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/litShaderCore.js` | 1 | 636 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/metalness.js` | 1 | 568 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/normalMap.js` | 1 | 1,162 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/opacity-dither.js` | 1 | 1,925 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/opacity.js` | 1 | 557 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/parallax.js` | 1 | 14,276 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/sheen.js` | 1 | 460 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/sheenGloss.js` | 1 | 604 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/specular.js` | 1 | 620 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/specularityFactor.js` | 1 | 705 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/stdDeclaration.js` | 1 | 6,880 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/stdFrontEnd.js` | 1 | 7,778 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/thickness.js` | 1 | 537 | todo |  |
-| `src/scene/shader-lib/glsl/chunks/standard/frag/transmission.js` | 1 | 587 | todo |  |
-| `src/scene/shader-lib/glsl/collections/compose-chunks-glsl.js` | 1 | 1,271 | todo |  |
-| `src/scene/shader-lib/glsl/collections/gsplat-chunks-glsl.js` | 3 | 2,643 | todo |  |
-| `src/scene/shader-lib/glsl/collections/particle-chunks-glsl.js` | 1 | 4,290 | todo |  |
-| `src/scene/shader-lib/glsl/collections/shader-chunks-glsl.js` | 1 | 15,681 | todo |  |
-| `src/scene/shader-lib/program-library.js` | 1 | 6,713 | todo |  |
-| `src/scene/shader-lib/programs/lit-options-utils.js` | 1 | 1,360 | todo |  |
-| `src/scene/shader-lib/programs/lit-shader-options.js` | 1 | 7,221 | todo |  |
-| `src/scene/shader-lib/programs/lit-shader.js` | 1 | 29,222 | todo |  |
-| `src/scene/shader-lib/programs/lit.js` | 1 | 3,162 | todo |  |
-| `src/scene/shader-lib/programs/particle.js` | 1 | 3,934 | todo |  |
-| `src/scene/shader-lib/programs/shader-generator-shader.js` | 1 | 5,957 | todo |  |
-| `src/scene/shader-lib/programs/shader-generator.js` | 1 | 472 | todo |  |
-| `src/scene/shader-lib/programs/standard.js` | 1 | 24,707 | todo |  |
-| `src/scene/shader-lib/shader-chunk-map.js` | 1 | 5,034 | todo |  |
-| `src/scene/shader-lib/shader-chunks.js` | 1 | 4,673 | todo |  |
-| `src/scene/shader-lib/shader-utils.js` | 1 | 14,399 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/comp/dispatch-core.js` | 1 | 412 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/comp/indirect-core.js` | 1 | 797 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/comp/sort-indirect-args.js` | 1 | 2,216 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/bayer.js` | 1 | 1,038 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/clipPlanes.js` | 1 | 2,254 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/decode.js` | 1 | 1,312 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/encode.js` | 1 | 1,441 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/envAtlas.js` | 1 | 948 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/envProc.js` | 1 | 274 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/flat-normal.js` | 1 | 2,351 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/float-as-uint.js` | 1 | 1,286 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/fog.js` | 1 | 1,268 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/gamma.js` | 1 | 1,023 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/linearizeDepth.js` | 1 | 678 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/msdf.js` | 1 | 4,433 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/outputTex2D.js` | 1 | 300 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/pick.js` | 1 | 1,002 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/reversibleTonemap.js` | 1 | 918 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/scene-textures.js` | 1 | 2,038 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/screenDepth.js` | 1 | 2,898 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/shadow-caster.js` | 1 | 1,929 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/shadow-evsm-exponent.js` | 1 | 479 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/spherical.js` | 1 | 391 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemapping.js` | 1 | 941 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingAces.js` | 1 | 289 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingAces2.js` | 1 | 946 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingAgx.js` | 1 | 2,707 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingFilmic.js` | 1 | 520 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingHejl.js` | 1 | 498 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingLinear.js` | 1 | 102 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingNeutral.js` | 1 | 718 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingNone.js` | 1 | 86 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/shared/fogMath.js` | 1 | 437 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/vert/fullscreenQuad.js` | 1 | 323 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/vert/meshInstanceStorage.js` | 1 | 865 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/vert/msdf.js` | 1 | 1,134 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/vert/normalCore.js` | 1 | 1,787 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/vert/quad.js` | 1 | 514 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/vert/skin.js` | 1 | 1,548 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/vert/skinBatch.js` | 1 | 756 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/vert/transform.js` | 1 | 2,286 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/vert/transformCore.js` | 1 | 3,288 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/common/vert/transformInstancing.js` | 1 | 306 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-common.js` | 3 | 10,562 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-interval-cull.js` | 3 | 3,447 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-interval-scatter.js` | 3 | 2,173 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-project-common.js` | 3 | 3,063 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-projector-write-indirect-args.js` | 3 | 2,311 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-projector.js` | 3 | 14,110 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-shadow-cull.js` | 3 | 6,123 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-shadow-indirect-args.js` | 3 | 1,574 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-write-indirect-args.js` | 3 | 3,786 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/formats/containerCompactWrite.js` | 3 | 2,556 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/formats/containerPackedWrite.js` | 3 | 1,327 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplat.js` | 3 | 5,628 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplatCopyToWorkbuffer.js` | 3 | 5,907 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplatModify.js` | 3 | 552 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplatPacking.js` | 3 | 822 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplatProcess.js` | 3 | 1,670 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplatSogCenters.js` | 3 | 867 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplatWorkBufferGeometry.js` | 3 | 4,320 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/varyings/gsplatVaryingCacheReadVS.js` | 3 | 220 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/varyings/gsplatVaryingCacheWriteCS.js` | 3 | 188 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/varyings/gsplatVaryingDeclCS.js` | 3 | 340 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/varyings/gsplatVaryingDeclPS.js` | 3 | 267 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/varyings/gsplatVaryingDeclVS.js` | 3 | 397 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/varyings/gsplatVaryingFlushVS.js` | 3 | 182 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/compressed.js` | 3 | 2,915 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/compressedSH.js` | 3 | 1,711 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/containerCompactRead.js` | 3 | 2,370 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/containerDecl.js` | 3 | 364 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/containerFloatRead.js` | 3 | 328 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/containerPackedRead.js` | 3 | 1,803 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/containerRead.js` | 3 | 328 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/containerSimpleRead.js` | 3 | 279 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/sog.js` | 3 | 3,694 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/sogBlind.js` | 3 | 860 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/sogBlindField.js` | 3 | 341 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/sogSH.js` | 3 | 2,603 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/uncompressed.js` | 3 | 906 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/uncompressedSH.js` | 3 | 4,104 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplat.js` | 3 | 5,261 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatCenter.js` | 3 | 3,570 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatCommon.js` | 3 | 1,317 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatComputeSplat.js` | 3 | 420 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatComputeStreamDecl.js` | 3 | 610 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatCopyInstancedQuad.js` | 3 | 2,105 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatCorner.js` | 3 | 7,661 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatEvalSH.js` | 3 | 4,045 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatFormat.js` | 3 | 89 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatHelpers.js` | 3 | 2,675 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatHybrid.js` | 3 | 10,307 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatModify.js` | 3 | 1,209 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatOutput.js` | 3 | 996 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatQuatToMat3.js` | 3 | 798 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatSource.js` | 3 | 1,494 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatSplat.js` | 3 | 580 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatStreamDecl.js` | 3 | 444 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatStreamOutput.js` | 3 | 407 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatStructs.js` | 3 | 1,421 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/internal/frag/cookie-blit-2d.js` | 1 | 356 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/internal/frag/cookie-blit-cube.js` | 1 | 514 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/internal/frag/immediateLine.js` | 1 | 317 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/internal/frag/reproject.js` | 1 | 9,419 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/internal/morph/frag/morph.js` | 1 | 1,018 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/internal/morph/vert/morph.js` | 1 | 483 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/internal/vert/cookie-blit.js` | 1 | 401 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/internal/vert/immediateLine.js` | 1 | 488 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/internal/vert/reproject.js` | 1 | 396 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lightmapper/frag/bakeDirLmEnd.js` | 1 | 801 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lightmapper/frag/bakeLmEnd.js` | 1 | 1,179 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lightmapper/frag/bilateralDeNoise.js` | 1 | 3,820 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lightmapper/frag/dilate.js` | 1 | 1,529 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/TBN.js` | 1 | 2,304 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/ambient.js` | 1 | 1,542 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/aoDiffuseOcc.js` | 1 | 217 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/aoSpecOcc.js` | 1 | 1,277 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/base.js` | 1 | 143 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/baseNineSliced.js` | 1 | 214 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/baseNineSlicedTiled.js` | 1 | 237 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/blurVSM.js` | 1 | 875 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/clusteredLight.js` | 1 | 28,922 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/clusteredLightCookies.js` | 1 | 1,281 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/clusteredLightShadows.js` | 1 | 3,770 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/clusteredLightUtils.js` | 1 | 2,564 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/combine.js` | 1 | 1,055 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/cubeMapProject.js` | 1 | 869 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/cubeMapRotate.js` | 1 | 254 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/debug-output.js` | 1 | 810 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/debug-process-frontend.js` | 1 | 335 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/end.js` | 1 | 353 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/falloffInvSquared.js` | 1 | 606 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/falloffLinear.js` | 1 | 187 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/fresnelSchlick.js` | 1 | 1,099 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/iridescenceDiffraction.js` | 1 | 3,903 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightDiffuseLambert.js` | 1 | 171 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightDirPoint.js` | 1 | 113 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightSheen.js` | 1 | 950 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightSpecularAnisoGGX.js` | 1 | 1,713 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightSpecularBlinn.js` | 1 | 692 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightSpecularGGX.js` | 1 | 1,160 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/lightDeclaration.js` | 1 | 3,979 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/lightEvaluation.js` | 1 | 230 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/lightFunctionLight.js` | 1 | 12,987 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/lightFunctionShadow.js` | 1 | 10,898 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/lighting.js` | 1 | 2,035 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/shadowCascades.js` | 1 | 1,757 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/shadowEVSM.js` | 1 | 3,978 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/shadowPCF1.js` | 1 | 948 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/shadowPCF3.js` | 1 | 3,447 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/shadowPCF5.js` | 1 | 2,926 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/shadowSoft.js` | 1 | 6,088 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightmapAdd.js` | 1 | 1,569 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/litMain.js` | 1 | 767 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/ltc.js` | 1 | 15,319 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/metalnessModulate.js` | 1 | 567 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/outline-declaration.js` | 1 | 90 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/outline-output.js` | 1 | 141 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/output.js` | 1 | 30 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/outputAlpha.js` | 1 | 375 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-forward/litForwardBackend.js` | 1 | 10,176 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-forward/litForwardDeclaration.js` | 1 | 2,138 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-forward/litForwardMain.js` | 1 | 1,924 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-forward/litForwardPostCode.js` | 1 | 2,587 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-forward/litForwardPreCode.js` | 1 | 678 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-other/litOtherMain.js` | 1 | 747 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-shadow/litShadowMain.js` | 1 | 2,754 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflDir.js` | 1 | 169 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflDirAniso.js` | 1 | 902 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionCC.js` | 1 | 175 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionCube.js` | 1 | 551 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionEnv.js` | 1 | 2,240 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionEnvHQ.js` | 1 | 1,226 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionPlanar.js` | 1 | 3,615 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionSheen.js` | 1 | 886 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionSphere.js` | 1 | 879 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/refractionCube.js` | 1 | 948 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/refractionDynamic.js` | 1 | 3,415 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/spot.js` | 1 | 283 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/startNineSliced.js` | 1 | 78 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/startNineSlicedTiled.js` | 1 | 571 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/twoSidedLighting.js` | 1 | 612 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/frag/viewDir.js` | 1 | 113 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/vert/litMain.js` | 1 | 4,074 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/vert/normal.js` | 1 | 257 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/vert/uv0.js` | 1 | 736 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/vert/uv1.js` | 1 | 84 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/vert/uvSet.js` | 1 | 191 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/vert/uvSetAttribute.js` | 1 | 166 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/vert/uvSetVarying.js` | 1 | 179 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/vert/uvTransform.js` | 1 | 306 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/lit/vert/uvTransformUniforms.js` | 1 | 173 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle-shader.js` | 1 | 1,412 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle-simulation.js` | 1 | 646 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle.js` | 1 | 938 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleInput.js` | 1 | 501 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleOutput.js` | 1 | 207 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterAABB.js` | 1 | 940 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterEnd.js` | 1 | 83 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterInit.js` | 1 | 1,087 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterNoRespawn.js` | 1 | 187 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterOnStop.js` | 1 | 82 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterRespawn.js` | 1 | 282 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterSphere.js` | 1 | 790 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterStart.js` | 1 | 3,955 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_blendAdd.js` | 1 | 192 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_blendMultiply.js` | 1 | 130 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_blendNormal.js` | 1 | 73 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_end.js` | 1 | 167 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_halflambert.js` | 1 | 203 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_lambert.js` | 1 | 133 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_lighting.js` | 1 | 344 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_normalMap.js` | 1 | 370 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_soft.js` | 1 | 222 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle-shader.js` | 1 | 2,186 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle.js` | 1 | 4,362 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particleAnimFrameClamp.js` | 1 | 173 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particleAnimFrameLoop.js` | 1 | 183 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particleAnimTex.js` | 1 | 847 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_TBN.js` | 1 | 585 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_billboard.js` | 1 | 238 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_cpu.js` | 1 | 3,889 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_cpu_end.js` | 1 | 642 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_customFace.js` | 1 | 239 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_end.js` | 1 | 623 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_init.js` | 1 | 1,524 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_localShift.js` | 1 | 98 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_mesh.js` | 1 | 381 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_normal.js` | 1 | 103 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_pointAlong.js` | 1 | 171 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_soft.js` | 1 | 76 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_stretch.js` | 1 | 515 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_wrap.js` | 1 | 333 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/radix-sort/compute-prefix-sum.js` | 1 | 3,449 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/radix-sort/compute-radix-sort-4bit.js` | 1 | 2,561 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/radix-sort/compute-radix-sort-reorder.js` | 1 | 4,316 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/radix-sort/onesweep-binning.js` | 1 | 19,389 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/radix-sort/onesweep-global-hist.js` | 1 | 9,021 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/radix-sort/onesweep-scan.js` | 1 | 3,265 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/render-pass/frag/compose/compose.js` | 1 | 3,489 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/render-pass/frag/scene-depth-read.js` | 1 | 2,136 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/skybox/frag/skybox.js` | 1 | 4,202 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/skybox/vert/skybox.js` | 1 | 2,987 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/alphaTest.js` | 1 | 136 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/anisotropy.js` | 1 | 979 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/ao.js` | 1 | 1,031 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/clearCoat.js` | 1 | 516 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/clearCoatGloss.js` | 1 | 690 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/clearCoatNormal.js` | 1 | 580 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/detailModes.js` | 1 | 753 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/diffuse.js` | 1 | 1,043 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/diffuseTransmission.js` | 1 | 704 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/diffuseTransmissionColor.js` | 1 | 840 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/emissive.js` | 1 | 744 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/gloss.js` | 1 | 708 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/ior.js` | 1 | 225 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/iridescence.js` | 1 | 557 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/iridescenceThickness.js` | 1 | 781 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/lightmap.js` | 1 | 943 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/litShaderArgs.js` | 1 | 2,259 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/litShaderCore.js` | 1 | 527 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/metalness.js` | 1 | 658 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/normalMap.js` | 1 | 1,329 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/opacity-dither.js` | 1 | 2,100 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/opacity.js` | 1 | 624 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/parallax.js` | 1 | 14,790 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/sheen.js` | 1 | 528 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/sheenGloss.js` | 1 | 683 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/specular.js` | 1 | 725 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/specularityFactor.js` | 1 | 818 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/stdDeclaration.js` | 1 | 8,923 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/stdFrontEnd.js` | 1 | 7,819 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/thickness.js` | 1 | 619 | todo |  |
-| `src/scene/shader-lib/wgsl/chunks/standard/frag/transmission.js` | 1 | 665 | todo |  |
-| `src/scene/shader-lib/wgsl/collections/compose-chunks-wgsl.js` | 1 | 1,271 | todo |  |
-| `src/scene/shader-lib/wgsl/collections/gsplat-chunks-wgsl.js` | 3 | 2,731 | todo |  |
-| `src/scene/shader-lib/wgsl/collections/particle-chunks-wgsl.js` | 1 | 4,290 | todo |  |
-| `src/scene/shader-lib/wgsl/collections/shader-chunks-wgsl.js` | 1 | 15,979 | todo |  |
-| `src/scene/shader-pass.js` | 1 | 6,178 | todo |  |
-| `src/scene/skin-instance-cache.js` | 1 | 5,032 | todo |  |
-| `src/scene/skin-instance.js` | 1 | 5,854 | todo |  |
-| `src/scene/skin.js` | 1 | 981 | todo |  |
-| `src/scene/skybox/sky-geometry.js` | 1 | 1,172 | todo |  |
-| `src/scene/skybox/sky-mesh.js` | 1 | 4,513 | todo |  |
-| `src/scene/skybox/sky.js` | 1 | 8,800 | todo |  |
-| `src/scene/sprite.js` | 1 | 11,510 | todo |  |
-| `src/scene/texture-atlas.js` | 1 | 4,119 | todo |  |
+Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<lane>.status.json` on `main`):
+
+| Lane | verified | converted | todo | total |
+| --- | ---: | ---: | ---: | ---: |
+| graphics | 0 / 0 | 0 / 0 | 96 / 945,956 | 96 / 945,956 |
+| shaderlib | 0 / 0 | 0 / 0 | 564 / 1,343,570 | 564 / 1,343,570 |
+| scene | 0 / 0 | 0 / 0 | 103 / 1,229,493 | 103 / 1,229,493 |
+| components | 0 / 0 | 0 / 0 | 62 / 1,250,286 | 62 / 1,250,286 |
+| framework | 0 / 0 | 0 / 0 | 163 / 1,228,493 | 163 / 1,228,493 |
+| extras | 0 / 0 | 0 / 0 | 220 / 1,715,523 | 220 / 1,715,523 |
+| next | 0 / 0 | 0 / 0 | 102 / 1,408,567 | 102 / 1,408,567 |
+| integrator | 0 / 0 | 17 / 242,659 | 64 / 333,147 | 81 / 575,806 |
+
+| Upstream file | Phase | Source bytes | Status | Evidence | Lane |
+| --- | ---: | ---: | --- | --- | --- |
+| `src/core/array-utils.js` | 1 | 370 | todo |  | integrator |
+| `src/core/block-allocator.js` | 1 | 24,558 | todo |  | integrator |
+| `src/core/constants.js` | 1 | 3,574 | todo |  | integrator |
+| `src/core/core.js` | 1 | 1,213 | todo |  | integrator |
+| `src/core/debug.js` | 1 | 6,159 | todo |  | integrator |
+| `src/core/event-handle.js` | 1 | 3,206 | converted | upstream suite; diff events+tags 249,489 checks | integrator |
+| `src/core/event-handler.js` | 1 | 13,156 | converted | upstream suite; diff events+tags 249,489 checks | integrator |
+| `src/core/guid.js` | 1 | 608 | todo |  | integrator |
+| `src/core/hash.js` | 1 | 1,304 | todo |  | integrator |
+| `src/core/indexed-list.js` | 1 | 2,499 | todo |  | integrator |
+| `src/core/map-utils.js` | 1 | 1,185 | todo |  | integrator |
+| `src/core/math/bit-packing.js` | 1 | 2,164 | todo | LilScript written (src/core/math/bit-packing.lil); internal, wired when its importer converts | integrator |
+| `src/core/math/blue-noise.js` | 1 | 6,608 | todo | LilScript written (src/core/math/blue-noise.lil, diff 94,657 checks on an internal build); internal, wired when its importer converts | integrator |
+| `src/core/math/color.js` | 1 | 14,848 | converted | upstream suite; diff 60,130 checks | integrator |
+| `src/core/math/constants.js` | 1 | 479 | converted | upstream suite; diff via curve | integrator |
+| `src/core/math/curve-evaluator.js` | 1 | 6,732 | converted | internal; diff via curve+curve-set | integrator |
+| `src/core/math/curve-set.js` | 1 | 9,692 | converted | upstream suite; diff curve+curve-set 265,953 checks | integrator |
+| `src/core/math/curve.js` | 1 | 8,342 | converted | upstream suite; diff curve+curve-set 265,953 checks | integrator |
+| `src/core/math/float-packing.js` | 1 | 3,594 | converted | upstream suite; diff float-packing+kernel 600,241 checks | integrator |
+| `src/core/math/kernel.js` | 1 | 2,239 | converted | upstream suite; diff float-packing+kernel 600,241 checks | integrator |
+| `src/core/math/mat3.js` | 1 | 12,105 | converted | upstream suite; diff 60,044 checks | integrator |
+| `src/core/math/mat4.js` | 1 | 41,217 | converted | upstream suite; diff 66,085 checks | integrator |
+| `src/core/math/math.js` | 1 | 11,617 | converted | upstream suite (redirected); diff vec3+math 58,859 checks | integrator |
+| `src/core/math/quat.js` | 1 | 30,746 | converted | upstream suite; diff 60,072 checks | integrator |
+| `src/core/math/random.js` | 1 | 4,453 | todo | LilScript written (src/core/math/random.lil); internal, wired when its importer converts | integrator |
+| `src/core/math/vec2.js` | 1 | 25,753 | converted | upstream suite; diff 45,110 checks | integrator |
+| `src/core/math/vec3.js` | 1 | 27,006 | converted | upstream suite (redirected); diff vec3+math 58,859 checks | integrator |
+| `src/core/math/vec4.js` | 1 | 24,185 | converted | upstream suite; diff 40,087 checks | integrator |
+| `src/core/numeric-ids.js` | 1 | 411 | todo |  | integrator |
+| `src/core/object-pool.js` | 1 | 1,864 | todo |  | integrator |
+| `src/core/path.js` | 1 | 6,887 | todo |  | integrator |
+| `src/core/platform.js` | 1 | 4,273 | todo |  | integrator |
+| `src/core/preprocessor.js` | 1 | 30,000 | todo |  | graphics |
+| `src/core/read-stream.js` | 1 | 3,834 | todo |  | integrator |
+| `src/core/ref-counted-cache.js` | 1 | 1,660 | todo |  | integrator |
+| `src/core/ref-counted-key-cache.js` | 1 | 2,855 | todo |  | integrator |
+| `src/core/ref-counted-object.js` | 1 | 557 | todo |  | integrator |
+| `src/core/secure-context-warning.js` | 1 | 824 | todo |  | integrator |
+| `src/core/set-utils.js` | 1 | 741 | todo |  | integrator |
+| `src/core/shape/bounding-box.js` | 1 | 17,828 | todo |  | integrator |
+| `src/core/shape/bounding-sphere.js` | 1 | 4,663 | todo |  | integrator |
+| `src/core/shape/frustum.js` | 1 | 13,461 | todo |  | integrator |
+| `src/core/shape/oriented-box.js` | 1 | 4,658 | todo |  | integrator |
+| `src/core/shape/plane.js` | 1 | 5,045 | todo |  | integrator |
+| `src/core/shape/ray.js` | 1 | 2,794 | todo |  | integrator |
+| `src/core/shape/tri.js` | 1 | 4,254 | todo |  | integrator |
+| `src/core/sort.js` | 1 | 550 | todo |  | integrator |
+| `src/core/sorted-loop-array.js` | 1 | 4,427 | todo |  | integrator |
+| `src/core/string-ids.js` | 1 | 655 | todo |  | integrator |
+| `src/core/string.js` | 1 | 7,579 | todo |  | integrator |
+| `src/core/tags-cache.js` | 1 | 4,406 | todo |  | integrator |
+| `src/core/tags.js` | 1 | 7,742 | converted | upstream suite; diff events+tags 249,489 checks | integrator |
+| `src/core/time.js` | 1 | 359 | todo |  | integrator |
+| `src/core/tracing.js` | 1 | 2,315 | todo |  | integrator |
+| `src/core/uri.js` | 1 | 4,883 | todo |  | integrator |
+| `src/core/wasm-module.js` | 1 | 7,035 | todo |  | integrator |
+| `src/deprecated/deprecated.js` | 1 | 14,970 | todo |  | extras |
+| `src/extras/effects/auto-exposure/auto-exposure-effect.js` | 1 | 15,100 | todo |  | extras |
+| `src/extras/effects/auto-exposure/auto-exposure-metering.js` | 1 | 1,518 | todo |  | extras |
+| `src/extras/effects/auto-exposure/glsl/compose-ps.js` | 1 | 2,130 | todo |  | extras |
+| `src/extras/effects/auto-exposure/glsl/histogram-ps.js` | 1 | 1,688 | todo |  | extras |
+| `src/extras/effects/auto-exposure/glsl/meter-ps.js` | 1 | 2,265 | todo |  | extras |
+| `src/extras/effects/auto-exposure/glsl/sum-ps.js` | 1 | 491 | todo |  | extras |
+| `src/extras/effects/auto-exposure/passes/frame-pass-luminance-histogram.js` | 1 | 9,229 | todo |  | extras |
+| `src/extras/effects/auto-exposure/passes/render-pass-histogram-step.js` | 1 | 3,076 | todo |  | extras |
+| `src/extras/effects/auto-exposure/wgsl/compose-ps.js` | 1 | 2,282 | todo |  | extras |
+| `src/extras/effects/auto-exposure/wgsl/histogram-ps.js` | 1 | 1,798 | todo |  | extras |
+| `src/extras/effects/auto-exposure/wgsl/meter-ps.js` | 1 | 2,489 | todo |  | extras |
+| `src/extras/effects/auto-exposure/wgsl/sum-ps.js` | 1 | 603 | todo |  | extras |
+| `src/extras/effects/bloom/bloom-effect.js` | 1 | 6,124 | todo |  | extras |
+| `src/extras/effects/bloom/glsl/compose-ps.js` | 1 | 458 | todo |  | extras |
+| `src/extras/effects/bloom/passes/frame-pass-bloom.js` | 1 | 8,142 | todo |  | extras |
+| `src/extras/effects/bloom/wgsl/compose-ps.js` | 1 | 574 | todo |  | extras |
+| `src/extras/effects/cas/cas-effect.js` | 1 | 2,230 | todo |  | extras |
+| `src/extras/effects/cas/glsl/compose-ps.js` | 1 | 1,947 | todo |  | extras |
+| `src/extras/effects/cas/wgsl/compose-ps.js` | 1 | 2,226 | todo |  | extras |
+| `src/extras/effects/color-enhance/color-enhance-effect.js` | 1 | 3,169 | todo |  | extras |
+| `src/extras/effects/color-enhance/glsl/compose-ps.js` | 1 | 3,249 | todo |  | extras |
+| `src/extras/effects/color-enhance/wgsl/compose-ps.js` | 1 | 3,384 | todo |  | extras |
+| `src/extras/effects/color-lut/color-lut-effect.js` | 1 | 5,434 | todo |  | extras |
+| `src/extras/effects/color-lut/glsl/compose-ps.js` | 1 | 3,876 | todo |  | extras |
+| `src/extras/effects/color-lut/wgsl/compose-ps.js` | 1 | 4,217 | todo |  | extras |
+| `src/extras/effects/dof/dof-effect.js` | 1 | 5,144 | todo |  | extras |
+| `src/extras/effects/dof/glsl/blur-ps.js` | 1 | 2,218 | todo |  | extras |
+| `src/extras/effects/dof/glsl/coc-ps.js` | 1 | 773 | todo |  | extras |
+| `src/extras/effects/dof/glsl/compose-ps.js` | 1 | 1,939 | todo |  | extras |
+| `src/extras/effects/dof/passes/frame-pass-dof.js` | 1 | 7,638 | todo |  | extras |
+| `src/extras/effects/dof/passes/render-pass-coc.js` | 1 | 2,427 | todo |  | extras |
+| `src/extras/effects/dof/passes/render-pass-dof-blur.js` | 1 | 5,017 | todo |  | extras |
+| `src/extras/effects/dof/wgsl/blur-ps.js` | 1 | 2,609 | todo |  | extras |
+| `src/extras/effects/dof/wgsl/coc-ps.js` | 1 | 843 | todo |  | extras |
+| `src/extras/effects/dof/wgsl/compose-ps.js` | 1 | 2,194 | todo |  | extras |
+| `src/extras/effects/dynamic-sky/dynamic-sky-effect.js` | 1 | 78,438 | todo |  | extras |
+| `src/extras/effects/dynamic-sky/dynamic-sky-noise.js` | 1 | 17,644 | todo |  | extras |
+| `src/extras/effects/dynamic-sky/glsl/atmosphere-ps.js` | 1 | 7,639 | todo |  | extras |
+| `src/extras/effects/dynamic-sky/glsl/bake-ps.js` | 1 | 1,982 | todo |  | extras |
+| `src/extras/effects/dynamic-sky/glsl/cloud-buffer-ps.js` | 1 | 1,696 | todo |  | extras |
+| `src/extras/effects/dynamic-sky/glsl/clouds-ps.js` | 1 | 15,986 | todo |  | extras |
+| `src/extras/effects/dynamic-sky/glsl/haze-fog-ps.js` | 1 | 1,243 | todo |  | extras |
+| `src/extras/effects/dynamic-sky/glsl/haze-ps.js` | 1 | 2,119 | todo |  | extras |
+| `src/extras/effects/dynamic-sky/glsl/lighting-blend-ps.js` | 1 | 913 | todo |  | extras |
+| `src/extras/effects/dynamic-sky/glsl/sky-ps.js` | 1 | 4,469 | todo |  | extras |
+| `src/extras/effects/dynamic-sky/passes/frame-pass-dynamic-sky-lighting.js` | 1 | 903 | todo |  | extras |
+| `src/extras/effects/dynamic-sky/passes/render-pass-dynamic-sky-clouds.js` | 1 | 1,011 | todo |  | extras |
+| `src/extras/effects/dynamic-sky/wgsl/atmosphere-ps.js` | 1 | 5,580 | todo |  | extras |
+| `src/extras/effects/dynamic-sky/wgsl/bake-ps.js` | 1 | 1,698 | todo |  | extras |
+| `src/extras/effects/dynamic-sky/wgsl/cloud-buffer-ps.js` | 1 | 1,256 | todo |  | extras |
+| `src/extras/effects/dynamic-sky/wgsl/clouds-ps.js` | 1 | 11,426 | todo |  | extras |
+| `src/extras/effects/dynamic-sky/wgsl/haze-fog-ps.js` | 1 | 1,303 | todo |  | extras |
+| `src/extras/effects/dynamic-sky/wgsl/haze-ps.js` | 1 | 2,253 | todo |  | extras |
+| `src/extras/effects/dynamic-sky/wgsl/lighting-blend-ps.js` | 1 | 753 | todo |  | extras |
+| `src/extras/effects/dynamic-sky/wgsl/sky-ps.js` | 1 | 3,487 | todo |  | extras |
+| `src/extras/effects/fringing/fringing-effect.js` | 1 | 1,756 | todo |  | extras |
+| `src/extras/effects/fringing/glsl/compose-ps.js` | 1 | 433 | todo |  | extras |
+| `src/extras/effects/fringing/wgsl/compose-ps.js` | 1 | 538 | todo |  | extras |
+| `src/extras/effects/grading/glsl/compose-ps.js` | 1 | 1,078 | todo |  | extras |
+| `src/extras/effects/grading/grading-effect.js` | 1 | 4,921 | todo |  | extras |
+| `src/extras/effects/grading/wgsl/compose-ps.js` | 1 | 1,257 | todo |  | extras |
+| `src/extras/effects/lens-flare/glsl/compose-ps.js` | 1 | 489 | todo |  | extras |
+| `src/extras/effects/lens-flare/glsl/occlusion-ps.js` | 1 | 2,313 | todo |  | extras |
+| `src/extras/effects/lens-flare/glsl/shape-ps.js` | 1 | 503 | todo |  | extras |
+| `src/extras/effects/lens-flare/glsl/sprite-ps.js` | 1 | 636 | todo |  | extras |
+| `src/extras/effects/lens-flare/glsl/sprite-vs.js` | 1 | 2,574 | todo |  | extras |
+| `src/extras/effects/lens-flare/lens-flare-effect.js` | 1 | 20,330 | todo |  | extras |
+| `src/extras/effects/lens-flare/lens-flare-shapes.js` | 1 | 8,248 | todo |  | extras |
+| `src/extras/effects/lens-flare/lens-flare.js` | 1 | 8,526 | todo |  | extras |
+| `src/extras/effects/lens-flare/passes/frame-pass-lens-flare.js` | 1 | 7,710 | todo |  | extras |
+| `src/extras/effects/lens-flare/passes/render-pass-lens-flare-occlusion.js` | 1 | 3,393 | todo |  | extras |
+| `src/extras/effects/lens-flare/passes/render-pass-lens-flare-sprites.js` | 1 | 3,809 | todo |  | extras |
+| `src/extras/effects/lens-flare/wgsl/compose-ps.js` | 1 | 605 | todo |  | extras |
+| `src/extras/effects/lens-flare/wgsl/occlusion-ps.js` | 1 | 2,455 | todo |  | extras |
+| `src/extras/effects/lens-flare/wgsl/shape-ps.js` | 1 | 712 | todo |  | extras |
+| `src/extras/effects/lens-flare/wgsl/sprite-ps.js` | 1 | 831 | todo |  | extras |
+| `src/extras/effects/lens-flare/wgsl/sprite-vs.js` | 1 | 2,766 | todo |  | extras |
+| `src/extras/effects/smaa/glsl/blend-ps.js` | 1 | 3,180 | todo |  | extras |
+| `src/extras/effects/smaa/glsl/compose-ps.js` | 1 | 1,033 | todo |  | extras |
+| `src/extras/effects/smaa/glsl/edge-ps.js` | 1 | 2,860 | todo |  | extras |
+| `src/extras/effects/smaa/glsl/weights-ps.js` | 1 | 12,435 | todo |  | extras |
+| `src/extras/effects/smaa/passes/frame-pass-smaa.js` | 1 | 8,770 | todo |  | extras |
+| `src/extras/effects/smaa/passes/render-pass-smaa.js` | 1 | 2,617 | todo |  | extras |
+| `src/extras/effects/smaa/smaa-effect.js` | 1 | 6,392 | todo |  | extras |
+| `src/extras/effects/smaa/smaa-lookup.js` | 1 | 11,881 | todo |  | extras |
+| `src/extras/effects/smaa/wgsl/blend-ps.js` | 1 | 3,678 | todo |  | extras |
+| `src/extras/effects/smaa/wgsl/compose-ps.js` | 1 | 1,228 | todo |  | extras |
+| `src/extras/effects/smaa/wgsl/edge-ps.js` | 1 | 3,119 | todo |  | extras |
+| `src/extras/effects/smaa/wgsl/weights-ps.js` | 1 | 13,761 | todo |  | extras |
+| `src/extras/effects/ssao/glsl/compose-ps.js` | 1 | 722 | todo |  | extras |
+| `src/extras/effects/ssao/glsl/depth-aware-blur-ps.js` | 1 | 2,017 | todo |  | extras |
+| `src/extras/effects/ssao/glsl/ssao-ps.js` | 1 | 8,190 | todo |  | extras |
+| `src/extras/effects/ssao/passes/render-pass-depth-aware-blur.js` | 1 | 2,403 | todo |  | extras |
+| `src/extras/effects/ssao/passes/render-pass-ssao.js` | 1 | 8,663 | todo |  | extras |
+| `src/extras/effects/ssao/ssao-effect.js` | 1 | 6,401 | todo |  | extras |
+| `src/extras/effects/ssao/wgsl/compose-ps.js` | 1 | 845 | todo |  | extras |
+| `src/extras/effects/ssao/wgsl/depth-aware-blur-ps.js` | 1 | 2,105 | todo |  | extras |
+| `src/extras/effects/ssao/wgsl/ssao-ps.js` | 1 | 8,343 | todo |  | extras |
+| `src/extras/effects/taa/glsl/resolve-ps.js` | 1 | 8,105 | todo |  | extras |
+| `src/extras/effects/taa/glsl/sample-catmull-rom-ps.js` | 1 | 2,579 | todo |  | extras |
+| `src/extras/effects/taa/passes/render-pass-taa.js` | 1 | 10,001 | todo |  | extras |
+| `src/extras/effects/taa/taa-effect.js` | 1 | 4,879 | todo |  | extras |
+| `src/extras/effects/taa/wgsl/resolve-ps.js` | 1 | 9,303 | todo |  | extras |
+| `src/extras/effects/taa/wgsl/sample-catmull-rom-ps.js` | 1 | 2,928 | todo |  | extras |
+| `src/extras/effects/vignette/glsl/compose-ps.js` | 1 | 928 | todo |  | extras |
+| `src/extras/effects/vignette/vignette-effect.js` | 1 | 3,619 | todo |  | extras |
+| `src/extras/effects/vignette/wgsl/compose-ps.js` | 1 | 1,000 | todo |  | extras |
+| `src/extras/effects/volumetric-fog/glsl/combine-ps.js` | 1 | 1,482 | todo |  | extras |
+| `src/extras/effects/volumetric-fog/glsl/fog-ps.js` | 1 | 5,753 | todo |  | extras |
+| `src/extras/effects/volumetric-fog/glsl/local-ps.js` | 1 | 13,912 | todo |  | extras |
+| `src/extras/effects/volumetric-fog/glsl/local-vs.js` | 1 | 717 | todo |  | extras |
+| `src/extras/effects/volumetric-fog/passes/frame-pass-volumetric-fog.js` | 1 | 15,388 | todo |  | extras |
+| `src/extras/effects/volumetric-fog/passes/render-pass-volumetric-fog-combine.js` | 1 | 2,124 | todo |  | extras |
+| `src/extras/effects/volumetric-fog/passes/render-pass-volumetric-fog-local.js` | 1 | 16,491 | todo |  | extras |
+| `src/extras/effects/volumetric-fog/passes/render-pass-volumetric-fog.js` | 1 | 8,879 | todo |  | extras |
+| `src/extras/effects/volumetric-fog/volumetric-fog-effect.js` | 1 | 10,512 | todo |  | extras |
+| `src/extras/effects/volumetric-fog/wgsl/combine-ps.js` | 1 | 1,797 | todo |  | extras |
+| `src/extras/effects/volumetric-fog/wgsl/fog-ps.js` | 1 | 6,258 | todo |  | extras |
+| `src/extras/effects/volumetric-fog/wgsl/local-ps.js` | 1 | 15,223 | todo |  | extras |
+| `src/extras/effects/volumetric-fog/wgsl/local-vs.js` | 1 | 858 | todo |  | extras |
+| `src/extras/exporters/core-exporter.js` | 1 | 8,450 | todo |  | extras |
+| `src/extras/exporters/gltf-exporter.js` | 1 | 49,236 | todo |  | extras |
+| `src/extras/exporters/usdz-exporter.js` | 1 | 21,380 | todo |  | extras |
+| `src/extras/gizmo/color.js` | 1 | 901 | todo |  | extras |
+| `src/extras/gizmo/constants.js` | 1 | 2,509 | todo |  | integrator |
+| `src/extras/gizmo/drag-gizmo.js` | 1 | 4,489 | todo |  | extras |
+| `src/extras/gizmo/gizmo.js` | 1 | 24,239 | todo |  | extras |
+| `src/extras/gizmo/handle/bounding-box-gizmo.js` | 1 | 10,921 | todo |  | extras |
+| `src/extras/gizmo/handle/box-gizmo.js` | 1 | 3,588 | todo |  | extras |
+| `src/extras/gizmo/handle/camera-gizmo.js` | 1 | 7,823 | todo |  | extras |
+| `src/extras/gizmo/handle/capsule-gizmo.js` | 1 | 8,782 | todo |  | extras |
+| `src/extras/gizmo/handle/cone-gizmo.js` | 1 | 5,137 | todo |  | extras |
+| `src/extras/gizmo/handle/cylinder-gizmo.js` | 1 | 5,607 | todo |  | extras |
+| `src/extras/gizmo/handle/handle-gizmo.js` | 1 | 33,758 | todo |  | extras |
+| `src/extras/gizmo/handle/light-gizmo.js` | 1 | 18,745 | todo |  | extras |
+| `src/extras/gizmo/handle/shape-gizmo.js` | 1 | 1,419 | todo |  | extras |
+| `src/extras/gizmo/handle/sphere-gizmo.js` | 1 | 2,085 | todo |  | extras |
+| `src/extras/gizmo/icon-gizmo.js` | 1 | 6,488 | todo |  | extras |
+| `src/extras/gizmo/mesh/mesh-line-batch.js` | 1 | 10,323 | todo |  | extras |
+| `src/extras/gizmo/mesh/mesh-line.js` | 1 | 3,140 | todo |  | extras |
+| `src/extras/gizmo/mesh/mesh-sector.js` | 1 | 4,006 | todo |  | extras |
+| `src/extras/gizmo/overlay/icon-glyphs.js` | 1 | 2,428 | todo |  | extras |
+| `src/extras/gizmo/overlay/icon-textures.js` | 1 | 2,312 | todo |  | extras |
+| `src/extras/gizmo/overlay/overlay-icons.js` | 1 | 3,815 | todo |  | extras |
+| `src/extras/gizmo/overlay/overlay-renderer.js` | 1 | 35,026 | todo |  | extras |
+| `src/extras/gizmo/overlay/readout.js` | 1 | 1,842 | todo |  | extras |
+| `src/extras/gizmo/overlay/shape-pool.js` | 1 | 2,439 | todo |  | extras |
+| `src/extras/gizmo/pool.js` | 1 | 715 | todo |  | extras |
+| `src/extras/gizmo/shaders.js` | 1 | 9,141 | todo |  | extras |
+| `src/extras/gizmo/shape/arc-shape.js` | 1 | 6,019 | todo |  | extras |
+| `src/extras/gizmo/shape/arrow-shape.js` | 1 | 6,215 | todo |  | extras |
+| `src/extras/gizmo/shape/box-shape.js` | 1 | 1,658 | todo |  | extras |
+| `src/extras/gizmo/shape/boxline-shape.js` | 1 | 6,211 | todo |  | extras |
+| `src/extras/gizmo/shape/capsule-shape.js` | 1 | 2,614 | todo |  | extras |
+| `src/extras/gizmo/shape/cone-shape.js` | 1 | 3,433 | todo |  | extras |
+| `src/extras/gizmo/shape/glyph-shape.js` | 1 | 1,326 | todo |  | extras |
+| `src/extras/gizmo/shape/plane-shape.js` | 1 | 8,593 | todo |  | extras |
+| `src/extras/gizmo/shape/shape.js` | 1 | 11,959 | todo |  | extras |
+| `src/extras/gizmo/shape/sphere-shape.js` | 1 | 1,837 | todo |  | extras |
+| `src/extras/gizmo/shape/tri-data.js` | 1 | 2,449 | todo |  | extras |
+| `src/extras/gizmo/transform/rotate-gizmo.js` | 1 | 27,842 | todo |  | extras |
+| `src/extras/gizmo/transform/scale-gizmo.js` | 1 | 16,316 | todo |  | extras |
+| `src/extras/gizmo/transform/transform-gizmo.js` | 1 | 28,778 | todo |  | extras |
+| `src/extras/gizmo/transform/translate-gizmo.js` | 1 | 17,055 | todo |  | extras |
+| `src/extras/gizmo/view-cube.js` | 1 | 13,076 | todo |  | extras |
+| `src/extras/grid/grid.js` | 1 | 17,289 | todo |  | extras |
+| `src/extras/grid/shaders.js` | 1 | 14,693 | todo |  | extras |
+| `src/extras/index.js` | 1 | 5,433 | todo |  | extras |
+| `src/extras/input/constants.js` | 1 | 108 | todo |  | integrator |
+| `src/extras/input/controllers/fly-controller.js` | 1 | 3,172 | todo |  | extras |
+| `src/extras/input/controllers/focus-controller.js` | 1 | 3,138 | todo |  | extras |
+| `src/extras/input/controllers/orbit-controller.js` | 1 | 5,238 | todo |  | extras |
+| `src/extras/input/input.js` | 1 | 8,326 | todo |  | extras |
+| `src/extras/input/math.js` | 1 | 230 | todo |  | extras |
+| `src/extras/input/pose.js` | 1 | 7,087 | todo |  | extras |
+| `src/extras/input/sources/dual-gesture-source.js` | 1 | 8,381 | todo |  | extras |
+| `src/extras/input/sources/gamepad-source.js` | 1 | 2,640 | todo |  | extras |
+| `src/extras/input/sources/keyboard-mouse-source.js` | 1 | 10,116 | todo |  | extras |
+| `src/extras/input/sources/multi-touch-source.js` | 1 | 6,795 | todo |  | extras |
+| `src/extras/input/sources/single-gesture-source.js` | 1 | 6,033 | todo |  | extras |
+| `src/extras/input/sources/virtual-joystick.js` | 1 | 1,913 | todo |  | extras |
+| `src/extras/input/utils.js` | 1 | 949 | todo |  | extras |
+| `src/extras/mini-stats/cpu-timer.js` | 1 | 1,187 | todo |  | extras |
+| `src/extras/mini-stats/gpu-timer.js` | 1 | 442 | todo |  | extras |
+| `src/extras/mini-stats/graph.js` | 1 | 3,765 | todo |  | extras |
+| `src/extras/mini-stats/mini-stats.js` | 1 | 43,148 | todo |  | extras |
+| `src/extras/mini-stats/render2d.js` | 1 | 11,624 | todo |  | extras |
+| `src/extras/mini-stats/stats-timer.js` | 1 | 1,038 | todo |  | extras |
+| `src/extras/mini-stats/word-atlas.js` | 1 | 5,029 | todo |  | extras |
+| `src/extras/render-passes/camera-frame-effect.js` | 1 | 32,009 | todo |  | extras |
+| `src/extras/render-passes/camera-frame.js` | 1 | 26,723 | todo |  | extras |
+| `src/extras/render-passes/constants.js` | 1 | 4,896 | todo |  | integrator |
+| `src/extras/render-passes/frame-pass-camera-frame.js` | 1 | 46,571 | todo |  | extras |
+| `src/extras/render-passes/glsl/downsample-ps.js` | 1 | 2,740 | todo |  | extras |
+| `src/extras/render-passes/glsl/upsample-ps.js` | 1 | 1,081 | todo |  | extras |
+| `src/extras/render-passes/render-pass-compose.js` | 1 | 18,749 | todo |  | extras |
+| `src/extras/render-passes/render-pass-downsample.js` | 1 | 5,605 | todo |  | extras |
+| `src/extras/render-passes/render-pass-prepass.js` | 1 | 6,827 | todo |  | extras |
+| `src/extras/render-passes/render-pass-upsample.js` | 1 | 1,761 | todo |  | extras |
+| `src/extras/render-passes/wgsl/downsample-ps.js` | 1 | 3,786 | todo |  | extras |
+| `src/extras/render-passes/wgsl/upsample-ps.js` | 1 | 1,745 | todo |  | extras |
+| `src/extras/renderers/outline-renderer.js` | 1 | 23,526 | todo |  | extras |
+| `src/extras/renderers/texture-renderer-shaders.js` | 1 | 10,342 | todo |  | extras |
+| `src/extras/renderers/texture-renderer.js` | 1 | 21,478 | todo |  | extras |
+| `src/extras/renderers/wide-line-renderer.js` | 1 | 37,250 | todo |  | extras |
+| `src/extras/renderers/wide-line.js` | 1 | 11,432 | todo |  | extras |
+| `src/extras/renderers/wire-renderer.js` | 1 | 34,418 | todo |  | extras |
+| `src/extras/voxel/voxel-occupancy.js` | 1 | 23,236 | todo |  | extras |
+| `src/framework/anim/binder/anim-binder.js` | 1 | 3,371 | todo |  | framework |
+| `src/framework/anim/binder/default-anim-binder.js` | 1 | 10,064 | todo |  | framework |
+| `src/framework/anim/constants.js` | 1 | 327 | todo |  | integrator |
+| `src/framework/anim/controller/anim-blend-tree-1d.js` | 1 | 3,695 | todo |  | framework |
+| `src/framework/anim/controller/anim-blend-tree-2d-cartesian.js` | 1 | 2,576 | todo |  | framework |
+| `src/framework/anim/controller/anim-blend-tree-2d-directional.js` | 1 | 3,051 | todo |  | framework |
+| `src/framework/anim/controller/anim-blend-tree-direct.js` | 1 | 1,549 | todo |  | framework |
+| `src/framework/anim/controller/anim-blend-tree.js` | 1 | 4,873 | todo |  | framework |
+| `src/framework/anim/controller/anim-controller.js` | 1 | 29,583 | todo |  | framework |
+| `src/framework/anim/controller/anim-node.js` | 1 | 3,025 | todo |  | framework |
+| `src/framework/anim/controller/anim-state.js` | 1 | 6,562 | todo |  | framework |
+| `src/framework/anim/controller/anim-transition.js` | 1 | 3,686 | todo |  | framework |
+| `src/framework/anim/controller/constants.js` | 1 | 3,718 | todo |  | integrator |
+| `src/framework/anim/evaluator/anim-blend.js` | 1 | 2,269 | todo |  | framework |
+| `src/framework/anim/evaluator/anim-cache.js` | 1 | 5,178 | todo |  | framework |
+| `src/framework/anim/evaluator/anim-clip.js` | 1 | 8,100 | todo |  | framework |
+| `src/framework/anim/evaluator/anim-curve.js` | 1 | 2,550 | todo |  | framework |
+| `src/framework/anim/evaluator/anim-data.js` | 1 | 1,156 | todo |  | framework |
+| `src/framework/anim/evaluator/anim-evaluator.js` | 1 | 9,937 | todo |  | framework |
+| `src/framework/anim/evaluator/anim-events.js` | 1 | 1,231 | todo |  | framework |
+| `src/framework/anim/evaluator/anim-snapshot.js` | 1 | 1,231 | todo |  | framework |
+| `src/framework/anim/evaluator/anim-target-value.js` | 1 | 4,868 | todo |  | framework |
+| `src/framework/anim/evaluator/anim-target.js` | 1 | 2,183 | todo |  | framework |
+| `src/framework/anim/evaluator/anim-track.js` | 1 | 4,002 | todo |  | framework |
+| `src/framework/anim/state-graph/anim-state-graph.js` | 1 | 5,716 | todo |  | framework |
+| `src/framework/app-base.js` | 1 | 79,380 | todo |  | framework |
+| `src/framework/app-options.js` | 1 | 4,084 | todo |  | framework |
+| `src/framework/app-stats.js` | 1 | 17,881 | todo |  | framework |
+| `src/framework/application.js` | 1 | 12,697 | todo |  | framework |
+| `src/framework/asset/asset-file.js` | 1 | 762 | todo |  | framework |
+| `src/framework/asset/asset-list-loader.js` | 1 | 8,285 | todo |  | framework |
+| `src/framework/asset/asset-localized.js` | 1 | 6,623 | todo |  | framework |
+| `src/framework/asset/asset-reference.js` | 1 | 6,744 | todo |  | framework |
+| `src/framework/asset/asset-registry.js` | 1 | 34,785 | todo |  | framework |
+| `src/framework/asset/asset.js` | 1 | 30,871 | todo |  | framework |
+| `src/framework/asset/constants.js` | 1 | 2,790 | todo |  | integrator |
+| `src/framework/bundle/bundle-registry.js` | 1 | 12,095 | todo |  | framework |
+| `src/framework/bundle/bundle.js` | 1 | 2,641 | todo |  | framework |
+| `src/framework/components/anim/component-binder.js` | 1 | 11,053 | todo |  | components |
+| `src/framework/components/anim/component-layer.js` | 1 | 12,696 | todo |  | components |
+| `src/framework/components/anim/component.js` | 1 | 29,545 | todo |  | components |
+| `src/framework/components/anim/system.js` | 1 | 8,179 | todo |  | components |
+| `src/framework/components/animation/component.js` | 1 | 24,725 | todo |  | components |
+| `src/framework/components/animation/system.js` | 1 | 4,254 | todo |  | components |
+| `src/framework/components/audio-listener/component.js` | 1 | 1,641 | todo |  | components |
+| `src/framework/components/audio-listener/system.js` | 1 | 1,653 | todo |  | components |
+| `src/framework/components/button/component.js` | 1 | 35,604 | todo |  | components |
+| `src/framework/components/button/constants.js` | 1 | 334 | todo |  | integrator |
+| `src/framework/components/button/system.js` | 1 | 3,234 | todo |  | components |
+| `src/framework/components/camera/component.js` | 1 | 58,180 | todo |  | components |
+| `src/framework/components/camera/post-effect-queue.js` | 1 | 13,241 | todo |  | components |
+| `src/framework/components/camera/system.js` | 1 | 6,085 | todo |  | components |
+| `src/framework/components/collision/component.js` | 1 | 27,145 | todo |  | components |
+| `src/framework/components/collision/system.js` | 1 | 34,130 | todo |  | components |
+| `src/framework/components/collision/trigger.js` | 1 | 2,696 | todo |  | components |
+| `src/framework/components/component.js` | 1 | 6,885 | todo |  | components |
+| `src/framework/components/element/component.js` | 1 | 92,556 | todo |  | components |
+| `src/framework/components/element/constants.js` | 1 | 905 | todo |  | integrator |
+| `src/framework/components/element/element-drag-helper.js` | 1 | 10,155 | todo |  | components |
+| `src/framework/components/element/image-element.js` | 1 | 47,172 | todo |  | components |
+| `src/framework/components/element/markup.js` | 1 | 15,018 | todo |  | components |
+| `src/framework/components/element/system.js` | 1 | 29,670 | todo |  | components |
+| `src/framework/components/element/text-element.js` | 1 | 89,045 | todo |  | components |
+| `src/framework/components/gsplat/component.js` | 3 | 34,675 | todo |  | next |
+| `src/framework/components/gsplat/gsplat-asset-loader.js` | 3 | 12,908 | todo |  | next |
+| `src/framework/components/gsplat/system.js` | 3 | 12,185 | todo |  | next |
+| `src/framework/components/joint/component.js` | 1 | 44,235 | todo |  | components |
+| `src/framework/components/joint/constants.js` | 1 | 1,506 | todo |  | integrator |
+| `src/framework/components/joint/system.js` | 1 | 4,234 | todo |  | components |
+| `src/framework/components/layout-child/component.js` | 1 | 5,361 | todo |  | components |
+| `src/framework/components/layout-child/system.js` | 1 | 2,265 | todo |  | components |
+| `src/framework/components/layout-group/component.js` | 1 | 14,666 | todo |  | components |
+| `src/framework/components/layout-group/constants.js` | 1 | 492 | todo |  | integrator |
+| `src/framework/components/layout-group/layout-calculator.js` | 1 | 27,166 | todo |  | components |
+| `src/framework/components/layout-group/system.js` | 1 | 5,477 | todo |  | components |
+| `src/framework/components/light/component.js` | 1 | 45,427 | todo |  | components |
+| `src/framework/components/light/system.js` | 1 | 3,904 | todo |  | components |
+| `src/framework/components/model/component.js` | 1 | 39,189 | todo |  | components |
+| `src/framework/components/model/system.js` | 1 | 5,862 | todo |  | components |
+| `src/framework/components/particle-system/component.js` | 1 | 61,834 | todo |  | components |
+| `src/framework/components/particle-system/system.js` | 1 | 12,155 | todo |  | components |
+| `src/framework/components/registry.js` | 1 | 11,047 | todo |  | components |
+| `src/framework/components/render/component.js` | 1 | 42,299 | todo |  | components |
+| `src/framework/components/render/system.js` | 1 | 4,547 | todo |  | components |
+| `src/framework/components/rigid-body/component.js` | 1 | 42,743 | todo |  | components |
+| `src/framework/components/rigid-body/constants.js` | 1 | 1,325 | todo |  | integrator |
+| `src/framework/components/rigid-body/contact-point.js` | 1 | 4,317 | todo |  | components |
+| `src/framework/components/rigid-body/contact-result.js` | 1 | 2,110 | todo |  | components |
+| `src/framework/components/rigid-body/raycast-result.js` | 1 | 1,932 | todo |  | components |
+| `src/framework/components/rigid-body/single-contact-result.js` | 1 | 3,446 | todo |  | components |
+| `src/framework/components/rigid-body/system.js` | 1 | 44,203 | todo |  | components |
+| `src/framework/components/screen/component.js` | 1 | 11,795 | todo |  | components |
+| `src/framework/components/screen/constants.js` | 1 | 386 | todo |  | integrator |
+| `src/framework/components/screen/system.js` | 1 | 5,824 | todo |  | components |
+| `src/framework/components/script/component.js` | 1 | 44,105 | todo |  | components |
+| `src/framework/components/script/system.js` | 1 | 9,689 | todo |  | components |
+| `src/framework/components/scroll-view/component.js` | 1 | 42,560 | todo |  | components |
+| `src/framework/components/scroll-view/constants.js` | 1 | 704 | todo |  | integrator |
+| `src/framework/components/scroll-view/system.js` | 1 | 3,886 | todo |  | components |
+| `src/framework/components/scrollbar/component.js` | 1 | 12,177 | todo |  | components |
+| `src/framework/components/scrollbar/system.js` | 1 | 1,806 | todo |  | components |
+| `src/framework/components/sound/component.js` | 1 | 21,186 | todo |  | components |
+| `src/framework/components/sound/slot.js` | 1 | 23,724 | todo |  | components |
+| `src/framework/components/sound/system.js` | 1 | 5,425 | todo |  | components |
+| `src/framework/components/sprite/component.js` | 1 | 33,287 | todo |  | components |
+| `src/framework/components/sprite/constants.js` | 1 | 297 | todo |  | integrator |
+| `src/framework/components/sprite/sprite-animation-clip.js` | 1 | 15,576 | todo |  | components |
+| `src/framework/components/sprite/system.js` | 1 | 9,319 | todo |  | components |
+| `src/framework/components/system.js` | 1 | 12,047 | todo |  | components |
+| `src/framework/components/zone/component.js` | 1 | 3,487 | todo |  | components |
+| `src/framework/components/zone/system.js` | 1 | 1,412 | todo |  | components |
+| `src/framework/constants.js` | 1 | 817 | todo |  | integrator |
+| `src/framework/entity.js` | 1 | 33,062 | todo |  | framework |
+| `src/framework/font/canvas-font.js` | 1 | 17,167 | todo |  | framework |
+| `src/framework/font/constants.js` | 1 | 70 | todo |  | integrator |
+| `src/framework/font/font.js` | 1 | 2,925 | todo |  | framework |
+| `src/framework/globals.js` | 1 | 202 | todo |  | framework |
+| `src/framework/graphics/picker.js` | 1 | 21,287 | todo |  | framework |
+| `src/framework/graphics/primitive-cache.js` | 1 | 3,349 | todo |  | framework |
+| `src/framework/graphics/render-pass-picker.js` | 1 | 8,362 | todo |  | framework |
+| `src/framework/graphics/scene-depth-reader.js` | 1 | 20,854 | todo |  | framework |
+| `src/framework/gsplat/gsplat-processor.js` | 3 | 19,151 | todo |  | next |
+| `src/framework/handlers/anim-clip.js` | 1 | 641 | todo |  | framework |
+| `src/framework/handlers/anim-state-graph.js` | 1 | 702 | todo |  | framework |
+| `src/framework/handlers/animation.js` | 1 | 1,006 | todo |  | framework |
+| `src/framework/handlers/audio.js` | 1 | 919 | todo |  | framework |
+| `src/framework/handlers/basis-worker.js` | 1 | 18,275 | todo |  | framework |
+| `src/framework/handlers/basis.js` | 1 | 13,226 | todo |  | framework |
+| `src/framework/handlers/binary.js` | 1 | 1,059 | todo |  | framework |
+| `src/framework/handlers/bundle.js` | 1 | 3,725 | todo |  | framework |
+| `src/framework/handlers/container.js` | 1 | 8,882 | todo |  | framework |
+| `src/framework/handlers/css.js` | 1 | 859 | todo |  | framework |
+| `src/framework/handlers/cubemap.js` | 1 | 14,692 | todo |  | framework |
+| `src/framework/handlers/folder.js` | 1 | 391 | todo |  | framework |
+| `src/framework/handlers/font.js` | 1 | 6,022 | todo |  | framework |
+| `src/framework/handlers/gsplat.js` | 3 | 1,833 | todo |  | framework |
+| `src/framework/handlers/handler.js` | 1 | 13,768 | todo |  | framework |
+| `src/framework/handlers/hierarchy.js` | 1 | 1,105 | todo |  | framework |
+| `src/framework/handlers/html.js` | 1 | 809 | todo |  | framework |
+| `src/framework/handlers/json.js` | 1 | 1,129 | todo |  | framework |
+| `src/framework/handlers/loader.js` | 1 | 16,207 | todo |  | framework |
+| `src/framework/handlers/material.js` | 1 | 14,487 | todo |  | framework |
+| `src/framework/handlers/model.js` | 1 | 3,309 | todo |  | framework |
+| `src/framework/handlers/placeholder-textures.js` | 1 | 9,702 | todo |  | framework |
+| `src/framework/handlers/render.js` | 1 | 6,244 | todo |  | framework |
+| `src/framework/handlers/scene-settings.js` | 1 | 594 | todo |  | framework |
+| `src/framework/handlers/scene-utils.js` | 1 | 1,193 | todo |  | framework |
+| `src/framework/handlers/scene.js` | 1 | 1,304 | todo |  | framework |
+| `src/framework/handlers/script.js` | 1 | 7,391 | todo |  | framework |
+| `src/framework/handlers/shader.js` | 1 | 858 | todo |  | framework |
+| `src/framework/handlers/sprite.js` | 1 | 5,041 | todo |  | framework |
+| `src/framework/handlers/template.js` | 1 | 1,358 | todo |  | framework |
+| `src/framework/handlers/text.js` | 1 | 1,019 | todo |  | framework |
+| `src/framework/handlers/texture-atlas.js` | 1 | 14,305 | todo |  | framework |
+| `src/framework/handlers/texture.js` | 1 | 11,789 | todo |  | framework |
+| `src/framework/handlers/untar.js` | 1 | 4,564 | todo |  | framework |
+| `src/framework/i18n/constants.js` | 1 | 541 | todo |  | integrator |
+| `src/framework/i18n/i18n-parser.js` | 1 | 1,464 | todo |  | framework |
+| `src/framework/i18n/i18n.js` | 1 | 14,565 | todo |  | framework |
+| `src/framework/i18n/utils.js` | 1 | 4,261 | todo |  | framework |
+| `src/framework/input/element-input.js` | 1 | 42,460 | todo |  | framework |
+| `src/framework/lightmapper/bake-light-ambient.js` | 1 | 2,107 | todo |  | framework |
+| `src/framework/lightmapper/bake-light-simple.js` | 1 | 1,601 | todo |  | framework |
+| `src/framework/lightmapper/bake-light.js` | 1 | 2,799 | todo |  | framework |
+| `src/framework/lightmapper/bake-mesh-node.js` | 1 | 757 | todo |  | framework |
+| `src/framework/lightmapper/lightmap-filters.js` | 1 | 5,228 | todo |  | framework |
+| `src/framework/lightmapper/lightmapper.js` | 1 | 43,323 | todo |  | framework |
+| `src/framework/lightmapper/render-pass-lightmapper.js` | 1 | 1,151 | todo |  | framework |
+| `src/framework/parsers/anim-clip.js` | 1 | 1,746 | todo |  | framework |
+| `src/framework/parsers/anim-state-graph.js` | 1 | 1,028 | todo |  | framework |
+| `src/framework/parsers/audio.js` | 1 | 1,663 | todo |  | framework |
+| `src/framework/parsers/binary.js` | 1 | 666 | todo |  | framework |
+| `src/framework/parsers/draco-decoder.js` | 1 | 9,211 | todo |  | framework |
+| `src/framework/parsers/draco-worker.js` | 1 | 12,071 | todo |  | framework |
+| `src/framework/parsers/glb-animation.js` | 1 | 1,462 | todo |  | framework |
+| `src/framework/parsers/glb-container-parser.js` | 1 | 2,241 | todo |  | framework |
+| `src/framework/parsers/glb-container-resource.js` | 1 | 16,015 | todo |  | framework |
+| `src/framework/parsers/glb-model.js` | 1 | 1,778 | todo |  | framework |
+| `src/framework/parsers/glb-parser.js` | 1 | 70,020 | todo |  | framework |
+| `src/framework/parsers/glb-resource-extension.js` | 1 | 2,645 | todo |  | framework |
+| `src/framework/parsers/glb/extensions/ext-mesh-gpu-instancing.js` | 1 | 2,669 | todo |  | framework |
+| `src/framework/parsers/glb/extensions/index.js` | 1 | 2,015 | todo |  | framework |
+| `src/framework/parsers/glb/extensions/khr-draco-mesh-compression.js` | 1 | 6,325 | todo |  | framework |
+| `src/framework/parsers/glb/extensions/khr-gaussian-splatting.js` | 1 | 7,618 | todo |  | framework |
+| `src/framework/parsers/glb/extensions/khr-lights-punctual.js` | 1 | 4,627 | todo |  | framework |
+| `src/framework/parsers/glb/extensions/khr-materials-anisotropy.js` | 1 | 1,082 | todo |  | framework |
+| `src/framework/parsers/glb/extensions/khr-materials-clearcoat.js` | 1 | 2,042 | todo |  | framework |
+| `src/framework/parsers/glb/extensions/khr-materials-diffuse-transmission.js` | 1 | 1,476 | todo |  | framework |
+| `src/framework/parsers/glb/extensions/khr-materials-dispersion.js` | 1 | 328 | todo |  | framework |
+| `src/framework/parsers/glb/extensions/khr-materials-emissive-strength.js` | 1 | 368 | todo |  | framework |
+| `src/framework/parsers/glb/extensions/khr-materials-ior.js` | 1 | 304 | todo |  | framework |
+| `src/framework/parsers/glb/extensions/khr-materials-iridescence.js` | 1 | 1,530 | todo |  | framework |
+| `src/framework/parsers/glb/extensions/khr-materials-pbr-specular-glossiness.js` | 1 | 2,291 | todo |  | framework |
+| `src/framework/parsers/glb/extensions/khr-materials-sheen.js` | 1 | 1,411 | todo |  | framework |
+| `src/framework/parsers/glb/extensions/khr-materials-specular.js` | 1 | 1,471 | todo |  | framework |
+| `src/framework/parsers/glb/extensions/khr-materials-transmission.js` | 1 | 859 | todo |  | framework |
+| `src/framework/parsers/glb/extensions/khr-materials-unlit.js` | 1 | 1,118 | todo |  | framework |
+| `src/framework/parsers/glb/extensions/khr-materials-variants.js` | 1 | 1,157 | todo |  | framework |
+| `src/framework/parsers/glb/extensions/khr-materials-volume.js` | 1 | 1,131 | todo |  | framework |
+| `src/framework/parsers/glb/extensions/khr-texture-transform.js` | 1 | 1,371 | todo |  | framework |
+| `src/framework/parsers/glb/extensions/meshopt-compression.js` | 1 | 2,543 | todo |  | framework |
+| `src/framework/parsers/glb/extensions/texture-source.js` | 1 | 497 | todo |  | framework |
+| `src/framework/parsers/glb/gltf-accessor.js` | 1 | 10,254 | todo |  | framework |
+| `src/framework/parsers/gsplat-lcc2.js` | 3 | 4,908 | todo |  | framework |
+| `src/framework/parsers/gsplat-octree.js` | 3 | 2,040 | todo |  | framework |
+| `src/framework/parsers/json-animation.js` | 1 | 3,045 | todo |  | framework |
+| `src/framework/parsers/json-model.js` | 1 | 16,584 | todo |  | framework |
+| `src/framework/parsers/json.js` | 1 | 633 | todo |  | framework |
+| `src/framework/parsers/material/json-standard-material.js` | 1 | 7,428 | todo |  | framework |
+| `src/framework/parsers/meshopt-decoder.js` | 1 | 5,068 | todo |  | framework |
+| `src/framework/parsers/ply.js` | 1 | 24,046 | todo |  | framework |
+| `src/framework/parsers/scene.js` | 1 | 3,606 | todo |  | framework |
+| `src/framework/parsers/sog-bundle.js` | 1 | 15,823 | todo |  | framework |
+| `src/framework/parsers/sog.js` | 1 | 12,257 | todo |  | framework |
+| `src/framework/parsers/sprite-sheet.js` | 1 | 5,618 | todo |  | framework |
+| `src/framework/parsers/template.js` | 1 | 935 | todo |  | framework |
+| `src/framework/parsers/text.js` | 1 | 781 | todo |  | framework |
+| `src/framework/parsers/texture/basis.js` | 1 | 2,338 | todo |  | framework |
+| `src/framework/parsers/texture/dds.js` | 1 | 6,273 | todo |  | framework |
+| `src/framework/parsers/texture/hdr.js` | 1 | 6,377 | todo |  | framework |
+| `src/framework/parsers/texture/img-alpha-test.js` | 1 | 2,761 | todo |  | framework |
+| `src/framework/parsers/texture/img.js` | 1 | 5,627 | todo |  | framework |
+| `src/framework/parsers/texture/ktx.js` | 1 | 5,854 | todo |  | framework |
+| `src/framework/parsers/texture/ktx2.js` | 1 | 4,861 | todo |  | framework |
+| `src/framework/parsers/texture/texture.js` | 1 | 1,727 | todo |  | framework |
+| `src/framework/physics/ammo/ammo-physics-body.js` | 1 | 8,388 | todo |  | framework |
+| `src/framework/physics/ammo/ammo-physics-joint.js` | 1 | 15,646 | todo |  | framework |
+| `src/framework/physics/ammo/ammo-physics-shape.js` | 1 | 15,493 | todo |  | framework |
+| `src/framework/physics/ammo/ammo-physics-world.js` | 1 | 21,980 | todo |  | framework |
+| `src/framework/physics/ammo/constants.js` | 1 | 560 | todo |  | integrator |
+| `src/framework/physics/null/null-physics-world.js` | 1 | 781 | todo |  | framework |
+| `src/framework/physics/physics-body.js` | 1 | 5,476 | todo |  | framework |
+| `src/framework/physics/physics-joint.js` | 1 | 2,069 | todo |  | framework |
+| `src/framework/physics/physics-world.js` | 1 | 17,430 | todo |  | framework |
+| `src/framework/scene-registry-item.js` | 1 | 1,028 | todo |  | framework |
+| `src/framework/scene-registry.js` | 1 | 16,531 | todo |  | framework |
+| `src/framework/script.js` | 1 | 1,729 | todo |  | framework |
+| `src/framework/script/constants.js` | 1 | 1,091 | todo |  | integrator |
+| `src/framework/script/script-attributes.js` | 1 | 15,781 | todo |  | framework |
+| `src/framework/script/script-create.js` | 1 | 6,858 | todo |  | framework |
+| `src/framework/script/script-registry.js` | 1 | 11,450 | todo |  | framework |
+| `src/framework/script/script-type.js` | 1 | 3,723 | todo |  | framework |
+| `src/framework/script/script-types.js` | 1 | 141 | todo |  | framework |
+| `src/framework/script/script.js` | 1 | 16,297 | todo |  | framework |
+| `src/framework/template.js` | 1 | 1,433 | todo |  | framework |
+| `src/framework/xr/constants.js` | 3 | 5,964 | todo |  | integrator |
+| `src/framework/xr/xr-anchor.js` | 3 | 7,515 | todo |  | next |
+| `src/framework/xr/xr-anchors.js` | 3 | 15,144 | todo |  | next |
+| `src/framework/xr/xr-dom-overlay.js` | 3 | 3,556 | todo |  | next |
+| `src/framework/xr/xr-finger.js` | 3 | 1,581 | todo |  | next |
+| `src/framework/xr/xr-hand.js` | 3 | 9,103 | todo |  | next |
+| `src/framework/xr/xr-hit-test-source.js` | 3 | 5,738 | todo |  | next |
+| `src/framework/xr/xr-hit-test.js` | 3 | 13,267 | todo |  | next |
+| `src/framework/xr/xr-image-tracking.js` | 3 | 6,751 | todo |  | next |
+| `src/framework/xr/xr-input-source.js` | 3 | 23,372 | todo |  | next |
+| `src/framework/xr/xr-input.js` | 3 | 10,256 | todo |  | next |
+| `src/framework/xr/xr-joint.js` | 3 | 5,390 | todo |  | next |
+| `src/framework/xr/xr-light-estimation.js` | 3 | 7,384 | todo |  | next |
+| `src/framework/xr/xr-manager.js` | 3 | 42,380 | todo |  | next |
+| `src/framework/xr/xr-mesh-detection.js` | 3 | 5,184 | todo |  | next |
+| `src/framework/xr/xr-mesh.js` | 3 | 3,962 | todo |  | next |
+| `src/framework/xr/xr-plane-detection.js` | 3 | 5,571 | todo |  | next |
+| `src/framework/xr/xr-plane.js` | 3 | 6,170 | todo |  | next |
+| `src/framework/xr/xr-tracked-image.js` | 3 | 5,542 | todo |  | next |
+| `src/framework/xr/xr-view.js` | 3 | 12,449 | todo |  | next |
+| `src/framework/xr/xr-views.js` | 3 | 7,802 | todo |  | next |
+| `src/index.js` | 1 | 25,275 | todo |  | integrator |
+| `src/platform/graphics/bind-group-format.js` | 1 | 16,363 | todo |  | graphics |
+| `src/platform/graphics/bind-group.js` | 1 | 16,640 | todo |  | graphics |
+| `src/platform/graphics/blend-state-utils.js` | 1 | 2,265 | todo |  | graphics |
+| `src/platform/graphics/blend-state.js` | 1 | 19,180 | todo |  | graphics |
+| `src/platform/graphics/buffer-utils.js` | 1 | 2,285 | todo |  | graphics |
+| `src/platform/graphics/built-in-textures.js` | 1 | 1,509 | todo |  | graphics |
+| `src/platform/graphics/compute-pass.js` | 1 | 6,351 | todo |  | graphics |
+| `src/platform/graphics/compute.js` | 1 | 28,241 | todo |  | graphics |
+| `src/platform/graphics/constants.js` | 1 | 66,553 | todo |  | integrator |
+| `src/platform/graphics/debug-graphics.js` | 1 | 1,539 | todo |  | graphics |
+| `src/platform/graphics/depth-state.js` | 1 | 7,291 | todo |  | graphics |
+| `src/platform/graphics/device-cache.js` | 1 | 1,631 | todo |  | graphics |
+| `src/platform/graphics/draw-commands.js` | 1 | 5,541 | todo |  | graphics |
+| `src/platform/graphics/dynamic-buffer.js` | 1 | 3,168 | todo |  | graphics |
+| `src/platform/graphics/dynamic-buffers.js` | 1 | 6,235 | todo |  | graphics |
+| `src/platform/graphics/frame-pass.js` | 1 | 12,207 | todo |  | graphics |
+| `src/platform/graphics/gpu-profiler.js` | 1 | 9,165 | todo |  | graphics |
+| `src/platform/graphics/graphics-device-create.js` | 1 | 8,710 | todo |  | graphics |
+| `src/platform/graphics/graphics-device.js` | 1 | 71,292 | todo |  | graphics |
+| `src/platform/graphics/index-buffer.js` | 1 | 10,631 | todo |  | graphics |
+| `src/platform/graphics/mesh-instance-storage.js` | 1 | 9,505 | todo |  | graphics |
+| `src/platform/graphics/multi-sampled-texture-cache.js` | 1 | 1,003 | todo |  | graphics |
+| `src/platform/graphics/null/null-bind-group-format.js` | 1 | 156 | todo |  | graphics |
+| `src/platform/graphics/null/null-bind-group.js` | 1 | 169 | todo |  | graphics |
+| `src/platform/graphics/null/null-draw-commands.js` | 1 | 193 | todo |  | graphics |
+| `src/platform/graphics/null/null-dynamic-buffers.js` | 1 | 1,735 | todo |  | graphics |
+| `src/platform/graphics/null/null-graphics-device.js` | 1 | 4,449 | todo |  | graphics |
+| `src/platform/graphics/null/null-index-buffer.js` | 1 | 205 | todo |  | graphics |
+| `src/platform/graphics/null/null-render-target.js` | 1 | 271 | todo |  | graphics |
+| `src/platform/graphics/null/null-shader.js` | 1 | 206 | todo |  | graphics |
+| `src/platform/graphics/null/null-texture.js` | 1 | 256 | todo |  | graphics |
+| `src/platform/graphics/null/null-uniform-buffer.js` | 1 | 218 | todo |  | graphics |
+| `src/platform/graphics/null/null-vertex-buffer.js` | 1 | 238 | todo |  | graphics |
+| `src/platform/graphics/primitive-utils.js` | 1 | 1,136 | todo |  | graphics |
+| `src/platform/graphics/render-pass.js` | 1 | 36,590 | todo |  | graphics |
+| `src/platform/graphics/render-target.js` | 1 | 52,513 | todo |  | graphics |
+| `src/platform/graphics/scene-color-map-handle.js` | 1 | 2,787 | todo |  | graphics |
+| `src/platform/graphics/scene-depth-map-handle.js` | 1 | 4,984 | todo |  | graphics |
+| `src/platform/graphics/scope-id.js` | 1 | 1,205 | todo |  | graphics |
+| `src/platform/graphics/scope-space.js` | 1 | 1,335 | todo |  | graphics |
+| `src/platform/graphics/shader-chunks/compute/dispatch-threads.js` | 1 | 1,776 | todo |  | graphics |
+| `src/platform/graphics/shader-chunks/compute/scene-color.js` | 1 | 2,917 | todo |  | graphics |
+| `src/platform/graphics/shader-chunks/compute/scene-depth.js` | 1 | 3,946 | todo |  | graphics |
+| `src/platform/graphics/shader-chunks/frag/gles3.js` | 1 | 2,877 | todo |  | graphics |
+| `src/platform/graphics/shader-chunks/frag/half-types.js` | 1 | 847 | todo |  | graphics |
+| `src/platform/graphics/shader-chunks/frag/shared-wgsl.js` | 1 | 998 | todo |  | graphics |
+| `src/platform/graphics/shader-chunks/frag/shared.js` | 1 | 553 | todo |  | graphics |
+| `src/platform/graphics/shader-chunks/frag/webgpu-clear.js` | 1 | 1,566 | todo |  | graphics |
+| `src/platform/graphics/shader-chunks/frag/webgpu-depth-resolve.js` | 1 | 1,532 | todo |  | graphics |
+| `src/platform/graphics/shader-chunks/frag/webgpu-mipmap-3d.js` | 1 | 3,305 | todo |  | graphics |
+| `src/platform/graphics/shader-chunks/frag/webgpu-mipmap.js` | 1 | 3,828 | todo |  | graphics |
+| `src/platform/graphics/shader-chunks/frag/webgpu-wgsl.js` | 1 | 30 | todo |  | graphics |
+| `src/platform/graphics/shader-chunks/frag/webgpu.js` | 1 | 3,136 | todo |  | graphics |
+| `src/platform/graphics/shader-chunks/vert/gles3.js` | 1 | 379 | todo |  | graphics |
+| `src/platform/graphics/shader-chunks/vert/webgpu-wgsl.js` | 1 | 51 | todo |  | graphics |
+| `src/platform/graphics/shader-chunks/vert/webgpu.js` | 1 | 631 | todo |  | graphics |
+| `src/platform/graphics/shader-definition-utils.js` | 1 | 15,966 | todo |  | graphics |
+| `src/platform/graphics/shader-processor-glsl.js` | 1 | 24,189 | todo |  | graphics |
+| `src/platform/graphics/shader-processor-options.js` | 1 | 6,038 | todo |  | graphics |
+| `src/platform/graphics/shader.js` | 1 | 15,242 | todo |  | graphics |
+| `src/platform/graphics/stencil-parameters.js` | 1 | 7,178 | todo |  | graphics |
+| `src/platform/graphics/storage-buffer.js` | 1 | 7,769 | todo |  | graphics |
+| `src/platform/graphics/texture-utils.js` | 1 | 4,593 | todo |  | graphics |
+| `src/platform/graphics/texture-view.js` | 1 | 2,946 | todo |  | graphics |
+| `src/platform/graphics/texture.js` | 1 | 68,919 | todo |  | graphics |
+| `src/platform/graphics/transform-feedback.js` | 1 | 15,930 | todo |  | graphics |
+| `src/platform/graphics/uniform-buffer-format.js` | 1 | 11,417 | todo |  | graphics |
+| `src/platform/graphics/uniform-buffer.js` | 1 | 16,007 | todo |  | graphics |
+| `src/platform/graphics/upload-stream.js` | 1 | 3,130 | todo |  | graphics |
+| `src/platform/graphics/version.js` | 1 | 383 | todo |  | graphics |
+| `src/platform/graphics/versioned-object.js` | 1 | 475 | todo |  | graphics |
+| `src/platform/graphics/vertex-buffer.js` | 1 | 8,042 | todo |  | graphics |
+| `src/platform/graphics/vertex-format.js` | 1 | 14,438 | todo |  | graphics |
+| `src/platform/graphics/vertex-iterator.js` | 1 | 17,247 | todo |  | graphics |
+| `src/platform/graphics/view-bind-group-format.js` | 1 | 2,131 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-bind-group-format.js` | 1 | 402 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-bind-group.js` | 1 | 1,676 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-buffer.js` | 1 | 2,554 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-draw-commands.js` | 1 | 2,538 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-dynamic-buffer.js` | 1 | 2,427 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-dynamic-buffers.js` | 1 | 4,000 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-gpu-profiler.js` | 1 | 5,434 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-graphics-device.js` | 1 | 137,067 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-index-buffer.js` | 1 | 951 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-mipmap-renderer.js` | 1 | 12,004 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-render-target.js` | 1 | 20,584 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-shader-input.js` | 1 | 3,234 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-shader-processor-glsl.js` | 1 | 5,260 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-shader.js` | 1 | 18,748 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-texture.js` | 1 | 41,440 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-uniform-buffer.js` | 1 | 552 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-upload-stream.js` | 1 | 8,606 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-vertex-buffer.js` | 1 | 5,676 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-xr-bridge.js` | 1 | 10,118 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-xr-msaa-copy.js` | 1 | 6,793 | todo |  | graphics |
+| `src/platform/graphics/webgpu/constants.js` | 2 | 5,536 | todo |  | next |
+| `src/platform/graphics/webgpu/navigator-gpu.js` | 2 | 1,173 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-bind-group-format.js` | 2 | 8,981 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-bind-group.js` | 2 | 9,085 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-buffer.js` | 2 | 5,411 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-clear-renderer.js` | 2 | 4,846 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-compute-pipeline.js` | 2 | 4,187 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-compute.js` | 2 | 12,904 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-debug.js` | 2 | 5,978 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-draw-commands.js` | 2 | 4,045 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-dynamic-buffer.js` | 2 | 1,732 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-dynamic-buffers.js` | 2 | 4,507 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-gpu-profiler.js` | 2 | 1,446 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-graphics-device.js` | 2 | 89,644 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-index-buffer.js` | 2 | 889 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-mipmap-renderer.js` | 2 | 13,400 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-pipeline.js` | 2 | 2,695 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-query-set.js` | 2 | 6,067 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-render-pipeline.js` | 2 | 20,767 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-render-target.js` | 2 | 29,513 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-resolver.js` | 2 | 7,075 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-shader-processor-wgsl.js` | 2 | 66,395 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-shader.js` | 2 | 12,288 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-texture.js` | 2 | 31,776 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-uniform-buffer.js` | 2 | 483 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-upload-stream.js` | 2 | 8,137 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-utils.js` | 2 | 510 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-vertex-buffer-layout.js` | 2 | 4,357 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-vertex-buffer.js` | 2 | 595 | todo |  | next |
+| `src/platform/graphics/webgpu/webgpu-xr-bridge.js` | 2 | 17,916 | todo |  | next |
+| `src/platform/graphics/xr-bridge.js` | 1 | 6,082 | todo |  | graphics |
+| `src/platform/input/constants.js` | 1 | 12,558 | todo |  | integrator |
+| `src/platform/input/controller.js` | 1 | 12,939 | todo |  | extras |
+| `src/platform/input/game-pads.js` | 1 | 32,967 | todo |  | extras |
+| `src/platform/input/keyboard-event.js` | 1 | 1,445 | todo |  | extras |
+| `src/platform/input/keyboard.js` | 1 | 12,304 | todo |  | extras |
+| `src/platform/input/mouse-event.js` | 1 | 5,306 | todo |  | extras |
+| `src/platform/input/mouse.js` | 1 | 13,411 | todo |  | extras |
+| `src/platform/input/touch-device.js` | 1 | 6,106 | todo |  | extras |
+| `src/platform/input/touch-event.js` | 1 | 3,916 | todo |  | extras |
+| `src/platform/net/http.js` | 1 | 30,674 | todo |  | extras |
+| `src/platform/sound/constants.js` | 1 | 311 | todo |  | integrator |
+| `src/platform/sound/instance.js` | 1 | 34,405 | todo |  | extras |
+| `src/platform/sound/instance3d.js` | 1 | 7,312 | todo |  | extras |
+| `src/platform/sound/listener.js` | 1 | 2,712 | todo |  | extras |
+| `src/platform/sound/manager.js` | 1 | 5,899 | todo |  | extras |
+| `src/platform/sound/sound.js` | 1 | 1,034 | todo |  | extras |
+| `src/scene/animation/animation.js` | 1 | 2,055 | todo |  | scene |
+| `src/scene/animation/skeleton.js` | 1 | 10,338 | todo |  | scene |
+| `src/scene/area-light-luts.js` | 1 | 3,405 | todo |  | scene |
+| `src/scene/batching/batch-group.js` | 1 | 2,317 | todo |  | scene |
+| `src/scene/batching/batch-manager.js` | 1 | 37,355 | todo |  | scene |
+| `src/scene/batching/batch.js` | 1 | 3,138 | todo |  | scene |
+| `src/scene/batching/skin-batch-instance.js` | 1 | 1,417 | todo |  | scene |
+| `src/scene/camera-shader-params.js` | 1 | 10,402 | todo |  | shaderlib |
+| `src/scene/camera.js` | 1 | 46,821 | todo |  | scene |
+| `src/scene/clip-planes.js` | 1 | 4,814 | todo |  | scene |
+| `src/scene/composition/layer-composition.js` | 1 | 29,499 | todo |  | scene |
+| `src/scene/composition/render-action.js` | 1 | 1,641 | todo |  | scene |
+| `src/scene/compress/compress-utils.js` | 1 | 1,844 | todo |  | scene |
+| `src/scene/compress/decompress.js` | 1 | 1,612 | todo |  | scene |
+| `src/scene/constants.js` | 1 | 35,232 | todo |  | integrator |
+| `src/scene/fog-params.js` | 1 | 1,213 | todo |  | scene |
+| `src/scene/frame-graph.js` | 1 | 10,854 | todo |  | scene |
+| `src/scene/geometry/box-geometry.js` | 1 | 6,401 | todo |  | scene |
+| `src/scene/geometry/capsule-geometry.js` | 1 | 2,733 | todo |  | scene |
+| `src/scene/geometry/circle-geometry.js` | 1 | 4,699 | todo |  | scene |
+| `src/scene/geometry/cone-base-geometry.js` | 1 | 11,278 | todo |  | scene |
+| `src/scene/geometry/cone-geometry.js` | 1 | 2,708 | todo |  | scene |
+| `src/scene/geometry/cylinder-geometry.js` | 1 | 2,733 | todo |  | scene |
+| `src/scene/geometry/dome-geometry.js` | 1 | 3,111 | todo |  | scene |
+| `src/scene/geometry/geometry-utils.js` | 1 | 6,726 | todo |  | scene |
+| `src/scene/geometry/geometry.js` | 1 | 2,135 | todo |  | scene |
+| `src/scene/geometry/plane-geometry.js` | 1 | 3,811 | todo |  | scene |
+| `src/scene/geometry/rounded-box-geometry.js` | 1 | 10,214 | todo |  | scene |
+| `src/scene/geometry/sphere-geometry.js` | 1 | 4,640 | todo |  | scene |
+| `src/scene/geometry/torus-geometry.js` | 1 | 4,454 | todo |  | scene |
+| `src/scene/graph-node.js` | 1 | 63,395 | todo |  | scene |
+| `src/scene/graphics/env-lighting.js` | 1 | 10,850 | todo |  | scene |
+| `src/scene/graphics/fisheye-projection.js` | 1 | 3,896 | todo |  | scene |
+| `src/scene/graphics/frame-pass-color-grab.js` | 1 | 5,882 | todo |  | scene |
+| `src/scene/graphics/frame-pass-depth-grab.js` | 1 | 5,361 | todo |  | scene |
+| `src/scene/graphics/light-cube.js` | 1 | 1,413 | todo |  | scene |
+| `src/scene/graphics/lightmap-cache.js` | 1 | 674 | todo |  | scene |
+| `src/scene/graphics/noise-textures.js` | 1 | 1,247 | todo |  | scene |
+| `src/scene/graphics/post-effect.js` | 1 | 3,280 | todo |  | scene |
+| `src/scene/graphics/prefix-sum-kernel.js` | 1 | 11,377 | todo |  | scene |
+| `src/scene/graphics/quad-render-utils.js` | 1 | 4,041 | todo |  | scene |
+| `src/scene/graphics/quad-render.js` | 1 | 6,278 | todo |  | scene |
+| `src/scene/graphics/radix-sort/compute-radix-sort-base.js` | 1 | 12,269 | todo |  | scene |
+| `src/scene/graphics/radix-sort/compute-radix-sort-multipass.js` | 1 | 25,416 | todo |  | scene |
+| `src/scene/graphics/radix-sort/compute-radix-sort-onesweep.js` | 1 | 31,599 | todo |  | scene |
+| `src/scene/graphics/radix-sort/compute-radix-sort.js` | 1 | 12,743 | todo |  | scene |
+| `src/scene/graphics/render-pass-shader-quad.js` | 1 | 10,235 | todo |  | scene |
+| `src/scene/graphics/reproject-texture.js` | 1 | 19,040 | todo |  | scene |
+| `src/scene/gsplat-unified/constants.js` | 3 | 365 | todo |  | integrator |
+| `src/scene/gsplat-unified/gsplat-alloc-id.js` | 3 | 366 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-asset-loader-base.js` | 3 | 1,903 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-budget-balancer.js` | 3 | 9,752 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-director.js` | 3 | 19,671 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-frustum-culler.js` | 3 | 9,016 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-hybrid-renderer-scratch.js` | 3 | 2,847 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-hybrid-renderer.js` | 3 | 43,876 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-info.js` | 3 | 19,975 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-interval-compaction.js` | 3 | 22,685 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-interval-data.js` | 3 | 2,248 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-lod-colors.js` | 3 | 2,004 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-lod-tree.js` | 3 | 7,742 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-manager.js` | 3 | 41,935 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-octree-instance.js` | 3 | 50,883 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-octree-node.js` | 3 | 1,674 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-octree.js` | 3 | 29,674 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-octree.resource.js` | 3 | 4,785 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-params.js` | 3 | 42,248 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-placement-state-tracker.js` | 3 | 2,858 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-placement.js` | 3 | 10,928 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-projector-constants.js` | 3 | 2,539 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-projector.js` | 3 | 42,779 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-quad-renderer.js` | 3 | 19,011 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-renderer.js` | 3 | 10,539 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-shadow-renderer.js` | 3 | 39,563 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-sort-bin-weights.js` | 3 | 5,706 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-unified-sort-worker.js` | 3 | 21,979 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-unified-sorter.js` | 3 | 9,054 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-varyings.js` | 3 | 12,110 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-work-buffer-render-pass.js` | 3 | 14,074 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-work-buffer.js` | 3 | 17,939 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-world-state.js` | 3 | 13,231 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-world.js` | 3 | 54,926 | todo |  | next |
+| `src/scene/gsplat/gsplat-compressed-data.js` | 3 | 11,640 | todo |  | next |
+| `src/scene/gsplat/gsplat-compressed-resource.js` | 3 | 4,889 | todo |  | next |
+| `src/scene/gsplat/gsplat-container.js` | 3 | 7,331 | todo |  | next |
+| `src/scene/gsplat/gsplat-data.js` | 3 | 15,330 | todo |  | next |
+| `src/scene/gsplat/gsplat-format.js` | 3 | 23,109 | todo |  | next |
+| `src/scene/gsplat/gsplat-instance.js` | 3 | 8,969 | todo |  | next |
+| `src/scene/gsplat/gsplat-resource-base.js` | 3 | 13,144 | todo |  | next |
+| `src/scene/gsplat/gsplat-resource-cleanup.js` | 3 | 1,699 | todo |  | next |
+| `src/scene/gsplat/gsplat-resource.js` | 3 | 12,017 | todo |  | next |
+| `src/scene/gsplat/gsplat-sog-blind.js` | 3 | 5,495 | todo |  | next |
+| `src/scene/gsplat/gsplat-sog-data.js` | 3 | 21,807 | todo |  | next |
+| `src/scene/gsplat/gsplat-sog-resource.js` | 3 | 8,613 | todo |  | next |
+| `src/scene/gsplat/gsplat-sort-worker.js` | 3 | 11,862 | todo |  | next |
+| `src/scene/gsplat/gsplat-sorter.js` | 3 | 6,481 | todo |  | next |
+| `src/scene/gsplat/gsplat-streams.js` | 3 | 6,287 | todo |  | next |
+| `src/scene/immediate/immediate-batch.js` | 1 | 9,222 | todo |  | scene |
+| `src/scene/immediate/immediate-batches.js` | 1 | 801 | todo |  | scene |
+| `src/scene/immediate/immediate.js` | 1 | 8,551 | todo |  | scene |
+| `src/scene/immediate/line-writer.js` | 1 | 6,083 | todo |  | scene |
+| `src/scene/layer.js` | 1 | 31,196 | todo |  | scene |
+| `src/scene/light-mask.js` | 1 | 1,348 | todo |  | scene |
+| `src/scene/light.js` | 1 | 43,988 | todo |  | scene |
+| `src/scene/lighting/light-list.js` | 1 | 4,682 | todo |  | scene |
+| `src/scene/lighting/light-slot-uniforms.js` | 1 | 20,979 | todo |  | scene |
+| `src/scene/lighting/light-texture-atlas.js` | 1 | 14,277 | todo |  | scene |
+| `src/scene/lighting/lighting-params.js` | 1 | 10,944 | todo |  | scene |
+| `src/scene/lighting/lights-buffer.js` | 1 | 11,668 | todo |  | scene |
+| `src/scene/lighting/world-clusters-debug.js` | 1 | 8,429 | todo |  | scene |
+| `src/scene/lighting/world-clusters.js` | 1 | 15,785 | todo |  | scene |
+| `src/scene/materials/default-material.js` | 1 | 1,206 | todo |  | shaderlib |
+| `src/scene/materials/lit-material-options-builder.js` | 1 | 9,547 | todo |  | shaderlib |
+| `src/scene/materials/lit-material-options.js` | 1 | 456 | todo |  | shaderlib |
+| `src/scene/materials/lit-material.js` | 1 | 3,673 | todo |  | shaderlib |
+| `src/scene/materials/material-debug.js` | 1 | 10,766 | todo |  | shaderlib |
+| `src/scene/materials/material-property.js` | 1 | 3,813 | todo |  | shaderlib |
+| `src/scene/materials/material-uniform-buffer-layout.js` | 1 | 5,176 | todo |  | shaderlib |
+| `src/scene/materials/material.js` | 1 | 58,949 | todo |  | shaderlib |
+| `src/scene/materials/shader-material.js` | 1 | 7,801 | todo |  | shaderlib |
+| `src/scene/materials/standard-material-map-transforms.js` | 1 | 12,270 | todo |  | shaderlib |
+| `src/scene/materials/standard-material-options-builder.js` | 1 | 22,160 | todo |  | shaderlib |
+| `src/scene/materials/standard-material-options.js` | 1 | 3,442 | todo |  | shaderlib |
+| `src/scene/materials/standard-material-parameters.js` | 1 | 6,119 | todo |  | shaderlib |
+| `src/scene/materials/standard-material-textures.js` | 1 | 3,209 | todo |  | shaderlib |
+| `src/scene/materials/standard-material-validator.js` | 1 | 6,882 | todo |  | shaderlib |
+| `src/scene/materials/standard-material.js` | 1 | 109,680 | todo |  | shaderlib |
+| `src/scene/mesh-instance.js` | 1 | 78,339 | todo |  | scene |
+| `src/scene/mesh.js` | 1 | 46,801 | todo |  | scene |
+| `src/scene/model.js` | 1 | 6,383 | todo |  | scene |
+| `src/scene/morph-instance.js` | 1 | 9,967 | todo |  | scene |
+| `src/scene/morph-target.js` | 1 | 3,167 | todo |  | scene |
+| `src/scene/morph.js` | 1 | 12,207 | todo |  | scene |
+| `src/scene/particle-system/cpu-updater.js` | 1 | 19,593 | todo |  | scene |
+| `src/scene/particle-system/gpu-updater.js` | 1 | 7,944 | todo |  | scene |
+| `src/scene/particle-system/particle-emitter.js` | 1 | 47,390 | todo |  | scene |
+| `src/scene/particle-system/particle-material.js` | 1 | 3,078 | todo |  | scene |
+| `src/scene/picker-id.js` | 1 | 292 | todo |  | scene |
+| `src/scene/render-view.js` | 1 | 5,673 | todo |  | scene |
+| `src/scene/render.js` | 1 | 2,217 | todo |  | scene |
+| `src/scene/renderer/culler.js` | 1 | 22,688 | todo |  | scene |
+| `src/scene/renderer/forward-renderer.js` | 1 | 39,328 | todo |  | scene |
+| `src/scene/renderer/frame-pass-multi-view.js` | 1 | 5,705 | todo |  | scene |
+| `src/scene/renderer/frame-pass-postprocessing.js` | 1 | 689 | todo |  | scene |
+| `src/scene/renderer/frame-pass-update-clustered.js` | 1 | 2,892 | todo |  | scene |
+| `src/scene/renderer/layer-render-step.js` | 1 | 2,071 | todo |  | scene |
+| `src/scene/renderer/light-camera.js` | 1 | 3,122 | todo |  | scene |
+| `src/scene/renderer/mesh-instance-sorter.js` | 1 | 6,250 | todo |  | scene |
+| `src/scene/renderer/render-pass-cookie-renderer.js` | 1 | 7,304 | todo |  | scene |
+| `src/scene/renderer/render-pass-forward.js` | 1 | 28,286 | todo |  | scene |
+| `src/scene/renderer/render-pass-shadow-directional.js` | 1 | 2,539 | todo |  | scene |
+| `src/scene/renderer/render-pass-shadow-local-clustered.js` | 1 | 2,064 | todo |  | scene |
+| `src/scene/renderer/render-pass-shadow-local-non-clustered.js` | 1 | 1,384 | todo |  | scene |
+| `src/scene/renderer/renderer.js` | 1 | 57,839 | todo |  | scene |
+| `src/scene/renderer/shadow-map-cache.js` | 1 | 2,139 | todo |  | scene |
+| `src/scene/renderer/shadow-map.js` | 1 | 6,074 | todo |  | scene |
+| `src/scene/renderer/shadow-renderer-directional.js` | 1 | 20,977 | todo |  | scene |
+| `src/scene/renderer/shadow-renderer-local.js` | 1 | 6,018 | todo |  | scene |
+| `src/scene/renderer/shadow-renderer.js` | 1 | 38,478 | todo |  | scene |
+| `src/scene/renderer/view-textures.js` | 1 | 3,206 | todo |  | scene |
+| `src/scene/renderer/world-clusters-allocator.js` | 1 | 7,100 | todo |  | scene |
+| `src/scene/scene.js` | 1 | 37,393 | todo |  | scene |
+| `src/scene/shader-lib/chunk-utils.js` | 1 | 686 | todo |  | shaderlib |
+| `src/scene/shader-lib/get-program-library.js` | 1 | 1,193 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/chunk-validation.js` | 1 | 5,068 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/bayer.js` | 1 | 923 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/clipPlanes.js` | 1 | 2,158 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/decode.js` | 1 | 1,313 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/encode.js` | 1 | 1,431 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/envAtlas.js` | 1 | 901 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/envProc.js` | 1 | 256 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/flat-normal.js` | 1 | 2,304 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/float-as-uint.js` | 1 | 1,269 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/fog.js` | 1 | 1,159 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/gamma.js` | 1 | 951 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/linearizeDepth.js` | 1 | 627 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/msdf.js` | 1 | 3,483 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/outputTex2D.js` | 1 | 141 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/pick.js` | 1 | 931 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/reversibleTonemap.js` | 1 | 900 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/scene-textures.js` | 1 | 1,946 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/screenDepth.js` | 1 | 2,716 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/shadow-caster.js` | 1 | 1,888 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/shadow-evsm-exponent.js` | 1 | 481 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/spherical.js` | 1 | 343 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemapping.js` | 1 | 767 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingAces.js` | 1 | 243 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingAces2.js` | 1 | 843 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingAgx.js` | 1 | 2,580 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingFilmic.js` | 1 | 473 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingHejl.js` | 1 | 377 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingLinear.js` | 1 | 93 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingNeutral.js` | 1 | 687 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/frag/tonemapping/tonemappingNone.js` | 1 | 77 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/vert/fullscreenQuad.js` | 1 | 197 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/vert/msdf.js` | 1 | 907 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/vert/normalCore.js` | 1 | 1,276 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/vert/quad.js` | 1 | 394 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/vert/skin.js` | 1 | 1,513 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/vert/skinBatch.js` | 1 | 712 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/vert/transform.js` | 1 | 2,082 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/vert/transformCore.js` | 1 | 1,879 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/common/vert/transformInstancing.js` | 1 | 278 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/frag/formats/containerCompactWrite.js` | 3 | 2,564 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/frag/formats/containerPackedWrite.js` | 3 | 1,625 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplat.js` | 3 | 4,374 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplatCopyToWorkbuffer.js` | 3 | 4,897 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplatModify.js` | 3 | 511 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplatPacking.js` | 3 | 1,166 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplatProcess.js` | 3 | 1,461 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplatSogCenters.js` | 3 | 721 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/frag/gsplatWorkBufferGeometry.js` | 3 | 4,209 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/varyings/gsplatVaryingDeclPS.js` | 3 | 238 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/varyings/gsplatVaryingDeclVS.js` | 3 | 247 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/compressed.js` | 3 | 2,669 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/compressedSH.js` | 3 | 1,504 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/containerCompactRead.js` | 3 | 2,360 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/containerDecl.js` | 3 | 304 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/containerFloatRead.js` | 3 | 300 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/containerPackedRead.js` | 3 | 1,729 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/containerRead.js` | 3 | 300 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/containerSimpleRead.js` | 3 | 249 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/sog.js` | 3 | 3,408 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/sogBlind.js` | 3 | 851 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/sogBlindField.js` | 3 | 336 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/sogSH.js` | 3 | 1,274 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/uncompressed.js` | 3 | 830 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/formats/uncompressedSH.js` | 3 | 2,138 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplat.js` | 3 | 4,198 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatCenter.js` | 3 | 3,647 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatCommon.js` | 3 | 1,214 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatCopyInstancedQuad.js` | 3 | 1,692 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatCorner.js` | 3 | 6,896 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatEvalSH.js` | 3 | 3,634 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatFormat.js` | 3 | 89 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatHelpers.js` | 3 | 2,660 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatModify.js` | 3 | 1,163 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatOutput.js` | 3 | 988 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatQuatToMat3.js` | 3 | 742 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatSource.js` | 3 | 1,026 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatSplat.js` | 3 | 543 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatStreamDecl.js` | 3 | 409 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatStreamOutput.js` | 3 | 316 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/gsplat/vert/gsplatStructs.js` | 3 | 1,438 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/internal/frag/cookie-blit-2d.js` | 1 | 167 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/internal/frag/cookie-blit-cube.js` | 1 | 313 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/internal/frag/immediateLine.js` | 1 | 207 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/internal/frag/reproject.js` | 1 | 8,407 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/internal/morph/frag/morph.js` | 1 | 1,073 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/internal/morph/vert/morph.js` | 1 | 342 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/internal/vert/cookie-blit.js` | 1 | 288 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/internal/vert/immediateLine.js` | 1 | 330 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/internal/vert/reproject.js` | 1 | 258 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lightmapper/frag/bakeDirLmEnd.js` | 1 | 647 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lightmapper/frag/bakeLmEnd.js` | 1 | 891 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lightmapper/frag/bilateralDeNoise.js` | 1 | 3,444 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lightmapper/frag/dilate.js` | 1 | 1,001 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/TBN.js` | 1 | 2,122 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/ambient.js` | 1 | 1,337 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/aoDiffuseOcc.js` | 1 | 178 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/aoSpecOcc.js` | 1 | 1,192 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/base.js` | 1 | 266 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/baseNineSliced.js` | 1 | 213 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/baseNineSlicedTiled.js` | 1 | 236 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/blurVSM.js` | 1 | 645 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/clusteredLight.js` | 1 | 27,610 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/clusteredLightCookies.js` | 1 | 1,134 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/clusteredLightShadows.js` | 1 | 3,186 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/clusteredLightUtils.js` | 1 | 2,172 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/combine.js` | 1 | 842 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/cookie.js` | 1 | 1,646 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/cubeMapProject.js` | 1 | 754 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/cubeMapRotate.js` | 1 | 233 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/debug-output.js` | 1 | 798 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/debug-process-frontend.js` | 1 | 299 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/end.js` | 1 | 344 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/falloffInvSquared.js` | 1 | 563 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/falloffLinear.js` | 1 | 179 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/fresnelSchlick.js` | 1 | 1,047 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/iridescenceDiffraction.js` | 1 | 3,522 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lightDiffuseLambert.js` | 1 | 161 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lightDirPoint.js` | 1 | 104 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lightSheen.js` | 1 | 898 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lightSpecularAnisoGGX.js` | 1 | 1,587 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lightSpecularBlinn.js` | 1 | 662 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lightSpecularGGX.js` | 1 | 1,097 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/lightDeclaration.js` | 1 | 3,712 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/lightEvaluation.js` | 1 | 230 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/lightFunctionLight.js` | 1 | 12,086 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/lightFunctionShadow.js` | 1 | 9,916 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/lighting.js` | 1 | 1,848 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowCascades.js` | 1 | 1,604 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowEVSM.js` | 1 | 3,424 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowPCF1.js` | 1 | 655 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowPCF3.js` | 1 | 2,611 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowPCF5.js` | 1 | 2,229 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowPCSS.js` | 1 | 5,755 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lighting/shadowSoft.js` | 1 | 5,552 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/lightmapAdd.js` | 1 | 1,466 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/litMain.js` | 1 | 767 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/ltc.js` | 1 | 14,293 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/metalnessModulate.js` | 1 | 566 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/outline-declaration.js` | 1 | 88 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/outline-output.js` | 1 | 114 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/output.js` | 1 | 30 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/outputAlpha.js` | 1 | 329 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-forward/litForwardBackend.js` | 1 | 9,599 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-forward/litForwardDeclaration.js` | 1 | 1,773 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-forward/litForwardMain.js` | 1 | 1,799 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-forward/litForwardPostCode.js` | 1 | 2,587 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-forward/litForwardPreCode.js` | 1 | 678 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-other/litOtherMain.js` | 1 | 639 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/pass-shadow/litShadowMain.js` | 1 | 2,558 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/reflDir.js` | 1 | 164 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/reflDirAniso.js` | 1 | 843 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionCC.js` | 1 | 162 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionCube.js` | 1 | 437 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionEnv.js` | 1 | 1,953 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionEnvHQ.js` | 1 | 990 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionPlanar.js` | 1 | 3,345 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionSheen.js` | 1 | 719 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/reflectionSphere.js` | 1 | 641 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/refractionCube.js` | 1 | 916 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/refractionDynamic.js` | 1 | 3,281 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/spot.js` | 1 | 275 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/startNineSliced.js` | 1 | 77 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/startNineSlicedTiled.js` | 1 | 498 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/twoSidedLighting.js` | 1 | 615 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/frag/viewDir.js` | 1 | 107 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/vert/litMain.js` | 1 | 3,497 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/vert/normal.js` | 1 | 228 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/vert/uv0.js` | 1 | 697 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/vert/uv1.js` | 1 | 77 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/vert/uvSet.js` | 1 | 185 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/vert/uvSetAttribute.js` | 1 | 164 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/vert/uvSetVarying.js` | 1 | 172 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/vert/uvTransform.js` | 1 | 280 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/lit/vert/uvTransformUniforms.js` | 1 | 169 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particle-shader.js` | 1 | 1,269 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particle-simulation.js` | 1 | 646 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particle.js` | 1 | 719 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particleInput.js` | 1 | 841 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particleOutput.js` | 1 | 577 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterAABB.js` | 1 | 795 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterEnd.js` | 1 | 51 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterInit.js` | 1 | 1,045 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterNoRespawn.js` | 1 | 154 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterOnStop.js` | 1 | 74 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterRespawn.js` | 1 | 196 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterSphere.js` | 1 | 621 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particleUpdaterStart.js` | 1 | 2,932 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_blendAdd.js` | 1 | 167 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_blendMultiply.js` | 1 | 117 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_blendNormal.js` | 1 | 57 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_end.js` | 1 | 147 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_halflambert.js` | 1 | 169 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_lambert.js` | 1 | 121 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_lighting.js` | 1 | 275 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_normalMap.js` | 1 | 199 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/frag/particle_soft.js` | 1 | 198 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle-shader.js` | 1 | 2,118 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle.js` | 1 | 3,156 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particleAnimFrameClamp.js` | 1 | 139 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particleAnimFrameLoop.js` | 1 | 145 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particleAnimTex.js` | 1 | 560 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_TBN.js` | 1 | 259 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_billboard.js` | 1 | 131 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_cpu.js` | 1 | 3,353 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_cpu_end.js` | 1 | 566 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_customFace.js` | 1 | 132 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_end.js` | 1 | 553 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_init.js` | 1 | 1,564 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_localShift.js` | 1 | 93 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_mesh.js` | 1 | 219 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_normal.js` | 1 | 92 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_pointAlong.js` | 1 | 171 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_soft.js` | 1 | 69 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_stretch.js` | 1 | 349 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/particle/vert/particle_wrap.js` | 1 | 271 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/render-pass/frag/compose/compose.js` | 1 | 3,241 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/render-pass/frag/scene-depth-read.js` | 1 | 1,958 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/skybox/frag/skybox.js` | 1 | 3,377 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/skybox/vert/skybox.js` | 1 | 2,420 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/alphaTest.js` | 1 | 116 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/anisotropy.js` | 1 | 910 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/ao.js` | 1 | 934 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/clearCoat.js` | 1 | 440 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/clearCoatGloss.js` | 1 | 607 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/clearCoatNormal.js` | 1 | 517 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/detailModes.js` | 1 | 686 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/diffuse.js` | 1 | 921 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/diffuseTransmission.js` | 1 | 603 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/diffuseTransmissionColor.js` | 1 | 718 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/emissive.js` | 1 | 662 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/gloss.js` | 1 | 610 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/ior.js` | 1 | 216 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/iridescence.js` | 1 | 481 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/iridescenceThickness.js` | 1 | 696 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/lightmap.js` | 1 | 782 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/litShaderArgs.js` | 1 | 1,928 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/litShaderCore.js` | 1 | 636 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/metalness.js` | 1 | 568 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/normalMap.js` | 1 | 1,162 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/opacity-dither.js` | 1 | 1,925 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/opacity.js` | 1 | 557 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/parallax.js` | 1 | 14,276 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/sheen.js` | 1 | 460 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/sheenGloss.js` | 1 | 604 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/specular.js` | 1 | 620 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/specularityFactor.js` | 1 | 705 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/stdDeclaration.js` | 1 | 6,880 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/stdFrontEnd.js` | 1 | 7,778 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/thickness.js` | 1 | 537 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/standard/frag/transmission.js` | 1 | 587 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/collections/compose-chunks-glsl.js` | 1 | 1,271 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/collections/gsplat-chunks-glsl.js` | 3 | 2,643 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/collections/particle-chunks-glsl.js` | 1 | 4,290 | todo |  | shaderlib |
+| `src/scene/shader-lib/glsl/collections/shader-chunks-glsl.js` | 1 | 15,681 | todo |  | shaderlib |
+| `src/scene/shader-lib/program-library.js` | 1 | 6,713 | todo |  | shaderlib |
+| `src/scene/shader-lib/programs/lit-options-utils.js` | 1 | 1,360 | todo |  | shaderlib |
+| `src/scene/shader-lib/programs/lit-shader-options.js` | 1 | 7,221 | todo |  | shaderlib |
+| `src/scene/shader-lib/programs/lit-shader.js` | 1 | 29,222 | todo |  | shaderlib |
+| `src/scene/shader-lib/programs/lit.js` | 1 | 3,162 | todo |  | shaderlib |
+| `src/scene/shader-lib/programs/particle.js` | 1 | 3,934 | todo |  | shaderlib |
+| `src/scene/shader-lib/programs/shader-generator-shader.js` | 1 | 5,957 | todo |  | shaderlib |
+| `src/scene/shader-lib/programs/shader-generator.js` | 1 | 472 | todo |  | shaderlib |
+| `src/scene/shader-lib/programs/standard.js` | 1 | 24,707 | todo |  | shaderlib |
+| `src/scene/shader-lib/shader-chunk-map.js` | 1 | 5,034 | todo |  | shaderlib |
+| `src/scene/shader-lib/shader-chunks.js` | 1 | 4,673 | todo |  | shaderlib |
+| `src/scene/shader-lib/shader-utils.js` | 1 | 14,399 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/comp/dispatch-core.js` | 1 | 412 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/comp/indirect-core.js` | 1 | 797 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/comp/sort-indirect-args.js` | 1 | 2,216 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/bayer.js` | 1 | 1,038 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/clipPlanes.js` | 1 | 2,254 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/decode.js` | 1 | 1,312 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/encode.js` | 1 | 1,441 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/envAtlas.js` | 1 | 948 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/envProc.js` | 1 | 274 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/flat-normal.js` | 1 | 2,351 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/float-as-uint.js` | 1 | 1,286 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/fog.js` | 1 | 1,268 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/gamma.js` | 1 | 1,023 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/linearizeDepth.js` | 1 | 678 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/msdf.js` | 1 | 4,433 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/outputTex2D.js` | 1 | 300 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/pick.js` | 1 | 1,002 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/reversibleTonemap.js` | 1 | 918 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/scene-textures.js` | 1 | 2,038 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/screenDepth.js` | 1 | 2,898 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/shadow-caster.js` | 1 | 1,929 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/shadow-evsm-exponent.js` | 1 | 479 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/spherical.js` | 1 | 391 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemapping.js` | 1 | 941 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingAces.js` | 1 | 289 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingAces2.js` | 1 | 946 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingAgx.js` | 1 | 2,707 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingFilmic.js` | 1 | 520 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingHejl.js` | 1 | 498 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingLinear.js` | 1 | 102 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingNeutral.js` | 1 | 718 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/frag/tonemapping/tonemappingNone.js` | 1 | 86 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/shared/fogMath.js` | 1 | 437 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/vert/fullscreenQuad.js` | 1 | 323 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/vert/meshInstanceStorage.js` | 1 | 865 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/vert/msdf.js` | 1 | 1,134 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/vert/normalCore.js` | 1 | 1,787 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/vert/quad.js` | 1 | 514 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/vert/skin.js` | 1 | 1,548 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/vert/skinBatch.js` | 1 | 756 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/vert/transform.js` | 1 | 2,286 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/vert/transformCore.js` | 1 | 3,288 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/common/vert/transformInstancing.js` | 1 | 306 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-common.js` | 3 | 10,562 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-interval-cull.js` | 3 | 3,447 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-interval-scatter.js` | 3 | 2,173 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-project-common.js` | 3 | 3,063 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-projector-write-indirect-args.js` | 3 | 2,311 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-projector.js` | 3 | 14,110 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-shadow-cull.js` | 3 | 6,123 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-shadow-indirect-args.js` | 3 | 1,574 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/compute-gsplat-write-indirect-args.js` | 3 | 3,786 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/formats/containerCompactWrite.js` | 3 | 2,556 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/formats/containerPackedWrite.js` | 3 | 1,327 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplat.js` | 3 | 5,801 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplatCopyToWorkbuffer.js` | 3 | 5,907 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplatModify.js` | 3 | 552 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplatPacking.js` | 3 | 822 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplatProcess.js` | 3 | 1,670 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplatSogCenters.js` | 3 | 867 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/frag/gsplatWorkBufferGeometry.js` | 3 | 4,320 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/varyings/gsplatVaryingCacheReadVS.js` | 3 | 220 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/varyings/gsplatVaryingCacheWriteCS.js` | 3 | 188 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/varyings/gsplatVaryingDeclCS.js` | 3 | 340 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/varyings/gsplatVaryingDeclPS.js` | 3 | 267 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/varyings/gsplatVaryingDeclVS.js` | 3 | 397 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/varyings/gsplatVaryingFlushVS.js` | 3 | 182 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/compressed.js` | 3 | 2,915 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/compressedSH.js` | 3 | 1,711 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/containerCompactRead.js` | 3 | 2,370 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/containerDecl.js` | 3 | 364 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/containerFloatRead.js` | 3 | 328 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/containerPackedRead.js` | 3 | 1,803 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/containerRead.js` | 3 | 328 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/containerSimpleRead.js` | 3 | 279 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/sog.js` | 3 | 3,694 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/sogBlind.js` | 3 | 860 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/sogBlindField.js` | 3 | 341 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/sogSH.js` | 3 | 2,603 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/uncompressed.js` | 3 | 906 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/formats/uncompressedSH.js` | 3 | 4,104 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplat.js` | 3 | 5,461 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatCenter.js` | 3 | 3,570 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatCommon.js` | 3 | 1,317 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatComputeSplat.js` | 3 | 420 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatComputeStreamDecl.js` | 3 | 610 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatCopyInstancedQuad.js` | 3 | 2,105 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatCorner.js` | 3 | 7,661 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatEvalSH.js` | 3 | 4,045 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatFormat.js` | 3 | 89 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatHelpers.js` | 3 | 2,675 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatHybrid.js` | 3 | 10,507 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatModify.js` | 3 | 1,209 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatOutput.js` | 3 | 996 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatQuatToMat3.js` | 3 | 798 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatSource.js` | 3 | 1,494 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatSplat.js` | 3 | 580 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatStreamDecl.js` | 3 | 444 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatStreamOutput.js` | 3 | 407 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatStructs.js` | 3 | 1,421 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/internal/frag/cookie-blit-2d.js` | 1 | 356 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/internal/frag/cookie-blit-cube.js` | 1 | 514 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/internal/frag/immediateLine.js` | 1 | 317 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/internal/frag/reproject.js` | 1 | 9,419 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/internal/morph/frag/morph.js` | 1 | 1,018 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/internal/morph/vert/morph.js` | 1 | 483 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/internal/vert/cookie-blit.js` | 1 | 401 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/internal/vert/immediateLine.js` | 1 | 488 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/internal/vert/reproject.js` | 1 | 396 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lightmapper/frag/bakeDirLmEnd.js` | 1 | 801 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lightmapper/frag/bakeLmEnd.js` | 1 | 1,179 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lightmapper/frag/bilateralDeNoise.js` | 1 | 3,820 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lightmapper/frag/dilate.js` | 1 | 1,529 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/TBN.js` | 1 | 2,304 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/ambient.js` | 1 | 1,542 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/aoDiffuseOcc.js` | 1 | 217 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/aoSpecOcc.js` | 1 | 1,277 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/base.js` | 1 | 143 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/baseNineSliced.js` | 1 | 214 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/baseNineSlicedTiled.js` | 1 | 237 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/blurVSM.js` | 1 | 875 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/clusteredLight.js` | 1 | 28,922 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/clusteredLightCookies.js` | 1 | 1,281 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/clusteredLightShadows.js` | 1 | 3,770 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/clusteredLightUtils.js` | 1 | 2,564 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/combine.js` | 1 | 1,055 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/cubeMapProject.js` | 1 | 869 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/cubeMapRotate.js` | 1 | 254 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/debug-output.js` | 1 | 810 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/debug-process-frontend.js` | 1 | 335 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/end.js` | 1 | 353 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/falloffInvSquared.js` | 1 | 606 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/falloffLinear.js` | 1 | 187 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/fresnelSchlick.js` | 1 | 1,099 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/iridescenceDiffraction.js` | 1 | 3,903 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightDiffuseLambert.js` | 1 | 171 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightDirPoint.js` | 1 | 113 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightSheen.js` | 1 | 950 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightSpecularAnisoGGX.js` | 1 | 1,713 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightSpecularBlinn.js` | 1 | 692 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightSpecularGGX.js` | 1 | 1,160 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/lightDeclaration.js` | 1 | 3,979 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/lightEvaluation.js` | 1 | 230 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/lightFunctionLight.js` | 1 | 12,987 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/lightFunctionShadow.js` | 1 | 10,898 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/lighting.js` | 1 | 2,035 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/shadowCascades.js` | 1 | 1,757 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/shadowEVSM.js` | 1 | 3,978 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/shadowPCF1.js` | 1 | 948 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/shadowPCF3.js` | 1 | 3,447 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/shadowPCF5.js` | 1 | 2,926 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lighting/shadowSoft.js` | 1 | 6,088 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/lightmapAdd.js` | 1 | 1,569 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/litMain.js` | 1 | 767 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/ltc.js` | 1 | 15,319 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/metalnessModulate.js` | 1 | 567 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/outline-declaration.js` | 1 | 90 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/outline-output.js` | 1 | 141 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/output.js` | 1 | 30 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/outputAlpha.js` | 1 | 375 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-forward/litForwardBackend.js` | 1 | 10,176 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-forward/litForwardDeclaration.js` | 1 | 2,138 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-forward/litForwardMain.js` | 1 | 1,924 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-forward/litForwardPostCode.js` | 1 | 2,587 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-forward/litForwardPreCode.js` | 1 | 678 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-other/litOtherMain.js` | 1 | 747 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/pass-shadow/litShadowMain.js` | 1 | 2,754 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflDir.js` | 1 | 169 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflDirAniso.js` | 1 | 902 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionCC.js` | 1 | 175 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionCube.js` | 1 | 551 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionEnv.js` | 1 | 2,240 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionEnvHQ.js` | 1 | 1,226 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionPlanar.js` | 1 | 3,615 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionSheen.js` | 1 | 886 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/reflectionSphere.js` | 1 | 879 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/refractionCube.js` | 1 | 948 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/refractionDynamic.js` | 1 | 3,415 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/spot.js` | 1 | 283 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/startNineSliced.js` | 1 | 78 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/startNineSlicedTiled.js` | 1 | 571 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/twoSidedLighting.js` | 1 | 612 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/frag/viewDir.js` | 1 | 113 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/vert/litMain.js` | 1 | 4,074 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/vert/normal.js` | 1 | 257 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/vert/uv0.js` | 1 | 736 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/vert/uv1.js` | 1 | 84 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/vert/uvSet.js` | 1 | 191 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/vert/uvSetAttribute.js` | 1 | 166 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/vert/uvSetVarying.js` | 1 | 179 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/vert/uvTransform.js` | 1 | 306 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/lit/vert/uvTransformUniforms.js` | 1 | 173 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle-shader.js` | 1 | 1,412 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle-simulation.js` | 1 | 646 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle.js` | 1 | 938 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleInput.js` | 1 | 501 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleOutput.js` | 1 | 207 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterAABB.js` | 1 | 940 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterEnd.js` | 1 | 83 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterInit.js` | 1 | 1,087 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterNoRespawn.js` | 1 | 187 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterOnStop.js` | 1 | 82 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterRespawn.js` | 1 | 282 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterSphere.js` | 1 | 790 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particleUpdaterStart.js` | 1 | 3,955 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_blendAdd.js` | 1 | 192 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_blendMultiply.js` | 1 | 130 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_blendNormal.js` | 1 | 73 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_end.js` | 1 | 167 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_halflambert.js` | 1 | 203 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_lambert.js` | 1 | 133 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_lighting.js` | 1 | 344 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_normalMap.js` | 1 | 370 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/frag/particle_soft.js` | 1 | 222 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle-shader.js` | 1 | 2,186 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle.js` | 1 | 4,362 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particleAnimFrameClamp.js` | 1 | 173 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particleAnimFrameLoop.js` | 1 | 183 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particleAnimTex.js` | 1 | 847 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_TBN.js` | 1 | 585 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_billboard.js` | 1 | 238 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_cpu.js` | 1 | 3,889 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_cpu_end.js` | 1 | 642 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_customFace.js` | 1 | 239 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_end.js` | 1 | 623 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_init.js` | 1 | 1,524 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_localShift.js` | 1 | 98 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_mesh.js` | 1 | 381 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_normal.js` | 1 | 103 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_pointAlong.js` | 1 | 171 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_soft.js` | 1 | 76 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_stretch.js` | 1 | 515 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/particle/vert/particle_wrap.js` | 1 | 333 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/radix-sort/compute-prefix-sum.js` | 1 | 3,449 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/radix-sort/compute-radix-sort-4bit.js` | 1 | 2,561 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/radix-sort/compute-radix-sort-reorder.js` | 1 | 4,316 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/radix-sort/onesweep-binning.js` | 1 | 19,389 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/radix-sort/onesweep-global-hist.js` | 1 | 9,021 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/radix-sort/onesweep-scan.js` | 1 | 3,265 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/render-pass/frag/compose/compose.js` | 1 | 3,489 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/render-pass/frag/scene-depth-read.js` | 1 | 2,136 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/skybox/frag/skybox.js` | 1 | 4,202 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/skybox/vert/skybox.js` | 1 | 2,987 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/alphaTest.js` | 1 | 136 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/anisotropy.js` | 1 | 979 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/ao.js` | 1 | 1,031 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/clearCoat.js` | 1 | 516 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/clearCoatGloss.js` | 1 | 690 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/clearCoatNormal.js` | 1 | 580 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/detailModes.js` | 1 | 753 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/diffuse.js` | 1 | 1,043 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/diffuseTransmission.js` | 1 | 704 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/diffuseTransmissionColor.js` | 1 | 840 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/emissive.js` | 1 | 744 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/gloss.js` | 1 | 708 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/ior.js` | 1 | 225 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/iridescence.js` | 1 | 557 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/iridescenceThickness.js` | 1 | 781 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/lightmap.js` | 1 | 943 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/litShaderArgs.js` | 1 | 2,259 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/litShaderCore.js` | 1 | 527 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/metalness.js` | 1 | 658 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/normalMap.js` | 1 | 1,329 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/opacity-dither.js` | 1 | 2,100 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/opacity.js` | 1 | 624 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/parallax.js` | 1 | 14,790 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/sheen.js` | 1 | 528 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/sheenGloss.js` | 1 | 683 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/specular.js` | 1 | 725 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/specularityFactor.js` | 1 | 818 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/stdDeclaration.js` | 1 | 8,923 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/stdFrontEnd.js` | 1 | 7,819 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/thickness.js` | 1 | 619 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/chunks/standard/frag/transmission.js` | 1 | 665 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/collections/compose-chunks-wgsl.js` | 1 | 1,271 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/collections/gsplat-chunks-wgsl.js` | 3 | 2,731 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/collections/particle-chunks-wgsl.js` | 1 | 4,290 | todo |  | shaderlib |
+| `src/scene/shader-lib/wgsl/collections/shader-chunks-wgsl.js` | 1 | 15,979 | todo |  | shaderlib |
+| `src/scene/shader-pass.js` | 1 | 6,178 | todo |  | shaderlib |
+| `src/scene/skin-instance-cache.js` | 1 | 5,032 | todo |  | scene |
+| `src/scene/skin-instance.js` | 1 | 5,854 | todo |  | scene |
+| `src/scene/skin.js` | 1 | 981 | todo |  | scene |
+| `src/scene/skybox/sky-geometry.js` | 1 | 1,172 | todo |  | scene |
+| `src/scene/skybox/sky-mesh.js` | 1 | 4,513 | todo |  | scene |
+| `src/scene/skybox/sky.js` | 1 | 8,800 | todo |  | scene |
+| `src/scene/sprite.js` | 1 | 11,510 | todo |  | scene |
+| `src/scene/texture-atlas.js` | 1 | 4,119 | todo |  | scene |

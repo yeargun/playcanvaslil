@@ -1,0 +1,47 @@
+// Port of upstream scene/shader-lib/programs/shader-generator.js: the hash of a set of defines,
+// part of every generated shader's cache key.
+//
+// Upstream hashes `JSON.stringify` of the entries sorted by name. The same text is written here
+// directly from the sorted names, without the entry arrays, so the hash is upstream's exactly.
+
+import { hashStep, hashText } from "./hash";
+import { sortNames } from "./sort";
+
+extern JsValue JSON;
+
+// JSON text of one define value (string, number or bool); `null` where JSON has no value for it
+int hashJson(int hash, JsValue value) {
+  JsValue json = JSON.stringify(value);
+  if (json === undefined) return hashText(hash, "null");
+  return hashText(hash, json as string);
+}
+
+/** `hashCode(JSON.stringify([...defines].sort(byName)))`. */
+export int definesHash(Map<string, JsValue> defines) {
+  string[] names = [];
+  for (string name, JsValue value of defines) names.push(name);
+  // names are unique, so upstream's comparator (a > b ? 1 : -1) gives code unit order
+  sortNames(names);
+
+  int hash = hashStep(0, 91); // [
+  for (int i = 0; i < names.length; i++) {
+    if (i > 0) hash = hashStep(hash, 44); // ,
+    hash = hashStep(hash, 91);
+    hash = hashJson(hash, names[i] as JsValue);
+    hash = hashStep(hash, 44);
+    hash = hashJson(hash, defines.get(names[i]));
+    hash = hashStep(hash, 93); // ]
+  }
+  return hashStep(hash, 93);
+}
+
+// public shape: the class only carries the static method (classes have no `static` members yet)
+export class ShaderGenerator {
+  init() {}
+}
+export constructor ShaderGenerator;
+
+void installStatics() {
+  (ShaderGenerator as JsValue).definesHash = (Map<string, JsValue> defines) => definesHash(defines);
+}
+installStatics();

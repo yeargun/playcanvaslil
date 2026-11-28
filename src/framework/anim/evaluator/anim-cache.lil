@@ -1,0 +1,126 @@
+// Port of src/framework/anim/evaluator/anim-cache.js: the current key segment of one curve timeline and
+// the normalized time inside it. Float operations keep upstream's order exactly.
+import { Infinity, isFinite } from "../../host.lil";
+import { AnimInterpolation } from "../constants.lil";
+import { AnimData } from "./anim-data.lil";
+
+export class AnimCache {
+    float _left;       // time of the left knot
+    float _right;      // time of the right knot
+    float _len;        // distance between the knots
+    float _recip;      // 1 / _len, or 0
+    int _p0;           // index of the left knot
+    int _p1;           // index of the right knot
+    float _t;          // normalized time
+    bool _hermiteValid;
+    float _hp0;        // hermite weights, computed on first cubic evaluation per time
+    float _hm0;
+    float _hp1;
+    float _hm1;
+
+    init() {
+        this._left = Infinity;
+        this._right = -Infinity;
+        this._len = 0.0;
+        this._recip = 0.0;
+        this._p0 = 0;
+        this._p1 = 0;
+        this._t = 0.0;
+        this._hermiteValid = false;
+        this._hp0 = 0.0;
+        this._hm0 = 0.0;
+        this._hp1 = 0.0;
+        this._hm1 = 0.0;
+    }
+
+    void update(float time, float[] | Float32Array input) {
+        if (time < this._left || time >= this._right) {
+            int len = input.length;
+            if (len == 0) {
+                // empty curve
+                setSegment(this, -Infinity, Infinity, 0);
+            } else if (time < input[0]) {
+                // before the first key
+                setSegment(this, -Infinity, input[0], 0);
+            } else if (time >= input[len - 1]) {
+                // after the last key
+                setSegment(this, input[len - 1], Infinity, len - 1);
+            } else {
+                int index = 0;
+                while (time >= input[index + 1]) {
+                    index++;
+                }
+                this._left = input[index];
+                this._right = input[index + 1];
+                this._len = this._right - this._left;
+                float diff = 1.0 / this._len;
+                this._recip = if (isFinite(diff)) { diff } else { 0.0 };
+                this._p0 = index;
+                this._p1 = index + 1;
+            }
+        }
+        this._t = if (this._recip == 0.0) { 0.0 } else { (time - this._left) * this._recip };
+        this._hermiteValid = false;
+    }
+
+    // Writes the output value at the current time into `result`.
+    void eval(float[] result, AnimInterpolation interpolation, AnimData output) {
+        float[] | Float32Array data = output._data;
+        int comp = output._components;
+        int idx0 = this._p0 * comp;
+        if (interpolation == AnimInterpolation.Step) {
+                for (int i = 0; i < comp; ++i) {
+                    result[i] = data[idx0 + i];
+                }
+        } else if (interpolation == AnimInterpolation.Linear) {
+                float t = clamp01(this._t);
+                int idx1 = this._p1 * comp;
+                for (int i = 0; i < comp; ++i) {
+                    float a = data[idx0 + i];
+                    result[i] = a + (data[idx1 + i] - a) * t;
+                }
+        } else {
+                if (!this._hermiteValid) {
+                    float t = this._t;
+                    float t2 = t * t;
+                    float twot = t + t;
+                    float omt = 1.0 - t;
+                    float omt2 = omt * omt;
+                    this._hermiteValid = true;
+                    this._hp0 = (1.0 + twot) * omt2;
+                    this._hm0 = t * omt2;
+                    this._hp1 = t2 * (3.0 - twot);
+                    this._hm1 = t2 * (t - 1.0);
+                }
+                int p0 = (this._p0 * 3 + 1) * comp;     // point at k
+                int m0 = (this._p0 * 3 + 2) * comp;     // out-tangent at k
+                int p1 = (this._p1 * 3 + 1) * comp;     // point at k + 1
+                int m1 = (this._p1 * 3) * comp;         // in-tangent at k + 1
+                float len = this._len;
+                for (int i = 0; i < comp; ++i) {
+                    result[i] = this._hp0 * data[p0 + i] +
+                                this._hm0 * data[m0 + i] * len +
+                                this._hp1 * data[p1 + i] +
+                                this._hm1 * data[m1 + i] * len;
+                }
+        }
+    }
+}
+export constructor AnimCache;
+
+// Segment outside the keys (or an empty curve): zero length, both knot indices at `knot`.
+void setSegment(AnimCache cache, float left, float right, int knot) {
+    cache._left = left;
+    cache._right = right;
+    cache._len = 0.0;
+    cache._recip = 0.0;
+    cache._p0 = knot;
+    cache._p1 = knot;
+}
+
+// math.clamp(t, 0, 1) with upstream's comparison order (NaN passes through).
+float clamp01(float t) {
+    if (t >= 1.0) return 1.0;
+    if (t <= 0.0) return 0.0;
+    return t;
+}

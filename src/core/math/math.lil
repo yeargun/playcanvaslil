@@ -1,0 +1,103 @@
+// Port of src/core/math/math.js (playcanvas v2.24.2). Typed module functions for internal static
+// calls; the public `math` object carries the same functions.
+import { Math } from "../../host.lil";
+
+export float clamp(float value, float min, float max) {
+  if (value >= max) return max;
+  if (value <= min) return min;
+  return value;
+}
+
+export int[] intToBytes24(int i) { return [(i >> 16) & 0xff, (i >> 8) & 0xff, i & 0xff]; }
+export int[] intToBytes32(int i) { return [(i >> 24) & 0xff, (i >> 16) & 0xff, (i >> 8) & 0xff, i & 0xff]; }
+
+// `r` may be an array of bytes; the shifts apply ToInt32 to whatever is passed, as upstream.
+export int bytesToInt24(JsValue r, JsValue g, JsValue b) {
+  JsValue n = r["length"];
+  if (n.truthy()) { b = r[2]; g = r[1]; r = r[0]; }
+  return ((r as int) << 16) | ((g as int) << 8) | (b as int);
+}
+
+export float bytesToInt32(JsValue r, JsValue g, JsValue b, JsValue a) {
+  JsValue n = r["length"];
+  if (n.truthy()) { a = r[3]; b = r[2]; g = r[1]; r = r[0]; }
+  float v = ((r as int) << 24) | ((g as int) << 16) | ((b as int) << 8) | (a as int);
+  if (v < 0.0) v += 4294967296.0;
+  return v;
+}
+
+export float lerp(float a, float b, float alpha) { return a + (b - a) * clamp(alpha, 0.0, 1.0); }
+export float lerpUnclamped(float a, float b, float alpha) { return a + (b - a) * alpha; }
+
+export float lerpAngle(float a, float b, float alpha) {
+  if (b - a > 180.0) b -= 360.0;
+  if (b - a < -180.0) b += 360.0;
+  return lerp(a, b, clamp(alpha, 0.0, 1.0));
+}
+
+export bool isPowerOfTwo(int x) { return x != 0 && (x & (x - 1)) == 0; }
+bool powerOfTwo(int x) { return isPowerOfTwo(x); }
+
+// The final increment is not wrapped (upstream returns 2147483648 above 2^30).
+export float nextPowerOfTwo(int val) {
+  val--;
+  val |= val >> 1;
+  val |= val >> 2;
+  val |= val >> 4;
+  val |= val >> 8;
+  val |= val >> 16;
+  float r = val;
+  return r + 1.0;
+}
+
+export float nearestPowerOfTwo(float val) { return Math.pow(2.0, Math.log2(val).round()); }
+
+export float random(float min, float max) {
+  float diff = max - min;
+  return Math.random() * diff + min;
+}
+
+export float smoothstep(float min, float max, float x) {
+  if (min == max) return if (x <= min) { 0.0 } else { 1.0 };
+  x = clamp((x - min) / (max - min), 0.0, 1.0);
+  return x * x * (3.0 - 2.0 * x);
+}
+
+export float smootherstep(float min, float max, float x) {
+  if (min == max) return if (x <= min) { 0.0 } else { 1.0 };
+  x = clamp((x - min) / (max - min), 0.0, 1.0);
+  return x * x * x * (x * (x * 6.0 - 15.0) + 10.0);
+}
+
+export float roundUp(float numToRound, float multiple) {
+  if (multiple == 0.0) return numToRound;
+  return (numToRound / multiple).ceil() * multiple;
+}
+
+export bool between(float num, float a, float b, JsValue inclusive) {
+  float min = a.min(b);
+  float max = a.max(b);
+  return if (inclusive.truthy()) { num >= min && num <= max } else { num > min && num < max };
+}
+
+export JsValue math = object {
+  DEG_TO_RAD: 3.141592653589793 / 180.0,
+  RAD_TO_DEG: 180.0 / 3.141592653589793,
+  clamp: clamp,
+  intToBytes24: intToBytes24,
+  intToBytes32: intToBytes32,
+  bytesToInt24: bytesToInt24,
+  bytesToInt32: bytesToInt32,
+  lerp: lerp,
+  lerpUnclamped: lerpUnclamped,
+  lerpAngle: lerpAngle,
+  isPowerOfTwo: isPowerOfTwo,
+  powerOfTwo: powerOfTwo,
+  nextPowerOfTwo: nextPowerOfTwo,
+  nearestPowerOfTwo: nearestPowerOfTwo,
+  random: random,
+  smoothstep: smoothstep,
+  smootherstep: smootherstep,
+  roundUp: roundUp,
+  between: between
+};

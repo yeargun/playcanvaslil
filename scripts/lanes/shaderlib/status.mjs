@@ -1,0 +1,76 @@
+#!/usr/bin/env node
+// Writes docs/lanes/shaderlib.status.json: every upstream file the shaderlib lane owns, with its
+// bytes, status and evidence. Statuses already recorded as `converted` or `verified` are kept;
+// generated chunk files get their generation and differential evidence from the chunk manifest.
+//
+// Usage: node scripts/lanes/shaderlib/status.mjs
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { TARGET, upstreamSrc } from './upstream.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const src = upstreamSrc();
+const statusPath = path.join(root, 'docs/lanes/shaderlib.status.json');
+const manifestPath = path.join(root, 'src/shaderlib/chunks/manifest.json');
+
+function walk(dir, out = []) {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+        const p = path.join(dir, e.name);
+        if (e.isDirectory()) walk(p, out);
+        else if (p.endsWith('.js')) out.push(p);
+    }
+    return out;
+}
+
+const files = [
+    ...walk(path.join(src, 'scene/shader-lib')),
+    ...walk(path.join(src, 'scene/materials')),
+    path.join(src, 'scene/shader-pass.js'),
+    path.join(src, 'scene/camera-shader-params.js')
+];
+
+const previous = fs.existsSync(statusPath) ? JSON.parse(fs.readFileSync(statusPath, 'utf8')).files : {};
+const manifest = fs.existsSync(manifestPath) ? JSON.parse(fs.readFileSync(manifestPath, 'utf8')) : {};
+const differential = 'test/lanes/shaderlib/chunks.differential.mjs byte-identical';
+
+// hand-written ports and the tests that back them (test/lanes/shaderlib/leaves.test.mjs runs the
+// differential and then the upstream suite with these files redirected, against the baseline)
+const suite = 'upstream suite matches baseline with the file redirected (leaves.test.mjs)';
+const ported = {
+    'scene/shader-lib/chunk-utils.js': ['verified', `src/shaderlib/chunk-utils.lil; differential: every encoding, equal results; ${suite}`],
+    'scene/shader-pass.js': ['verified', `src/shaderlib/shader-pass.lil; differential: pass tables, defines in order, per-device cache, user options; ${suite}`],
+    'scene/shader-lib/shader-chunks.js': ['verified', `src/shaderlib/shader-chunks.lil (maps are upstream's ShaderChunkMap, C6); differential: per-device/language maps, 60 random edit sequences of key/useWGSL/isDirty/version/entries, copy, registerValidation; ${suite}`],
+    'scene/shader-lib/get-program-library.js': ['verified', `src/shaderlib/get-program-library.lil; differential: unset device throws as upstream, first library kept; ${suite}`],
+    'scene/shader-lib/programs/shader-generator.js': ['verified', `src/shaderlib/shader-generator.lil; differential: definesHash of 400 random define maps (mixed value types, escapes) equal; ${suite}`],
+    'scene/shader-lib/programs/lit-options-utils.js': ['verified', `src/shaderlib/lit-options-utils.lil; differential: generateKey/generateLightsKey of 300 randomly edited options (sparse lights, chunk keys, user props) equal; ${suite}`],
+    'scene/shader-lib/programs/lit-shader-options.js': ['verified', `src/shaderlib/lit-shader-options.lil; differential: own keys in order, every default value and type equal; ${suite}`],
+    'scene/camera-shader-params.js': ['converted', `src/shaderlib/camera-shader-params.lil; differential: 20 runs x 300 random setters, defines/getters/markDirty calls equal, hash equality classes equal (hash value is internal and differs); ${suite}`]
+};
+
+const out = {};
+for (const file of files) {
+    const rel = path.relative(src, file).split(path.sep).join('/');
+    const entry = { bytes: fs.statSync(file).size, status: 'todo' };
+    const generated = Object.entries(manifest).filter(([k]) => k.startsWith(`${rel}#`)).map(([, v]) => v);
+    if (generated.length) {
+        entry.evidence = `generated into src/shaderlib/chunks/${generated[0].module}.lil (${generated.map(g => g.name).join(', ')}); ${differential}`;
+    } else if (/^scene\/shader-lib\/(glsl|wgsl)\/collections\//.test(rel)) {
+        entry.evidence = `generated into src/shaderlib/chunks/${rel.split('/')[2]}/collections.lil; ${differential} (names, order, code)`;
+    }
+    const kept = previous[rel];
+    if (ported[rel]) [entry.status, entry.evidence] = ported[rel];
+    else if (kept && kept.status !== 'todo') Object.assign(entry, { status: kept.status, evidence: kept.evidence });
+    out[rel] = entry;
+}
+
+fs.mkdirSync(path.dirname(statusPath), { recursive: true });
+fs.writeFileSync(statusPath, `${JSON.stringify({ lane: 'shaderlib', upstream: TARGET, files: out }, null, 2)}\n`);
+
+const all = Object.values(out);
+const sum = list => list.reduce((n, e) => n + e.bytes, 0);
+const by = s => all.filter(e => e.status === s);
+const gen = all.filter(e => e.status === 'todo' && e.evidence);
+console.log(`${all.length} files, ${sum(all)} bytes: verified ${by('verified').length}, converted ${by('converted').length}, ` +
+    `todo ${by('todo').length} (of which generated + differential, awaiting redirect: ${gen.length} files, ${sum(gen)} bytes)`);

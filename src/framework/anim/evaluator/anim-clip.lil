@@ -1,0 +1,254 @@
+// Port of src/framework/anim/evaluator/anim-clip.js: a playing instance of an AnimTrack with its own
+// time, speed, looping, blend weight and event cursor.
+import { Object, truthy, isNullish, getter, accessor } from "../../host.lil";
+import { AnimSnapshot } from "./anim-snapshot.lil";
+import { AnimTrack } from "./anim-track.lil";
+
+// The frame window that activeEventsForFrame clips to the track (upstream's static `eventFrame`).
+// Shared by every clip, as upstream's is.
+float frameStart = 0.0;
+float frameEnd = 0.0;
+float frameResidual = 0.0;
+
+export class AnimClip {
+    string _name;
+    AnimTrack _track;
+    AnimSnapshot _snapshot;
+    bool _playing;
+    float _time;            // play cursor
+    float _speed;           // playback speed, may be negative
+    bool _loop;
+    float _blendWeight;     // 0..1
+    float _blendOrder;      // relative to the other clips
+    JsValue _eventHandler;  // an object with `fire(name, event)`, or absent
+    int _eventCursor;
+
+    init(AnimTrack track, float time, float speed, bool playing, bool loop, JsValue eventHandler) {
+        this._name = track._name;
+        this._track = track;
+        this._snapshot = new AnimSnapshot(track);
+        this._playing = playing;
+        this._time = time;
+        this._speed = speed;
+        this._loop = loop;
+        this._blendWeight = 1.0;
+        this._blendOrder = 0.0;
+        this._eventHandler = eventHandler;
+        this._eventCursor = 0;
+        this.alignCursorToCurrentTime();
+    }
+
+    bool nextEventAheadOfTime(float time) {
+        JsValue event = nextEvent(this);
+        if (!truthy(event)) return false;
+        float eventTime = event.time as float;
+        return if (isReverse(this)) { eventTime <= time } else { eventTime >= time };
+    }
+
+    bool nextEventBehindTime(float time) {
+        JsValue event = nextEvent(this);
+        if (!truthy(event)) return false;
+        float eventTime = event.time as float;
+        if (time == this._track._duration) {
+            return if (isReverse(this)) { eventTime >= time } else { eventTime <= time };
+        }
+        return if (isReverse(this)) { eventTime > time } else { eventTime < time };
+    }
+
+    void resetEventCursor() {
+        this._eventCursor = if (isReverse(this)) { this._track._animEvents._events.length - 1 } else { 0 };
+    }
+
+    void moveEventCursor() {
+        this._eventCursor += if (isReverse(this)) { -1 } else { 1 };
+        int count = this._track._animEvents._events.length;
+        if (this._eventCursor >= count) {
+            this._eventCursor = 0;
+        } else if (this._eventCursor < 0) {
+            this._eventCursor = count - 1;
+        }
+    }
+
+    // Clips the frame [0, frameEndTime] to the track; the overflow is kept as the residual.
+    void clipFrameTime(float frameEndTime) {
+        float duration = this._track._duration;
+        frameStart = 0.0;
+        frameEnd = frameEndTime;
+        frameResidual = 0.0;
+        if (isReverse(this)) {
+            if (frameEndTime < 0.0) {
+                frameStart = duration;
+                frameEnd = 0.0;
+                frameResidual = frameEndTime + duration;
+            }
+        } else if (frameEndTime > duration) {
+            frameStart = 0.0;
+            frameEnd = duration;
+            frameResidual = frameEndTime - duration;
+        }
+    }
+
+    void alignCursorToCurrentTime() {
+        this.resetEventCursor();
+        while (this.nextEventBehindTime(this._time) && this._eventCursor != eventCursorEnd(this)) {
+            this.moveEventCursor();
+        }
+    }
+
+    void fireNextEvent() {
+        JsValue handler = this._eventHandler;
+        if (!isNullish(handler)) {
+            JsValue event = nextEvent(this);
+            JsValue name = event.name;
+            handler.fire(name, Object.assign(object { track: this._track }, event));
+        }
+        this.moveEventCursor();
+    }
+
+    bool fireNextEventInFrame(float frameStartTime, float frameEndTime) {
+        if (this.nextEventAheadOfTime(frameStartTime) && this.nextEventBehindTime(frameEndTime)) {
+            this.fireNextEvent();
+            return true;
+        }
+        return false;
+    }
+
+    void activeEventsForFrame(float frameStartTime, float frameEndTime) {
+        this.clipFrameTime(frameEndTime);
+        int initialCursor = this._eventCursor;
+        while (this.fireNextEventInFrame(frameStartTime, frameEnd)) {
+            if (initialCursor == this._eventCursor) {
+                break;
+            }
+        }
+        if (this._loop && frameResidual.abs() > 0.0) {
+            this.activeEventsForFrame(frameStart, frameResidual);
+        }
+    }
+
+    void _update(float deltaTime) {
+        if (this._playing) {
+            float time = this._time;
+            float duration = this._track._duration;
+            float speed = this._speed;
+            if (this._track._animEvents._events.length > 0 && duration > 0.0) {
+                this.activeEventsForFrame(time, time + speed * deltaTime);
+            }
+            time += speed * deltaTime;
+            if (speed >= 0.0) {
+                if (time > duration) {
+                    if (this._loop) {
+                        time = orZero(time % duration);   // a zero duration gives NaN
+                    } else {
+                        time = this._track._duration;
+                        this._playing = false;
+                    }
+                }
+            } else if (time < 0.0) {
+                if (this._loop) {
+                    time = duration + orZero(time % duration);
+                } else {
+                    time = 0.0;
+                    this._playing = false;
+                }
+            }
+            this._time = time;
+        }
+        if (this._time != this._snapshot._time) {
+            this._track.eval(this._time, this._snapshot);
+        }
+    }
+
+    void play() {
+        this._playing = true;
+        this._time = 0.0;
+    }
+
+    void stop() {
+        this._playing = false;
+        this._time = 0.0;
+    }
+
+    void pause() {
+        this._playing = false;
+    }
+
+    void resume() {
+        this._playing = true;
+    }
+
+    void reset() {
+        this._time = 0.0;
+    }
+}
+export constructor AnimClip;
+
+bool isReverse(AnimClip clip) {
+    return clip._speed < 0.0;
+}
+
+int eventCursorEnd(AnimClip clip) {
+    return if (isReverse(clip)) { 0 } else { clip._track._animEvents._events.length - 1 };
+}
+
+// The event at the cursor; absent when the cursor is outside the event list.
+JsValue nextEvent(AnimClip clip) {
+    return clip._track._animEvents._events.get(clip._eventCursor) ?? undefined;
+}
+
+// JavaScript's `x || 0` for a number: NaN and -0 become 0.
+float orZero(float x) {
+    return if (x != 0.0 && x == x) { x } else { 0.0 };
+}
+
+// Math.sign(a) !== Math.sign(b), including NaN (always different) and signed zero (equal).
+bool signDiffers(float a, float b) {
+    return signOf(a) != signOf(b);
+}
+
+float signOf(float x) {
+    if (x > 0.0) return 1.0;
+    if (x < 0.0) return -1.0;
+    return x;
+}
+
+accessor(AnimClip as JsValue, "name",
+    (this AnimClip self) => self._name,
+    (this AnimClip self, string name) => { self._name = name; });
+accessor(AnimClip as JsValue, "track",
+    (this AnimClip self) => self._track,
+    (this AnimClip self, AnimTrack track) => {
+        self._track = track;
+        self._snapshot = new AnimSnapshot(track);
+    });
+getter(AnimClip as JsValue, "snapshot", (this AnimClip self) => self._snapshot);
+accessor(AnimClip as JsValue, "time",
+    (this AnimClip self) => self._time,
+    (this AnimClip self, float time) => {
+        self._time = time;
+        self.alignCursorToCurrentTime();
+    });
+accessor(AnimClip as JsValue, "speed",
+    (this AnimClip self) => self._speed,
+    (this AnimClip self, float speed) => {
+        bool changed = signDiffers(speed, self._speed);
+        self._speed = speed;
+        if (changed) {
+            self.alignCursorToCurrentTime();
+        }
+    });
+accessor(AnimClip as JsValue, "loop",
+    (this AnimClip self) => self._loop,
+    (this AnimClip self, bool loop) => { self._loop = loop; });
+accessor(AnimClip as JsValue, "blendWeight",
+    (this AnimClip self) => self._blendWeight,
+    (this AnimClip self, float weight) => { self._blendWeight = weight; });
+accessor(AnimClip as JsValue, "blendOrder",
+    (this AnimClip self) => self._blendOrder,
+    (this AnimClip self, float order) => { self._blendOrder = order; });
+accessor(AnimClip as JsValue, "eventCursor",
+    (this AnimClip self) => self._eventCursor,
+    (this AnimClip self, int cursor) => { self._eventCursor = cursor; });
+getter(AnimClip as JsValue, "eventCursorEnd", (this AnimClip self) => eventCursorEnd(self));
+getter(AnimClip as JsValue, "nextEvent", (this AnimClip self) => nextEvent(self));
+getter(AnimClip as JsValue, "isReverse", (this AnimClip self) => isReverse(self));

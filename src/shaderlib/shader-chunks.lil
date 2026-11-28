@@ -1,0 +1,77 @@
+// Port of upstream scene/shader-lib/shader-chunks.js: the GLSL and WGSL chunk maps of each
+// device, and of each material that overrides chunks.
+
+import { DeviceCache, ShaderChunkMap } from "./upstream";
+
+// Chunk validations shared by every map: chunk name to { message, callback, defaultCodeGLSL,
+// defaultCodeWGSL }. The maps run them in debug builds.
+Map<string, JsValue> validations = new Map<string, JsValue>();
+
+JsValue deviceChunks = new DeviceCache();
+
+export class ShaderChunks {
+  /** The GLSL chunks (a ShaderChunkMap). */
+  JsValue glsl;
+  /** The WGSL chunks (a ShaderChunkMap). */
+  JsValue wgsl;
+  /** The engine API version ("major.minor") the custom chunks are written for. */
+  string version;
+
+  init() {
+    this.glsl = new ShaderChunkMap(validations as JsValue);
+    this.wgsl = new ShaderChunkMap(validations as JsValue);
+    this.version = "";
+  }
+
+  /** WGSL is used on WebGPU unless only GLSL chunks are overridden. */
+  bool usesWGSL() {
+    return (this.glsl.size as int) == 0 || (this.wgsl.size as int) > 0;
+  }
+
+  string chunksKey() {
+    return `GLSL:${this.glsl.key as string}|WGSL:${this.wgsl.key as string}|API:${this.version}`;
+  }
+
+  JsValue isDirty() {
+    return this.glsl.isDirty() || this.wgsl.isDirty();
+  }
+
+  void resetDirty() {
+    this.glsl.resetDirty();
+    this.wgsl.resetDirty();
+  }
+
+  ShaderChunks copy(ShaderChunks source) {
+    this.version = source.version;
+    this.glsl.copy(source.glsl);
+    this.wgsl.copy(source.wgsl);
+    return this;
+  }
+}
+export constructor ShaderChunks;
+
+/** The chunk map of `device` for a shader language (SHADERLANGUAGE_GLSL when absent). */
+export JsValue chunksOf(JsValue device, string? shaderLanguage) {
+  ShaderChunks chunks = deviceChunks.get(device, () => new ShaderChunks()) as ShaderChunks;
+  if (shaderLanguage == null || shaderLanguage == "glsl") return chunks.glsl;
+  return chunks.wgsl;
+}
+
+/** Registers a validation run when the chunk `name` is set (deprecations, content checks). */
+export void registerValidation(string name, JsValue options) {
+  validations.set(name, options);
+}
+
+extern JsValue Object;
+
+void installMembers() {
+  JsValue ctor = ShaderChunks as JsValue;
+  ctor.get = (JsValue device, string? shaderLanguage) => chunksOf(device, shaderLanguage);
+  ctor.registerValidation = (string name, JsValue options) => registerValidation(name, options);
+  // public accessors (classes have no getters yet; lane doc, C4)
+  Object.defineProperty(ctor.prototype, "useWGSL",
+    object { get: (this ShaderChunks self) => self.usesWGSL(), configurable: true });
+  Object.defineProperty(ctor.prototype, "key",
+    object { get: (this ShaderChunks self) => self.chunksKey(), configurable: true });
+}
+installMembers();

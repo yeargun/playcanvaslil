@@ -1,0 +1,570 @@
+// The layout solver behind LayoutGroupComponent (upstream
+// framework/components/layout-group/layout-calculator.js).
+//
+// Upstream builds one closure per orientation, swizzles axes through property
+// name strings ('x', 'width', 'calculatedWidth', ...), and allocates arrays of
+// lines, size bags and position bags on every reflow. Here one solver owns flat
+// typed storage, indexed by element id (0 .. count-1, in the order the caller
+// collected the included elements) and by line id. Axes are ints: 0 is x/width
+// and 1 is y/height, so "axis A" (along a line) and "axis B" (across lines) are
+// field offsets, never names.
+//
+// The caller writes each element's raw properties into `input` (stride
+// INPUT_STRIDE), the options into `params`, and calls `solve`. It then applies
+// `result` (stride RESULT_STRIDE) to the elements in the order given by
+// `order[0 .. count-1]`, and reads `bounds`.
+//
+// Float operations keep upstream's order; float `.min`/`.max` are Math.min/Math.max, so
+// every size, position and bound is bit-identical to upstream for the same
+// inputs (test/lanes/components/layout-calculator.differential.mjs). Upstream's
+// stable `Array.prototype.sort` becomes a stable merge sort over int indices.
+
+import { Fitting, Orientation } from "../enums.lil";
+
+// `input` fields per element: the values upstream's getProperty() resolves
+// (layout child, then element, then defaults), before sanitizing, then the pivot.
+export const int IN_MIN_WIDTH = 0;
+export const int IN_MIN_HEIGHT = 1;
+export const int IN_MAX_WIDTH = 2;
+export const int IN_MAX_HEIGHT = 3;
+export const int IN_WIDTH = 4;
+export const int IN_HEIGHT = 5;
+export const int IN_FIT_WIDTH = 6;
+export const int IN_FIT_HEIGHT = 7;
+export const int IN_PIVOT_X = 8;
+export const int IN_PIVOT_Y = 9;
+export const int INPUT_STRIDE = 10;
+
+// `params` fields.
+export const int P_CONTAINER_X = 0;
+export const int P_CONTAINER_Y = 1;
+export const int P_PADDING_X = 2;
+export const int P_PADDING_Y = 3;
+export const int P_PADDING_Z = 4;
+export const int P_PADDING_W = 5;
+export const int P_SPACING_X = 6;
+export const int P_SPACING_Y = 7;
+export const int P_ALIGNMENT_X = 8;
+export const int P_ALIGNMENT_Y = 9;
+export const int PARAM_COUNT = 10;
+
+// `result` fields per element.
+export const int OUT_WIDTH = 0;
+export const int OUT_HEIGHT = 1;
+export const int OUT_X = 2;
+export const int OUT_Y = 3;
+export const int RESULT_STRIDE = 4;
+
+// Sanitized sizes per element. Each field pair is (x, y), so `field + axis`
+// selects the axis.
+const int S_MIN = 0;
+const int S_MAX = 2;
+const int S_SIZE = 4;
+const int S_FIT = 6;
+const int SIZE_STRIDE = 8;
+
+const float INFINITY = 1.0 / 0.0;
+
+enum FittingAction: int {
+  None = 0,
+  Stretch = 1,
+  Shrink = 2,
+}
+
+FittingAction fittingAction(Fitting mode, float currentSize, float availableSize) {
+  if (mode == Fitting.None) return FittingAction.None;
+  if (mode == Fitting.Shrink) {
+    if (currentSize >= availableSize) return FittingAction.Shrink;
+    return FittingAction.None;
+  }
+  if (currentSize < availableSize) return FittingAction.Stretch;
+  if (mode == Fitting.Both) return FittingAction.Shrink;
+  return FittingAction.None;
+}
+
+float clamp(float value, float min, float max) {
+  return value.max(min).min(max);
+}
+
+export class LayoutSolver {
+  Float64Array input;
+  Float64Array params;
+  Float64Array result;
+  // Element ids in the order upstream applies them: line by line, after reversal.
+  Int32Array order;
+  // xOffset, yOffset, width, height
+  Float64Array bounds;
+  int lineCount;
+
+  Float64Array sizes;
+  // Line l holds order[lineStart[l] .. lineStart[l + 1] - 1].
+  Int32Array lineStart;
+  Int32Array lineLargest;
+  Float64Array lineSizeA;
+  Float64Array lineSizeB;
+  // Scratch for one stretch/shrink pass over `m` items.
+  Int32Array items;
+  Int32Array traversal;
+  Int32Array mergeScratch;
+  Float64Array proportions;
+  Float64Array proportionSums;
+  float availableX;
+  float availableY;
+  int capacity;
+
+  init() {
+    this.params = new Float64Array(PARAM_COUNT);
+    this.bounds = new Float64Array(4);
+    this.lineCount = 0;
+    this.availableX = 0.0;
+    this.availableY = 0.0;
+    this.capacity = -1;
+    this.reserve(8);
+  }
+
+  // Grows the per-element storage to hold `count` elements.
+  void reserve(int count) {
+    if (count <= this.capacity) return;
+    int n = this.capacity * 2;
+    if (n < count) n = count;
+    Float64Array input = new Float64Array(n * INPUT_STRIDE);
+    if (this.capacity > 0) input.set(this.input);
+    this.input = input;
+    this.result = new Float64Array(n * RESULT_STRIDE);
+    this.order = new Int32Array(n);
+    this.sizes = new Float64Array(n * SIZE_STRIDE);
+    this.lineStart = new Int32Array(n + 2);
+    this.lineLargest = new Int32Array(n + 1);
+    this.lineSizeA = new Float64Array(n + 1);
+    this.lineSizeB = new Float64Array(n + 1);
+    this.items = new Int32Array(n + 1);
+    this.traversal = new Int32Array(n + 1);
+    this.mergeScratch = new Int32Array(n + 1);
+    this.proportions = new Float64Array(n + 1);
+    this.proportionSums = new Float64Array(n + 1);
+    this.capacity = n;
+  }
+
+  float available(int axis) {
+    if (axis == 0) return this.availableX;
+    return this.availableY;
+  }
+
+  void solve(int count, Orientation orientation, Fitting widthFitting, Fitting heightFitting,
+             bool wrap, bool reverseX, bool reverseY) {
+    this.reserve(count);
+    Float64Array p = this.params;
+    this.availableX = p[P_CONTAINER_X] - p[P_PADDING_X] - p[P_PADDING_Z];
+    this.availableY = p[P_CONTAINER_Y] - p[P_PADDING_Y] - p[P_PADDING_W];
+
+    bool horizontal = orientation == Orientation.Horizontal;
+    int axisA = 1;
+    int axisB = 0;
+    Fitting fittingA = heightFitting;
+    Fitting fittingB = widthFitting;
+    bool reverseA = reverseY;
+    bool reverseB = reverseX;
+    if (horizontal) {
+      axisA = 0;
+      axisB = 1;
+      fittingA = widthFitting;
+      fittingB = heightFitting;
+      reverseA = reverseX;
+      reverseB = reverseY;
+    }
+
+    this.readSizes(count);
+    this.splitLines(count, axisA, wrap, fittingA == Fitting.Shrink);
+    this.reverseLines(count, reverseA, reverseB);
+    this.fitAxisA(axisA, fittingA);
+    this.fitAxisB(axisB, fittingB);
+    this.placeElements(axisA, axisB);
+    this.writeSizes(count);
+  }
+
+  // Upstream getElementSizeProperties(): min >= 0, max >= min, size within [min, max].
+  void readSizes(int count) {
+    Float64Array input = this.input;
+    Float64Array sizes = this.sizes;
+    for (int i = 0; i < count; i++) {
+      int at = i * INPUT_STRIDE;
+      int to = i * SIZE_STRIDE;
+      float minWidth = input[at + IN_MIN_WIDTH].max(0.0);
+      float minHeight = input[at + IN_MIN_HEIGHT].max(0.0);
+      float maxWidth = input[at + IN_MAX_WIDTH].max(minWidth);
+      float maxHeight = input[at + IN_MAX_HEIGHT].max(minHeight);
+      sizes[to + S_MIN] = minWidth;
+      sizes[to + S_MIN + 1] = minHeight;
+      sizes[to + S_MAX] = maxWidth;
+      sizes[to + S_MAX + 1] = maxHeight;
+      sizes[to + S_SIZE] = clamp(input[at + IN_WIDTH], minWidth, maxWidth);
+      sizes[to + S_SIZE + 1] = clamp(input[at + IN_HEIGHT], minHeight, maxHeight);
+      sizes[to + S_FIT] = input[at + IN_FIT_WIDTH];
+      sizes[to + S_FIT + 1] = input[at + IN_FIT_HEIGHT];
+    }
+  }
+
+  // Upstream splitLines(). Without wrapping everything is one line; with it,
+  // the Shrink fitting mode breaks after an overrun, the others before one.
+  void splitLines(int count, int axisA, bool wrap, bool allowOverrun) {
+    Int32Array order = this.order;
+    Int32Array lineStart = this.lineStart;
+    for (int i = 0; i < count; i++) order[i] = i;
+    lineStart[0] = 0;
+    int lines = 1;
+    if (wrap) {
+      Float64Array sizes = this.sizes;
+      float spacing = this.params[P_SPACING_X + axisA];
+      float available = this.available(axisA);
+      float runningSize = 0.0;
+      int lineLength = 0;
+      for (int i = 0; i < count; i++) {
+        if (lineLength > 0) runningSize += spacing;
+        float idealSize = sizes[i * SIZE_STRIDE + S_SIZE + axisA];
+        runningSize += idealSize;
+        if (!allowOverrun && runningSize > available && lineLength != 0) {
+          runningSize = idealSize;
+          lineStart[lines] = i;
+          lines++;
+          lineLength = 0;
+        }
+        lineLength++;
+        if (allowOverrun && runningSize > available && i != count - 1) {
+          runningSize = 0.0;
+          lineStart[lines] = i + 1;
+          lines++;
+          lineLength = 0;
+        }
+      }
+    }
+    lineStart[lines] = count;
+    this.lineCount = lines;
+  }
+
+  void reverseLines(int count, bool reverseA, bool reverseB) {
+    Int32Array order = this.order;
+    Int32Array lineStart = this.lineStart;
+    int lines = this.lineCount;
+    if (reverseA) {
+      for (int l = 0; l < lines; l++) reverseRange(order, lineStart[l], lineStart[l + 1]);
+    }
+    if (reverseB) {
+      // Reverse the whole order, then each line back, then the line boundaries.
+      reverseRange(order, 0, count);
+      Int32Array scratch = this.mergeScratch;
+      for (int l = 0; l <= lines; l++) scratch[l] = count - lineStart[lines - l];
+      for (int l = 0; l <= lines; l++) lineStart[l] = scratch[l];
+      for (int l = 0; l < lines; l++) reverseRange(order, lineStart[l], lineStart[l + 1]);
+    }
+  }
+
+  // Upstream calculateSizesOnAxisA(): fit each line's elements along the line.
+  void fitAxisA(int axis, Fitting fitting) {
+    Int32Array order = this.order;
+    Int32Array lineStart = this.lineStart;
+    Int32Array items = this.items;
+    for (int l = 0; l < this.lineCount; l++) {
+      int start = lineStart[l];
+      int m = lineStart[l + 1] - start;
+      if (m == 0) continue;
+      for (int k = 0; k < m; k++) items[k] = order[start + k];
+      this.fitItems(m, axis, fitting);
+    }
+  }
+
+  // Upstream calculateSizesOnAxisB(): fit the lines' largest elements across
+  // the lines, then size every element against its line.
+  void fitAxisB(int axis, Fitting fitting) {
+    Int32Array order = this.order;
+    Int32Array lineStart = this.lineStart;
+    Int32Array lineLargest = this.lineLargest;
+    Float64Array sizes = this.sizes;
+    int lines = this.lineCount;
+    int sizeField = S_SIZE + axis;
+    for (int l = 0; l < lines; l++) {
+      int largest = -1;
+      float largestSize = -INFINITY;
+      for (int k = lineStart[l]; k < lineStart[l + 1]; k++) {
+        int e = order[k];
+        float size = sizes[e * SIZE_STRIDE + sizeField];
+        if (size > largestSize) {
+          largest = e;
+          largestSize = size;
+        }
+      }
+      lineLargest[l] = largest;
+    }
+
+    // The only line without a largest element is the single empty line of an
+    // empty layout; upstream's fitting of its placeholder size is unobservable.
+    if (lineLargest[0] >= 0) {
+      Int32Array items = this.items;
+      for (int l = 0; l < lines; l++) items[l] = lineLargest[l];
+      this.fitItems(lines, axis, fitting);
+    }
+
+    float availableSpace = this.available(axis);
+    for (int l = 0; l < lines; l++) {
+      int largest = lineLargest[l];
+      for (int k = lineStart[l]; k < lineStart[l + 1]; k++) {
+        int at = order[k] * SIZE_STRIDE;
+        float currentSize = sizes[at + sizeField];
+        float availableSize = availableSpace;
+        if (lines != 1) availableSize = this.largestSize(largest, axis);
+        FittingAction action = fittingAction(fitting, currentSize, availableSize);
+        if (action == FittingAction.Stretch) {
+          sizes[at + sizeField] = availableSize.min(sizes[at + S_MAX + axis]);
+        } else if (action == FittingAction.Shrink) {
+          sizes[at + sizeField] = availableSize.max(sizes[at + S_MIN + axis]);
+        }
+      }
+    }
+  }
+
+  float largestSize(int largest, int axis) {
+    if (largest < 0) return -INFINITY;
+    return this.sizes[largest * SIZE_STRIDE + S_SIZE + axis];
+  }
+
+  // Applies the fitting mode to items[0 .. m-1] (element ids) on `axis`.
+  void fitItems(int m, int axis, Fitting fitting) {
+    Int32Array items = this.items;
+    Float64Array sizes = this.sizes;
+    int sizeField = S_SIZE + axis;
+    float totalSize = 0.0;
+    for (int k = 0; k < m; k++) totalSize = totalSize + sizes[items[k] * SIZE_STRIDE + sizeField];
+    float idealRequiredSpace = totalSize + (m - 1) * this.params[P_SPACING_X + axis];
+    FittingAction action = fittingAction(fitting, idealRequiredSpace, this.available(axis));
+    if (action == FittingAction.Stretch) {
+      this.stretch(m, axis, idealRequiredSpace);
+    } else if (action == FittingAction.Shrink) {
+      this.shrink(m, axis, idealRequiredSpace);
+    }
+  }
+
+  // Upstream stretchSizesToFitContainer(): grow items in ascending order of
+  // their maximum size, handing what one cannot take to the rest.
+  void stretch(int m, int axis, float idealRequiredSpace) {
+    Int32Array items = this.items;
+    Float64Array sizes = this.sizes;
+    Float64Array proportions = this.proportions;
+    Float64Array sums = this.proportionSums;
+    Int32Array traversal = this.traversal;
+    this.sortItems(m, S_MAX + axis, false);
+    this.normalizeProportions(m, axis);
+    sumFromRight(proportions, sums, traversal, m);
+
+    float remainingUndershoot = this.available(axis) - idealRequiredSpace;
+    for (int i = 0; i < m; i++) {
+      int index = traversal[i];
+      int at = items[index] * SIZE_STRIDE;
+      float targetIncrease = adjustment(remainingUndershoot, proportions[index], sums[index]);
+      float targetSize = sizes[at + S_SIZE + axis] + targetIncrease;
+      float actualSize = targetSize.min(sizes[at + S_MAX + axis]);
+      sizes[at + S_SIZE + axis] = actualSize;
+      float actualIncrease = (targetSize - actualSize).max(0.0);
+      remainingUndershoot -= targetIncrease - actualIncrease;
+    }
+  }
+
+  // Upstream shrinkSizesToFitContainer(): the mirror image, in descending order
+  // of minimum size, with inverted proportions.
+  void shrink(int m, int axis, float idealRequiredSpace) {
+    Int32Array items = this.items;
+    Float64Array sizes = this.sizes;
+    Float64Array proportions = this.proportions;
+    Float64Array sums = this.proportionSums;
+    Int32Array traversal = this.traversal;
+    this.sortItems(m, S_MIN + axis, true);
+    this.normalizeProportions(m, axis);
+    if (m == 1) {
+      proportions[0] = 1.0;
+    } else {
+      for (int k = 0; k < m; k++) proportions[k] = (1.0 - proportions[k]) / (m - 1);
+    }
+    sumFromRight(proportions, sums, traversal, m);
+
+    float remainingOvershoot = idealRequiredSpace - this.available(axis);
+    for (int i = 0; i < m; i++) {
+      int index = traversal[i];
+      int at = items[index] * SIZE_STRIDE;
+      float targetReduction = adjustment(remainingOvershoot, proportions[index], sums[index]);
+      float targetSize = sizes[at + S_SIZE + axis] - targetReduction;
+      float actualSize = targetSize.max(sizes[at + S_MIN + axis]);
+      sizes[at + S_SIZE + axis] = actualSize;
+      float actualReduction = (actualSize - targetSize).max(0.0);
+      remainingOvershoot -= targetReduction - actualReduction;
+    }
+  }
+
+  // Upstream getNormalizedValues() over the items' fitting proportions.
+  void normalizeProportions(int m, int axis) {
+    Int32Array items = this.items;
+    Float64Array sizes = this.sizes;
+    Float64Array proportions = this.proportions;
+    int field = S_FIT + axis;
+    float sum = 0.0;
+    for (int k = 0; k < m; k++) sum = sum + sizes[items[k] * SIZE_STRIDE + field];
+    if (sum == 0.0) {
+      for (int k = 0; k < m; k++) proportions[k] = 1.0 / m;
+    } else {
+      for (int k = 0; k < m; k++) proportions[k] = sizes[items[k] * SIZE_STRIDE + field] / sum;
+    }
+  }
+
+  // traversal[0 .. m-1] = item positions stably sorted by the size field
+  // `field` (upstream getTraversalOrder(): `a - b`, or `b - a` descending).
+  void sortItems(int m, int field, bool descending) {
+    Int32Array traversal = this.traversal;
+    for (int k = 0; k < m; k++) traversal[k] = k;
+    for (int width = 1; width < m; width = width * 2) {
+      for (int lo = 0; lo < m - width; lo += width * 2) {
+        int hi = lo + width * 2;
+        if (hi > m) hi = m;
+        this.merge(lo, lo + width, hi, field, descending);
+      }
+    }
+  }
+
+  void merge(int lo, int mid, int hi, int field, bool descending) {
+    Int32Array traversal = this.traversal;
+    Int32Array scratch = this.mergeScratch;
+    Int32Array items = this.items;
+    Float64Array sizes = this.sizes;
+    for (int k = lo; k < mid; k++) scratch[k] = traversal[k];
+    int left = lo;
+    int right = mid;
+    int to = lo;
+    while (left < mid && right < hi) {
+      float leftKey = sizes[items[scratch[left]] * SIZE_STRIDE + field];
+      float rightKey = sizes[items[traversal[right]] * SIZE_STRIDE + field];
+      // The comparator's result; NaN (Infinity - Infinity) counts as equal, as in Array.prototype.sort.
+      float comparison = leftKey - rightKey;
+      if (descending) comparison = rightKey - leftKey;
+      if (comparison > 0.0) {
+        traversal[to] = traversal[right];
+        right++;
+      } else {
+        traversal[to] = scratch[left];
+        left++;
+      }
+      to++;
+    }
+    while (left < mid) {
+      traversal[to] = scratch[left];
+      left++;
+      to++;
+    }
+  }
+
+  // Upstream calculateBasePositions() and applyAlignmentAndPadding().
+  void placeElements(int axisA, int axisB) {
+    Int32Array order = this.order;
+    Int32Array lineStart = this.lineStart;
+    Float64Array sizes = this.sizes;
+    Float64Array input = this.input;
+    Float64Array result = this.result;
+    Float64Array lineSizeA = this.lineSizeA;
+    Float64Array lineSizeB = this.lineSizeB;
+    Float64Array p = this.params;
+    float spacingA = p[P_SPACING_X + axisA];
+    float spacingB = p[P_SPACING_X + axisB];
+    int lines = this.lineCount;
+
+    // Positions go into result[OUT_X + axis] while they are built.
+    float cursorA = 0.0;
+    float cursorB = 0.0;
+    float totalA = -INFINITY;
+    for (int l = 0; l < lines; l++) {
+      if (lineStart[l] == lineStart[l + 1]) continue;
+      for (int k = lineStart[l]; k < lineStart[l + 1]; k++) {
+        int e = order[k];
+        float sizeA = sizes[e * SIZE_STRIDE + S_SIZE + axisA];
+        float sizeB = sizes[e * SIZE_STRIDE + S_SIZE + axisB];
+        float pivotA = input[e * INPUT_STRIDE + IN_PIVOT_X + axisA];
+        float pivotB = input[e * INPUT_STRIDE + IN_PIVOT_X + axisB];
+        float minExtentB = -sizeB * pivotB;
+        cursorB -= minExtentB;
+        cursorA -= -sizeA * pivotA;
+        result[e * RESULT_STRIDE + OUT_X + axisA] = cursorA;
+        result[e * RESULT_STRIDE + OUT_X + axisB] = cursorB;
+        cursorB += minExtentB;
+        cursorA += sizeA * (1.0 - pivotA) + spacingA;
+      }
+      lineSizeA[l] = cursorA - spacingA;
+      lineSizeB[l] = this.largestSize(this.lineLargest[l], axisB);
+      totalA = totalA.max(lineSizeA[l]);
+      cursorA = 0.0;
+      cursorB += lineSizeB[l] + spacingB;
+    }
+    float totalB = cursorB - spacingB;
+
+    float alignmentA = p[P_ALIGNMENT_X + axisA];
+    float alignmentB = p[P_ALIGNMENT_X + axisB];
+    float paddingA = p[P_PADDING_X + axisA];
+    float paddingB = p[P_PADDING_X + axisB];
+    float availableA = this.available(axisA);
+    float availableB = this.available(axisB);
+    for (int l = 0; l < lines; l++) {
+      float offsetA = (availableA - lineSizeA[l]) * alignmentA + paddingA;
+      float offsetB = (availableB - totalB) * alignmentB + paddingB;
+      for (int k = lineStart[l]; k < lineStart[l + 1]; k++) {
+        int e = order[k];
+        float withinLineOffsetB = (lineSizeB[l] - sizes[e * SIZE_STRIDE + S_SIZE + axisB]) * alignmentB;
+        int at = e * RESULT_STRIDE + OUT_X;
+        result[at + axisA] = result[at + axisA] + offsetA;
+        result[at + axisB] = result[at + axisB] + (offsetB + withinLineOffsetB);
+      }
+    }
+
+    float layoutWidth = totalB;
+    float layoutHeight = totalA;
+    if (axisA == 0) {
+      layoutWidth = totalA;
+      layoutHeight = totalB;
+    }
+    Float64Array bounds = this.bounds;
+    bounds[0] = (this.availableX - layoutWidth) * p[P_ALIGNMENT_X] + p[P_PADDING_X];
+    bounds[1] = (this.availableY - layoutHeight) * p[P_ALIGNMENT_Y] + p[P_PADDING_Y];
+    bounds[2] = layoutWidth;
+    bounds[3] = layoutHeight;
+  }
+
+  void writeSizes(int count) {
+    Float64Array sizes = this.sizes;
+    Float64Array result = this.result;
+    for (int e = 0; e < count; e++) {
+      result[e * RESULT_STRIDE + OUT_WIDTH] = sizes[e * SIZE_STRIDE + S_SIZE];
+      result[e * RESULT_STRIDE + OUT_HEIGHT] = sizes[e * SIZE_STRIDE + S_SIZE + 1];
+    }
+  }
+}
+
+void reverseRange(Int32Array values, int start, int end) {
+  int i = start;
+  int j = end - 1;
+  while (i < j) {
+    int t = values[i];
+    values[i] = values[j];
+    values[j] = t;
+    i++;
+    j--;
+  }
+}
+
+// Upstream createSumArray(): running sums from the right, in traversal order.
+void sumFromRight(Float64Array values, Float64Array sums, Int32Array traversal, int m) {
+  int last = traversal[m - 1];
+  sums[last] = values[last];
+  for (int i = m - 2; i >= 0; i--) {
+    sums[traversal[i]] = sums[traversal[i + 1]] + values[traversal[i]];
+  }
+}
+
+// Upstream calculateAdjustment().
+float adjustment(float remaining, float proportion, float sumOfRemaining) {
+  if (proportion.abs() < 1e-5 && sumOfRemaining.abs() < 1e-5) return remaining;
+  return remaining * proportion / sumOfRemaining;
+}
+
+export constructor LayoutSolver;

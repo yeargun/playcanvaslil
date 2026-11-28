@@ -1,0 +1,10 @@
+// Public constants of upstream `src/framework/font/constants.js` (playcanvas ABI: names and values are upstream's).
+// Internal code uses the enums; the `const`s are the exported names. Bootstrapped by scripts/gen-constants.mjs.
+
+// FONT_*
+export enum FontType: int { Msdf = 0, Bitmap = 1 }
+export const string FONT_MSDF = "msdf";
+export const string FONT_BITMAP = "bitmap";
+const string[] fontTypeNames = [FONT_MSDF, FONT_BITMAP];
+export string fontTypeAbi(FontType v) { return fontTypeNames[v.abi]; }
+export FontType? fontTypeFrom(string s) { return FontType.from(fontTypeNames.indexOf(s)); }

@@ -2,18 +2,31 @@
 //   node scripts/test-upstream.mjs --baseline        run against upstream src; writes test/upstream-baseline.json
 //   node scripts/test-upstream.mjs [--build <file>]  redirect every converted/verified file in PORT_STATUS.md (and
 //                                                    bare `playcanvas`) to the playcanvaslil build; compare with baseline
-//   extra args filter test files by substring.
+//   node scripts/test-upstream.mjs --lane <lane>     redirect the integrator's converted files (PORT_STATUS.md) plus the
+//                                                    lane's converted/verified files (docs/lanes/<lane>.status.json) to
+//                                                    .tmp/lanes/<lane>.mjs (`node scripts/build.mjs --lane <lane>`)
+//   --also a.js,b.js  redirect these upstream files too (work in progress).  Extra args filter test files by substring.
+// Exit code 0 means the same pass/fail list as the upstream baseline. Runs hold the machine-wide test lock
+// (upstream test/fixtures.mjs listens on the fixed port 3210, so two runs at once collide).
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { resolve, join, relative } from 'node:path';
+import { laneOf, laneStatus } from './lib/lanes.mjs';
+import { acquire } from './lib/lock.mjs';
 
 const root = resolve(new URL('..', import.meta.url).pathname);
 const engine = join(root, 'upstream/engine');
 const argv = process.argv.slice(2);
 const baselineMode = argv.includes('--baseline');
 const buildIdx = argv.indexOf('--build');
-const build = resolve(root, buildIdx >= 0 ? argv[buildIdx + 1] : 'dist/playcanvaslil.mjs');
-const only = argv.filter((a, i) => !a.startsWith('--') && argv[i - 1] !== '--build');
+const laneIdx = argv.indexOf('--lane');
+const lane = laneIdx >= 0 ? argv[laneIdx + 1] : null;
+const build = resolve(root, buildIdx >= 0 ? argv[buildIdx + 1] : lane ? `.tmp/lanes/${lane}.mjs` : 'dist/playcanvaslil.mjs');
+// --also a.js,b.js: redirect these upstream files too (work in progress, not yet `converted` in the ledger).
+const alsoIdx = argv.indexOf('--also');
+const also = alsoIdx >= 0 ? argv[alsoIdx + 1].split(',').filter(Boolean) : [];
+const only = argv.filter((a, i) => !a.startsWith('--') && !['--build', '--also', '--lane'].includes(argv[i - 1]));
 const out = join(root, 'test-output');
 mkdirSync(out, { recursive: true });
 
@@ -30,8 +43,10 @@ if (only.length) files = files.filter((f) => only.some((o) => f.includes(o)));
 const converted = [];
 for (const line of readFileSync(join(root, 'PORT_STATUS.md'), 'utf8').split('\n')) {
   const m = line.match(/^\| `([^`]+)` \| \d \| [\d,]+ \| (converted|verified) \|/);
-  if (m) converted.push(m[1]);
+  if (m && (!lane || laneOf(m[1]) === 'integrator')) converted.push(m[1]);
 }
+if (lane) for (const [f, v] of laneStatus(root, lane)) if (v.status !== 'todo' && !converted.includes(f)) converted.push(f);
+for (const f of also) if (!converted.includes(f)) converted.push(f);
 const env = { ...process.env };
 const nodeArgs = ['--expose-gc', '--no-warnings'];
 if (!baselineMode && converted.length) {
@@ -42,12 +57,36 @@ if (!baselineMode && converted.length) {
   nodeArgs.push('--import', join(root, 'test/register-loader.mjs'));
 }
 const report = join(out, baselineMode ? 'upstream-baseline-run.json' : `upstream-run-${process.pid}.json`);
-const started = performance.now();
-const r = spawnSync(process.execPath, [...nodeArgs, join(root, 'node_modules/mocha/bin/mocha.js'),
-  '--require', 'test/fixtures.mjs', '--timeout', '5000', '--exit',
-  '--reporter', 'json', '--reporter-option', `output=${report}`, ...files], { cwd: engine, env, stdio: ['ignore', 'ignore', 'inherit'] });
+const lock = acquire('test');
+// Runners that predate the lock (lanes not yet on main's runner) may still hold the port: wait until it is free.
+const portFree = () => new Promise((ok) => {
+  const srv = createServer().once('error', () => ok(false)).once('listening', () => srv.close(() => ok(true))).listen(3210);
+});
+const waitPort = async () => {
+  for (let t = 0; !(await portFree()); t++) {
+    if (t === 600) throw new Error('port 3210 busy for 10 minutes');
+    await new Promise((ok) => setTimeout(ok, 1000));
+  }
+};
+let r, started;
+// Another runner can still take the port between the check and mocha's listen: mocha then dies without a report
+// (EADDRINUSE), and the run is repeated.
+for (let attempt = 1; ; attempt++) {
+  await waitPort();
+  rmSync(report, { force: true });
+  started = performance.now();
+  r = spawnSync(process.execPath, [...nodeArgs, join(root, 'node_modules/mocha/bin/mocha.js'),
+    '--require', 'test/fixtures.mjs', '--timeout', '5000', '--exit',
+    '--reporter', 'json', '--reporter-option', `output=${report}`, ...files],
+    { cwd: engine, env, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8', maxBuffer: 1 << 28 });
+  const portLost = !existsSync(report) && /EADDRINUSE[^\n]*3210/.test(r.stderr ?? '');
+  if (!portLost || attempt === 20) { process.stderr.write(r.stderr ?? ''); break; }
+  console.error(`port 3210 taken by another runner; retrying (${attempt})`);
+}
 const seconds = (performance.now() - started) / 1000;
+lock.release();
 if (!existsSync(report)) throw new Error(`mocha produced no report (exit ${r.status})`);
+if (r.status === null || (r.status !== 0 && !readFileSync(report, 'utf8').trim())) throw new Error(`mocha crashed (exit ${r.status})`);
 const run = JSON.parse(readFileSync(report, 'utf8'));
 const status = new Map();
 for (const t of run.passes) status.set(t.fullTitle + ' @ ' + relative(engine, t.file ?? ''), 'passed');

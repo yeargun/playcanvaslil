@@ -12,10 +12,10 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "npm run test:upstream",
-    "test:artifact": "npm run test:shader-legacy && npm run test:differential && node --test test/shader-processing.test.mjs",
+    "test": "npm run test:upstream && npm run test:differential",
+    "test:artifact": "npm run test:shader-legacy && npm run test:differential:legacy && node --test test/shader-processing.test.mjs",
     "test:upstream": "node scripts/test-upstream.mjs",
-    "test:differential": "node src/shader-processing/shader-processor-glsl.differential.mjs && node src/shader-processing/shader-definition-utils.differential.mjs",
+    "test:differential": "node scripts/test-differential.mjs",
     "measure": "node scripts/measure.mjs",
     "analyze": "node scripts/analyze-compression.mjs",
     "benchmark": "node scripts/benchmark.mjs",
@@ -26,7 +26,13 @@
     "status": "node scripts/port-status.mjs",
     "test:upstream:baseline": "node scripts/test-upstream.mjs --baseline",
     "test:shader-legacy": "node scripts/test-shader-legacy.mjs dist/shader-processing.js dist/shader-processing.official.js",
-    "build:original": "node scripts/build-original.mjs"
+    "build:original": "node scripts/build-original.mjs",
+    "build:dev": "node scripts/build.mjs --dev",
+    "build:engine": "node scripts/build.mjs --engine",
+    "test:differential:legacy": "node src/shader-processing/shader-processor-glsl.differential.mjs && node src/shader-processing/shader-definition-utils.differential.mjs",
+    "build:lane": "node scripts/build.mjs --lane",
+    "test:lane": "node scripts/test-upstream.mjs --lane",
+    "lane-entry": "node scripts/lane-entry.mjs"
   },
   "devDependencies": {
     "@rollup/plugin-strip": "3.0.4",
@@ -52,14 +58,16 @@
     "node": ">=20"
   },
   "sideEffects": [
+    "./dist/playcanvaslil.mjs",
     "./dist/shader-definition-utils.development.js",
     "./dist/shader-processing.closed.js",
     "./dist/shader-processing.external.js",
     "./dist/shader-processing.js"
   ],
-  "module": "./dist/shader-processing.js",
+  "module": "./dist/playcanvaslil.mjs",
   "exports": {
-    ".": "./dist/shader-processing.js",
+    ".": "./dist/playcanvaslil.mjs",
+    "./shader-processing-legacy": "./dist/shader-processing.js",
     "./package.json": "./package.json"
   },
   "files": [
