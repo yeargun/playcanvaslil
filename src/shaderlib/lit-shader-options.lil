@@ -1,0 +1,105 @@
+// Port of upstream scene/shader-lib/programs/lit-shader-options.js: the options of the lit shader,
+// filled by the material option builders and read by the lit shader generator.
+//
+// A public data class: user code reads and writes every field in `onUpdateShader`, and the variant
+// key walks its own properties, so the fields keep upstream's names, order, values and defaults
+// (string-valued options keep their public string values). The generators turn them into ints.
+
+import { BlendType, LightShape } from "./scene-constants";
+
+export class LitShaderOptions {
+  bool hasTangents = false;
+  /** The material's shader chunk overrides (a ShaderChunks), or null. */
+  JsValue shaderChunks = null;
+  /** One of the SHADER_* passes. */
+  int pass = 0;
+  bool alphaTest = false;
+  int blendType = BlendType.None.abi;
+  bool separateAmbient = false;
+  bool screenSpace = false;
+  bool skin = false;
+  bool batch = false;
+  bool useInstancing = false;
+  bool useMorphPosition = false;
+  bool useMorphNormal = false;
+  bool useMorphTextureBasedInt = false;
+  int nineSlicedMode = 0;
+
+  bool clusteredLightingEnabled = true;
+  bool clusteredLightingCookiesEnabled = false;
+  bool clusteredLightingShadowsEnabled = false;
+  int clusteredLightingShadowType = 0;
+  bool clusteredLightingAreaLightsEnabled = false;
+  /** Bit mask of the area light shapes the clustered shader supports (bit = LIGHTSHAPE_*). */
+  int clusteredLightingAreaLightShapes =
+    (1 << LightShape.Rect.abi) | (1 << LightShape.Disk.abi) | (1 << LightShape.Sphere.abi);
+
+  bool vertexColors = false;
+  bool useVertexColorGamma = false;
+  bool lightMapEnabled = false;
+  bool dirLightMapEnabled = false;
+  bool useHeights = false;
+  bool useNormals = false;
+  bool useClearCoatNormals = false;
+  bool useAo = false;
+  bool pixelSnap = false;
+  bool ambientSH = false;
+  bool ssao = false;
+  /** One of the SPECOCC_* modes. */
+  int occludeSpecular = 0;
+  bool occludeSpecularFloat = false;
+  bool useMsdf = false;
+  bool msdfTextAttribute = false;
+  bool alphaToCoverage = false;
+  bool opacityFadesSpecular = false;
+  /** A DITHER_* name. */
+  string opacityDither = "none";
+  string opacityShadowDither = "none";
+  /** One of the CUBEPROJ_* modes. */
+  int cubeMapProjection = 0;
+
+  bool useSpecular = false;
+  bool useSpecularityFactor = false;
+  bool enableGGXSpecular = false;
+  /** One of the FRESNEL_* models. */
+  int fresnelModel = 0;
+  bool useRefraction = false;
+  bool useClearCoat = false;
+  bool useSheen = false;
+  bool useIridescence = false;
+  bool useDiffuseTransmission = false;
+  bool useMetalness = false;
+  bool useDynamicRefraction = false;
+  bool dispersion = false;
+
+  /** A FOG_* name. */
+  string fog = "none";
+  /** One of the GAMMA_* values. */
+  int gamma = 0;
+  /** One of the TONEMAP_* values; -1 when the camera's applies. */
+  int toneMap = -1;
+  /** A REFLECTIONSRC_* name. */
+  string reflectionSource = "none";
+  // the encodings are texture encoding names, or null; JsValue keeps the null an own property
+  // (a `string?` field is absent until set, and the variant key walks own properties)
+  JsValue reflectionEncoding = null;
+  JsValue reflectionCubemapEncoding = null;
+  /** An AMBIENTSRC_* name. */
+  string ambientSource = "constant";
+  JsValue ambientEncoding = null;
+  float skyboxIntensity = 1.0;
+  bool useCubeMapRotation = false;
+  bool useSceneEnv = false;
+  bool lightMapWithoutAmbient = false;
+
+  /** The lights by slot; sparse. */
+  JsValue[] lights = [];
+  bool noShadow = false;
+  int lightMaskDynamic = 0;
+  /** Vertex attribute name to semantic, for user shader chunks. */
+  JsValue userAttributes = object {};
+  bool linearDepth = false;
+  bool shadowCatcher = false;
+  bool useClipPlanes = false;
+}
+export constructor LitShaderOptions;

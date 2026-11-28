@@ -1,0 +1,38 @@
+// Upstream core classes this lane extends or constructs; owned by the integrator, bound through the upstream
+// bridge until the core is converted. Declare only the members the lane uses. Plain functions and values
+// (`math`, `platform`, `path`, `now`, `extend`) are imported per module with `import extern` from
+// "../host/upstream-bridge.js".
+import extern "./upstream-bridge.js";
+
+export extern class EventHandler {
+  init();
+  EventHandler fire(string name, JsValue arg);
+  EventHandler on(string name, JsValue callback, JsValue scope);
+  EventHandler once(string name, JsValue callback, JsValue scope);
+  EventHandler off(string name, JsValue callback, JsValue scope);
+}
+
+// Sound group: extend these two with the members it needs.
+export extern class Vec3 {
+  float x;
+  float y;
+  float z;
+  init(float x, float y, float z);
+  Vec3 copy(Vec3 rhs);
+}
+
+export extern class Mat4 {
+  Float32Array data;
+  init();
+  Mat4 copy(Mat4 rhs);
+}
+
+// Net group: extend with the members it needs.
+export extern class URI {
+  string path;
+  string? query;
+  init(string uri);
+  string toString();
+  JsValue getQuery();
+  void setQuery(JsValue params);
+}

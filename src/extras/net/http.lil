@@ -1,0 +1,540 @@
+// HTTP requests over XMLHttpRequest. Content and response types are int enums internally; their strings exist only
+// in the public `Http.ContentType` / `Http.ResponseType` tables and on the XHR. The caller's option bag stays a
+// `JsValue`: upstream writes `callback`, `async`, `headers`, `postdata`, `retries` and `retrying` into it, and the
+// protected `_on*` hooks receive it.
+import { URI } from "../host/core.lil";
+import { Math } from "../host/dom.lil";
+
+import extern { extend, math, now, path } from "../host/upstream-bridge.js";
+extern JsValue extend(JsValue target, JsValue source);
+extern JsValue math;
+extern float now();
+extern JsValue path;
+
+// Read at each request: tests swap the global between requests.
+extern JsValue XMLHttpRequest;
+extern JsValue Document;
+extern JsValue FormData;
+extern JsValue Object;
+extern JsValue JSON;
+
+// `new` on an extern class is refused, so the upstream URI is constructed from the bridge record.
+extern JsValue __pcUpstream;
+
+URI newUri(string url) {
+  return new __pcUpstream.URI(url) as URI;
+}
+
+extern string encodeURIComponent(JsValue value);
+extern void setTimeout(func()->void callback, float delay);
+
+extern class Console {
+  void log(string message);
+}
+extern Console console;
+
+extern class Xhr {
+  int readyState;
+  int status;
+  string? responseURL;
+  JsValue responseType;
+  JsValue response;
+  JsValue responseText;
+  JsValue responseXML;
+  JsValue withCredentials;
+  func()->void onreadystatechange;
+  func()->void onerror;
+  // Set while the request holds a concurrency slot (an expando, as upstream).
+  bool _slotHeld;
+  void open(string method, string url, JsValue isAsync);
+  void setRequestHeader(string name, JsValue value);
+  void send(JsValue body);
+  string? getResponseHeader(string name);
+}
+
+enum ContentKind { Aac, Basis, Bin, Dds, FormUrlencoded, Gif, Glb, Jpeg, Json, Mp3, Mp4, Ogg, Opus, Png, Text, Wav, Xml }
+
+enum HttpResponse { Text, ArrayBuffer, Json, Document, Blob }
+
+string contentTypeName(ContentKind kind) {
+  return match (kind) {
+    ContentKind.Aac => "audio/aac",
+    ContentKind.Basis => "image/basis",
+    ContentKind.Bin => "application/octet-stream",
+    ContentKind.Dds => "image/dds",
+    ContentKind.FormUrlencoded => "application/x-www-form-urlencoded",
+    ContentKind.Gif => "image/gif",
+    ContentKind.Glb => "model/gltf-binary",
+    ContentKind.Jpeg => "image/jpeg",
+    ContentKind.Json => "application/json",
+    ContentKind.Mp3 => "audio/mpeg",
+    ContentKind.Mp4 => "audio/mp4",
+    ContentKind.Ogg => "audio/ogg",
+    ContentKind.Opus => "audio/ogg; codecs=\"opus\"",
+    ContentKind.Png => "image/png",
+    ContentKind.Text => "text/plain",
+    ContentKind.Wav => "audio/x-wav",
+    ContentKind.Xml => "application/xml"
+  };
+}
+
+ContentKind? parseContentType(JsValue value) {
+  if (!(value is string)) {
+    return null;
+  }
+  return match (value) {
+    "audio/aac" => ContentKind.Aac,
+    "image/basis" => ContentKind.Basis,
+    "application/octet-stream" => ContentKind.Bin,
+    "image/dds" => ContentKind.Dds,
+    "application/x-www-form-urlencoded" => ContentKind.FormUrlencoded,
+    "image/gif" => ContentKind.Gif,
+    "model/gltf-binary" => ContentKind.Glb,
+    "image/jpeg" => ContentKind.Jpeg,
+    "application/json" => ContentKind.Json,
+    "audio/mpeg" => ContentKind.Mp3,
+    "audio/mp4" => ContentKind.Mp4,
+    "audio/ogg" => ContentKind.Ogg,
+    "audio/ogg; codecs=\"opus\"" => ContentKind.Opus,
+    "image/png" => ContentKind.Png,
+    "text/plain" => ContentKind.Text,
+    "audio/x-wav" => ContentKind.Wav,
+    "application/xml" => ContentKind.Xml,
+    _ => null
+  };
+}
+
+string responseTypeName(HttpResponse type) {
+  return match (type) {
+    HttpResponse.Text => "text",
+    HttpResponse.ArrayBuffer => "arraybuffer",
+    HttpResponse.Json => "json",
+    HttpResponse.Document => "document",
+    HttpResponse.Blob => "blob"
+  };
+}
+
+HttpResponse? parseResponseType(JsValue value) {
+  if (!(value is string)) {
+    return null;
+  }
+  return match (value) {
+    "text" => HttpResponse.Text,
+    "arraybuffer" => HttpResponse.ArrayBuffer,
+    "json" => HttpResponse.Json,
+    "document" => HttpResponse.Document,
+    "blob" => HttpResponse.Blob,
+    _ => null
+  };
+}
+
+bool isBinaryContent(ContentKind? kind) {
+  if (kind == null) {
+    return false;
+  }
+  return match (kind) {
+    ContentKind.Basis => true,
+    ContentKind.Bin => true,
+    ContentKind.Dds => true,
+    ContentKind.Glb => true,
+    ContentKind.Mp3 => true,
+    ContentKind.Mp4 => true,
+    ContentKind.Ogg => true,
+    ContentKind.Opus => true,
+    ContentKind.Wav => true,
+    _ => false
+  };
+}
+
+// Upstream counts JSON as binary: the XHR has already parsed it into `response`.
+bool isBinaryResponse(HttpResponse? type) {
+  return type == HttpResponse.ArrayBuffer || type == HttpResponse.Blob || type == HttpResponse.Json;
+}
+
+HttpResponse guessResponse(string url) {
+  URI uri = newUri(url);
+  string ext = (path.getExtension(uri.path) as string).toLowerCase();
+  if ((httpClass().binaryExtensions.indexOf(ext) as int) >= 0) {
+    return HttpResponse.ArrayBuffer;
+  }
+  if (ext == ".json") {
+    return HttpResponse.Json;
+  }
+  if (ext == ".xml") {
+    return HttpResponse.Document;
+  }
+  return HttpResponse.Text;
+}
+
+// The request body upstream derives from `options.postdata`; may set the Content-Type header.
+JsValue encodeBody(JsValue postdata, JsValue headers) {
+  if (postdata == null) {
+    return undefined;
+  }
+  if (postdata instanceof Document || postdata instanceof FormData || !(postdata instanceof Object)) {
+    return postdata;
+  }
+  if (headers["Content-Type"] === undefined) {
+    headers["Content-Type"] = contentTypeName(ContentKind.FormUrlencoded);
+  }
+  JsValue contentType = headers["Content-Type"];
+  if (parseContentType(contentType) == ContentKind.FormUrlencoded) {
+    string body = "";
+    bool first = true;
+    for (string key in postdata) {
+      if (bool(postdata.hasOwnProperty(key))) {
+        if (first) {
+          first = false;
+        } else {
+          body += "&";
+        }
+        body += `${encodeURIComponent(key)}=${encodeURIComponent(postdata[key])}`;
+      }
+    }
+    return body;
+  }
+  if (contentType == null) {
+    headers["Content-Type"] = contentTypeName(ContentKind.Json);
+  }
+  return JSON.stringify(postdata);
+}
+
+// A request waiting for a concurrency slot.
+class QueuedSend {
+  Xhr xhr;
+  func()->void send;
+  init(Xhr xhr, func()->void send) {
+    this.xhr = xhr;
+    this.send = send;
+  }
+}
+
+export class Http {
+  bool withCredentials;
+  float _maxConcurrentRequests;
+  int _activeRequests;
+  QueuedSend[] _sendQueue;
+  int _sendQueueHead;
+
+  init() {
+    this.withCredentials = false;
+    this._maxConcurrentRequests = 128;
+    this._activeRequests = 0;
+    this._sendQueue = [];
+    this._sendQueueHead = 0;
+  }
+
+  JsValue get(string url, JsValue options, JsValue callback) {
+    if (typeof options === "function") {
+      callback = options;
+      options = object {};
+    }
+    JsValue result = (this as JsValue).request("GET", url, options, callback);
+    JsValue progress = options.progress;
+    if (bool(progress)) {
+      JsValue handler = ((JsValue event) => {
+        if (bool(event.lengthComputable)) {
+          progress.fire("progress", event.loaded, event.total);
+        }
+      }) as JsValue;
+      JsValue endHandler = undefined;
+      endHandler = ((JsValue event) => {
+        handler(event);
+        result.removeEventListener("loadstart", handler);
+        result.removeEventListener("progress", handler);
+        result.removeEventListener("loadend", endHandler);
+      }) as JsValue;
+      result.addEventListener("loadstart", handler);
+      result.addEventListener("progress", handler);
+      result.addEventListener("loadend", endHandler);
+    }
+    return result;
+  }
+
+  JsValue post(string url, JsValue data, JsValue options, JsValue callback) {
+    if (typeof options === "function") {
+      callback = options;
+      options = object {};
+    }
+    options.postdata = data;
+    return (this as JsValue).request("POST", url, options, callback);
+  }
+
+  JsValue put(string url, JsValue data, JsValue options, JsValue callback) {
+    if (typeof options === "function") {
+      callback = options;
+      options = object {};
+    }
+    options.postdata = data;
+    return (this as JsValue).request("PUT", url, options, callback);
+  }
+
+  JsValue del(string url, JsValue options, JsValue callback) {
+    if (typeof options === "function") {
+      callback = options;
+      options = object {};
+    }
+    return (this as JsValue).request("DELETE", url, options, callback);
+  }
+
+  JsValue request(string method, string url, JsValue options, JsValue callback) {
+    if (typeof options === "function") {
+      callback = options;
+      options = object {};
+    }
+    // A retrying request keeps its retry count in a copy, so the caller's bag is not counted down.
+    if (bool(options.retry)) {
+      options = Object.assign(object { retries: 0, maxRetries: 5 }, options);
+    }
+    options.callback = callback;
+    if (options.async == null) {
+      options.async = true;
+    }
+    if (options.headers == null) {
+      options.headers = object {};
+    }
+    JsValue headers = options.headers;
+    JsValue body = encodeBody(options.postdata, headers);
+
+    if (options.cache === false) {
+      // A timestamp in the query defeats the browser cache.
+      float timestamp = now();
+      URI uri = newUri(url);
+      string? query = uri.query;
+      uri.query = if (query == null || query == "") { `ts=${timestamp}` } else { `${query}&ts=${timestamp}` };
+      url = uri.toString();
+    }
+    if (bool(options.query)) {
+      URI uri = newUri(url);
+      uri.setQuery(extend(uri.getQuery(), options.query));
+      url = uri.toString();
+    }
+
+    Xhr xhr = new XMLHttpRequest() as Xhr;
+    xhr.open(method, url, options.async);
+    JsValue withCredentials = options.withCredentials;
+    xhr.withCredentials = if (withCredentials !== undefined) { withCredentials } else { this.withCredentials as JsValue };
+    JsValue responseType = options.responseType;
+    xhr.responseType = if (bool(responseType)) { responseType } else { this._guessResponseType(url) as JsValue };
+    for (string header in headers) {
+      if (bool(headers.hasOwnProperty(header))) {
+        xhr.setRequestHeader(header, headers[header]);
+      }
+    }
+
+    bool errored = false;
+    xhr.onreadystatechange = () => {
+      this._onReadyStateChange(method, url, options, xhr);
+    };
+    xhr.onerror = () => {
+      this._onError(method, url, options, xhr);
+      errored = true;
+    };
+    func()->void send = () => {
+      try {
+        xhr.send(body);
+      } catch (JsValue e) {
+        // A failed send fires no completion event, so its slot is freed here. Cross-domain failures do not
+        // throw consistently, so the callback is left to `onerror`; only the `error` option hears of it.
+        releaseSlot(this, xhr);
+        if (!errored && typeof options.error === "function") {
+          options.error(xhr.status, xhr, e);
+        }
+      }
+    };
+    acquire(this, xhr, options, send);
+    return xhr as JsValue;
+  }
+
+  string _guessResponseType(string url) {
+    return responseTypeName(guessResponse(url));
+  }
+
+  bool _isBinaryContentType(JsValue contentType) {
+    return isBinaryContent(parseContentType(contentType));
+  }
+
+  bool _isBinaryResponseType(JsValue responseType) {
+    return isBinaryResponse(parseResponseType(responseType));
+  }
+
+  void _onReadyStateChange(string method, string url, JsValue options, Xhr xhr) {
+    if (xhr.readyState != 4) {
+      return;
+    }
+    int status = xhr.status;
+    if (status == 0) {
+      // Over http(s), status 0 is a failed or blocked request, with an empty responseURL. Non-http schemes
+      // (file:// in an embedded browser, ionic://, capacitor://, app://) report 0 on success.
+      string? responseURL = xhr.responseURL;
+      if (responseURL != null && responseURL != "" && !responseURL.startsWith("http:") &&
+          !responseURL.startsWith("https:")) {
+        this._onSuccess(method, url, options, xhr);
+      } else {
+        this._onError(method, url, options, xhr);
+      }
+    } else if ((status >= 200 && status < 300) || status == 304) {
+      this._onSuccess(method, url, options, xhr);
+    } else {
+      this._onError(method, url, options, xhr);
+    }
+  }
+
+  void _onSuccess(string method, string url, JsValue options, Xhr xhr) {
+    releaseSlot(this, xhr);
+    ContentKind? contentType = null;
+    string? header = xhr.getResponseHeader("Content-Type");
+    if (header != null && header != "") {
+      contentType = parseContentType(header.split(";")[0].trim() as JsValue);
+    }
+    try {
+      JsValue response = undefined;
+      if (xhr.status == 204 || xhr.status == 205) {
+        // No Content and Reset Content have no body.
+        response = null;
+      } else if (isBinaryContent(contentType) || isBinaryResponse(parseResponseType(xhr.responseType))) {
+        response = xhr.response;
+      } else if (contentType == ContentKind.Json || url.split("?")[0].endsWith(".json")) {
+        response = JSON.parse(xhr.responseText as string);
+      } else if (parseResponseType(xhr.responseType) == HttpResponse.Document || contentType == ContentKind.Xml) {
+        response = xhr.responseXML;
+      } else {
+        response = xhr.responseText;
+      }
+      options.callback(null, response);
+    } catch (JsValue err) {
+      options.callback(err);
+    }
+  }
+
+  void _onError(string method, string url, JsValue options, Xhr xhr) {
+    // The request is no longer in flight; a retry acquires a new slot.
+    releaseSlot(this, xhr);
+    // Both `onerror` and a failed ready state can report one failure.
+    if (bool(options.retrying)) {
+      return;
+    }
+    if (bool(options.retry) && bool(options.retries < options.maxRetries)) {
+      options.retries = (options.retries as float) + 1;
+      options.retrying = true;
+      float retryDelay = math.clamp(Math.pow(2.0, options.retries as float) * (httpClass().retryDelay as float), 0,
+        if (bool(options.maxRetryDelay)) { options.maxRetryDelay } else { 5000 }) as float;
+      console.log(`${method}: ${url} - Error ${xhr.status}. Retrying in ${retryDelay} ms`);
+      setTimeout(() => {
+        options.retrying = false;
+        (this as JsValue).request(method, url, options, options.callback);
+      }, retryDelay);
+    } else {
+      JsValue err = if (xhr.status == 0) { "Network error" as JsValue } else { xhr.status as JsValue };
+      options.callback(err, null);
+    }
+  }
+}
+export constructor Http;
+
+(Http as JsValue).ContentType = object {
+  AAC: contentTypeName(ContentKind.Aac),
+  BASIS: contentTypeName(ContentKind.Basis),
+  BIN: contentTypeName(ContentKind.Bin),
+  DDS: contentTypeName(ContentKind.Dds),
+  FORM_URLENCODED: contentTypeName(ContentKind.FormUrlencoded),
+  GIF: contentTypeName(ContentKind.Gif),
+  GLB: contentTypeName(ContentKind.Glb),
+  JPEG: contentTypeName(ContentKind.Jpeg),
+  JSON: contentTypeName(ContentKind.Json),
+  MP3: contentTypeName(ContentKind.Mp3),
+  MP4: contentTypeName(ContentKind.Mp4),
+  OGG: contentTypeName(ContentKind.Ogg),
+  OPUS: contentTypeName(ContentKind.Opus),
+  PNG: contentTypeName(ContentKind.Png),
+  TEXT: contentTypeName(ContentKind.Text),
+  WAV: contentTypeName(ContentKind.Wav),
+  XML: contentTypeName(ContentKind.Xml)
+};
+(Http as JsValue).ResponseType = object {
+  TEXT: responseTypeName(HttpResponse.Text),
+  ARRAY_BUFFER: responseTypeName(HttpResponse.ArrayBuffer),
+  BLOB: responseTypeName(HttpResponse.Blob),
+  DOCUMENT: responseTypeName(HttpResponse.Document),
+  JSON: responseTypeName(HttpResponse.Json)
+};
+// Public and mutable: `_guessResponseType` reads the live array.
+(Http as JsValue).binaryExtensions = [".model", ".wav", ".ogg", ".mp3", ".mp4", ".m4a", ".aac", ".dds", ".basis", ".glb",
+  ".opus"] as JsValue;
+// Public and mutable (tests set it to 1): read at each retry.
+(Http as JsValue).retryDelay = 100;
+
+JsValue httpClass() {
+  return Http as JsValue;
+}
+
+void setMaxConcurrentRequests(Http http, float value) {
+  http._maxConcurrentRequests = value;
+  // A higher limit may let queued requests go.
+  pump(http);
+}
+
+Object.defineProperty((Http as JsValue).prototype, "maxConcurrentRequests", object {
+  get: (this Http self) => self._maxConcurrentRequests,
+  set: (this Http self, float value) => setMaxConcurrentRequests(self, value),
+  configurable: true
+});
+
+// Throttling is off for a limit of 0 or Infinity.
+bool throttles(float limit) {
+  return limit > 0 && limit - limit == 0;
+}
+
+// Sends now if a slot is free (synchronous and unthrottled requests always send, unaccounted), else queues.
+// The slot is tracked on the xhr, since callers may reuse one option bag for several requests.
+void acquire(Http http, Xhr xhr, JsValue options, func()->void send) {
+  float limit = http._maxConcurrentRequests;
+  bool throttled = throttles(limit) && options.async !== false;
+  if (!throttled || http._activeRequests < limit) {
+    if (throttled) {
+      http._activeRequests++;
+      xhr._slotHeld = true;
+    }
+    send();
+  } else {
+    http._sendQueue.push(new QueuedSend(xhr, send));
+  }
+}
+
+// Idempotent per request, so every completion path may call it.
+void releaseSlot(Http http, Xhr xhr) {
+  if (xhr._slotHeld) {
+    xhr._slotHeld = false;
+    http._activeRequests--;
+    pump(http);
+  }
+}
+
+// Sends queued requests while slots are free. A send can complete synchronously and re-enter, so the queue
+// fields are re-read on every step.
+void pump(Http http) {
+  float limit = http._maxConcurrentRequests;
+  bool throttled = throttles(limit);
+  while (http._sendQueueHead < http._sendQueue.length && (!throttled || http._activeRequests < limit)) {
+    QueuedSend next = http._sendQueue[http._sendQueueHead++];
+    if (throttled) {
+      http._activeRequests++;
+      next.xhr._slotHeld = true;
+    }
+    next.send();
+  }
+  // Drop dispatched entries so the queue (and the closures it holds) does not grow during large preloads.
+  if (http._sendQueueHead == http._sendQueue.length) {
+    http._sendQueue.length = 0;
+    http._sendQueueHead = 0;
+  } else if (http._sendQueueHead > 256) {
+    http._sendQueue = http._sendQueue.slice(http._sendQueueHead);
+    http._sendQueueHead = 0;
+  }
+}
+
+export Http http = new Http();
+
+export string getFetchCredentials() {
+  return if (http.withCredentials) { "include" } else { "same-origin" };
+}

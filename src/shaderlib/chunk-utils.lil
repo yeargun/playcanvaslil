@@ -1,0 +1,35 @@
+// Port of upstream scene/shader-lib/chunk-utils.js: names of the shader functions that decode and
+// encode each texture encoding. Encodings are strings in the public API (`Texture#encoding`).
+
+/** The name of the decode function for a texture encoding; `decodeGamma` for any other value. */
+export string decodeFunc(string encoding) {
+  if (encoding == "linear") return "decodeLinear";
+  if (encoding == "rgbm") return "decodeRGBM";
+  if (encoding == "rgbe") return "decodeRGBE";
+  if (encoding == "rgbp") return "decodeRGBP";
+  if (encoding == "xy") return "unpackNormalXY";
+  if (encoding == "xyz") return "unpackNormalXYZ";
+  return "decodeGamma";
+}
+
+/** The name of the encode function for a texture encoding; `encodeGamma` for any other value. */
+export string encodeFunc(string encoding) {
+  if (encoding == "linear") return "encodeLinear";
+  if (encoding == "rgbm") return "encodeRGBM";
+  if (encoding == "rgbe") return "encodeRGBE";
+  if (encoding == "rgbp") return "encodeRGBP";
+  return "encodeGamma";
+}
+
+// public API: the class only carries the two static methods (classes have no `static` members yet)
+export class ChunkUtils {
+  init() {}
+}
+export constructor ChunkUtils;
+
+void installStatics() {
+  JsValue ctor = ChunkUtils as JsValue;
+  ctor.decodeFunc = (string encoding) => decodeFunc(encoding);
+  ctor.encodeFunc = (string encoding) => encodeFunc(encoding);
+}
+installStatics();

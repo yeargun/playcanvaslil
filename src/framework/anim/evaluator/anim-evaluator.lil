@@ -1,0 +1,271 @@
+// Port of src/framework/anim/evaluator/anim-evaluator.js: blends the clips of one layer and writes
+// the results to the binder's targets. The binder is an override point (users may supply their own),
+// so it and the targets it resolves are host values; everything per frame is typed.
+import { truthy, getter } from "../../host.lil";
+import { AnimClip } from "./anim-clip.lil";
+import { AnimCurve } from "./anim-curve.lil";
+import { AnimTrack } from "./anim-track.lil";
+import { AnimTargetValue } from "./anim-target-value.lil";
+import { blendSet, blend } from "./anim-blend.lil";
+
+// One resolved target: its blended value and how many curves drive it.
+class TargetSlot {
+    JsValue target;         // the binder's resolved target (an AnimTarget or compatible object)
+    string path;            // target.targetPath, the slot's key
+    float[] value;
+    int curves;
+    int blendCounter;       // blends this frame; the first one copies
+    bool quat;              // target.type === 'quaternion', read once at bind time
+    bool layerBlending;     // target.usesLayerBlending, read once at bind time
+
+    init(JsValue target, string path) {
+        this.target = target;
+        this.path = path;
+        this.value = [];
+        int components = target.components as int;
+        for (int k = 0; k < components; ++k) {
+            this.value.push(0.0);
+        }
+        this.curves = 0;
+        this.blendCounter = 0;
+        this.quat = target.type === "quaternion";
+        this.layerBlending = truthy(target.usesLayerBlending);
+    }
+}
+
+export class AnimEvaluator {
+    JsValue _binder;
+    AnimClip[] _clips;
+    float[][][] _inputs;          // per clip: the snapshot rows feeding each output
+    TargetSlot[][] _outputs;      // per clip: the slot each input blends into
+    Map<string, TargetSlot> _targets;   // bind-time lookup by target path
+    TargetSlot[] _slots;                // the same slots in insertion order, written every frame
+    int[] _order;                 // clip indices in blend order, reused every frame
+
+    init(JsValue binder) {
+        this._binder = binder;
+        this._clips = [];
+        this._inputs = [];
+        this._outputs = [];
+        this._targets = new Map<string, TargetSlot>();
+        this._slots = [];
+        this._order = [];
+    }
+
+    void addClip(AnimClip clip) {
+        JsValue binder = this._binder;
+        float[][] results = clip._snapshot._results;
+        float[][] inputs = [];
+        TargetSlot[] outputs = [];
+        AnimCurve[] curves = clip._track._curves;
+        for (int i = 0; i < curves.length; ++i) {
+            for (JsValue path of curves[i]._paths) {
+                JsValue resolved = binder.resolve(path);
+                TargetSlot? slot = this._targets.get(targetKey(resolved));
+                if (slot == null && truthy(resolved)) {
+                    string targetPath = resolved.targetPath as string;
+                    TargetSlot created = new TargetSlot(resolved, targetPath);
+                    addSlot(this, created);
+                    JsValue component = binder.animComponent;
+                    if (truthy(component)) {
+                        JsValue values = component.targets;
+                        if (!truthy(values[targetPath])) {
+                            string type = if (targetPath.endsWith("localRotation")) { "quaternion" } else { "vector3" };
+                            values[targetPath] = new AnimTargetValue(component, type);
+                        }
+                        AnimTargetValue value = values[targetPath] as AnimTargetValue;
+                        value.layerCounter++;
+                        value.setMask(binder.layerIndex as int, 1);
+                    }
+                    slot = created;
+                }
+                if (slot != null) {
+                    slot.curves++;
+                    inputs.push(results[i]);
+                    outputs.push(slot);
+                }
+            }
+        }
+        this._clips.push(clip);
+        this._inputs.push(inputs);
+        this._outputs.push(outputs);
+        this._order.push(0);
+    }
+
+    void removeClip(int index) {
+        JsValue binder = this._binder;
+        AnimClip clip = this._clips[index];
+        for (AnimCurve curve of clip._track._curves) {
+            for (JsValue path of curve._paths) {
+                // upstream counts down `curves` on the binder's resolved object, not on the slot
+                JsValue target = binder.resolve(path);
+                if (truthy(target)) {
+                    float curves = float(target.curves) - 1.0;
+                    target.curves = curves;
+                    if (curves == 0.0) {
+                        binder.unresolve(path);
+                        string targetPath = string(target.targetPath);
+                        removeSlot(this, targetPath);
+                        JsValue component = binder.animComponent;
+                        if (truthy(component)) {
+                            (component.targets[targetPath] as AnimTargetValue).layerCounter--;
+                        }
+                    }
+                }
+            }
+        }
+        this._clips.splice(index, 1);
+        this._inputs.splice(index, 1);
+        this._outputs.splice(index, 1);
+        this._order.pop();
+    }
+
+    void removeClips() {
+        while (this._clips.length > 0) {
+            this.removeClip(0);
+        }
+    }
+
+    void updateClipTrack(string name, AnimTrack animTrack) {
+        for (AnimClip clip of this._clips) {
+            if (clip._name.includes(name)) {
+                (clip as JsValue).track = animTrack;
+            }
+        }
+        this.rebind();
+    }
+
+    AnimClip? findClip(string name) {
+        for (AnimClip clip of this._clips) {
+            if (clip._name == name) {
+                return clip;
+            }
+        }
+        return null;
+    }
+
+    void rebind() {
+        this._binder.rebind();
+        this._targets = new Map<string, TargetSlot>();
+        this._slots = [];
+        AnimClip[] clips = this._clips.slice();
+        this.removeClips();
+        for (AnimClip clip of clips) {
+            this.addClip(clip);
+        }
+    }
+
+    JsValue assignMask(JsValue mask) {
+        return this._binder.assignMask(mask);
+    }
+
+    void update(float deltaTime, bool outputAnimation = true) {
+        AnimClip[] clips = this._clips;
+        int[] order = sortByBlendOrder(this._order, clips);
+        for (int i = 0; i < order.length; ++i) {
+            int index = order[i];
+            AnimClip clip = clips[index];
+            float[][] inputs = this._inputs[index];
+            TargetSlot[] outputs = this._outputs[index];
+            float blendWeight = clip._blendWeight;
+            if (blendWeight > 0.0) {
+                clip._update(deltaTime);
+            }
+            if (!outputAnimation) break;
+            if (blendWeight >= 1.0) {
+                for (int j = 0; j < inputs.length; ++j) {
+                    TargetSlot output = outputs[j];
+                    blendSet(output.value, inputs[j], output.quat);
+                    output.blendCounter++;
+                }
+            } else if (blendWeight > 0.0) {
+                for (int j = 0; j < inputs.length; ++j) {
+                    TargetSlot output = outputs[j];
+                    if (output.blendCounter == 0) {
+                        blendSet(output.value, inputs[j], output.quat);
+                    } else {
+                        blend(output.value, inputs[j], blendWeight, output.quat, false);
+                    }
+                    output.blendCounter++;
+                }
+            }
+        }
+
+        // write the results, through the anim component's layer blend when there is one
+        JsValue binder = this._binder;
+        JsValue component = binder.animComponent;
+        bool layered = truthy(component);
+        TargetSlot[] slots = this._slots;
+        for (int s = 0; s < slots.length; ++s) {
+            TargetSlot slot = slots[s];
+            string path = slot.path;
+            if (layered && slot.layerBlending) {
+                AnimTargetValue value = component.targets[path] as AnimTargetValue;
+                if (value.counter == value.layerCounter) {
+                    value.counter = 0;
+                }
+                if (!truthy(value.path)) {
+                    value.path = path;
+                    value.baseValue = slot.target.get();
+                    value.setter = slot.target.set;
+                }
+                value.updateValue(binder.layerIndex as int, slot.value);
+                value.counter++;
+            } else {
+                slot.target.set(slot.value);
+            }
+            slot.blendCounter = 0;
+        }
+        this._binder.update(deltaTime);
+    }
+}
+export constructor AnimEvaluator;
+
+getter(AnimEvaluator as JsValue, "clips", (this AnimEvaluator self) => self._clips);
+
+// Map#set semantics: a new key appends, an existing key keeps its place and takes the new slot.
+void addSlot(AnimEvaluator evaluator, TargetSlot slot) {
+    TargetSlot? previous = evaluator._targets.get(slot.path);
+    evaluator._targets.set(slot.path, slot);
+    if (previous == null) {
+        evaluator._slots.push(slot);
+    } else {
+        evaluator._slots[evaluator._slots.indexOf(previous)] = slot;
+    }
+}
+
+void removeSlot(AnimEvaluator evaluator, string path) {
+    TargetSlot? slot = evaluator._targets.get(path);
+    if (slot != null) {
+        evaluator._targets.delete(path);
+        evaluator._slots.splice(evaluator._slots.indexOf(slot), 1);
+    }
+}
+
+// `targets[resolved && resolved.targetPath || null]`: the lookup key upstream builds.
+string targetKey(JsValue resolved) {
+    if (truthy(resolved)) {
+        JsValue path = resolved.targetPath;
+        if (truthy(path)) return string(path);
+    }
+    return "null";
+}
+
+// Clip indices ordered by blendOrder with upstream's stable O(n²) exchange sort (same tie order).
+int[] sortByBlendOrder(int[] order, AnimClip[] clips) {
+    int len = clips.length;
+    for (int i = 0; i < len; ++i) {
+        order[i] = i;
+    }
+    for (int i = 0; i < len - 1; ++i) {
+        for (int j = i + 1; j < len; ++j) {
+            if (clips[order[j]]._blendOrder < clips[order[i]]._blendOrder) {
+                int tmp = order[i];
+                order[i] = order[j];
+                order[j] = tmp;
+            }
+        }
+    }
+    return order;
+}
+

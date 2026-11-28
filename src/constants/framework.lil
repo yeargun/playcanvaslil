@@ -1,0 +1,19 @@
+// Public constants of upstream `src/framework/constants.js` (playcanvas ABI: names and values are upstream's).
+// Internal code uses the enums; the `const`s are the exported names. Bootstrapped by scripts/gen-constants.mjs.
+
+// FILLMODE_*
+export enum FillMode: int { None = 0, FillWindow = 1, KeepAspect = 2 }
+export const string FILLMODE_NONE = "NONE";
+export const string FILLMODE_FILL_WINDOW = "FILL_WINDOW";
+export const string FILLMODE_KEEP_ASPECT = "KEEP_ASPECT";
+const string[] fillModeNames = [FILLMODE_NONE, FILLMODE_FILL_WINDOW, FILLMODE_KEEP_ASPECT];
+export string fillModeAbi(FillMode v) { return fillModeNames[v.abi]; }
+export FillMode? fillModeFrom(string s) { return FillMode.from(fillModeNames.indexOf(s)); }
+
+// RESOLUTION_*
+export enum ResolutionMode: int { Auto = 0, Fixed = 1 }
+export const string RESOLUTION_AUTO = "AUTO";
+export const string RESOLUTION_FIXED = "FIXED";
+const string[] resolutionModeNames = [RESOLUTION_AUTO, RESOLUTION_FIXED];
+export string resolutionModeAbi(ResolutionMode v) { return resolutionModeNames[v.abi]; }
+export ResolutionMode? resolutionModeFrom(string s) { return ResolutionMode.from(resolutionModeNames.indexOf(s)); }

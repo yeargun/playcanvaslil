@@ -1,0 +1,20 @@
+// Public constants of upstream `src/framework/components/element/constants.js` (playcanvas ABI: names and values are upstream's).
+// Internal code uses the enums; the `const`s are the exported names. Bootstrapped by scripts/gen-constants.mjs.
+
+// ELEMENTTYPE_*
+export enum ElementType: int { Group = 0, Image = 1, Text = 2 }
+export const string ELEMENTTYPE_GROUP = "group";
+export const string ELEMENTTYPE_IMAGE = "image";
+export const string ELEMENTTYPE_TEXT = "text";
+const string[] elementTypeNames = [ELEMENTTYPE_GROUP, ELEMENTTYPE_IMAGE, ELEMENTTYPE_TEXT];
+export string elementTypeAbi(ElementType v) { return elementTypeNames[v.abi]; }
+export ElementType? elementTypeFrom(string s) { return ElementType.from(elementTypeNames.indexOf(s)); }
+
+// FITMODE_*
+export enum FitMode: int { Stretch = 0, Contain = 1, Cover = 2 }
+export const string FITMODE_STRETCH = "stretch";
+export const string FITMODE_CONTAIN = "contain";
+export const string FITMODE_COVER = "cover";
+const string[] fitModeNames = [FITMODE_STRETCH, FITMODE_CONTAIN, FITMODE_COVER];
+export string fitModeAbi(FitMode v) { return fitModeNames[v.abi]; }
+export FitMode? fitModeFrom(string s) { return FitMode.from(fitModeNames.indexOf(s)); }

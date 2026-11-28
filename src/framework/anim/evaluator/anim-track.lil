@@ -1,0 +1,57 @@
+// Port of src/framework/anim/evaluator/anim-track.js: the curve data of one animation clip.
+import { Object, getter, accessor } from "../../host.lil";
+import { AnimCache } from "./anim-cache.lil";
+import { AnimCurve } from "./anim-curve.lil";
+import { AnimData } from "./anim-data.lil";
+import { AnimEvents } from "./anim-events.lil";
+import { AnimSnapshot } from "./anim-snapshot.lil";
+
+export class AnimTrack {
+    string _name;
+    float _duration;
+    AnimData[] _inputs;
+    AnimData[] _outputs;
+    AnimCurve[] _curves;
+    AnimEvents _animEvents;
+
+    init(string name, float duration, AnimData[] inputs, AnimData[] outputs, AnimCurve[] curves,
+         AnimEvents animEvents = new AnimEvents([])) {
+        this._name = name;
+        this._duration = duration;
+        this._inputs = inputs;
+        this._outputs = outputs;
+        this._curves = curves;
+        this._animEvents = animEvents;
+    }
+
+    // Evaluates every curve at `time` into the snapshot's result rows.
+    void eval(float time, AnimSnapshot snapshot) {
+        snapshot._time = time;
+        AnimData[] inputs = this._inputs;
+        AnimData[] outputs = this._outputs;
+        AnimCache[] cache = snapshot._cache;
+        float[][] results = snapshot._results;
+        for (int i = 0; i < inputs.length; ++i) {
+            cache[i].update(time, inputs[i]._data);
+        }
+        AnimCurve[] curves = this._curves;
+        for (int i = 0; i < curves.length; ++i) {
+            AnimCurve curve = curves[i];
+            cache[curve._input].eval(results[i], curve._interpolation, outputs[curve._output]);
+        }
+    }
+}
+export constructor AnimTrack;
+
+
+getter(AnimTrack as JsValue, "name", (this AnimTrack self) => self._name);
+getter(AnimTrack as JsValue, "duration", (this AnimTrack self) => self._duration);
+getter(AnimTrack as JsValue, "inputs", (this AnimTrack self) => self._inputs);
+getter(AnimTrack as JsValue, "outputs", (this AnimTrack self) => self._outputs);
+getter(AnimTrack as JsValue, "curves", (this AnimTrack self) => self._curves);
+accessor(AnimTrack as JsValue, "events",
+    (this AnimTrack self) => self._animEvents._events,
+    (this AnimTrack self, AnimEvents animEvents) => { self._animEvents = animEvents; });
+
+// A placeholder track for state graphs built before their animation data is available.
+(AnimTrack as JsValue).EMPTY = Object.freeze(new AnimTrack("empty", 1.7976931348623157e308, [], [], []));

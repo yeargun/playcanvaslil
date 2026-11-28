@@ -1,0 +1,98 @@
+// Flat disc in the XZ plane, facing +Y, as concentric rings around a center vertex
+// (upstream scene/geometry/circle-geometry.js).
+
+import { Geometry, optFloat, optFlag } from "./geometry.lil";
+
+import { Math } from "../math-host.lil";
+
+const float PI = 3.141592653589793;
+
+export class CircleGeometry extends Geometry {
+  init(JsValue opts = undefined) {
+    super();
+    float radius = 0.5;
+    float sectorCount = 64.0;
+    float ringCount = 8.0;
+    float ringExponent = 1.0;
+    bool tangents = false;
+    if (opts !== undefined) {
+      radius = optFloat(opts.radius, 0.5);
+      sectorCount = optFloat(opts.sectors, 64.0);
+      ringCount = optFloat(opts.rings, 8.0);
+      ringExponent = optFloat(opts.ringExponent, 1.0);
+      tangents = optFlag(opts.calculateTangents);
+    }
+    int sectors = sectorCount.floor().max(3.0).toInt();
+    int rings = ringCount.floor().max(1.0).toInt();
+
+    float[] positions = [];
+    float[] normals = [];
+    float[] uvs = [];
+    int[] indices = [];
+
+    // center vertex
+    positions.push(0.0);
+    positions.push(0.0);
+    positions.push(0.0);
+    normals.push(0.0);
+    normals.push(1.0);
+    normals.push(0.0);
+    uvs.push(0.5);
+    uvs.push(0.5);
+
+    // ring r (1..rings) has `sectors` consecutive vertices
+    for (int r = 1; r <= rings; r++) {
+      float ringRadius = radius * Math.pow(float(r) / float(rings), ringExponent);
+      for (int j = 0; j < sectors; j++) {
+        float angle = (2.0 * PI * float(j)) / float(sectors);
+        float x = ringRadius * angle.cos();
+        float z = ringRadius * angle.sin();
+
+        positions.push(x);
+        positions.push(0.0);
+        positions.push(z);
+        normals.push(0.0);
+        normals.push(1.0);
+        normals.push(0.0);
+        uvs.push(0.5 + x / (2.0 * radius));
+        uvs.push(0.5 + z / (2.0 * radius));
+      }
+    }
+
+    // triangle fan connecting the center to the innermost ring
+    for (int j = 0; j < sectors; j++) {
+      indices.push(0);
+      indices.push(ringVertex(sectors, 1, j + 1));
+      indices.push(ringVertex(sectors, 1, j));
+    }
+
+    // quads between consecutive rings
+    for (int r = 1; r < rings; r++) {
+      for (int j = 0; j < sectors; j++) {
+        int inner = ringVertex(sectors, r, j);
+        int innerNext = ringVertex(sectors, r, j + 1);
+        int outer = ringVertex(sectors, r + 1, j);
+        int outerNext = ringVertex(sectors, r + 1, j + 1);
+        indices.push(inner);
+        indices.push(outerNext);
+        indices.push(outer);
+        indices.push(inner);
+        indices.push(innerNext);
+        indices.push(outerNext);
+      }
+    }
+
+    this.positions = positions;
+    this.normals = normals;
+    this.uvs = uvs;
+    this.uvs1 = uvs; // uv1 shares uv0
+    this.indices = indices;
+    if (tangents) this.calculateTangents();
+  }
+}
+
+// Index of the j-th vertex on ring r, wrapping around the seam.
+int ringVertex(int sectors, int r, int j) {
+  return 1 + (r - 1) * sectors + j % sectors;
+}
+export constructor CircleGeometry;

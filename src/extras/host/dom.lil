@@ -1,0 +1,20 @@
+// The DOM surface this lane touches, typed as narrowly as upstream uses it. Globals are read at each use:
+// test fixtures replace `window` and `document` between runs.
+export extern class DomEventTarget {
+  void addEventListener(string type, func(JsValue)->void callback, bool capture);
+  void removeEventListener(string type, func(JsValue)->void callback, bool capture);
+}
+export extern class DomDocument {
+  string visibilityState;
+  void addEventListener(string type, func(JsValue)->void callback, bool capture);
+  void removeEventListener(string type, func(JsValue)->void callback, bool capture);
+}
+export extern DomEventTarget window;
+export extern DomDocument document;
+
+// The `Math` functions with no float method equivalent.
+export extern class MathHost {
+  float pow(float x, float y);
+  float random();
+}
+export extern MathHost Math;

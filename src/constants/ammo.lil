@@ -1,0 +1,16 @@
+// Public constants of upstream `src/framework/physics/ammo/constants.js` (playcanvas ABI: names and values are upstream's).
+// Internal code uses the enums; the `const`s are the exported names. Bootstrapped by scripts/gen-constants.mjs.
+
+// CF_*
+export flags enum CollisionFlag: int { StaticObject = 1, KinematicObject = 2, NoContactResponse = 4 }
+export const int CF_STATIC_OBJECT = CollisionFlag.StaticObject.abi;
+export const int CF_KINEMATIC_OBJECT = CollisionFlag.KinematicObject.abi;
+export const int CF_NO_CONTACT_RESPONSE = CollisionFlag.NoContactResponse.abi;
+
+export const int ACTIVE_TAG = 1;
+export const int ISLAND_SLEEPING = 2;
+export const int WANTS_DEACTIVATION = 3;
+// DISABLE_*
+export enum Deactivation: int { Deactivation = 4, Simulation = 5 }
+export const int DISABLE_DEACTIVATION = Deactivation.Deactivation.abi;
+export const int DISABLE_SIMULATION = Deactivation.Simulation.abi;

@@ -1,0 +1,22 @@
+// Public constants of upstream `src/framework/components/joint/constants.js` (playcanvas ABI: names and values are upstream's).
+// Internal code uses the enums; the `const`s are the exported names. Bootstrapped by scripts/gen-constants.mjs.
+
+// JOINTTYPE_*
+export enum JointType: int { Fixed = 0, Ball = 1, Hinge = 2, Slider = 3, SixDof = 4 }
+export const string JOINTTYPE_FIXED = "fixed";
+export const string JOINTTYPE_BALL = "ball";
+export const string JOINTTYPE_HINGE = "hinge";
+export const string JOINTTYPE_SLIDER = "slider";
+export const string JOINTTYPE_6DOF = "6dof";
+const string[] jointTypeNames = [JOINTTYPE_FIXED, JOINTTYPE_BALL, JOINTTYPE_HINGE, JOINTTYPE_SLIDER, JOINTTYPE_6DOF];
+export string jointTypeAbi(JointType v) { return jointTypeNames[v.abi]; }
+export JointType? jointTypeFrom(string s) { return JointType.from(jointTypeNames.indexOf(s)); }
+
+// MOTION_*
+export enum JointMotion: int { Free = 0, Limited = 1, Locked = 2 }
+export const string MOTION_FREE = "free";
+export const string MOTION_LIMITED = "limited";
+export const string MOTION_LOCKED = "locked";
+const string[] jointMotionNames = [MOTION_FREE, MOTION_LIMITED, MOTION_LOCKED];
+export string jointMotionAbi(JointMotion v) { return jointMotionNames[v.abi]; }
+export JointMotion? jointMotionFrom(string s) { return JointMotion.from(jointMotionNames.indexOf(s)); }
