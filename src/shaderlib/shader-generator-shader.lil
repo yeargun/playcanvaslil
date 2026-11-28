@@ -1,0 +1,124 @@
+// Port of upstream scene/shader-lib/programs/shader-generator-shader.js: the generator of
+// ShaderMaterial shaders, from the user's vertex and fragment code plus the mesh-level defines.
+//
+// `options` is built by ShaderMaterial (still upstream): `shaderDesc` (the user's shader
+// description), `defines`, `shaderChunks` and the mesh flags.
+
+import { ShaderDefinitionUtils } from "./upstream";
+import { SEMANTIC_ATTR15, SEMANTIC_BLENDINDICES, SEMANTIC_BLENDWEIGHT, SHADERLANGUAGE_GLSL, SHADERLANGUAGE_WGSL } from "../constants/graphics";
+import { hashCode } from "./hash";
+import { ShaderGenerator, definesHash } from "./shader-generator";
+import { chunksOf } from "./shader-chunks";
+import { copyMap, mergeMaps } from "./maps";
+
+extern JsValue Object;
+
+// hash of an optional shader source: 0 when absent or empty
+int sourceHash(JsValue code) {
+  if (!code.truthy()) return 0;
+  return hashCode(code as string);
+}
+
+export class ShaderGeneratorShader extends ShaderGenerator {
+  init() {
+    super();
+  }
+
+  string generateKey(JsValue options) {
+    // options.shaderChunks are not part of the key: a material drops its variants when its
+    // chunks change
+    JsValue desc = options.shaderDesc;
+    JsValue chunks = options.shaderChunks;
+    string chunksKey = "";
+    if (chunks != null && chunks.key != null) chunksKey = chunks.key as string;
+    string key = `${desc.uniqueName}_${definesHash(options.defines as Map<string, JsValue>)}_${sourceHash(desc.vertexGLSL)}_${sourceHash(desc.fragmentGLSL)}_${sourceHash(desc.vertexWGSL)}_${sourceHash(desc.fragmentWGSL)}_${chunksKey}`;
+
+    if (options.skin.truthy()) key += "_skin";
+    if (options.useInstancing.truthy()) key += "_inst";
+    if (options.useMorphPosition.truthy()) key += "_morphp";
+    if (options.useMorphNormal.truthy()) key += "_morphn";
+    if (options.useMorphTextureBasedInt.truthy()) key += "_morphi";
+    if (options.useClipPlanes.truthy()) key += "_clip";
+    if (options.useDualSourceBlending.truthy()) key += "_dualSource";
+    return key;
+  }
+
+  void createAttributesDefinition(JsValue definitionOptions, JsValue options) {
+    // a copy of the user's attributes, plus the automatic ones
+    JsValue source = options.shaderDesc.attributes;
+    JsValue attributes = if (source.truthy()) { Object.assign(object {}, source) } else { undefined };
+    if (options.skin.truthy()) {
+      attributes.vertex_boneWeights = SEMANTIC_BLENDWEIGHT;
+      attributes.vertex_boneIndices = SEMANTIC_BLENDINDICES;
+    }
+    if (options.useMorphPosition.truthy() || options.useMorphNormal.truthy()) {
+      attributes.morph_vertex_id = SEMANTIC_ATTR15;
+    }
+    definitionOptions.attributes = attributes;
+  }
+
+  /** Adds the mesh-level defines (from MeshInstance shader defines) of both stages. */
+  void addSharedDefines(Map<string, JsValue> defines, JsValue options) {
+    if (options.skin.truthy()) defines.set("SKIN", true);
+    if (options.useInstancing.truthy()) defines.set("INSTANCING", true);
+    bool morphPosition = options.useMorphPosition.truthy();
+    bool morphNormal = options.useMorphNormal.truthy();
+    if (morphPosition || morphNormal) {
+      defines.set("MORPHING", true);
+      if (options.useMorphTextureBasedInt.truthy()) defines.set("MORPHING_INT", true);
+      if (morphPosition) defines.set("MORPHING_POSITION", true);
+      if (morphNormal) defines.set("MORPHING_NORMAL", true);
+    }
+    if (options.useClipPlanes.truthy()) {
+      defines.set("CLIP_PLANES", true);
+      defines.set("CLIP_PLANES_MESH", true);
+    }
+  }
+
+  void createVertexDefinition(JsValue definitionOptions, JsValue options, Map<string, JsValue> sharedIncludes, bool wgsl) {
+    JsValue desc = options.shaderDesc;
+    Map<string, JsValue> includes = copyMap(sharedIncludes as JsValue);
+    // no default instancing: the user shader implements it
+    includes.set("transformInstancingVS", "");
+    Map<string, JsValue> defines = copyMap(options.defines);
+    this.addSharedDefines(defines, options);
+    definitionOptions.vertexCode = if (wgsl) { desc.vertexWGSL } else { desc.vertexGLSL };
+    definitionOptions.vertexIncludes = includes;
+    definitionOptions.vertexDefines = defines;
+  }
+
+  void createFragmentDefinition(JsValue definitionOptions, JsValue options, Map<string, JsValue> sharedIncludes, bool wgsl) {
+    JsValue desc = options.shaderDesc;
+    Map<string, JsValue> defines = copyMap(options.defines);
+    this.addSharedDefines(defines, options);
+    definitionOptions.fragmentCode = if (wgsl) { desc.fragmentWGSL } else { desc.fragmentGLSL };
+    definitionOptions.fragmentIncludes = copyMap(sharedIncludes as JsValue);
+    definitionOptions.fragmentDefines = defines;
+  }
+
+  JsValue createShaderDefinition(JsValue device, JsValue options) {
+    JsValue desc = options.shaderDesc;
+    JsValue chunks = options.shaderChunks;
+    bool chunksUseWGSL = chunks == null || chunks.useWGSL == null || chunks.useWGSL.truthy();
+    bool wgsl = device.isWebGPU.truthy() && desc.vertexWGSL.truthy() && desc.fragmentWGSL.truthy() && chunksUseWGSL;
+    string shaderLanguage = if (wgsl) { SHADERLANGUAGE_WGSL } else { SHADERLANGUAGE_GLSL };
+    JsValue definitionOptions = object {
+      name: `ShaderMaterial-${desc.uniqueName}`,
+      shaderLanguage: shaderLanguage,
+      fragmentOutputTypes: desc.fragmentOutputTypes,
+      useDualSourceBlending: options.useDualSourceBlending,
+      meshUniformBufferFormat: desc.meshUniformBufferFormat,
+      meshBindGroupFormat: desc.meshBindGroupFormat
+    };
+
+    // the device's chunks, overridden by the material's
+    Map<string, JsValue> sharedIncludes = mergeMaps(chunksOf(device, shaderLanguage), chunks[shaderLanguage]);
+
+    this.createAttributesDefinition(definitionOptions, options);
+    this.createVertexDefinition(definitionOptions, options, sharedIncludes, wgsl);
+    this.createFragmentDefinition(definitionOptions, options, sharedIncludes, wgsl);
+    return ShaderDefinitionUtils.createDefinition(device, definitionOptions);
+  }
+}
+
+export ShaderGeneratorShader shaderGeneratorShader = new ShaderGeneratorShader();

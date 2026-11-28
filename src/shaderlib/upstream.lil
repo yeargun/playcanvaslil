@@ -11,3 +11,23 @@ export extern JsValue DeviceCache;
 import extern { ShaderChunkMap } from "../../upstream/engine/src/scene/shader-lib/shader-chunk-map.js";
 
 export extern JsValue ShaderChunkMap;
+
+// Debug output (deprecation and warning messages, once per message as upstream). The lane calls
+// it only through `debug` declarations (./debug.lil), which release builds strip.
+import extern { Debug } from "../../upstream/engine/src/core/debug.js";
+
+export extern JsValue Debug;
+
+// Graphics lane, not converted yet.
+import extern { Shader } from "../../upstream/engine/src/platform/graphics/shader.js";
+import extern { ShaderDefinitionUtils } from "../../upstream/engine/src/platform/graphics/shader-definition-utils.js";
+import extern { UniformBufferFormat, UniformFormat } from "../../upstream/engine/src/platform/graphics/uniform-buffer-format.js";
+import extern { BindGroupFormat, BindTextureFormat, BindUniformBufferFormat } from "../../upstream/engine/src/platform/graphics/bind-group-format.js";
+
+export extern JsValue Shader;
+export extern JsValue ShaderDefinitionUtils;
+export extern JsValue UniformBufferFormat;
+export extern JsValue UniformFormat;
+export extern JsValue BindGroupFormat;
+export extern JsValue BindTextureFormat;
+export extern JsValue BindUniformBufferFormat;
