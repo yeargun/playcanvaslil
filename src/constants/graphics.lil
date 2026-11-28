@@ -1,0 +1,509 @@
+// Public constants of upstream `src/platform/graphics/constants.js` (playcanvas ABI: names and values are upstream's).
+// Internal code uses the enums; the `const`s are the exported names. Bootstrapped by scripts/gen-constants.mjs.
+
+// ADDRESS_*
+export enum AddressMode: int { Repeat = 0, ClampToEdge = 1, MirroredRepeat = 2 }
+export const int ADDRESS_REPEAT = AddressMode.Repeat.abi;
+export const int ADDRESS_CLAMP_TO_EDGE = AddressMode.ClampToEdge.abi;
+export const int ADDRESS_MIRRORED_REPEAT = AddressMode.MirroredRepeat.abi;
+
+// BLENDMODE_*
+export enum BlendMode: int {
+  Zero = 0, One = 1, SrcColor = 2, OneMinusSrcColor = 3, DstColor = 4, OneMinusDstColor = 5, SrcAlpha = 6,
+  SrcAlphaSaturate = 7, OneMinusSrcAlpha = 8, DstAlpha = 9, OneMinusDstAlpha = 10, Constant = 11,
+  OneMinusConstant = 12, Src1Color = 13, OneMinusSrc1Color = 14, Src1Alpha = 15, OneMinusSrc1Alpha = 16
+}
+export const int BLENDMODE_ZERO = BlendMode.Zero.abi;
+export const int BLENDMODE_ONE = BlendMode.One.abi;
+export const int BLENDMODE_SRC_COLOR = BlendMode.SrcColor.abi;
+export const int BLENDMODE_ONE_MINUS_SRC_COLOR = BlendMode.OneMinusSrcColor.abi;
+export const int BLENDMODE_DST_COLOR = BlendMode.DstColor.abi;
+export const int BLENDMODE_ONE_MINUS_DST_COLOR = BlendMode.OneMinusDstColor.abi;
+export const int BLENDMODE_SRC_ALPHA = BlendMode.SrcAlpha.abi;
+export const int BLENDMODE_SRC_ALPHA_SATURATE = BlendMode.SrcAlphaSaturate.abi;
+export const int BLENDMODE_ONE_MINUS_SRC_ALPHA = BlendMode.OneMinusSrcAlpha.abi;
+export const int BLENDMODE_DST_ALPHA = BlendMode.DstAlpha.abi;
+export const int BLENDMODE_ONE_MINUS_DST_ALPHA = BlendMode.OneMinusDstAlpha.abi;
+export const int BLENDMODE_CONSTANT = BlendMode.Constant.abi;
+export const int BLENDMODE_ONE_MINUS_CONSTANT = BlendMode.OneMinusConstant.abi;
+export const int BLENDMODE_SRC1_COLOR = BlendMode.Src1Color.abi;
+export const int BLENDMODE_ONE_MINUS_SRC1_COLOR = BlendMode.OneMinusSrc1Color.abi;
+export const int BLENDMODE_SRC1_ALPHA = BlendMode.Src1Alpha.abi;
+export const int BLENDMODE_ONE_MINUS_SRC1_ALPHA = BlendMode.OneMinusSrc1Alpha.abi;
+
+// BLENDEQUATION_*
+export enum BlendEquation: int { Add = 0, Subtract = 1, ReverseSubtract = 2, Min = 3, Max = 4 }
+export const int BLENDEQUATION_ADD = BlendEquation.Add.abi;
+export const int BLENDEQUATION_SUBTRACT = BlendEquation.Subtract.abi;
+export const int BLENDEQUATION_REVERSE_SUBTRACT = BlendEquation.ReverseSubtract.abi;
+export const int BLENDEQUATION_MIN = BlendEquation.Min.abi;
+export const int BLENDEQUATION_MAX = BlendEquation.Max.abi;
+
+// BUFFERUSAGE_*
+export flags enum BufferUsage: int {
+  Read = 1, Write = 2, CopySrc = 4, CopyDst = 8, Index = 16, Vertex = 32, Uniform = 64, Storage = 128, Indirect = 256
+}
+export const int BUFFERUSAGE_READ = BufferUsage.Read.abi;
+export const int BUFFERUSAGE_WRITE = BufferUsage.Write.abi;
+export const int BUFFERUSAGE_COPY_SRC = BufferUsage.CopySrc.abi;
+export const int BUFFERUSAGE_COPY_DST = BufferUsage.CopyDst.abi;
+export const int BUFFERUSAGE_INDEX = BufferUsage.Index.abi;
+export const int BUFFERUSAGE_VERTEX = BufferUsage.Vertex.abi;
+export const int BUFFERUSAGE_UNIFORM = BufferUsage.Uniform.abi;
+export const int BUFFERUSAGE_STORAGE = BufferUsage.Storage.abi;
+export const int BUFFERUSAGE_INDIRECT = BufferUsage.Indirect.abi;
+
+// BUFFER_*
+export enum BufferAccess: int { Static = 0, Dynamic = 1, Stream = 2, Gpudynamic = 3 }
+export const int BUFFER_STATIC = BufferAccess.Static.abi;
+export const int BUFFER_DYNAMIC = BufferAccess.Dynamic.abi;
+export const int BUFFER_STREAM = BufferAccess.Stream.abi;
+export const int BUFFER_GPUDYNAMIC = BufferAccess.Gpudynamic.abi;
+
+// TRANSFORM_*
+export enum TransformFeedback: int { FeedbackInterleaved = 0, FeedbackSeparate = 1 }
+export const int TRANSFORM_FEEDBACK_INTERLEAVED = TransformFeedback.FeedbackInterleaved.abi;
+export const int TRANSFORM_FEEDBACK_SEPARATE = TransformFeedback.FeedbackSeparate.abi;
+
+// CLEARFLAG_*
+export flags enum ClearFlags: int { Color = 1, Depth = 2, Stencil = 4 }
+export const int CLEARFLAG_COLOR = ClearFlags.Color.abi;
+export const int CLEARFLAG_DEPTH = ClearFlags.Depth.abi;
+export const int CLEARFLAG_STENCIL = ClearFlags.Stencil.abi;
+
+// CUBEFACE_*
+export enum CubeFace: int { Posx = 0, Negx = 1, Posy = 2, Negy = 3, Posz = 4, Negz = 5 }
+export const int CUBEFACE_POSX = CubeFace.Posx.abi;
+export const int CUBEFACE_NEGX = CubeFace.Negx.abi;
+export const int CUBEFACE_POSY = CubeFace.Posy.abi;
+export const int CUBEFACE_NEGY = CubeFace.Negy.abi;
+export const int CUBEFACE_POSZ = CubeFace.Posz.abi;
+export const int CUBEFACE_NEGZ = CubeFace.Negz.abi;
+
+// RENDERTARGET_*
+export enum RenderTargetFlag: int { OriginTop = 0, OriginBottom = 1, OriginNative = 2 }
+export const string RENDERTARGET_ORIGIN_TOP = "top";
+export const string RENDERTARGET_ORIGIN_BOTTOM = "bottom";
+export const string RENDERTARGET_ORIGIN_NATIVE = "native";
+const string[] renderTargetFlagNames = [
+  RENDERTARGET_ORIGIN_TOP, RENDERTARGET_ORIGIN_BOTTOM, RENDERTARGET_ORIGIN_NATIVE
+];
+export string renderTargetFlagAbi(RenderTargetFlag v) { return renderTargetFlagNames[v.abi]; }
+export RenderTargetFlag? renderTargetFlagFrom(string s) { return RenderTargetFlag.from(renderTargetFlagNames.indexOf(s)); }
+
+// DEPTHRESOLVE_*
+export enum DepthResolve: int { Sample0 = 0, Min = 1, Max = 2 }
+export const string DEPTHRESOLVE_SAMPLE0 = "sample0";
+export const string DEPTHRESOLVE_MIN = "min";
+export const string DEPTHRESOLVE_MAX = "max";
+const string[] depthResolveNames = [DEPTHRESOLVE_SAMPLE0, DEPTHRESOLVE_MIN, DEPTHRESOLVE_MAX];
+export string depthResolveAbi(DepthResolve v) { return depthResolveNames[v.abi]; }
+export DepthResolve? depthResolveFrom(string s) { return DepthResolve.from(depthResolveNames.indexOf(s)); }
+
+// CULLFACE_*
+export enum CullFace: int { None = 0, Back = 1, Front = 2, Frontandback = 3 }
+export const int CULLFACE_NONE = CullFace.None.abi;
+export const int CULLFACE_BACK = CullFace.Back.abi;
+export const int CULLFACE_FRONT = CullFace.Front.abi;
+export const int CULLFACE_FRONTANDBACK = CullFace.Frontandback.abi;
+
+// FRONTFACE_*
+export enum FrontFace: int { Ccw = 0, Cw = 1 }
+export const int FRONTFACE_CCW = FrontFace.Ccw.abi;
+export const int FRONTFACE_CW = FrontFace.Cw.abi;
+
+// FILTER_*
+export enum Filter: int {
+  Nearest = 0, Linear = 1, NearestMipmapNearest = 2, NearestMipmapLinear = 3, LinearMipmapNearest = 4,
+  LinearMipmapLinear = 5
+}
+export const int FILTER_NEAREST = Filter.Nearest.abi;
+export const int FILTER_LINEAR = Filter.Linear.abi;
+export const int FILTER_NEAREST_MIPMAP_NEAREST = Filter.NearestMipmapNearest.abi;
+export const int FILTER_NEAREST_MIPMAP_LINEAR = Filter.NearestMipmapLinear.abi;
+export const int FILTER_LINEAR_MIPMAP_NEAREST = Filter.LinearMipmapNearest.abi;
+export const int FILTER_LINEAR_MIPMAP_LINEAR = Filter.LinearMipmapLinear.abi;
+
+// MIPMAPFILTER_*
+export enum MipmapFilter: int { Box = 0, Gaussian = 1 }
+export const string MIPMAPFILTER_BOX = "box";
+export const string MIPMAPFILTER_GAUSSIAN = "gaussian";
+const string[] mipmapFilterNames = [MIPMAPFILTER_BOX, MIPMAPFILTER_GAUSSIAN];
+export string mipmapFilterAbi(MipmapFilter v) { return mipmapFilterNames[v.abi]; }
+export MipmapFilter? mipmapFilterFrom(string s) { return MipmapFilter.from(mipmapFilterNames.indexOf(s)); }
+
+// FUNC_*
+export enum CompareFunc: int {
+  Never = 0, Less = 1, Equal = 2, Lessequal = 3, Greater = 4, Notequal = 5, Greaterequal = 6, Always = 7
+}
+export const int FUNC_NEVER = CompareFunc.Never.abi;
+export const int FUNC_LESS = CompareFunc.Less.abi;
+export const int FUNC_EQUAL = CompareFunc.Equal.abi;
+export const int FUNC_LESSEQUAL = CompareFunc.Lessequal.abi;
+export const int FUNC_GREATER = CompareFunc.Greater.abi;
+export const int FUNC_NOTEQUAL = CompareFunc.Notequal.abi;
+export const int FUNC_GREATEREQUAL = CompareFunc.Greaterequal.abi;
+export const int FUNC_ALWAYS = CompareFunc.Always.abi;
+
+// INDEXFORMAT_*
+export enum IndexFormat: int { Uint8 = 0, Uint16 = 1, Uint32 = 2 }
+export const int INDEXFORMAT_UINT8 = IndexFormat.Uint8.abi;
+export const int INDEXFORMAT_UINT16 = IndexFormat.Uint16.abi;
+export const int INDEXFORMAT_UINT32 = IndexFormat.Uint32.abi;
+
+// PIXELFORMAT_*
+export enum PixelFormat: int {
+  A8 = 0, L8 = 1, La8 = 2, Rgb565 = 3, Rgba5551 = 4, Rgba4 = 5, Rgb8 = 6, Rgba8 = 7, Dxt1 = 8, Dxt3 = 9, Dxt5 = 10,
+  Rgb16f = 11, Rgba16f = 12, Rgb32f = 13, Rgba32f = 14, R32f = 15, Depth = 16, Depthstencil = 17, Rg11b10f = 18,
+  Srgb8 = 19, Srgba8 = 20, Etc1 = 21, Etc2Rgb = 22, Etc2Rgba = 23, Pvrtc2bppRgb1 = 24, Pvrtc2bppRgba1 = 25,
+  Pvrtc4bppRgb1 = 26, Pvrtc4bppRgba1 = 27, Astc4x4 = 28, AtcRgb = 29, AtcRgba = 30, Bgra8 = 31, R8i = 32, R8u = 33,
+  R16i = 34, R16u = 35, R32i = 36, R32u = 37, Rg8i = 38, Rg8u = 39, Rg16i = 40, Rg16u = 41, Rg32i = 42, Rg32u = 43,
+  Rgba8i = 44, Rgba8u = 45, Rgba16i = 46, Rgba16u = 47, Rgba32i = 48, Rgba32u = 49, R16f = 50, Rg16f = 51, R8 = 52,
+  Rg8 = 53, Dxt1Srgb = 54, Dxt3Srgba = 55, Dxt5Srgba = 56, Etc2Srgb = 61, Etc2Srgba = 62, Astc4x4Srgb = 63,
+  Sbgra8 = 64, Bc6f = 65, Bc6uf = 66, Bc7 = 67, Bc7Srgba = 68, Depth16 = 69, Rg32f = 70, Rgb9e5 = 71, Rg8s = 72,
+  Rgba8s = 73, Rgb10a2 = 74, Rgb10a2u = 75
+}
+export const int PIXELFORMAT_A8 = PixelFormat.A8.abi;
+export const int PIXELFORMAT_L8 = PixelFormat.L8.abi;
+export const int PIXELFORMAT_LA8 = PixelFormat.La8.abi;
+export const int PIXELFORMAT_RGB565 = PixelFormat.Rgb565.abi;
+export const int PIXELFORMAT_RGBA5551 = PixelFormat.Rgba5551.abi;
+export const int PIXELFORMAT_RGBA4 = PixelFormat.Rgba4.abi;
+export const int PIXELFORMAT_RGB8 = PixelFormat.Rgb8.abi;
+export const int PIXELFORMAT_RGBA8 = PixelFormat.Rgba8.abi;
+export const int PIXELFORMAT_DXT1 = PixelFormat.Dxt1.abi;
+export const int PIXELFORMAT_DXT3 = PixelFormat.Dxt3.abi;
+export const int PIXELFORMAT_DXT5 = PixelFormat.Dxt5.abi;
+export const int PIXELFORMAT_RGB16F = PixelFormat.Rgb16f.abi;
+export const int PIXELFORMAT_RGBA16F = PixelFormat.Rgba16f.abi;
+export const int PIXELFORMAT_RGB32F = PixelFormat.Rgb32f.abi;
+export const int PIXELFORMAT_RGBA32F = PixelFormat.Rgba32f.abi;
+export const int PIXELFORMAT_R32F = PixelFormat.R32f.abi;
+export const int PIXELFORMAT_DEPTH = PixelFormat.Depth.abi;
+export const int PIXELFORMAT_DEPTHSTENCIL = PixelFormat.Depthstencil.abi;
+export const int PIXELFORMAT_RG11B10F = PixelFormat.Rg11b10f.abi;
+export const int PIXELFORMAT_SRGB8 = PixelFormat.Srgb8.abi;
+export const int PIXELFORMAT_SRGBA8 = PixelFormat.Srgba8.abi;
+export const int PIXELFORMAT_ETC1 = PixelFormat.Etc1.abi;
+export const int PIXELFORMAT_ETC2_RGB = PixelFormat.Etc2Rgb.abi;
+export const int PIXELFORMAT_ETC2_RGBA = PixelFormat.Etc2Rgba.abi;
+export const int PIXELFORMAT_PVRTC_2BPP_RGB_1 = PixelFormat.Pvrtc2bppRgb1.abi;
+export const int PIXELFORMAT_PVRTC_2BPP_RGBA_1 = PixelFormat.Pvrtc2bppRgba1.abi;
+export const int PIXELFORMAT_PVRTC_4BPP_RGB_1 = PixelFormat.Pvrtc4bppRgb1.abi;
+export const int PIXELFORMAT_PVRTC_4BPP_RGBA_1 = PixelFormat.Pvrtc4bppRgba1.abi;
+export const int PIXELFORMAT_ASTC_4x4 = PixelFormat.Astc4x4.abi;
+export const int PIXELFORMAT_ATC_RGB = PixelFormat.AtcRgb.abi;
+export const int PIXELFORMAT_ATC_RGBA = PixelFormat.AtcRgba.abi;
+export const int PIXELFORMAT_BGRA8 = PixelFormat.Bgra8.abi;
+export const int PIXELFORMAT_R8I = PixelFormat.R8i.abi;
+export const int PIXELFORMAT_R8U = PixelFormat.R8u.abi;
+export const int PIXELFORMAT_R16I = PixelFormat.R16i.abi;
+export const int PIXELFORMAT_R16U = PixelFormat.R16u.abi;
+export const int PIXELFORMAT_R32I = PixelFormat.R32i.abi;
+export const int PIXELFORMAT_R32U = PixelFormat.R32u.abi;
+export const int PIXELFORMAT_RG8I = PixelFormat.Rg8i.abi;
+export const int PIXELFORMAT_RG8U = PixelFormat.Rg8u.abi;
+export const int PIXELFORMAT_RG16I = PixelFormat.Rg16i.abi;
+export const int PIXELFORMAT_RG16U = PixelFormat.Rg16u.abi;
+export const int PIXELFORMAT_RG32I = PixelFormat.Rg32i.abi;
+export const int PIXELFORMAT_RG32U = PixelFormat.Rg32u.abi;
+export const int PIXELFORMAT_RGBA8I = PixelFormat.Rgba8i.abi;
+export const int PIXELFORMAT_RGBA8U = PixelFormat.Rgba8u.abi;
+export const int PIXELFORMAT_RGBA16I = PixelFormat.Rgba16i.abi;
+export const int PIXELFORMAT_RGBA16U = PixelFormat.Rgba16u.abi;
+export const int PIXELFORMAT_RGBA32I = PixelFormat.Rgba32i.abi;
+export const int PIXELFORMAT_RGBA32U = PixelFormat.Rgba32u.abi;
+export const int PIXELFORMAT_R16F = PixelFormat.R16f.abi;
+export const int PIXELFORMAT_RG16F = PixelFormat.Rg16f.abi;
+export const int PIXELFORMAT_R8 = PixelFormat.R8.abi;
+export const int PIXELFORMAT_RG8 = PixelFormat.Rg8.abi;
+export const int PIXELFORMAT_DXT1_SRGB = PixelFormat.Dxt1Srgb.abi;
+export const int PIXELFORMAT_DXT3_SRGBA = PixelFormat.Dxt3Srgba.abi;
+export const int PIXELFORMAT_DXT5_SRGBA = PixelFormat.Dxt5Srgba.abi;
+export const int PIXELFORMAT_ETC2_SRGB = PixelFormat.Etc2Srgb.abi;
+export const int PIXELFORMAT_ETC2_SRGBA = PixelFormat.Etc2Srgba.abi;
+export const int PIXELFORMAT_ASTC_4x4_SRGB = PixelFormat.Astc4x4Srgb.abi;
+export const int PIXELFORMAT_SBGRA8 = PixelFormat.Sbgra8.abi;
+export const int PIXELFORMAT_BC6F = PixelFormat.Bc6f.abi;
+export const int PIXELFORMAT_BC6UF = PixelFormat.Bc6uf.abi;
+export const int PIXELFORMAT_BC7 = PixelFormat.Bc7.abi;
+export const int PIXELFORMAT_BC7_SRGBA = PixelFormat.Bc7Srgba.abi;
+export const int PIXELFORMAT_DEPTH16 = PixelFormat.Depth16.abi;
+export const int PIXELFORMAT_RG32F = PixelFormat.Rg32f.abi;
+export const int PIXELFORMAT_RGB9E5 = PixelFormat.Rgb9e5.abi;
+export const int PIXELFORMAT_RG8S = PixelFormat.Rg8s.abi;
+export const int PIXELFORMAT_RGBA8S = PixelFormat.Rgba8s.abi;
+export const int PIXELFORMAT_RGB10A2 = PixelFormat.Rgb10a2.abi;
+export const int PIXELFORMAT_RGB10A2U = PixelFormat.Rgb10a2u.abi;
+
+// PRIMITIVE_*
+export enum Primitive: int {
+  Points = 0, Lines = 1, Lineloop = 2, Linestrip = 3, Triangles = 4, Tristrip = 5, Trifan = 6
+}
+export const int PRIMITIVE_POINTS = Primitive.Points.abi;
+export const int PRIMITIVE_LINES = Primitive.Lines.abi;
+export const int PRIMITIVE_LINELOOP = Primitive.Lineloop.abi;
+export const int PRIMITIVE_LINESTRIP = Primitive.Linestrip.abi;
+export const int PRIMITIVE_TRIANGLES = Primitive.Triangles.abi;
+export const int PRIMITIVE_TRISTRIP = Primitive.Tristrip.abi;
+export const int PRIMITIVE_TRIFAN = Primitive.Trifan.abi;
+
+// SEMANTIC_*
+export enum Semantic: int {
+  Position = 0, Normal = 1, Tangent = 2, Blendweight = 3, Blendindices = 4, Color = 5, Texcoord = 6, Texcoord0 = 7,
+  Texcoord1 = 8, Texcoord2 = 9, Texcoord3 = 10, Texcoord4 = 11, Texcoord5 = 12, Texcoord6 = 13, Texcoord7 = 14,
+  Attr0 = 15, Attr1 = 16, Attr2 = 17, Attr3 = 18, Attr4 = 19, Attr5 = 20, Attr6 = 21, Attr7 = 22, Attr8 = 23,
+  Attr9 = 24, Attr10 = 25, Attr11 = 26, Attr12 = 27, Attr13 = 28, Attr14 = 29, Attr15 = 30
+}
+export const string SEMANTIC_POSITION = "POSITION";
+export const string SEMANTIC_NORMAL = "NORMAL";
+export const string SEMANTIC_TANGENT = "TANGENT";
+export const string SEMANTIC_BLENDWEIGHT = "BLENDWEIGHT";
+export const string SEMANTIC_BLENDINDICES = "BLENDINDICES";
+export const string SEMANTIC_COLOR = "COLOR";
+export const string SEMANTIC_TEXCOORD = "TEXCOORD";
+export const string SEMANTIC_TEXCOORD0 = "TEXCOORD0";
+export const string SEMANTIC_TEXCOORD1 = "TEXCOORD1";
+export const string SEMANTIC_TEXCOORD2 = "TEXCOORD2";
+export const string SEMANTIC_TEXCOORD3 = "TEXCOORD3";
+export const string SEMANTIC_TEXCOORD4 = "TEXCOORD4";
+export const string SEMANTIC_TEXCOORD5 = "TEXCOORD5";
+export const string SEMANTIC_TEXCOORD6 = "TEXCOORD6";
+export const string SEMANTIC_TEXCOORD7 = "TEXCOORD7";
+export const string SEMANTIC_ATTR0 = "ATTR0";
+export const string SEMANTIC_ATTR1 = "ATTR1";
+export const string SEMANTIC_ATTR2 = "ATTR2";
+export const string SEMANTIC_ATTR3 = "ATTR3";
+export const string SEMANTIC_ATTR4 = "ATTR4";
+export const string SEMANTIC_ATTR5 = "ATTR5";
+export const string SEMANTIC_ATTR6 = "ATTR6";
+export const string SEMANTIC_ATTR7 = "ATTR7";
+export const string SEMANTIC_ATTR8 = "ATTR8";
+export const string SEMANTIC_ATTR9 = "ATTR9";
+export const string SEMANTIC_ATTR10 = "ATTR10";
+export const string SEMANTIC_ATTR11 = "ATTR11";
+export const string SEMANTIC_ATTR12 = "ATTR12";
+export const string SEMANTIC_ATTR13 = "ATTR13";
+export const string SEMANTIC_ATTR14 = "ATTR14";
+export const string SEMANTIC_ATTR15 = "ATTR15";
+const string[] semanticNames = [
+  SEMANTIC_POSITION, SEMANTIC_NORMAL, SEMANTIC_TANGENT, SEMANTIC_BLENDWEIGHT, SEMANTIC_BLENDINDICES, SEMANTIC_COLOR,
+  SEMANTIC_TEXCOORD, SEMANTIC_TEXCOORD0, SEMANTIC_TEXCOORD1, SEMANTIC_TEXCOORD2, SEMANTIC_TEXCOORD3,
+  SEMANTIC_TEXCOORD4, SEMANTIC_TEXCOORD5, SEMANTIC_TEXCOORD6, SEMANTIC_TEXCOORD7, SEMANTIC_ATTR0, SEMANTIC_ATTR1,
+  SEMANTIC_ATTR2, SEMANTIC_ATTR3, SEMANTIC_ATTR4, SEMANTIC_ATTR5, SEMANTIC_ATTR6, SEMANTIC_ATTR7, SEMANTIC_ATTR8,
+  SEMANTIC_ATTR9, SEMANTIC_ATTR10, SEMANTIC_ATTR11, SEMANTIC_ATTR12, SEMANTIC_ATTR13, SEMANTIC_ATTR14,
+  SEMANTIC_ATTR15
+];
+export string semanticAbi(Semantic v) { return semanticNames[v.abi]; }
+export Semantic? semanticFrom(string s) { return Semantic.from(semanticNames.indexOf(s)); }
+
+export const int SHADERTAG_MATERIAL = 1;
+// STENCILOP_*
+export enum StencilOp: int {
+  Keep = 0, Zero = 1, Replace = 2, Increment = 3, Incrementwrap = 4, Decrement = 5, Decrementwrap = 6, Invert = 7
+}
+export const int STENCILOP_KEEP = StencilOp.Keep.abi;
+export const int STENCILOP_ZERO = StencilOp.Zero.abi;
+export const int STENCILOP_REPLACE = StencilOp.Replace.abi;
+export const int STENCILOP_INCREMENT = StencilOp.Increment.abi;
+export const int STENCILOP_INCREMENTWRAP = StencilOp.Incrementwrap.abi;
+export const int STENCILOP_DECREMENT = StencilOp.Decrement.abi;
+export const int STENCILOP_DECREMENTWRAP = StencilOp.Decrementwrap.abi;
+export const int STENCILOP_INVERT = StencilOp.Invert.abi;
+
+// TEXTURELOCK_*
+export enum TextureLock: int { None = 0, Read = 1, Write = 2 }
+export const int TEXTURELOCK_NONE = TextureLock.None.abi;
+export const int TEXTURELOCK_READ = TextureLock.Read.abi;
+export const int TEXTURELOCK_WRITE = TextureLock.Write.abi;
+
+// TEXTURETYPE_*
+export enum TextureType: int { Default = 0, Rgbm = 1, Rgbe = 2, Rgbp = 3, Swizzlegggr = 4 }
+export const string TEXTURETYPE_DEFAULT = "default";
+export const string TEXTURETYPE_RGBM = "rgbm";
+export const string TEXTURETYPE_RGBE = "rgbe";
+export const string TEXTURETYPE_RGBP = "rgbp";
+export const string TEXTURETYPE_SWIZZLEGGGR = "swizzleGGGR";
+const string[] textureTypeNames = [
+  TEXTURETYPE_DEFAULT, TEXTURETYPE_RGBM, TEXTURETYPE_RGBE, TEXTURETYPE_RGBP, TEXTURETYPE_SWIZZLEGGGR
+];
+export string textureTypeAbi(TextureType v) { return textureTypeNames[v.abi]; }
+export TextureType? textureTypeFrom(string s) { return TextureType.from(textureTypeNames.indexOf(s)); }
+
+// TEXHINT_*
+export enum TextureHint: int { None = 0, Shadowmap = 1, Asset = 2, Lightmap = 3 }
+export const int TEXHINT_NONE = TextureHint.None.abi;
+export const int TEXHINT_SHADOWMAP = TextureHint.Shadowmap.abi;
+export const int TEXHINT_ASSET = TextureHint.Asset.abi;
+export const int TEXHINT_LIGHTMAP = TextureHint.Lightmap.abi;
+
+// TEXTUREDIMENSION_*
+export enum TextureDimension: int { D1 = 0, D2 = 1, D2Array = 2, Cube = 3, CubeArray = 4, D3 = 5 }
+export const string TEXTUREDIMENSION_1D = "1d";
+export const string TEXTUREDIMENSION_2D = "2d";
+export const string TEXTUREDIMENSION_2D_ARRAY = "2d-array";
+export const string TEXTUREDIMENSION_CUBE = "cube";
+export const string TEXTUREDIMENSION_CUBE_ARRAY = "cube-array";
+export const string TEXTUREDIMENSION_3D = "3d";
+const string[] textureDimensionNames = [
+  TEXTUREDIMENSION_1D, TEXTUREDIMENSION_2D, TEXTUREDIMENSION_2D_ARRAY, TEXTUREDIMENSION_CUBE,
+  TEXTUREDIMENSION_CUBE_ARRAY, TEXTUREDIMENSION_3D
+];
+export string textureDimensionAbi(TextureDimension v) { return textureDimensionNames[v.abi]; }
+export TextureDimension? textureDimensionFrom(string s) { return TextureDimension.from(textureDimensionNames.indexOf(s)); }
+
+// SAMPLETYPE_*
+export enum SampleType: int { Float = 0, UnfilterableFloat = 1, Depth = 2, Int = 3, Uint = 4 }
+export const int SAMPLETYPE_FLOAT = SampleType.Float.abi;
+export const int SAMPLETYPE_UNFILTERABLE_FLOAT = SampleType.UnfilterableFloat.abi;
+export const int SAMPLETYPE_DEPTH = SampleType.Depth.abi;
+export const int SAMPLETYPE_INT = SampleType.Int.abi;
+export const int SAMPLETYPE_UINT = SampleType.Uint.abi;
+
+// TEXTUREPROJECTION_*
+export enum TextureProjection: int { None = 0, Cube = 1, Equirect = 2, Octahedral = 3 }
+export const string TEXTUREPROJECTION_NONE = "none";
+export const string TEXTUREPROJECTION_CUBE = "cube";
+export const string TEXTUREPROJECTION_EQUIRECT = "equirect";
+export const string TEXTUREPROJECTION_OCTAHEDRAL = "octahedral";
+const string[] textureProjectionNames = [
+  TEXTUREPROJECTION_NONE, TEXTUREPROJECTION_CUBE, TEXTUREPROJECTION_EQUIRECT, TEXTUREPROJECTION_OCTAHEDRAL
+];
+export string textureProjectionAbi(TextureProjection v) { return textureProjectionNames[v.abi]; }
+export TextureProjection? textureProjectionFrom(string s) { return TextureProjection.from(textureProjectionNames.indexOf(s)); }
+
+// SHADERLANGUAGE_*
+export enum ShaderLanguage: int { Glsl = 0, Wgsl = 1 }
+export const string SHADERLANGUAGE_GLSL = "glsl";
+export const string SHADERLANGUAGE_WGSL = "wgsl";
+const string[] shaderLanguageNames = [SHADERLANGUAGE_GLSL, SHADERLANGUAGE_WGSL];
+export string shaderLanguageAbi(ShaderLanguage v) { return shaderLanguageNames[v.abi]; }
+export ShaderLanguage? shaderLanguageFrom(string s) { return ShaderLanguage.from(shaderLanguageNames.indexOf(s)); }
+
+// TYPE_*
+export enum VertexType: int {
+  Int8 = 0, Uint8 = 1, Int16 = 2, Uint16 = 3, Int32 = 4, Uint32 = 5, Float32 = 6, Float16 = 7
+}
+export const int TYPE_INT8 = VertexType.Int8.abi;
+export const int TYPE_UINT8 = VertexType.Uint8.abi;
+export const int TYPE_INT16 = VertexType.Int16.abi;
+export const int TYPE_UINT16 = VertexType.Uint16.abi;
+export const int TYPE_INT32 = VertexType.Int32.abi;
+export const int TYPE_UINT32 = VertexType.Uint32.abi;
+export const int TYPE_FLOAT32 = VertexType.Float32.abi;
+export const int TYPE_FLOAT16 = VertexType.Float16.abi;
+
+// UNIFORMTYPE_*
+export enum UniformType: int {
+  Bool = 0, Int = 1, Float = 2, Vec2 = 3, Vec3 = 4, Vec4 = 5, Ivec2 = 6, Ivec3 = 7, Ivec4 = 8, Bvec2 = 9, Bvec3 = 10,
+  Bvec4 = 11, Mat2 = 12, Mat3 = 13, Mat4 = 14, Texture2d = 15, Texturecube = 16, Floatarray = 17,
+  Texture2dShadow = 18, TexturecubeShadow = 19, Texture3d = 20, Vec2array = 21, Vec3array = 22, Vec4array = 23,
+  Mat4array = 24, Texture2dArray = 25, Uint = 26, Uvec2 = 27, Uvec3 = 28, Uvec4 = 29, Intarray = 30, Uintarray = 31,
+  Boolarray = 32, Ivec2array = 33, Uvec2array = 34, Bvec2array = 35, Ivec3array = 36, Uvec3array = 37,
+  Bvec3array = 38, Ivec4array = 39, Uvec4array = 40, Bvec4array = 41, Itexture2d = 42, Utexture2d = 43,
+  Itexturecube = 44, Utexturecube = 45, Itexture3d = 46, Utexture3d = 47, Itexture2dArray = 48, Utexture2dArray = 49
+}
+export const int UNIFORMTYPE_BOOL = UniformType.Bool.abi;
+export const int UNIFORMTYPE_INT = UniformType.Int.abi;
+export const int UNIFORMTYPE_FLOAT = UniformType.Float.abi;
+export const int UNIFORMTYPE_VEC2 = UniformType.Vec2.abi;
+export const int UNIFORMTYPE_VEC3 = UniformType.Vec3.abi;
+export const int UNIFORMTYPE_VEC4 = UniformType.Vec4.abi;
+export const int UNIFORMTYPE_IVEC2 = UniformType.Ivec2.abi;
+export const int UNIFORMTYPE_IVEC3 = UniformType.Ivec3.abi;
+export const int UNIFORMTYPE_IVEC4 = UniformType.Ivec4.abi;
+export const int UNIFORMTYPE_BVEC2 = UniformType.Bvec2.abi;
+export const int UNIFORMTYPE_BVEC3 = UniformType.Bvec3.abi;
+export const int UNIFORMTYPE_BVEC4 = UniformType.Bvec4.abi;
+export const int UNIFORMTYPE_MAT2 = UniformType.Mat2.abi;
+export const int UNIFORMTYPE_MAT3 = UniformType.Mat3.abi;
+export const int UNIFORMTYPE_MAT4 = UniformType.Mat4.abi;
+export const int UNIFORMTYPE_TEXTURE2D = UniformType.Texture2d.abi;
+export const int UNIFORMTYPE_TEXTURECUBE = UniformType.Texturecube.abi;
+export const int UNIFORMTYPE_FLOATARRAY = UniformType.Floatarray.abi;
+export const int UNIFORMTYPE_TEXTURE2D_SHADOW = UniformType.Texture2dShadow.abi;
+export const int UNIFORMTYPE_TEXTURECUBE_SHADOW = UniformType.TexturecubeShadow.abi;
+export const int UNIFORMTYPE_TEXTURE3D = UniformType.Texture3d.abi;
+export const int UNIFORMTYPE_VEC2ARRAY = UniformType.Vec2array.abi;
+export const int UNIFORMTYPE_VEC3ARRAY = UniformType.Vec3array.abi;
+export const int UNIFORMTYPE_VEC4ARRAY = UniformType.Vec4array.abi;
+export const int UNIFORMTYPE_MAT4ARRAY = UniformType.Mat4array.abi;
+export const int UNIFORMTYPE_TEXTURE2D_ARRAY = UniformType.Texture2dArray.abi;
+export const int UNIFORMTYPE_UINT = UniformType.Uint.abi;
+export const int UNIFORMTYPE_UVEC2 = UniformType.Uvec2.abi;
+export const int UNIFORMTYPE_UVEC3 = UniformType.Uvec3.abi;
+export const int UNIFORMTYPE_UVEC4 = UniformType.Uvec4.abi;
+export const int UNIFORMTYPE_INTARRAY = UniformType.Intarray.abi;
+export const int UNIFORMTYPE_UINTARRAY = UniformType.Uintarray.abi;
+export const int UNIFORMTYPE_BOOLARRAY = UniformType.Boolarray.abi;
+export const int UNIFORMTYPE_IVEC2ARRAY = UniformType.Ivec2array.abi;
+export const int UNIFORMTYPE_UVEC2ARRAY = UniformType.Uvec2array.abi;
+export const int UNIFORMTYPE_BVEC2ARRAY = UniformType.Bvec2array.abi;
+export const int UNIFORMTYPE_IVEC3ARRAY = UniformType.Ivec3array.abi;
+export const int UNIFORMTYPE_UVEC3ARRAY = UniformType.Uvec3array.abi;
+export const int UNIFORMTYPE_BVEC3ARRAY = UniformType.Bvec3array.abi;
+export const int UNIFORMTYPE_IVEC4ARRAY = UniformType.Ivec4array.abi;
+export const int UNIFORMTYPE_UVEC4ARRAY = UniformType.Uvec4array.abi;
+export const int UNIFORMTYPE_BVEC4ARRAY = UniformType.Bvec4array.abi;
+export const int UNIFORMTYPE_ITEXTURE2D = UniformType.Itexture2d.abi;
+export const int UNIFORMTYPE_UTEXTURE2D = UniformType.Utexture2d.abi;
+export const int UNIFORMTYPE_ITEXTURECUBE = UniformType.Itexturecube.abi;
+export const int UNIFORMTYPE_UTEXTURECUBE = UniformType.Utexturecube.abi;
+export const int UNIFORMTYPE_ITEXTURE3D = UniformType.Itexture3d.abi;
+export const int UNIFORMTYPE_UTEXTURE3D = UniformType.Utexture3d.abi;
+export const int UNIFORMTYPE_ITEXTURE2D_ARRAY = UniformType.Itexture2dArray.abi;
+export const int UNIFORMTYPE_UTEXTURE2D_ARRAY = UniformType.Utexture2dArray.abi;
+
+// DEVICETYPE_*
+export enum DeviceType: int { Webgl2 = 0, Webgl2Bare = 1, Webgpu = 2, WebgpuBare = 3, Null = 4 }
+export const string DEVICETYPE_WEBGL2 = "webgl2";
+export const string DEVICETYPE_WEBGL2_BARE = "webgl2:bare";
+export const string DEVICETYPE_WEBGPU = "webgpu";
+export const string DEVICETYPE_WEBGPU_BARE = "webgpu:bare";
+export const string DEVICETYPE_NULL = "null";
+const string[] deviceTypeNames = [
+  DEVICETYPE_WEBGL2, DEVICETYPE_WEBGL2_BARE, DEVICETYPE_WEBGPU, DEVICETYPE_WEBGPU_BARE, DEVICETYPE_NULL
+];
+export string deviceTypeAbi(DeviceType v) { return deviceTypeNames[v.abi]; }
+export DeviceType? deviceTypeFrom(string s) { return DeviceType.from(deviceTypeNames.indexOf(s)); }
+
+// SHADERSTAGE_*
+export flags enum ShaderStage: int { Vertex = 1, Fragment = 2, Compute = 4 }
+export const int SHADERSTAGE_VERTEX = ShaderStage.Vertex.abi;
+export const int SHADERSTAGE_FRAGMENT = ShaderStage.Fragment.abi;
+export const int SHADERSTAGE_COMPUTE = ShaderStage.Compute.abi;
+
+// DISPLAYFORMAT_*
+export enum DisplayFormat: int { Ldr = 0, LdrSrgb = 1, Hdr = 2 }
+export const string DISPLAYFORMAT_LDR = "ldr";
+export const string DISPLAYFORMAT_LDR_SRGB = "ldr_srgb";
+export const string DISPLAYFORMAT_HDR = "hdr";
+const string[] displayFormatNames = [DISPLAYFORMAT_LDR, DISPLAYFORMAT_LDR_SRGB, DISPLAYFORMAT_HDR];
+export string displayFormatAbi(DisplayFormat v) { return displayFormatNames[v.abi]; }
+export DisplayFormat? displayFormatFrom(string s) { return DisplayFormat.from(displayFormatNames.indexOf(s)); }
+
+// TEXPROPERTY_*
+export enum TextureProperty: int {
+  MinFilter = 1, MagFilter = 2, AddressU = 4, AddressV = 8, AddressW = 16, CompareOnRead = 32, CompareFunc = 64,
+  Anisotropy = 128, All = 255
+}
+export const int TEXPROPERTY_MIN_FILTER = TextureProperty.MinFilter.abi;
+export const int TEXPROPERTY_MAG_FILTER = TextureProperty.MagFilter.abi;
+export const int TEXPROPERTY_ADDRESS_U = TextureProperty.AddressU.abi;
+export const int TEXPROPERTY_ADDRESS_V = TextureProperty.AddressV.abi;
+export const int TEXPROPERTY_ADDRESS_W = TextureProperty.AddressW.abi;
+export const int TEXPROPERTY_COMPARE_ON_READ = TextureProperty.CompareOnRead.abi;
+export const int TEXPROPERTY_COMPARE_FUNC = TextureProperty.CompareFunc.abi;
+export const int TEXPROPERTY_ANISOTROPY = TextureProperty.Anisotropy.abi;
+export const int TEXPROPERTY_ALL = TextureProperty.All.abi;
+
+// BINDGROUP_*
+export enum BindGroup: int { View = 0, Material = 1, Mesh = 2, MeshUb = 3 }
+export const int BINDGROUP_VIEW = BindGroup.View.abi;
+export const int BINDGROUP_MATERIAL = BindGroup.Material.abi;
+export const int BINDGROUP_MESH = BindGroup.Mesh.abi;
+export const int BINDGROUP_MESH_UB = BindGroup.MeshUb.abi;
+
+export const string UNIFORM_BUFFER_DEFAULT_SLOT_NAME = "default";
+export const string UNUSED_UNIFORM_NAME = "_unused_float_uniform";
+// Not yet here (tables, maps and functions; still upstream): indexFormatByteSize, pixelFormatInfo, isCompressedPixelFormat, isSrgbPixelFormat, isIntegerPixelFormat, isFloat32PixelFormat, isMultisampleCapablePixelFormat, isMultisampleResolveCapablePixelFormat, getGlslShaderType, getWgslShaderType, pixelFormatLinearToGamma, pixelFormatGammaToLinear, requiresManualGamma, getPixelFormatArrayType, uniformTypeToName, uniformTypeToNameWGSL, uniformTypeToNameMapWGSL, uniformTypeToStorage, bindGroupNames, typedArrayTypes, typedArrayTypesByteSize, vertexTypesNames, typedArrayToType, typedArrayIndexFormats, typedArrayIndexFormatsByteSize, primitiveGlslToWgslTypeMap, semanticToLocation.

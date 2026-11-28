@@ -1,0 +1,47 @@
+// Public constants of upstream `src/core/constants.js` (playcanvas ABI: names and values are upstream's).
+// Internal code uses the enums; the `const`s are the exported names. Bootstrapped by scripts/gen-constants.mjs.
+
+// TRACEID_*
+export enum TraceId: int {
+  RenderFrame = 0, RenderFrameTime = 1, RenderPass = 2, RenderPassDetail = 3, RenderAction = 4,
+  RenderTargetAlloc = 5, TextureAlloc = 6, ShaderAlloc = 7, ShaderCompile = 8, VramTexture = 9, VramVb = 10,
+  VramIb = 11, VramSb = 12, BindgroupAlloc = 13, MaterialUpdate = 14, BindgroupformatAlloc = 15,
+  RenderpipelineAlloc = 16, ComputepipelineAlloc = 17, PipelinelayoutAlloc = 18, Element = 19, Textures = 20,
+  Buffers = 21, Assets = 22, RenderQueue = 23, OctreeResources = 24, GpuTimings = 25
+}
+export const string TRACEID_RENDER_FRAME = "RenderFrame";
+export const string TRACEID_RENDER_FRAME_TIME = "RenderFrameTime";
+export const string TRACEID_RENDER_PASS = "RenderPass";
+export const string TRACEID_RENDER_PASS_DETAIL = "RenderPassDetail";
+export const string TRACEID_RENDER_ACTION = "RenderAction";
+export const string TRACEID_RENDER_TARGET_ALLOC = "RenderTargetAlloc";
+export const string TRACEID_TEXTURE_ALLOC = "TextureAlloc";
+export const string TRACEID_SHADER_ALLOC = "ShaderAlloc";
+export const string TRACEID_SHADER_COMPILE = "ShaderCompile";
+export const string TRACEID_VRAM_TEXTURE = "VRAM.Texture";
+export const string TRACEID_VRAM_VB = "VRAM.Vb";
+export const string TRACEID_VRAM_IB = "VRAM.Ib";
+export const string TRACEID_VRAM_SB = "VRAM.Sb";
+export const string TRACEID_BINDGROUP_ALLOC = "BindGroupAlloc";
+export const string TRACEID_MATERIAL_UPDATE = "MaterialUpdate";
+export const string TRACEID_BINDGROUPFORMAT_ALLOC = "BindGroupFormatAlloc";
+export const string TRACEID_RENDERPIPELINE_ALLOC = "RenderPipelineAlloc";
+export const string TRACEID_COMPUTEPIPELINE_ALLOC = "ComputePipelineAlloc";
+export const string TRACEID_PIPELINELAYOUT_ALLOC = "PipelineLayoutAlloc";
+export const string TRACEID_ELEMENT = "Element";
+export const string TRACEID_TEXTURES = "Textures";
+export const string TRACEID_BUFFERS = "Buffers";
+export const string TRACEID_ASSETS = "Assets";
+export const string TRACEID_RENDER_QUEUE = "RenderQueue";
+export const string TRACEID_OCTREE_RESOURCES = "OctreeResources";
+export const string TRACEID_GPU_TIMINGS = "GpuTimings";
+const string[] traceIdNames = [
+  TRACEID_RENDER_FRAME, TRACEID_RENDER_FRAME_TIME, TRACEID_RENDER_PASS, TRACEID_RENDER_PASS_DETAIL,
+  TRACEID_RENDER_ACTION, TRACEID_RENDER_TARGET_ALLOC, TRACEID_TEXTURE_ALLOC, TRACEID_SHADER_ALLOC,
+  TRACEID_SHADER_COMPILE, TRACEID_VRAM_TEXTURE, TRACEID_VRAM_VB, TRACEID_VRAM_IB, TRACEID_VRAM_SB,
+  TRACEID_BINDGROUP_ALLOC, TRACEID_MATERIAL_UPDATE, TRACEID_BINDGROUPFORMAT_ALLOC, TRACEID_RENDERPIPELINE_ALLOC,
+  TRACEID_COMPUTEPIPELINE_ALLOC, TRACEID_PIPELINELAYOUT_ALLOC, TRACEID_ELEMENT, TRACEID_TEXTURES, TRACEID_BUFFERS,
+  TRACEID_ASSETS, TRACEID_RENDER_QUEUE, TRACEID_OCTREE_RESOURCES, TRACEID_GPU_TIMINGS
+];
+export string traceIdAbi(TraceId v) { return traceIdNames[v.abi]; }
+export TraceId? traceIdFrom(string s) { return TraceId.from(traceIdNames.indexOf(s)); }

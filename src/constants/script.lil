@@ -1,0 +1,17 @@
+// Public constants of upstream `src/framework/script/constants.js` (playcanvas ABI: names and values are upstream's).
+// Internal code uses the enums; the `const`s are the exported names. Bootstrapped by scripts/gen-constants.mjs.
+
+// SCRIPT_*
+export enum ScriptMethod: int { Initialize = 0, PostInitialize = 1, Update = 2, PostUpdate = 3, Swap = 4 }
+export const string SCRIPT_INITIALIZE = "initialize";
+export const string SCRIPT_POST_INITIALIZE = "postInitialize";
+export const string SCRIPT_UPDATE = "update";
+export const string SCRIPT_POST_UPDATE = "postUpdate";
+export const string SCRIPT_SWAP = "swap";
+const string[] scriptMethodNames = [
+  SCRIPT_INITIALIZE, SCRIPT_POST_INITIALIZE, SCRIPT_UPDATE, SCRIPT_POST_UPDATE, SCRIPT_SWAP
+];
+export string scriptMethodAbi(ScriptMethod v) { return scriptMethodNames[v.abi]; }
+export ScriptMethod? scriptMethodFrom(string s) { return ScriptMethod.from(scriptMethodNames.indexOf(s)); }
+
+// Not yet here (tables, maps and functions; still upstream): reservedScriptNames.
