@@ -1,0 +1,19 @@
+// Upstream's string hash (core/hash.js `hashCode`), on ints. Used where an upstream key string is
+// hashed and the hash is observable; internal keys hash their int words directly.
+
+/** One step of the hash: the previous hash and one UTF-16 code unit (or any int word). */
+export int hashStep(int hash, int value) {
+  return ((hash << 5) - hash + value) | 0;
+}
+
+/** Continues `hash` over the code units of `text`. */
+export int hashText(int hash, string text) {
+  for (int i = 0; i < text.length; i++) hash = hashStep(hash, text.charCodeAt(i));
+  return hash;
+}
+
+/** `hashCode(text)`: 0 for absent text. */
+export int hashCode(string? text) {
+  if (text == null) return 0;
+  return hashText(0, text);
+}

@@ -1,0 +1,13 @@
+// Upstream modules this lane uses but does not own, imported from upstream itself (one copy of
+// every class). The integrator switches each import to the owning lane's module once converted.
+// `import extern` cannot back an `extern class` yet (extras lane issue C1), so constructors are
+// dynamic values.
+
+import extern { DeviceCache } from "../../upstream/engine/src/platform/graphics/device-cache.js";
+
+export extern JsValue DeviceCache;
+
+// ShaderChunkMap extends the host `Map`, which a LilScript class cannot do yet (lane doc, C6).
+import extern { ShaderChunkMap } from "../../upstream/engine/src/scene/shader-lib/shader-chunk-map.js";
+
+export extern JsValue ShaderChunkMap;
