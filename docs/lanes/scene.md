@@ -8,8 +8,37 @@ Upstream test baseline for the lane (`test/upstream-baseline.json`, files under 
 components), so "every test touching a file" means the **full suite** (311 files, 4,771 passed, 44 pending) with the lane
 redirected; the 51 scene files are the fast loop.
 
-Status: round 1 (2026-11-28): design only. `main` has no lane scaffolding yet (`src/scene/index.lil`, `docs/lanes/*.status.json`
-support, shared constant enums), so nothing is converted or wired.
+Status: round 2 (2026-11-28): `main` still has no lane scaffolding, so converted files are built and tested through
+lane-local tooling and not wired into the package entry. Converted: `geometry/*` (13 / 104 files, 65,643 /
+1,264,725 B), built from `src/scene/geometry/index.lil`.
+
+Geometry slice measurements (round 2, 2026-11-28, compiler via `lilc`; machine load average ~28, so timings are
+indicative only):
+- upstream tests: full suite with the 13 files redirected, 4,771 passed / 44 pending / 0 mismatches vs baseline.
+- differential: 227 option configs, 213,464 array elements, all bit-identical (`Object.is` per element).
+- size vs upstream esbuild-minified slice (core imports external): effort 4: raw 12,921 vs 11,490 (1.125), gzip
+  4,787 vs 4,112 (1.164), brotli 4,095 vs 3,540 (1.157); effort 16 (before the cone refactor): brotli 4,011 (1.133).
+  **Loss.** Causes, measured by hand-patching the effort-16 output: `|0` guards −61 B brotli, spelled-out
+  `a[k]+=x` −136 B, one-argument `push` −28 B, `??void 0` −35 B (compiler issues 4, 5, 7, 8 below); with all of
+  them fixed the slice would be 3,764 B (1.063). The rest is structural: upstream calls core `Vec3`/`Vec2`
+  methods (external in the slice measurement, paid once in the full engine) where ours writes the math out on
+  scalars for bit-exact speed. Re-measure when the integrator's core math is importable natively.
+- speed (median of 15 rounds, three runs, ratio lane/upstream, lower wins): calculateNormals 0.71–1.02,
+  calculateTangents 0.71–0.99, Box 0.91–1.09, Sphere 1.09–1.17 (**loss**: three one-argument pushes per
+  attribute where upstream does one `push(x, y, z)`), Capsule 0.58–1.35, RoundedBox 0.91–1.10. Re-run on a quiet
+  machine before publishing.
+- Cone/Cylinder/Capsule: `ConeBaseGeometry` (not exported from `playcanvas`) has an empty constructor and the
+  shape is built by `buildCone(...)`, so each subclass reads its option bag once into locals instead of once per
+  `super` argument.
+
+Lane tooling (until the integrator's `--lane` option and `config/lanes/scene.toml` land):
+- build: `~/eddocu-work/playcanvaslil/lilc --config scripts/lanes/scene/lane.toml --target js-module
+  src/scene/geometry/index.lil -o .tmp/lane-scene/geometry.mjs` (effort 4, iteration only);
+- upstream tests: `node scripts/lanes/scene/test.mjs --build <module> [--files a.js,b.js] [filters]` redirects the
+  status file's converted files (or `--files`) through `test/redirect-loader.mjs` and exits 0 only when every
+  selected test has its `test/upstream-baseline.json` outcome;
+- differential: `node test/lanes/scene/geometry.differential.mjs <module>`;
+- benchmark: `node benchmarks/lanes/scene/geometry.bench.mjs <module>`.
 
 ## 1. Constraints found while reading upstream and its tests
 
@@ -220,6 +249,22 @@ Probed with compiler `~/lilscript/target/release/lilscript` on 2026-11-28 (`--pr
 3. Match arms over an enum need qualified names (`Projection.Perspective => ...`); bare variant names give "expected
    `.` in enum pattern". Not a bug; noted for agents.
 
+Found in round 2 (geometry slice):
+
+4. **Index arithmetic carries `|0` everywhere.** `positions[i1 * 3 + 1]` with `int i1` lowers to
+   `a[(h*3|0)+1|0]`: every int `*`/`+` is wrapped even when the operands come from a loop bounded by an array length
+   (so the product provably fits int32). `geometry-utils.lil` output has ~150 such guards. Wanted: range facts from
+   `i < a.length` loops and from array-element reads used as indices. Workaround: none worth the readability.
+5. **`a[k] += x`** lowers to `let u=k;a[u]=a[u]+x` instead of `a[k]+=x` when `k` is an expression.
+6. **`float(i)` on an `int`** lowers to unary `+i` (`+b/+c`); an int is already a JS number.
+7. **Storing a non-optional value into a `T | undefined` field** lowers to `this.f=x??void 0`.
+8. **`push` takes one argument** (language), so `p.push(x, y, z)` becomes three calls: −28 B brotli on the
+   geometry slice and the likely cause of SphereGeometry's ~10% slowdown.
+9. Not bugs, noted for agents: no `?:` (use `if (c) { a } else { b }` as an expression); no postfix `!`;
+   `push` takes one argument; `int / int` is integer division; `Error`/`TypeError` must be declared
+   (`extern JsValue TypeError;`) before `new`/`throw`; a constructor is re-exported with `export constructor C;`
+   in both the defining module and the entry (a plain `export { C }` publishes only the type).
+
 ## 7. Requests to the integrator
 
 1. Lane scaffolding (brief, integrator job 1): `src/scene/index.lil`, `docs/lanes/scene.status.json` folded into
@@ -232,6 +277,11 @@ Probed with compiler `~/lilscript/target/release/lilscript` on 2026-11-28 (`--pr
    documented way (extern module declarations) all lanes use.
 4. A per-test filter for `scripts/test-upstream.mjs` output: the lane needs "same pass list as baseline for these
    files" as a single exit code.
+
+## Upstream moves
+
+- v2.24.2 → v2.24.3: `git diff v2.24.2 v2.24.3 -- src/scene` touches only `gsplat*` (lane `next`) and
+  `shader-lib` (lane `shaderlib`); nothing to port here.
 
 ## Integrator notes
 

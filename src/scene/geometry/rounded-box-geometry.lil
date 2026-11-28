@@ -1,0 +1,191 @@
+// Box with rounded edges and corners (upstream scene/geometry/rounded-box-geometry.js).
+// Faces, uvs and the lightmap layout match BoxGeometry; each face grid is sampled densely
+// near its edges and projected onto the rounded surface.
+
+import { Geometry, optFloat, optInt, optFlag, UV1_PADDING, UV1_PADDING_SCALE } from "./geometry.lil";
+
+const float PI = 3.141592653589793;
+
+// Per face (front, back, top, bottom, right, left): the axis and sign of its normal,
+// then of its u and v directions.
+const int[] FACE_AXES = [2, 0, 1, 2, 0, 1, 1, 0, 2, 1, 0, 2, 0, 2, 1, 0, 2, 1];
+const float[] FACE_SIGNS = [1.0, 1.0, 1.0, -1.0, -1.0, 1.0, 1.0, 1.0, -1.0, -1.0, -1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 1.0, 1.0];
+
+export class RoundedBoxGeometry extends Geometry {
+  init(JsValue opts = undefined) {
+    super();
+    float hx = 0.5;
+    float hy = 0.5;
+    float hz = 0.5;
+    float requestedRadius = 0.1;
+    float radiusSegments = 8.0;
+    int ws = 1;
+    int hs = 1;
+    int ls = 1;
+    float yOffset = 0.0;
+    bool tangents = false;
+    if (opts !== undefined) {
+      JsValue he = opts.halfExtents;
+      if (he !== undefined && he !== null) {
+        hx = he.x as float;
+        hy = he.y as float;
+        hz = he.z as float;
+      }
+      requestedRadius = optFloat(opts.radius, 0.1);
+      radiusSegments = optFloat(opts.radiusSegments, 8.0);
+      ws = optInt(opts.widthSegments, 1);
+      hs = optInt(opts.heightSegments, 1);
+      ls = optInt(opts.lengthSegments, 1);
+      yOffset = optFloat(opts.yOffset, 0.0);
+      tangents = optFlag(opts.calculateTangents);
+    }
+    float radius = (0.0).max(requestedRadius.min(hx).min(hy).min(hz));
+    int roundSegments = if (radius > 0.0) { (1.0).max((radiusSegments / 2.0).ceil()).toInt() } else { 0 };
+
+    float[] halfExtents = [hx, hy, hz];
+    float[] inner = [hx - radius, hy - radius, hz - radius];
+    AxisSamples[] samples = [
+      new AxisSamples(hx, radius, ws, roundSegments),
+      new AxisSamples(hy, radius, hs, roundSegments),
+      new AxisSamples(hz, radius, ls, roundSegments)
+    ];
+
+    float[] positions = [];
+    float[] normals = [];
+    float[] uvs = [];
+    float[] uvs1 = [];
+    int[] indices = [];
+    int vcounter = 0;
+
+    // a point on the box before the rounding, its projection onto the rounded box, and the normal
+    float[] p = [0.0, 0.0, 0.0];
+    float[] c = [0.0, 0.0, 0.0];
+    float[] n = [0.0, 0.0, 0.0];
+
+    for (int side = 0; side < 6; side++) {
+      int nAxis = FACE_AXES[side * 3];
+      int uAxis = FACE_AXES[side * 3 + 1];
+      int vAxis = FACE_AXES[side * 3 + 2];
+      float ns = FACE_SIGNS[side * 3];
+      float us = FACE_SIGNS[side * 3 + 1];
+      float vs = FACE_SIGNS[side * 3 + 2];
+      AxisSamples uSamples = samples[uAxis];
+      AxisSamples vSamples = samples[vAxis];
+      int uSegments = uSamples.coords.length - 1;
+      int vSegments = vSamples.coords.length - 1;
+
+      p[nAxis] = ns * halfExtents[nAxis];
+
+      for (int i = 0; i <= uSegments; i++) {
+        for (int j = 0; j <= vSegments; j++) {
+          p[uAxis] = us * uSamples.coords[i];
+          p[vAxis] = vs * vSamples.coords[j];
+
+          // clamp the point to the inner box, and push it back out by the radius in the
+          // direction it was clamped from
+          if (radius > 0.0) {
+            float lengthSq = 0.0;
+            for (int k = 0; k < 3; k++) {
+              c[k] = (-inner[k]).max(inner[k].min(p[k]));
+              n[k] = p[k] - c[k];
+              lengthSq += n[k] * n[k];
+            }
+            float invLength = 1.0 / lengthSq.sqrt();
+            for (int k = 0; k < 3; k++) {
+              n[k] *= invLength;
+              c[k] += n[k] * radius;
+            }
+          } else {
+            for (int k = 0; k < 3; k++) {
+              c[k] = p[k];
+              n[k] = 0.0;
+            }
+            n[nAxis] = ns;
+          }
+
+          positions.push(c[0]);
+          positions.push(c[1] + yOffset);
+          positions.push(c[2]);
+          normals.push(n[0]);
+          normals.push(n[1]);
+          normals.push(n[2]);
+
+          float u = uSamples.fractions[i];
+          float v = vSamples.fractions[j];
+          uvs.push(u);
+          uvs.push(1.0 - v);
+
+          // lightmap uvs pack the six faces as 3x2 padded cells, as BoxGeometry
+          u = (u * UV1_PADDING_SCALE + UV1_PADDING) / 3.0 + (side % 3) / 3.0;
+          v = (v * UV1_PADDING_SCALE + UV1_PADDING) / 3.0 + (side / 3) / 3.0;
+          uvs1.push(u);
+          uvs1.push(1.0 - v);
+
+          if (i < uSegments && j < vSegments) {
+            indices.push(vcounter + vSegments + 1);
+            indices.push(vcounter + 1);
+            indices.push(vcounter);
+            indices.push(vcounter + vSegments + 1);
+            indices.push(vcounter + vSegments + 2);
+            indices.push(vcounter + 1);
+          }
+          vcounter++;
+        }
+      }
+    }
+
+    this.positions = positions;
+    this.normals = normals;
+    this.uvs = uvs;
+    this.uvs1 = uvs1;
+    this.indices = indices;
+    if (tangents) this.calculateTangents();
+  }
+}
+
+// Sample coordinates along one axis of the box, from -halfExtent to halfExtent: roundSegments
+// on each rounded end, flatSegments across the flat middle. `fractions` are the uv distances of
+// the samples along the rounded profile.
+class AxisSamples {
+  float[] coords;
+  float[] fractions;
+
+  init(float halfExtent, float radius, int flatSegments, int roundSegments) {
+    this.coords = [];
+    this.fractions = [];
+    float inner = halfExtent - radius;
+    int flat = if (inner > 0.0) { flatSegments } else { 0 };
+    float arc = radius * PI / 4.0;
+    float length = 2.0 * (inner + arc);
+    float invLength = if (length > 0.0) { 1.0 / length } else { 0.0 };
+
+    // the rounded samples on the positive side: their coordinate, and their distance along
+    // the arc from the flat part
+    float[] roundCoords = [];
+    float[] arcs = [];
+    for (int i = 1; i <= roundSegments; i++) {
+      float angle = float(i) / float(roundSegments) * PI / 4.0;
+      // the last sample lies exactly on the box edge, so neighboring faces share bit
+      // identical seam vertices
+      roundCoords.push(if (i == roundSegments) { halfExtent } else { inner + radius * angle.tan() });
+      arcs.push(radius * angle);
+    }
+
+    for (int i = roundSegments - 1; i >= 0; i--) {
+      this.coords.push(-roundCoords[i]);
+      this.fractions.push((arc - arcs[i]) * invLength);
+    }
+
+    for (int i = 0; i <= flat; i++) {
+      float f = if (flat > 0) { float(i) / float(flat) } else { 0.0 };
+      this.coords.push(-inner + 2.0 * inner * f);
+      this.fractions.push((arc + 2.0 * inner * f) * invLength);
+    }
+
+    for (int i = 0; i < roundSegments; i++) {
+      this.coords.push(roundCoords[i]);
+      this.fractions.push((arc + 2.0 * inner + arcs[i]) * invLength);
+    }
+  }
+}
+export constructor RoundedBoxGeometry;

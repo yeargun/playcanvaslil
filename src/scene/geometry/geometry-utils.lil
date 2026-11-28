@@ -1,0 +1,187 @@
+// Vertex normals and tangents from flat position/uv/index arrays (upstream
+// scene/geometry/geometry-utils.js). Inputs are any array-like of numbers
+// (plain arrays or typed arrays); results are plain arrays, as upstream.
+//
+// The vector math of upstream's Vec2/Vec3 temporaries is written out on
+// scalars with the same operation order, so results are bit-identical.
+
+import { Math } from "../math-host.lil";
+
+export float[] calculateNormals(float[] positions, int[] indices) {
+  float triangleCount = indices.length / 3.0;
+  float vertexCount = positions.length / 3.0;
+
+  float[] normals = [];
+  for (int i = 0; i < positions.length; i++) normals.push(0.0);
+
+  // Accumulate each face normal into its three vertices.
+  for (int i = 0; i < triangleCount; i++) {
+    // Offsets of the triangle's three vertices in the xyz arrays.
+    int t = i * 3;
+    int p1 = indices[t] * 3;
+    int p2 = indices[t + 1] * 3;
+    int p3 = indices[t + 2] * 3;
+
+    float p1x = positions[p1];
+    float p1y = positions[p1 + 1];
+    float p1z = positions[p1 + 2];
+    float ax = positions[p2] - p1x;
+    float ay = positions[p2 + 1] - p1y;
+    float az = positions[p2 + 2] - p1z;
+    float bx = positions[p3] - p1x;
+    float by = positions[p3 + 1] - p1y;
+    float bz = positions[p3 + 2] - p1z;
+
+    float nx = ay * bz - by * az;
+    float ny = az * bx - bz * ax;
+    float nz = ax * by - bx * ay;
+    float lengthSq = nx * nx + ny * ny + nz * nz;
+    if (lengthSq > 0.0) {
+      float invLength = 1.0 / Math.sqrt(lengthSq);
+      nx = nx * invLength;
+      ny = ny * invLength;
+      nz = nz * invLength;
+    }
+
+    normals[p1] += nx;
+    normals[p1 + 1] += ny;
+    normals[p1 + 2] += nz;
+    normals[p2] += nx;
+    normals[p2 + 1] += ny;
+    normals[p2 + 2] += nz;
+    normals[p3] += nx;
+    normals[p3 + 1] += ny;
+    normals[p3 + 2] += nz;
+  }
+
+  // Normalize; a vertex no non-degenerate triangle uses keeps a zero normal.
+  for (int i = 0; i < vertexCount; i++) {
+    int p = i * 3;
+    float nx = normals[p];
+    float ny = normals[p + 1];
+    float nz = normals[p + 2];
+    float lengthSq = nx * nx + ny * ny + nz * nz;
+    float invLength = if (lengthSq > 0.0) { 1.0 / Math.sqrt(lengthSq) } else { 0.0 };
+    normals[p] *= invLength;
+    normals[p + 1] *= invLength;
+    normals[p + 2] *= invLength;
+  }
+
+  return normals;
+}
+
+// Lengyel's method: per-triangle uv derivatives accumulated per vertex, then
+// Gram-Schmidt against the normal, with handedness in w.
+export float[] calculateTangents(float[] positions, float[] normals, float[] uvs, int[] indices) {
+  float triangleCount = indices.length / 3.0;
+  int vertexCount = positions.length / 3;
+  // Upstream accumulates in Float32Array storage; the rounding is part of the result.
+  Float32Array tan1 = new Float32Array(vertexCount * 3);
+  Float32Array tan2 = new Float32Array(vertexCount * 3);
+
+  for (int i = 0; i < triangleCount; i++) {
+    int t = i * 3;
+    int i1 = indices[t];
+    int i2 = indices[t + 1];
+    int i3 = indices[t + 2];
+    // Offsets of the three vertices in the xyz and uv arrays.
+    int p1 = i1 * 3;
+    int p2 = i2 * 3;
+    int p3 = i3 * 3;
+    int w1 = i1 * 2;
+    int w2 = i2 * 2;
+    int w3 = i3 * 2;
+
+    float v1x = positions[p1];
+    float v1y = positions[p1 + 1];
+    float v1z = positions[p1 + 2];
+    float x1 = positions[p2] - v1x;
+    float x2 = positions[p3] - v1x;
+    float y1 = positions[p2 + 1] - v1y;
+    float y2 = positions[p3 + 1] - v1y;
+    float z1 = positions[p2 + 2] - v1z;
+    float z2 = positions[p3 + 2] - v1z;
+
+    float w1x = uvs[w1];
+    float w1y = uvs[w1 + 1];
+    float s1 = uvs[w2] - w1x;
+    float s2 = uvs[w3] - w1x;
+    float t1 = uvs[w2 + 1] - w1y;
+    float t2 = uvs[w3 + 1] - w1y;
+
+    float area = s1 * t2 - s2 * t1;
+
+    // Degenerate triangles and bad uvs fall back to fixed directions.
+    float sx = 0.0;
+    float sy = 1.0;
+    float sz = 0.0;
+    float tx = 1.0;
+    float ty = 0.0;
+    float tz = 0.0;
+    if (area != 0.0) {
+      float r = 1.0 / area;
+      sx = (t2 * x1 - t1 * x2) * r;
+      sy = (t2 * y1 - t1 * y2) * r;
+      sz = (t2 * z1 - t1 * z2) * r;
+      tx = (s1 * x2 - s2 * x1) * r;
+      ty = (s1 * y2 - s2 * y1) * r;
+      tz = (s1 * z2 - s2 * z1) * r;
+    }
+
+    tan1[p1] += sx;
+    tan1[p1 + 1] += sy;
+    tan1[p1 + 2] += sz;
+    tan1[p2] += sx;
+    tan1[p2 + 1] += sy;
+    tan1[p2 + 2] += sz;
+    tan1[p3] += sx;
+    tan1[p3 + 1] += sy;
+    tan1[p3 + 2] += sz;
+
+    tan2[p1] += tx;
+    tan2[p1 + 1] += ty;
+    tan2[p1 + 2] += tz;
+    tan2[p2] += tx;
+    tan2[p2 + 1] += ty;
+    tan2[p2 + 2] += tz;
+    tan2[p3] += tx;
+    tan2[p3 + 1] += ty;
+    tan2[p3 + 2] += tz;
+  }
+
+  float[] tangents = [];
+  for (int i = 0; i < vertexCount; i++) {
+    int p = i * 3;
+    float nx = normals[p];
+    float ny = normals[p + 1];
+    float nz = normals[p + 2];
+    float ax = tan1[p];
+    float ay = tan1[p + 1];
+    float az = tan1[p + 2];
+
+    // Gram-Schmidt: a - n * dot(n, a), normalized (left as is when zero).
+    float ndott = nx * ax + ny * ay + nz * az;
+    float gx = ax - nx * ndott;
+    float gy = ay - ny * ndott;
+    float gz = az - nz * ndott;
+    float lengthSq = gx * gx + gy * gy + gz * gz;
+    if (lengthSq > 0.0) {
+      float invLength = 1.0 / Math.sqrt(lengthSq);
+      gx = gx * invLength;
+      gy = gy * invLength;
+      gz = gz * invLength;
+    }
+    tangents.push(gx);
+    tangents.push(gy);
+    tangents.push(gz);
+
+    // Handedness: sign of dot(cross(n, a), tan2).
+    float cx = ny * az - ay * nz;
+    float cy = nz * ax - az * nx;
+    float cz = nx * ay - ax * ny;
+    float handedness = cx * tan2[p] + cy * tan2[p + 1] + cz * tan2[p + 2];
+    tangents.push(if (handedness < 0.0) { -1.0 } else { 1.0 });
+  }
+
+  return tangents;
+}
