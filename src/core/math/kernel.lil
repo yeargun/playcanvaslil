@@ -1,0 +1,39 @@
+// Port of src/core/math/kernel.js (playcanvas v2.24.2).
+import { Math, Object } from "../../host.lil";
+
+export class Kernel {}
+export constructor Kernel;
+
+float PI = 3.141592653589793;
+
+export float[] concentric(float numRings, float numPoints) {
+  float[] kernel = [];
+
+  // center point
+  kernel.push(0.0);
+  kernel.push(0.0);
+
+  // spacing based on the first ring
+  float spacing = (2.0 * PI / numRings) / numPoints;
+
+  // Generate points for each ring
+  for (int ring = 1; ring <= numRings; ring++) {
+    float radius = ring / numRings;
+    float circumference = 2.0 * PI * radius;
+    float pointsPerRing = (1.0).max((circumference / spacing).floor());
+    float angleStep = (2.0 * PI) / pointsPerRing;
+
+    for (int point = 0; point < pointsPerRing; point++) {
+      float angle = point * angleStep;
+      float x = radius * angle.cos();
+      float y = radius * angle.sin();
+      kernel.push(x);
+      kernel.push(y);
+    }
+  }
+
+  return kernel;
+}
+
+// Upstream `static concentric(...)`: a non-enumerable, writable, configurable method.
+Object.defineProperty(Kernel as JsValue, "concentric", object { value: concentric, writable: true, configurable: true });

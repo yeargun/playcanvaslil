@@ -1,0 +1,111 @@
+// Port of src/core/math/curve-set.js (playcanvas v2.24.2).
+import { Object } from "../../host.lil";
+import { CurveType } from "./constants.lil";
+import { Curve } from "./curve.lil";
+import { CurveEvaluator } from "./curve-evaluator.lil";
+
+export class CurveSet {
+  Curve[] curves;
+  CurveType _type;
+
+  init(JsValue... args) {
+    this.curves = [];
+    this._type = CurveType.Smoothstep;
+    if (args.length > 1) {
+      // Multiple arguments: each becomes a curve
+      for (int i = 0; i < args.length; i++) this.curves.push(new Curve(args[i]));
+    } else if (args.length == 0) {
+      // No arguments: a single default curve
+      this.curves.push(new Curve(undefined));
+    } else {
+      JsValue arg = args[0];
+      if (typeof arg === "number") {
+        // Number: that many default curves
+        float n = arg as float;
+        for (int i = 0; i < n; i++) this.curves.push(new Curve(undefined));
+      } else {
+        // Array: each element becomes a curve
+        float n = arg["length"] as float;
+        for (int i = 0; i < n; i++) this.curves.push(new Curve(arg[i]));
+      }
+    }
+  }
+
+  Curve get(int index) { return this.curves[index]; }
+
+  Curve add(JsValue data) {
+    Curve curve = new Curve(data);
+    curve.type = this._type;
+    this.curves.push(curve);
+    return curve;
+  }
+
+  Curve? remove(JsValue indexOrCurve) {
+    float index = if (typeof indexOrCurve === "number") { indexOrCurve as float } else { this.curves.indexOf(indexOrCurve as Curve) };
+    if (index < 0.0 || index >= this.curves.length) return null;
+    return (this.curves as JsValue).splice(index, 1)[0] as Curve;
+  }
+
+  CurveSet clearKeys() {
+    for (int i = 0; i < this.curves.length; i++) this.curves[i].clear();
+    return this;
+  }
+
+  CurveSet clear() {
+    (this.curves as JsValue).length = 0;
+    return this;
+  }
+
+  JsValue value(float time, JsValue result = []) {
+    int length = this.curves.length;
+    result.length = length;
+    for (int i = 0; i < length; i++) result[i] = this.curves[i].value(time);
+    return result;
+  }
+
+  JsValue clone() {
+    JsValue cstr = (this as JsValue).constructor;
+    JsValue result = new cstr();
+    CurveSet r = result as CurveSet;
+    r.curves = [];
+    for (int i = 0; i < this.curves.length; i++) r.curves.push(this.curves[i].clone() as Curve);
+    r._type = this._type;
+    return result;
+  }
+
+  Float32Array quantize(float precision) {
+    precision = precision.max(2.0);
+    int numCurves = this.curves.length;
+    Float32Array values = new Float32Array((precision * numCurves) as JsValue as int);
+    float step = 1.0 / (precision - 1.0);
+
+    for (int c = 0; c < numCurves; c++) {
+      CurveEvaluator ev = new CurveEvaluator(this.curves[c]);
+      // quantize graph to table of interpolated values
+      for (int i = 0; i < precision; i++) values[i * numCurves + c] = ev.evaluate(step * i);
+    }
+    return values;
+  }
+
+  Float32Array quantizeClamped(float precision, float min, float max) {
+    Float32Array result = this.quantize(precision);
+    for (int i = 0; i < result.length; ++i) result[i] = max.min(min.max(result[i]));
+    return result;
+  }
+}
+export constructor CurveSet;
+
+// Upstream `get length()` and `get/set type()`: non-enumerable, configurable prototype accessors.
+JsValue curveSetProto = (CurveSet as JsValue).prototype;
+Object.defineProperty(curveSetProto, "length", object {
+  get: (this CurveSet self) => self.curves.length,
+  configurable: true
+});
+Object.defineProperty(curveSetProto, "type", object {
+  get: (this CurveSet self) => self._type,
+  set: (this CurveSet self, CurveType value) => {
+    self._type = value;
+    for (int i = 0; i < self.curves.length; i++) self.curves[i].type = value;
+  },
+  configurable: true
+});

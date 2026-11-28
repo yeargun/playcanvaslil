@@ -1,0 +1,32 @@
+// Host bindings shared by every module of the port. Names are the JavaScript globals.
+export extern class MathHost {
+  float random();
+  float log2(float x);
+  float pow(float x, float y);
+  float sign(float x);
+  float trunc(float x);
+  float asin(float x);
+}
+export extern MathHost Math;
+export extern JsValue Object;
+export extern string atob(string data);
+export extern float parseInt(string s, int radix);
+export extern JsValue Array;
+
+// Gives the published functions of `target` upstream's `.name`: a method or static method is named by its key,
+// an accessor `get key` / `set key` (as a class body names them). Prototype methods emitted in class bodies
+// already have these names; the compiler names functions installed through descriptors after the descriptor key
+// or a mangled binding (compiler issue 7).
+export void publishNames(JsValue target) {
+  JsValue keys = Object.getOwnPropertyNames(target);
+  int n = keys["length"] as int;
+  for (int i = 0; i < n; i++) {
+    JsValue k = keys[i];
+    if (k !== "constructor") {
+      JsValue d = Object.getOwnPropertyDescriptor(target, k);
+      if (typeof d.value === "function") Object.defineProperty(d.value, "name", object { value: k });
+      if (typeof d.get === "function") Object.defineProperty(d.get, "name", object { value: "get " + k });
+      if (typeof d.set === "function") Object.defineProperty(d.set, "name", object { value: "set " + k });
+    }
+  }
+}

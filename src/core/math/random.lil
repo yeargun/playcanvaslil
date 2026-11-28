@@ -1,0 +1,50 @@
+// Port of src/core/math/random.js (playcanvas v2.24.2). Internal: upstream's `random` object becomes
+// typed module functions. 2D points are any `{x, y}` (a Vec2 until vec2 is converted).
+import { Math } from "../../host.lil";
+import { lerp } from "./math.lil";
+import { Vec3 } from "./vec3.lil";
+
+// golden angle in radians: PI * (3 - sqrt(5))
+float goldenAngle = 2.399963229728653;
+
+export void circlePoint(JsValue point) {
+  float r = Math.random().sqrt();
+  float theta = Math.random() * 2.0 * 3.141592653589793;
+  point.x = r * theta.cos();
+  point.y = r * theta.sin();
+}
+
+export void circlePointDeterministic(JsValue point, float index, float numPoints) {
+  float theta = index * goldenAngle;
+  float r = (index / numPoints).sqrt();
+  point.x = r * theta.cos();
+  point.y = r * theta.sin();
+}
+
+export void spherePointDeterministic(Vec3 point, float index, float numPoints, float start = 0.0, float end = 1.0) {
+  // y goes from -1 (top) to 1 (bottom) for the full sphere
+  start = 1.0 - 2.0 * start;
+  end = 1.0 - 2.0 * end;
+  float y = lerp(start, end, index / numPoints);
+
+  // radius at y
+  float radius = (1.0 - y * y).sqrt();
+
+  // golden angle increment
+  float theta = goldenAngle * index;
+
+  point.x = theta.cos() * radius;
+  point.y = y;
+  point.z = theta.sin() * radius;
+}
+
+export float radicalInverse(int i) {
+  int bits = (i << 16) | (i >>> 16);
+  bits = ((bits & 0x55555555) << 1) | ((bits & -1431655766) >>> 1);
+  bits = ((bits & 0x33333333) << 2) | ((bits & -858993460) >>> 2);
+  bits = ((bits & 0x0F0F0F0F) << 4) | ((bits & -252645136) >>> 4);
+  bits = ((bits & 0x00FF00FF) << 8) | ((bits & -16711936) >>> 8);
+  float u = bits;
+  if (u < 0.0) u += 4294967296.0;
+  return u * 2.3283064365386963e-10;
+}
