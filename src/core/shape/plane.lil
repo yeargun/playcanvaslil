@@ -1,0 +1,92 @@
+// Port of src/core/shape/plane.js (playcanvas v2.24.3).
+import { Vec3 } from "../math/vec3.lil";
+import { Ray } from "./ray.lil";
+
+export class Plane {
+  Vec3 normal;
+  float distance;
+
+  init(Vec3? normal = null, float distance = 0.0) {
+    Vec3 n = new Vec3(0.0, 1.0, 0.0);
+    if (normal != null) { n.x = normal.x; n.y = normal.y; n.z = normal.z; }
+    this.normal = n;
+    this.distance = distance;
+  }
+
+  JsValue clone() {
+    JsValue cstr = (this as JsValue).constructor;
+    return new cstr().copy(this);
+  }
+
+  Plane copy(Plane src) {
+    Vec3 n = this.normal;
+    Vec3 sn = src.normal;
+    n.x = sn.x;
+    n.y = sn.y;
+    n.z = sn.z;
+    this.distance = src.distance;
+    return this;
+  }
+
+  bool intersectsLine(Vec3 start, Vec3 end, Vec3? point = null) {
+    Vec3 n = this.normal;
+    float nx = n.x;
+    float ny = n.y;
+    float nz = n.z;
+    float d = this.distance;
+    float d0 = nx * start.x + ny * start.y + nz * start.z + d;
+    float d1 = nx * end.x + ny * end.y + nz * end.z + d;
+    float t = d0 / (d0 - d1);
+    bool intersects = t >= 0.0 && t <= 1.0;
+    if (intersects && point != null) {
+      point.x = start.x + t * (end.x - start.x);
+      point.y = start.y + t * (end.y - start.y);
+      point.z = start.z + t * (end.z - start.z);
+    }
+    return intersects;
+  }
+
+  bool intersectsRay(Ray ray, Vec3? point = null) {
+    Vec3 n = this.normal;
+    Vec3 dir = ray.direction;
+    float denominator = n.x * dir.x + n.y * dir.y + n.z * dir.z;
+    if (denominator == 0.0) return false;
+    Vec3 orig = ray.origin;
+    float t = -(n.x * orig.x + n.y * orig.y + n.z * orig.z + this.distance) / denominator;
+    if (t >= 0.0 && point != null) {
+      point.x = dir.x * t + orig.x;
+      point.y = dir.y * t + orig.y;
+      point.z = dir.z * t + orig.z;
+    }
+    return t >= 0.0;
+  }
+
+  Plane normalize() {
+    Vec3 n = this.normal;
+    float invLength = 1.0 / (n.x * n.x + n.y * n.y + n.z * n.z).sqrt();
+    n.x *= invLength;
+    n.y *= invLength;
+    n.z *= invLength;
+    this.distance *= invLength;
+    return this;
+  }
+
+  Plane set(float nx, float ny, float nz, float d) {
+    Vec3 n = this.normal;
+    n.x = nx;
+    n.y = ny;
+    n.z = nz;
+    this.distance = d;
+    return this;
+  }
+
+  Plane setFromPointNormal(Vec3 point, Vec3 normal) {
+    Vec3 n = this.normal;
+    n.x = normal.x;
+    n.y = normal.y;
+    n.z = normal.z;
+    this.distance = -(n.x * point.x + n.y * point.y + n.z * point.z);
+    return this;
+  }
+}
+export constructor Plane;

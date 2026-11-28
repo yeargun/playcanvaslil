@@ -1,0 +1,161 @@
+// Port of src/core/shape/frustum.js (playcanvas v2.24.3). Packed Float32Array(24), scalar plane intersections.
+import { defAccessor } from "../../host.lil";
+import { Vec3 } from "../math/vec3.lil";
+import { Mat4 } from "../math/mat4.lil";
+import { Plane } from "./plane.lil";
+import { BoundingBox } from "./bounding-box.lil";
+import { BoundingSphere } from "./bounding-sphere.lil";
+
+bool finite(float x) { return x - x == 0.0; }
+
+export class Frustum {
+  Float32Array planeData;
+
+  init() {
+    this.planeData = new Float32Array(24);
+  }
+
+  JsValue clone() {
+    JsValue cstr = (this as JsValue).constructor;
+    return new cstr().copy(this);
+  }
+
+  Frustum copy(Frustum src) {
+    this.planeData.set(src.planeData);
+    return this;
+  }
+
+  Plane getPlane(int index, Plane result) {
+    Float32Array data = this.planeData;
+    int offset = index * 4;
+    Vec3 n = result.normal;
+    n.x = data[offset];
+    n.y = data[offset + 1];
+    n.z = data[offset + 2];
+    result.distance = data[offset + 3];
+    return result;
+  }
+
+  Frustum setPlane(int index, Plane plane) {
+    Vec3 n = plane.normal;
+    this._setPlane(index, n.x, n.y, n.z, plane.distance);
+    return this;
+  }
+
+  void _setPlane(int index, float nx, float ny, float nz, float distance) {
+    float invLength = 1.0 / (nx * nx + ny * ny + nz * nz).sqrt();
+    Float32Array data = this.planeData;
+    int offset = index * 4;
+    data[offset] = nx * invLength;
+    data[offset + 1] = ny * invLength;
+    data[offset + 2] = nz * invLength;
+    data[offset + 3] = distance * invLength;
+  }
+
+  void setFromMat4(Mat4 matrix) {
+    Float32Array d = matrix.data;
+    float m00 = d[0]; float m01 = d[1]; float m02 = d[2]; float m03 = d[3];
+    float m10 = d[4]; float m11 = d[5]; float m12 = d[6]; float m13 = d[7];
+    float m20 = d[8]; float m21 = d[9]; float m22 = d[10]; float m23 = d[11];
+    float m30 = d[12]; float m31 = d[13]; float m32 = d[14]; float m33 = d[15];
+
+    this._setPlane(0, m03 - m00, m13 - m10, m23 - m20, m33 - m30);
+    this._setPlane(1, m03 + m00, m13 + m10, m23 + m20, m33 + m30);
+    this._setPlane(2, m03 + m01, m13 + m11, m23 + m21, m33 + m31);
+    this._setPlane(3, m03 - m01, m13 - m11, m23 - m21, m33 - m31);
+    this._setPlane(4, m03 - m02, m13 - m12, m23 - m22, m33 - m32);
+    this._setPlane(5, m03 + m02, m13 + m12, m23 + m22, m33 + m32);
+  }
+
+  bool containsPoint(Vec3 point) {
+    Float32Array data = this.planeData;
+    float x = point.x;
+    float y = point.y;
+    float z = point.z;
+    for (int offset = 0; offset < 24; offset += 4) {
+      if (data[offset] * x + data[offset + 1] * y + data[offset + 2] * z + data[offset + 3] <= 0.0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  Frustum add(Frustum other) {
+    Float32Array data = this.planeData;
+    Float32Array od = other.planeData;
+
+    for (int zi = 4; zi <= 5; zi++) {
+      int zo = zi * 4;
+      float p1x = od[zo]; float p1y = od[zo + 1]; float p1z = od[zo + 2]; float p1d = od[zo + 3];
+      for (int xi = 0; xi <= 1; xi++) {
+        int xo = xi * 4;
+        float p2x = od[xo]; float p2y = od[xo + 1]; float p2z = od[xo + 2]; float p2d = od[xo + 3];
+        for (int yi = 2; yi <= 3; yi++) {
+          int yo = yi * 4;
+          float p3x = od[yo]; float p3y = od[yo + 1]; float p3z = od[yo + 2]; float p3d = od[yo + 3];
+          float c23x = p2y * p3z - p3y * p2z;
+          float c23y = p2z * p3x - p3z * p2x;
+          float c23z = p2x * p3y - p3x * p2y;
+          float denom = p1x * c23x + p1y * c23y + p1z * c23z;
+          if (denom.abs() < 1e-6) continue;
+          float c31x = p3y * p1z - p1y * p3z;
+          float c31y = p3z * p1x - p1z * p3x;
+          float c31z = p3x * p1y - p1x * p3y;
+          float c12x = p1y * p2z - p2y * p1z;
+          float c12y = p1z * p2x - p2z * p1x;
+          float c12z = p1x * p2y - p2x * p1y;
+          float invDenom = -1.0 / denom;
+          float cx = (p1d * c23x + p2d * c31x + p3d * c12x) * invDenom;
+          float cy = (p1d * c23y + p2d * c31y + p3d * c12y) * invDenom;
+          float cz = (p1d * c23z + p2d * c31z + p3d * c12z) * invDenom;
+          if (finite(cx) && finite(cy) && finite(cz)) {
+            for (int offset = 0; offset < 24; offset += 4) {
+              float d = data[offset] * cx + data[offset + 1] * cy + data[offset + 2] * cz + data[offset + 3];
+              if (d < 0.0) data[offset + 3] -= d;
+            }
+          }
+        }
+      }
+    }
+    return this;
+  }
+
+  int containsSphere(BoundingSphere sphere) {
+    Float32Array data = this.planeData;
+    Vec3 center = sphere.center;
+    float radius = sphere.radius;
+    float x = center.x;
+    float y = center.y;
+    float z = center.z;
+    int c = 0;
+    for (int offset = 0; offset < 24; offset += 4) {
+      float d = data[offset] * x + data[offset + 1] * y + data[offset + 2] * z + data[offset + 3];
+      if (d <= -radius) return 0;
+      if (d > radius) c++;
+    }
+    return if (c == 6) { 2 } else { 1 };
+  }
+
+  bool containsAabb(BoundingBox aabb) {
+    Float32Array data = this.planeData;
+    Vec3 center = aabb.center;
+    Vec3 he = aabb.halfExtents;
+    float x = center.x;
+    float y = center.y;
+    float z = center.z;
+    float ex = he.x;
+    float ey = he.y;
+    float ez = he.z;
+    for (int offset = 0; offset < 24; offset += 4) {
+      float nx = data[offset];
+      float ny = data[offset + 1];
+      float nz = data[offset + 2];
+      float extent = nx.abs() * ex + ny.abs() * ey + nz.abs() * ez;
+      if (nx * x + ny * y + nz * z + data[offset + 3] <= -extent) return false;
+    }
+    return true;
+  }
+}
+export constructor Frustum;
+
+defAccessor((Frustum as JsValue).prototype, "planes", (this Frustum self) => { Plane[] a = []; return a; });

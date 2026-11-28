@@ -39,4 +39,5 @@ export const int BODYMASK_NONE = BodyMask.None.abi;
 export const int BODYMASK_ALL = BodyMask.All.abi;
 export const int BODYMASK_STATIC = BodyMask.Static.abi;
 
-// Not yet here (tables, maps and functions; still upstream): BODYMASK_NOT_STATIC, BODYMASK_NOT_STATIC_KINEMATIC.
+export const int BODYMASK_NOT_STATIC = 65535 ^ 2;
+export const int BODYMASK_NOT_STATIC_KINEMATIC = 65535 ^ (2 | 4);

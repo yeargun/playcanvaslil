@@ -2,36 +2,21 @@
 // in the public `Http.ContentType` / `Http.ResponseType` tables and on the XHR. The caller's option bag stays a
 // `JsValue`: upstream writes `callback`, `async`, `headers`, `postdata`, `retries` and `retrying` into it, and the
 // protected `_on*` hooks receive it.
-import { URI } from "../host/core.lil";
 import { Math } from "../host/dom.lil";
-
-import extern { extend, math, now, path } from "../host/upstream-bridge.js";
-extern JsValue extend(JsValue target, JsValue source);
-extern JsValue math;
-extern float now();
-extern JsValue path;
+import { Object, console, encodeURIComponent, defAccessor } from "../../host.lil";
+import { clamp } from "../../core/math/math.lil";
+import { URI } from "../../core/uri.lil";
+import { extend } from "../../core/core.lil";
+import { now } from "../../core/time.lil";
+import { path } from "../../core/path.lil";
 
 // Read at each request: tests swap the global between requests.
 extern JsValue XMLHttpRequest;
 extern JsValue Document;
 extern JsValue FormData;
-extern JsValue Object;
 extern JsValue JSON;
 
-// `new` on an extern class is refused, so the upstream URI is constructed from the bridge record.
-extern JsValue __pcUpstream;
-
-URI newUri(string url) {
-  return new __pcUpstream.URI(url) as URI;
-}
-
-extern string encodeURIComponent(JsValue value);
 extern void setTimeout(func()->void callback, float delay);
-
-extern class Console {
-  void log(string message);
-}
-extern Console console;
 
 extern class Xhr {
   int readyState;
@@ -152,7 +137,7 @@ bool isBinaryResponse(HttpResponse? type) {
 }
 
 HttpResponse guessResponse(string url) {
-  URI uri = newUri(url);
+  URI uri = new URI(url);
   string ext = (path.getExtension(uri.path) as string).toLowerCase();
   if ((httpClass().binaryExtensions.indexOf(ext) as int) >= 0) {
     return HttpResponse.ArrayBuffer;
@@ -299,13 +284,13 @@ export class Http {
     if (options.cache === false) {
       // A timestamp in the query defeats the browser cache.
       float timestamp = now();
-      URI uri = newUri(url);
+      URI uri = new URI(url);
       string? query = uri.query;
       uri.query = if (query == null || query == "") { `ts=${timestamp}` } else { `${query}&ts=${timestamp}` };
       url = uri.toString();
     }
     if (bool(options.query)) {
-      URI uri = newUri(url);
+      URI uri = new URI(url);
       uri.setQuery(extend(uri.getQuery(), options.query));
       url = uri.toString();
     }
@@ -417,7 +402,7 @@ export class Http {
     if (bool(options.retry) && bool(options.retries < options.maxRetries)) {
       options.retries = (options.retries as float) + 1;
       options.retrying = true;
-      float retryDelay = math.clamp(Math.pow(2.0, options.retries as float) * (httpClass().retryDelay as float), 0,
+      float retryDelay = clamp(Math.pow(2.0, options.retries as float) * (httpClass().retryDelay as float), 0,
         if (bool(options.maxRetryDelay)) { options.maxRetryDelay } else { 5000 }) as float;
       console.log(`${method}: ${url} - Error ${xhr.status}. Retrying in ${retryDelay} ms`);
       setTimeout(() => {
@@ -474,11 +459,9 @@ void setMaxConcurrentRequests(Http http, float value) {
   pump(http);
 }
 
-Object.defineProperty((Http as JsValue).prototype, "maxConcurrentRequests", object {
-  get: (this Http self) => self._maxConcurrentRequests,
-  set: (this Http self, float value) => setMaxConcurrentRequests(self, value),
-  configurable: true
-});
+defAccessor((Http as JsValue).prototype, "maxConcurrentRequests",
+  (this Http self) => self._maxConcurrentRequests,
+  (this Http self, float value) => setMaxConcurrentRequests(self, value));
 
 // Throttling is off for a limit of 0 or Infinity.
 bool throttles(float limit) {

@@ -1,5 +1,5 @@
 // Port of src/core/math/kernel.js (playcanvas v2.24.2).
-import { Math, Object } from "../../host.lil";
+import { defMethod } from "../../host.lil";
 
 export class Kernel {}
 export constructor Kernel;
@@ -35,5 +35,4 @@ export float[] concentric(float numRings, float numPoints) {
   return kernel;
 }
 
-// Upstream `static concentric(...)`: a non-enumerable, writable, configurable method.
-Object.defineProperty(Kernel as JsValue, "concentric", object { value: concentric, writable: true, configurable: true });
+defMethod(Kernel as JsValue, "concentric", concentric);

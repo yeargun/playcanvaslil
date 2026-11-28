@@ -1,5 +1,5 @@
 // Port of src/core/math/quat.js (playcanvas v2.24.2).
-import { Math, Object } from "../../host.lil";
+import { Math, freeze } from "../../host.lil";
 import { Vec3 } from "./vec3.lil";
 import { Mat4 } from "./mat4.lil";
 
@@ -20,7 +20,7 @@ export class Quat {
 
   JsValue clone() {
     JsValue cstr = (this as JsValue).constructor;
-    return new cstr(this.x, this.y, this.z, this.w);
+    return new cstr().copy(this);
   }
 
   Quat conjugate(Quat? src = null) {
@@ -85,7 +85,11 @@ export class Quat {
       y = Math.asin(a2);
       z = (2.0 * (qw * qz + qx * qy)).atan2(1.0 - 2.0 * (qy * qy + qz * qz));
     }
-    return e.set(x, y, z).mulScalar(180.0 / 3.141592653589793);
+    float k = 180.0 / 3.141592653589793;
+    e.x = x * k;
+    e.y = y * k;
+    e.z = z * k;
+    return e;
   }
 
   Quat invert(Quat? src = null) { return this.conjugate(src ?? this).normalize(); }
@@ -255,7 +259,7 @@ export class Quat {
   }
 
   Quat setFromDirections(Vec3 from, Vec3 to) {
-    float dotProduct = 1.0 + from.dot(to);
+    float dotProduct = 1.0 + (from.x * to.x + from.y * to.y + from.z * to.z);
     if (dotProduct < 2.220446049250313e-16) {
       if (from.x.abs() > from.y.abs()) {
         this.x = -from.z;
@@ -364,5 +368,5 @@ export class Quat {
 export constructor Quat;
 
 JsValue quatCtor = Quat as JsValue;
-quatCtor.IDENTITY = Object.freeze(new Quat(0.0, 0.0, 0.0, 1.0));
-quatCtor.ZERO = Object.freeze(new Quat(0.0, 0.0, 0.0, 0.0));
+quatCtor.IDENTITY = freeze(new Quat(0.0, 0.0, 0.0, 1.0));
+quatCtor.ZERO = freeze(new Quat(0.0, 0.0, 0.0, 0.0));

@@ -1,0 +1,8 @@
+// Port of src/core/sort.js (playcanvas v2.24.3).
+float cmpPriority(JsValue a, JsValue b) {
+  return (a.priority as float) - (b.priority as float);
+}
+
+export JsValue sortPriority(JsValue arr) {
+  return arr.sort(cmpPriority);
+}

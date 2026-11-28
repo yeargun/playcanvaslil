@@ -1,5 +1,5 @@
 // Port of src/core/math/float-packing.js (playcanvas v2.24.2).
-import { Object } from "../../host.lil";
+import { defMethod } from "../../host.lil";
 import { Color } from "./color.lil";
 
 ArrayBuffer floatBuffer = new ArrayBuffer(4);
@@ -57,7 +57,6 @@ export void float2RGBA8(float value, Color data) {
   data.a = (intBits & 0xFF) / 255.0;
 }
 
-// Upstream static methods: non-enumerable, writable, configurable.
 JsValue fpCtor = FloatPacking as JsValue;
-Object.defineProperty(fpCtor, "float2Half", object { value: float2Half, writable: true, configurable: true });
-Object.defineProperty(fpCtor, "float2RGBA8", object { value: float2RGBA8, writable: true, configurable: true });
+defMethod(fpCtor, "float2Half", float2Half);
+defMethod(fpCtor, "float2RGBA8", float2RGBA8);

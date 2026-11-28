@@ -1,5 +1,5 @@
 // Port of src/core/math/color.js (playcanvas v2.24.2).
-import { Math, Object, parseInt } from "../../host.lil";
+import { Math, freeze, parseInt } from "../../host.lil";
 import { clamp } from "./math.lil";
 
 float toByte(float v) { return clamp((v * 255.0).round(), 0.0, 255.0); }
@@ -33,7 +33,7 @@ export class Color {
 
   JsValue clone() {
     JsValue cstr = (this as JsValue).constructor;
-    return new cstr(this.r, this.g, this.b, this.a);
+    return new cstr().copy(this);
   }
 
   Color copy(Color rhs) { this.r = rhs.r; this.g = rhs.g; this.b = rhs.b; this.a = rhs.a; return this; }
@@ -127,14 +127,13 @@ export constructor Color;
 
 string fixed3(float v) { return string((v as JsValue).toFixed(3)); }
 
-// Upstream `static NAME = Object.freeze(...)`: writable, enumerable, configurable data properties.
 JsValue colorCtor = Color as JsValue;
-colorCtor.BLACK = Object.freeze(new Color(0.0, 0.0, 0.0, 1.0));
-colorCtor.BLUE = Object.freeze(new Color(0.0, 0.0, 1.0, 1.0));
-colorCtor.CYAN = Object.freeze(new Color(0.0, 1.0, 1.0, 1.0));
-colorCtor.GRAY = Object.freeze(new Color(0.5, 0.5, 0.5, 1.0));
-colorCtor.GREEN = Object.freeze(new Color(0.0, 1.0, 0.0, 1.0));
-colorCtor.MAGENTA = Object.freeze(new Color(1.0, 0.0, 1.0, 1.0));
-colorCtor.RED = Object.freeze(new Color(1.0, 0.0, 0.0, 1.0));
-colorCtor.WHITE = Object.freeze(new Color(1.0, 1.0, 1.0, 1.0));
-colorCtor.YELLOW = Object.freeze(new Color(1.0, 1.0, 0.0, 1.0));
+colorCtor.BLACK = freeze(new Color(0.0, 0.0, 0.0, 1.0));
+colorCtor.BLUE = freeze(new Color(0.0, 0.0, 1.0, 1.0));
+colorCtor.CYAN = freeze(new Color(0.0, 1.0, 1.0, 1.0));
+colorCtor.GRAY = freeze(new Color(0.5, 0.5, 0.5, 1.0));
+colorCtor.GREEN = freeze(new Color(0.0, 1.0, 0.0, 1.0));
+colorCtor.MAGENTA = freeze(new Color(1.0, 0.0, 1.0, 1.0));
+colorCtor.RED = freeze(new Color(1.0, 0.0, 0.0, 1.0));
+colorCtor.WHITE = freeze(new Color(1.0, 1.0, 1.0, 1.0));
+colorCtor.YELLOW = freeze(new Color(1.0, 1.0, 0.0, 1.0));

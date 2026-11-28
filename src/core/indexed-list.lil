@@ -1,0 +1,61 @@
+// Port of src/core/indexed-list.js (playcanvas v2.24.3).
+import { Error } from "../host.lil";
+
+export class IndexedList {
+  JsValue[] _list;
+  JsValue _index;
+
+  init() {
+    this._list = [];
+    this._index = object {};
+  }
+
+  void push(string key, JsValue item) {
+    if (this._index[key].truthy()) {
+      throw Error("Key already in index " + key);
+    }
+    int location = this._list.push(item) - 1;
+    this._index[key] = location;
+  }
+
+  bool has(string key) {
+    return this._index[key] !== undefined;
+  }
+
+  JsValue get(string key) {
+    JsValue location = this._index[key];
+    if (location !== undefined) {
+      return this._list[location as int];
+    }
+    return null;
+  }
+
+  bool remove(string key) {
+    JsValue loc = this._index[key];
+    if (loc !== undefined) {
+      int location = loc as int;
+      this._list.splice(location, 1);
+      delete this._index[key];
+      for (string k in this._index) {
+        int idx = this._index[k] as int;
+        if (idx > location) {
+          this._index[k] = idx - 1;
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+
+  JsValue[] list() {
+    return this._list;
+  }
+
+  void clear() {
+    (this._list as JsValue).length = 0;
+    for (string prop in this._index) {
+      delete this._index[prop];
+    }
+  }
+}
+export constructor IndexedList;

@@ -1,0 +1,13 @@
+// Port of src/core/array-utils.js (playcanvas v2.24.3).
+export bool arrayEquals(JsValue arr1, JsValue arr2) {
+  int n = arr1["length"] as int;
+  if (n != (arr2["length"] as int)) return false;
+  for (int i = 0; i < n; i++) {
+    if (arr1[i] !== arr2[i]) return false;
+  }
+  return true;
+}
+
+export JsValue array = object {
+  equals: arrayEquals
+};
