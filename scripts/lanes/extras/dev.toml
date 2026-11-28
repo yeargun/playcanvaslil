@@ -1,0 +1,28 @@
+# Lane iteration build: fast, development profile, upstream classes external (one copy per class).
+[policy]
+version=3
+[javascript]
+strip_debug=false
+assume_pristine_builtins=false
+assume_pure_property_reads=false
+[language]
+char_code_at="number"
+field_initialization="explicit"
+absence="unified"
+enum_abi="explicit"
+[objective]
+codecs="raw"
+[effort]
+level=4
+[delivery]
+mode="single"
+directory="."
+host_modules="external"
+entry_names="extras.lane.js"
+[delivery.external_specifiers]
+"./host/upstream-bridge.js"="../../../src/extras/host/upstream-bridge.js"
+"../host/upstream-bridge.js"="../../../src/extras/host/upstream-bridge.js"
+[host.javascript]
+EventHandler = "__pcUpstream.EventHandler"
+[execution]
+jobs = 1
