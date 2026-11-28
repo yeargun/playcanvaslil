@@ -1,0 +1,90 @@
+// UV sphere centered on the origin (upstream scene/geometry/sphere-geometry.js).
+
+import { Geometry, optFloat, optInt, optFlag } from "./geometry.lil";
+
+const float PI = 3.141592653589793;
+
+export class SphereGeometry extends Geometry {
+  init(JsValue opts = undefined) {
+    super();
+    float radius = 0.5;
+    int latitudeBands = 16;
+    int longitudeBands = 16;
+    bool tangents = false;
+    if (opts !== undefined) {
+      radius = optFloat(opts.radius, 0.5);
+      latitudeBands = optInt(opts.latitudeBands, 16);
+      longitudeBands = optInt(opts.longitudeBands, 16);
+      tangents = optFlag(opts.calculateTangents);
+    }
+
+    float[] positions = [];
+    float[] normals = [];
+    float[] uvs = [];
+    int[] indices = [];
+
+    for (int lat = 0; lat <= latitudeBands; lat++) {
+      float theta = float(lat) * PI / float(latitudeBands);
+      float sinTheta = theta.sin();
+      float cosTheta = theta.cos();
+
+      // Each pole vertex is used by a single triangle, so its u is centered on that
+      // triangle's segment: the end of the segment at the top, the start at the bottom.
+      float poleUOffset = 0.0;
+      if (lat == 0) {
+        poleUOffset = 0.5 / float(longitudeBands);
+      } else if (lat == latitudeBands) {
+        poleUOffset = -0.5 / float(longitudeBands);
+      }
+
+      for (int lon = 0; lon <= longitudeBands; lon++) {
+        // sweep from the positive Z axis, as a 3DS Max sphere
+        float phi = float(lon * 2) * PI / float(longitudeBands) - PI / 2.0;
+        float sinPhi = phi.sin();
+        float cosPhi = phi.cos();
+
+        float x = cosPhi * sinTheta;
+        float y = cosTheta;
+        float z = sinPhi * sinTheta;
+        float u = 1.0 - float(lon) / float(longitudeBands) + poleUOffset;
+        float v = 1.0 - float(lat) / float(latitudeBands);
+
+        positions.push(x * radius);
+        positions.push(y * radius);
+        positions.push(z * radius);
+        normals.push(x);
+        normals.push(y);
+        normals.push(z);
+        uvs.push(u);
+        uvs.push(1.0 - v);
+      }
+    }
+
+    for (int lat = 0; lat < latitudeBands; lat++) {
+      for (int lon = 0; lon < longitudeBands; lon++) {
+        int first = lat * (longitudeBands + 1) + lon;
+        int second = first + longitudeBands + 1;
+
+        // skip the triangle that collapses to a line at each pole
+        if (lat != 0) {
+          indices.push(first + 1);
+          indices.push(second);
+          indices.push(first);
+        }
+        if (lat != latitudeBands - 1) {
+          indices.push(first + 1);
+          indices.push(second + 1);
+          indices.push(second);
+        }
+      }
+    }
+
+    this.positions = positions;
+    this.normals = normals;
+    this.uvs = uvs;
+    this.uvs1 = uvs; // uv1 shares uv0
+    this.indices = indices;
+    if (tangents) this.calculateTangents();
+  }
+}
+export constructor SphereGeometry;

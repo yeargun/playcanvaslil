@@ -1,0 +1,26 @@
+// Capsule along the Y axis: a cylinder with hemispherical ends (upstream scene/geometry/capsule-geometry.js).
+
+import { optFloat, optInt, optFlag } from "./geometry.lil";
+import { ConeBaseGeometry, buildCone } from "./cone-base-geometry.lil";
+
+export class CapsuleGeometry extends ConeBaseGeometry {
+  init(JsValue opts = undefined) {
+    super();
+    float radius = 0.3;
+    float height = 1.0;
+    int heightSegments = 1;
+    int sides = 20;
+    bool tangents = false;
+    if (opts !== undefined) {
+      radius = optFloat(opts.radius, 0.3);
+      height = optFloat(opts.height, 1.0);
+      heightSegments = optInt(opts.heightSegments, 1);
+      sides = optInt(opts.sides, 20);
+      tangents = optFlag(opts.calculateTangents);
+    }
+    // The height spans tip to tip, so the cylindrical body is shorter by both cap radii.
+    buildCone(this, radius, radius, height - 2.0 * radius, heightSegments, sides, true);
+    if (tangents) this.calculateTangents();
+  }
+}
+export constructor CapsuleGeometry;
