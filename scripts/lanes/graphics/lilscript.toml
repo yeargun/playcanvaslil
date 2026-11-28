@@ -1,0 +1,27 @@
+# Lane `graphics` iteration build: the lane's LilScript as one ESM module for the redirected tests.
+[policy]
+version = 3
+
+[javascript]
+strip_debug = true
+priority = "size-first"
+assume_pristine_builtins = true
+assume_pure_property_reads = true
+assume_unconstructed_callbacks = true
+
+[language]
+absence = "unified"
+
+[effort]
+level = 4
+
+[objective]
+codecs = "brotli"
+
+[mangle]
+identifiers = true
+properties = true
+pool_strings = true
+
+[execution]
+jobs = 1
