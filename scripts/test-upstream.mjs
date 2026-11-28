@@ -13,7 +13,10 @@ const argv = process.argv.slice(2);
 const baselineMode = argv.includes('--baseline');
 const buildIdx = argv.indexOf('--build');
 const build = resolve(root, buildIdx >= 0 ? argv[buildIdx + 1] : 'dist/playcanvaslil.mjs');
-const only = argv.filter((a, i) => !a.startsWith('--') && argv[i - 1] !== '--build');
+// --also a.js,b.js: redirect these upstream files too (work in progress, not yet `converted` in the ledger).
+const alsoIdx = argv.indexOf('--also');
+const also = alsoIdx >= 0 ? argv[alsoIdx + 1].split(',').filter(Boolean) : [];
+const only = argv.filter((a, i) => !a.startsWith('--') && argv[i - 1] !== '--build' && argv[i - 1] !== '--also');
 const out = join(root, 'test-output');
 mkdirSync(out, { recursive: true });
 
@@ -32,6 +35,7 @@ for (const line of readFileSync(join(root, 'PORT_STATUS.md'), 'utf8').split('\n'
   const m = line.match(/^\| `([^`]+)` \| \d \| [\d,]+ \| (converted|verified) \|/);
   if (m) converted.push(m[1]);
 }
+for (const f of also) if (!converted.includes(f)) converted.push(f);
 const env = { ...process.env };
 const nodeArgs = ['--expose-gc', '--no-warnings'];
 if (!baselineMode && converted.length) {

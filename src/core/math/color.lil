@@ -1,0 +1,140 @@
+// Port of src/core/math/color.js (playcanvas v2.24.2).
+import { Math, Object, parseInt } from "../../host.lil";
+import { clamp } from "./math.lil";
+
+float toByte(float v) { return clamp((v * 255.0).round(), 0.0, 255.0); }
+
+// The sRGB transfer functions (IEC 61966-2-1), which GPUs apply when they sample an sRGB texture
+// or write an sRGB render target, so a color converted here matches theirs exactly
+float srgbToLinear(float c) { return if (c <= 0.04045) { c / 12.92 } else { Math.pow((c + 0.055) / 1.055, 2.4) }; }
+float linearToSrgb(float c) { return if (c <= 0.0031308) { c * 12.92 } else { 1.055 * Math.pow(c, 1.0 / 2.4) - 0.055 }; }
+
+export class Color {
+  float r;
+  float g;
+  float b;
+  float a;
+
+  // `r` may be a 3- or 4-element array, as upstream.
+  init(JsValue r = 0.0, float g = 0.0, float b = 0.0, float a = 1.0) {
+    JsValue length = r["length"];
+    if (length === 3 || length === 4) {
+      JsValue a3 = r[3];
+      a = if (a3 == null) { 1.0 } else { a3 as float };
+      b = r[2] as float;
+      g = r[1] as float;
+      r = r[0];
+    }
+    this.r = r as float;
+    this.g = g;
+    this.b = b;
+    this.a = a;
+  }
+
+  JsValue clone() {
+    JsValue cstr = (this as JsValue).constructor;
+    return new cstr(this.r, this.g, this.b, this.a);
+  }
+
+  Color copy(Color rhs) { this.r = rhs.r; this.g = rhs.g; this.b = rhs.b; this.a = rhs.a; return this; }
+
+  bool equals(Color rhs) { return this.r == rhs.r && this.g == rhs.g && this.b == rhs.b && this.a == rhs.a; }
+
+  Color set(float r, float g, float b, float a = 1.0) { this.r = r; this.g = g; this.b = b; this.a = a; return this; }
+
+  Color lerp(Color lhs, Color rhs, float alpha) {
+    this.r = lhs.r + alpha * (rhs.r - lhs.r);
+    this.g = lhs.g + alpha * (rhs.g - lhs.g);
+    this.b = lhs.b + alpha * (rhs.b - lhs.b);
+    this.a = lhs.a + alpha * (rhs.a - lhs.a);
+    return this;
+  }
+
+  Color linear(Color? src = null) {
+    Color s = src ?? this;
+    this.r = srgbToLinear(s.r);
+    this.g = srgbToLinear(s.g);
+    this.b = srgbToLinear(s.b);
+    this.a = s.a;
+    return this;
+  }
+
+  Color gamma(Color? src = null) {
+    Color s = src ?? this;
+    this.r = linearToSrgb(s.r);
+    this.g = linearToSrgb(s.g);
+    this.b = linearToSrgb(s.b);
+    this.a = s.a;
+    return this;
+  }
+
+  Color mulScalar(float scalar) { this.r *= scalar; this.g *= scalar; this.b *= scalar; return this; }
+
+  Color fromString(string hex) {
+    // ToInt32 of the parsed value, as upstream's byte shifts apply it (NaN gives 0).
+    int i = parseInt(hex.replace(new Regex("#"), "0x"), 16).toInt();
+    float a = 255.0;
+    if (hex.length > 7) a = i & 0xff;
+    int rgb = if (hex.length > 7) { i >> 8 } else { i };
+    this.set(((rgb >> 16) & 0xff) / 255.0, ((rgb >> 8) & 0xff) / 255.0, (rgb & 0xff) / 255.0, a / 255.0);
+    return this;
+  }
+
+  Color fromArray(JsValue arr, int offset = 0) {
+    JsValue v = arr[offset];
+    if (v != null) this.r = v as float;
+    v = arr[offset + 1];
+    if (v != null) this.g = v as float;
+    v = arr[offset + 2];
+    if (v != null) this.b = v as float;
+    v = arr[offset + 3];
+    if (v != null) this.a = v as float;
+    return this;
+  }
+
+  string toString(JsValue alpha, JsValue asArray) {
+    float r = this.r;
+    float g = this.g;
+    float b = this.b;
+    float a = this.a;
+
+    // If any component exceeds 1 (HDR), return the color as an array
+    if (asArray.truthy() || r > 1.0 || g > 1.0 || b > 1.0) {
+      return fixed3(r) + ", " + fixed3(g) + ", " + fixed3(b) + ", " + fixed3(a);
+    }
+
+    // Blue is added unshifted, so a NaN blue makes the sum NaN ("#aN"), as upstream.
+    float rgb = 16777216.0 + (toByte(r).toInt() << 16) + (toByte(g).toInt() << 8) + toByte(b);
+    string s = "#" + string((rgb as JsValue).toString(16)).slice(1);
+    if (alpha === true) {
+      // Number#toString(16): a NaN alpha prints "NaN", as upstream.
+      string h = string((toByte(a) as JsValue).toString(16));
+      if (h.length < 2) h = "0" + h;
+      s += h;
+    }
+    return s;
+  }
+
+  JsValue toArray(JsValue arr = [], int offset = 0, JsValue alpha = true) {
+    arr[offset] = this.r;
+    arr[offset + 1] = this.g;
+    arr[offset + 2] = this.b;
+    if (alpha.truthy()) arr[offset + 3] = this.a;
+    return arr;
+  }
+}
+export constructor Color;
+
+string fixed3(float v) { return string((v as JsValue).toFixed(3)); }
+
+// Upstream `static NAME = Object.freeze(...)`: writable, enumerable, configurable data properties.
+JsValue colorCtor = Color as JsValue;
+colorCtor.BLACK = Object.freeze(new Color(0.0, 0.0, 0.0, 1.0));
+colorCtor.BLUE = Object.freeze(new Color(0.0, 0.0, 1.0, 1.0));
+colorCtor.CYAN = Object.freeze(new Color(0.0, 1.0, 1.0, 1.0));
+colorCtor.GRAY = Object.freeze(new Color(0.5, 0.5, 0.5, 1.0));
+colorCtor.GREEN = Object.freeze(new Color(0.0, 1.0, 0.0, 1.0));
+colorCtor.MAGENTA = Object.freeze(new Color(1.0, 0.0, 1.0, 1.0));
+colorCtor.RED = Object.freeze(new Color(1.0, 0.0, 0.0, 1.0));
+colorCtor.WHITE = Object.freeze(new Color(1.0, 1.0, 1.0, 1.0));
+colorCtor.YELLOW = Object.freeze(new Color(1.0, 1.0, 0.0, 1.0));
