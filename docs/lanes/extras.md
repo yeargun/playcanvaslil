@@ -245,6 +245,45 @@ Until a native form lands, other lanes import the upstream module paths as they 
   - MiniStats frame update;
   - glTF export of a 1k-node scene.
 
+## Porting conventions (round 2, LilScript `2a3ed25d`)
+
+**Layout.** One `.lil` module per upstream file, under a group directory: `src/extras/input/` (platform/input),
+`src/extras/sound/`, `src/extras/net/`, later `src/extras/<extras subdir>/`. Each group has an `index.lil` barrel
+(`import {A} from "./a.lil"; export {A}; export constructor A;`), and `src/extras/index.lil` re-exports the groups.
+A class is published with `export constructor C;` in its own module and again in every barrel.
+
+**Upstream code this lane does not own** comes from the one upstream copy, never an embedded one:
+- Classes to extend or construct (`EventHandler`, `Vec3`, `Mat4`, `URI`, ...): `extern class` in
+  `src/extras/host/core.lil`, put on `globalThis.__pcUpstream` by `src/extras/host/upstream-bridge.js`, and mapped by
+  `[host.javascript]` in `scripts/lanes/extras/dev.toml` (compiler issue C1). Every group imports `host/core.lil`, so
+  each mapping always has its declaration.
+- Plain functions and values (`math`, `platform`, `path`, `now`, `extend`): named exports of the bridge, used with
+  `import extern { now } from "../host/upstream-bridge.js"; extern float now();` in the module that needs them.
+- DOM globals and types: `src/extras/host/dom.lil` (`window` and `document` are read at each use; the test
+  fixtures replace them between tests).
+
+**Language facts that shaped the code:**
+- No `get`/`set` class accessors (threelil's issue 1). A public accessor is installed on the prototype once at module
+  level with `Object.defineProperty`, its getter and setter written as typed-receiver functions.
+- Statics: `(C as JsValue).EVENT_X = "x";` at module level, after `export constructor C;`.
+- `JsValue` has no truthiness yet: `bool(v)`. Numbers leave `JsValue` with `v as int` / `v as float` (trusted view).
+- `match` is an expression with comma-separated arms; int/string matches need a final `_`.
+- No `String.padStart`; integers have `toString(radix)`.
+- Under `field_initialization = "explicit"` a closure capturing `this` in `init` observes `this`, so callback fields
+  need an initializer (`func(JsValue)->void onX = ignoreEvent;`) and are rebound in `init`.
+- Constructor `length` is the count of parameters before the first default: match upstream's arity (surface check).
+- Internal helpers are module functions taking the instance, not methods: every method of a published class lands
+  on its public prototype.
+
+**Each file:** native per the owner's rules (int enums, flat typed state, no string state), upstream event order and
+warnings kept, public names and arity exact. Then:
+1. `node scripts/lanes/extras/set-status.mjs src/<upstream path> module=src/extras/<group>/<file>.lil`
+2. `node scripts/lanes/extras/test-lane.mjs --group <group> --build` (builds behind the shared compiler lock,
+   runs every upstream test file that reaches the redirected files; must report `"differ":0`)
+3. `node test/lanes/extras/surface.mjs --group <group>` (open-world surface: exports, arity, public prototype and
+   static members, instance fields; must report `"problems":0`)
+4. Then `status=converted evidence=<test files>`.
+
 ## Requests to the integrator
 
 1. **Shared constants**: `platform/input/constants.js` (`KEY_*`, `MOUSEBUTTON_*`, `PAD_*`, `XRPAD_*` as
@@ -258,6 +297,9 @@ Until a native form lands, other lanes import the upstream module paths as they 
    upstream classes the lanes extend, plus `[host.javascript]` entries for them in the lane configs. Lanes can then
    write `class Gizmo extends EventHandler` against the upstream class without a second copy.
 4. **`fflate`**: the USDZ exporter needs it as an external package edge, as upstream has it.
+5. **Test port**: `upstream/engine/test/fixtures.mjs` listens on the fixed port 3210, so two lanes' mocha runs on this
+   machine collide (`EADDRINUSE`, no report). `scripts/lanes/extras/test-lane.mjs` waits and retries. A shared fix
+   (a loader-level port override, or one test lock like the compiler lock) belongs in the integrator's runner.
 
 ## Compiler issues
 
