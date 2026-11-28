@@ -1,0 +1,397 @@
+// Port of framework/components/element/markup.js (playcanvas v2.24.3): the `[tag="value" key="value"]...[/tag]`
+// markup of text elements.
+//
+// Upstream scans into a fresh symbol array per token, keeps one `{name, value, attributes, start, end}` bag per
+// tag and resolves overlaps through an object keyed by edge position. Here one reader walks the symbols once:
+// text goes straight into the stripped output, tag words are built as strings, tags are struct-of-arrays indexed
+// by tag id, and edges are visited in position order over int arrays. Only the per-symbol style objects
+// (`tags[i].color.value`, `tags[i].outline.attributes.thickness`, ...) are host objects, because the text element
+// and user code read them.
+
+import { Object } from "../../host.lil";
+
+extern class ConsoleHost { void warn(string message); }
+extern ConsoleHost console;
+
+enum Token: int {
+  Eof = 0,
+  Error = 1,
+  Text = 2,
+  OpenBracket = 3,
+  CloseBracket = 4,
+  Equals = 5,
+  String = 6,
+  Identifier = 7,
+  Whitespace = 8,
+}
+
+// Why a scan or parse stopped. The scanner's problems take precedence in the warning, as upstream's
+// `scanner.error() || parser._error` does.
+enum Problem: int {
+  None = 0,
+  EndInTag = 1,
+  BadCharacter = 2,
+  EndInString = 3,
+  ExpectedIdentifier = 4,
+  ExpectedCloseBracket = 5,
+  NoMatchingTag = 6,
+  ExpectedString = 7,
+  ExpectedEquals = 8,
+  ExpectedCloseOrIdentifier = 9,
+}
+
+string problemText(Problem problem) {
+  if (problem == Problem.EndInTag) return "unexpected end of input reading tag";
+  if (problem == Problem.BadCharacter) return "unrecognized character";
+  if (problem == Problem.EndInString) return "unexpected end of input reading string";
+  if (problem == Problem.ExpectedIdentifier) return "expected identifier";
+  if (problem == Problem.ExpectedCloseBracket) return "expected close bracket";
+  if (problem == Problem.NoMatchingTag) return "failed to find matching tag";
+  if (problem == Problem.ExpectedString) return "expected string";
+  if (problem == Problem.ExpectedEquals) return "expected equals";
+  if (problem == Problem.ExpectedCloseOrIdentifier) return "expected close bracket or identifier";
+  return "null";
+}
+
+// Upstream tests `WHITESPACE_CHARS.indexOf(symbol)`, a substring test, while extending a whitespace run.
+bool continuesWhitespace(string symbol) {
+  return " \t\n\r\u000b\f".indexOf(symbol) != -1;
+}
+
+bool startsWhitespace(string symbol) {
+  return symbol == " " || symbol == "\t" || symbol == "\n" || symbol == "\r" || symbol == "\u000b" || symbol == "\f";
+}
+
+// Upstream's /[\w|/]/ on one-code-unit symbols.
+bool isIdentifierSymbol(string symbol) {
+  if (symbol.length != 1) return false;
+  int c = symbol.codeUnitAt(0);
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 124 || c == 47;
+}
+
+class MarkupReader {
+  string[] symbols;
+  int count;
+  int index;
+  int last;
+  bool inTag;
+  // The stripped, visible symbols: text tokens are stored here directly.
+  string[] visible;
+  int textStart;
+  // The text of the last tag-mode token.
+  string word;
+  Problem scanProblem;
+  Problem parseProblem;
+
+  // Tags in the order their open tag closed, which is start order. End is -1 while the tag is open.
+  string[] tagName;
+  string?[] tagValue;
+  int[] tagStart;
+  int[] tagEnd;
+  // Attributes of tag t are attrKey/attrValue[tagAttrs[t] .. tagAttrs[t + 1]).
+  int[] tagAttrs;
+  string[] attrKey;
+  string[] attrValue;
+
+  init(string[] symbols) {
+    this.symbols = symbols;
+    this.count = symbols.length;
+    this.index = 0;
+    this.last = 0;
+    this.inTag = false;
+    this.visible = [];
+    this.textStart = 0;
+    this.word = "";
+    this.scanProblem = Problem.None;
+    this.parseProblem = Problem.None;
+    this.tagName = [];
+    this.tagValue = [];
+    this.tagStart = [];
+    this.tagEnd = [];
+    this.tagAttrs = [];
+    this.attrKey = [];
+    this.attrValue = [];
+  }
+
+  bool atEnd() {
+    return this.index >= this.count;
+  }
+
+  string current() {
+    return this.symbols[this.index];
+  }
+
+  void storeWord() {
+    this.word = this.word + this.symbols[this.index];
+    this.index++;
+  }
+
+  // Reads the next token, skipping whitespace.
+  Token read() {
+    Token token = this.scan();
+    while (token == Token.Whitespace) token = this.scan();
+    if (token != Token.Eof && token != Token.Error) this.last = this.index;
+    return token;
+  }
+
+  Token scan() {
+    this.word = "";
+    this.textStart = this.visible.length;
+    if (this.atEnd()) return Token.Eof;
+    if (this.inTag) return this.scanTag();
+    return this.scanText();
+  }
+
+  bool hasText() {
+    return this.visible.length > this.textStart;
+  }
+
+  Token textOr(Token otherwise) {
+    if (this.hasText()) return Token.Text;
+    return otherwise;
+  }
+
+  Token scanText() {
+    while (!this.atEnd()) {
+      string symbol = this.current();
+      if (symbol == "[") {
+        this.inTag = true;
+        if (this.hasText()) return Token.Text;
+        return this.scanTag();
+      }
+      if (symbol == "\\") {
+        // `\[` is a literal bracket; any other escape keeps its backslash.
+        this.index++;
+        if (!this.atEnd() && this.current() == "[") {
+          this.visible.push("[");
+          this.index++;
+        } else {
+          this.visible.push("\\");
+        }
+      } else {
+        this.visible.push(symbol);
+        this.index++;
+      }
+    }
+    return this.textOr(Token.Eof);
+  }
+
+  Token scanTag() {
+    if (this.atEnd()) {
+      this.scanProblem = Problem.EndInTag;
+      return Token.Error;
+    }
+    string symbol = this.current();
+    if (symbol == "[") {
+      this.storeWord();
+      return Token.OpenBracket;
+    }
+    if (symbol == "]") {
+      this.storeWord();
+      this.inTag = false;
+      return Token.CloseBracket;
+    }
+    if (symbol == "=") {
+      this.storeWord();
+      return Token.Equals;
+    }
+    if (startsWhitespace(symbol)) {
+      this.storeWord();
+      while (!this.atEnd() && continuesWhitespace(this.current())) this.storeWord();
+      return Token.Whitespace;
+    }
+    if (symbol == "\"") {
+      this.index++;
+      while (!this.atEnd()) {
+        if (this.current() == "\"") {
+          this.index++;
+          return Token.String;
+        }
+        this.storeWord();
+      }
+      this.scanProblem = Problem.EndInString;
+      return Token.Error;
+    }
+    if (!isIdentifierSymbol(symbol)) {
+      this.scanProblem = Problem.BadCharacter;
+      return Token.Error;
+    }
+    this.storeWord();
+    while (!this.atEnd() && isIdentifierSymbol(this.current())) this.storeWord();
+    return Token.Identifier;
+  }
+
+  bool fail(Problem problem) {
+    this.parseProblem = problem;
+    return false;
+  }
+
+  bool parse() {
+    Token token = this.read();
+    while (token != Token.Eof) {
+      if (token == Token.OpenBracket) {
+        if (!this.parseTag()) return false;
+      } else if (token != Token.Text) {
+        // Error, or a token that cannot start markup.
+        return false;
+      }
+      token = this.read();
+    }
+    return true;
+  }
+
+  bool parseTag() {
+    Token token = this.read();
+    if (token != Token.Identifier) return this.fail(Problem.ExpectedIdentifier);
+    string name = this.word;
+
+    if (name.codeUnitAt(0) == 47) {
+      // A close tag ends the innermost open tag of that name.
+      for (int t = this.tagName.length - 1; t >= 0; t--) {
+        if (this.tagEnd[t] == -1 && name == "/" + this.tagName[t]) {
+          this.tagEnd[t] = this.visible.length;
+          if (this.read() != Token.CloseBracket) return this.fail(Problem.ExpectedCloseBracket);
+          return true;
+        }
+      }
+      return this.fail(Problem.NoMatchingTag);
+    }
+
+    int start = this.visible.length;
+    int attrs = this.attrKey.length;
+    string? value = null;
+    token = this.read();
+    if (token == Token.Equals) {
+      if (this.read() != Token.String) return this.fail(Problem.ExpectedString);
+      value = this.word;
+      token = this.read();
+    }
+
+    while (token != Token.CloseBracket) {
+      if (token != Token.Identifier) return this.fail(Problem.ExpectedCloseOrIdentifier);
+      string key = this.word;
+      if (this.read() != Token.Equals) return this.fail(Problem.ExpectedEquals);
+      if (this.read() != Token.String) return this.fail(Problem.ExpectedString);
+      this.attrKey.push(key);
+      this.attrValue.push(this.word);
+      token = this.read();
+    }
+    this.tagName.push(name);
+    this.tagValue.push(value);
+    this.tagStart.push(start);
+    this.tagEnd.push(-1);
+    this.tagAttrs.push(attrs);
+    return true;
+  }
+
+  string warning() {
+    Problem problem = this.scanProblem;
+    if (problem == Problem.None) problem = this.parseProblem;
+    return `Error evaluating markup at #${this.last} (${problemText(problem)})`;
+  }
+
+  int firstUnclosed() {
+    for (int t = 0; t < this.tagEnd.length; t++) {
+      if (this.tagEnd[t] == -1) return t;
+    }
+    return -1;
+  }
+
+  // The style object for the tags on `stack[0 .. depth)`: upstream's combineTags(), a deep merge where later
+  // tags override earlier values and add to their attributes.
+  JsValue combine(Int32Array stack, int depth) {
+    if (depth == 0) return null;
+    JsValue styles = object {};
+    for (int s = 0; s < depth; s++) {
+      int t = stack[s];
+      string name = this.tagName[t];
+      // Upstream builds `{[name]: ...}` with an assignment, so `__proto__` adds no key.
+      if (name != "__proto__") {
+        if (!(Object.hasOwn(styles, name) as bool)) styles[name] = object {};
+        JsValue style = styles[name];
+        string? value = this.tagValue[t];
+        style.value = value;
+        if (!(Object.hasOwn(style, "attributes") as bool)) style.attributes = object {};
+        JsValue attributes = style.attributes;
+        int end = this.attrKey.length;
+        if (t + 1 < this.tagAttrs.length) end = this.tagAttrs[t + 1];
+        for (int a = this.tagAttrs[t]; a < end; a++) attributes[this.attrKey[a]] = this.attrValue[a];
+      }
+    }
+    return styles;
+  }
+
+  // Upstream's resolveMarkupTags(): every tag start and end is an edge; at each edge, in position order, the tags
+  // ending there leave the stack, then the tags starting there join it. The symbols from one edge to the next get
+  // the combined style of the stack; the symbols before the first edge and after the last one get null. A tag that
+  // starts and ends at the same edge joins the stack after the edge's removals, so it stays to the end, as upstream.
+  JsValue[] resolve() {
+    int n = this.visible.length;
+    int tags = this.tagName.length;
+    Uint8Array isEdge = new Uint8Array(n + 1);
+    int lastEdge = 0;
+    for (int t = 0; t < tags; t++) {
+      isEdge[this.tagStart[t]] = 1;
+      isEdge[this.tagEnd[t]] = 1;
+      // Ends are never before starts.
+      if (this.tagEnd[t] > lastEdge) lastEdge = this.tagEnd[t];
+    }
+
+    JsValue[] perSymbol = [];
+    Int32Array stack = new Int32Array(tags);
+    int depth = 0;
+    int nextOpen = 0;
+    JsValue styles = null;
+    for (int p = 0; p <= n; p++) {
+      if (isEdge[p] != 0) {
+        int kept = 0;
+        for (int s = 0; s < depth; s++) {
+          int t = stack[s];
+          if (this.tagEnd[t] != p) {
+            stack[kept] = t;
+            kept++;
+          }
+        }
+        depth = kept;
+        while (nextOpen < tags && this.tagStart[nextOpen] == p) {
+          stack[depth] = nextOpen;
+          depth++;
+          nextOpen++;
+        }
+        // The last edge's style covers no symbol.
+        styles = null;
+        if (p < lastEdge) styles = this.combine(stack, depth);
+      }
+      if (p < n) perSymbol.push(styles);
+    }
+    return perSymbol;
+  }
+}
+
+shape MarkupResult {
+  data string[] symbols;
+  data JsValue tags;
+}
+
+// Upstream evaluateMarkup(): the visible symbols and, per visible symbol, its style object or null. Bad markup
+// warns and returns the input symbols with null tags.
+export MarkupResult evaluate(string[] symbols) {
+  MarkupReader reader = new MarkupReader(symbols);
+  if (!reader.parse()) {
+    console.warn(reader.warning());
+    return MarkupResult{symbols: symbols, tags: null};
+  }
+  int unclosed = reader.firstUnclosed();
+  if (unclosed != -1) {
+    console.warn(`Markup error: found unclosed tag='${reader.tagName[unclosed]}'`);
+    return MarkupResult{symbols: symbols, tags: null};
+  }
+  if (reader.tagName.length == 0) return MarkupResult{symbols: reader.visible, tags: null};
+  return MarkupResult{symbols: reader.visible, tags: reader.resolve()};
+}
+
+export class Markup {}
+export constructor Markup;
+
+// Upstream `static evaluate(symbols)`: a non-enumerable, writable, configurable method.
+Object.defineProperty(Markup as JsValue, "evaluate", object { value: evaluate, writable: true, configurable: true });
