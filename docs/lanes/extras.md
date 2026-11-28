@@ -332,6 +332,45 @@ In the same probe, `this.axis.ordinal` with `X = 0, Y = 1, Z = 2` emitted `funct
 (under `--profile dev`). The max-effort build has not been checked yet. Workaround: don't use `.ordinal` where the
 ABI value is the int you need. Use the declared value instead.
 
+**Round 2: confirmed at `[effort] level = 16`**, with the brotli objective, explicit field initialization and
+property mangling. The following:
+
+```lilscript
+enum Axis: int { X = 0, Y = 1, Z = 2 }
+class Holder { Axis axis; init(int i) { this.axis = Axis.from(i) ?? Axis.Z; } int index() { return this.axis.ordinal; } }
+export constructor Holder;
+```
+
+emits `function b(a){return a===0?0:a===1?1:2}` and `index(){return b(this.axis)}`. Expected: `return this.axis`
+(the ordinal equals the ABI value). The same build emits `Axis.from` as a three-way `===` chain, where
+`a>>>0<3?a:null` would do.
+
+### C3. A typed-array field gets a dead placeholder allocation before its real assignment
+In the same effort-16 probe, a class field `Uint8Array table;`, assigned once in `init` (`this.table = new
+Uint8Array(256);`) under `field_initialization = "explicit"`, emits `this.table=new Uint8Array(0);…this.table=new
+Uint8Array(256)`: one extra allocation per construction, plus bytes. Scalar and enum fields get no placeholder.
+Every input device, gizmo picking table and renderer buffer in this lane has such fields. No workaround in the
+source yet (a field initializer `= new Uint8Array(256)` is the next thing to try).
+
+### C5. Under `absence = "unified"`, a constructor with a defaulted parameter crosses to `JsValue` as a call adapter
+```lilscript
+export class A { int n; init(JsValue e, JsValue o = undefined) { this.n = 1; } }
+export constructor A;
+(A as JsValue).X = "x";
+```
+With `[language] absence = "unified"` (round 2, LilScript `2a3ed25d`, effort 4) this emits
+`function b(a){return function(b,c,d=void 0){return a(b,c,d)}}b(a).X="x"`: the static lands on a fresh wrapper
+function (which also calls the class without `new`), so `A.X` is undefined. Any default value triggers it; with
+`absence = "legacy"` the output is `A.X="x"`. Workaround: the lane build keeps `absence` at its default (`legacy`), as
+`lilscript.toml` does. This is how `Keyboard.EVENT_KEYDOWN` went missing.
+
+### C4. Gaps noted while porting (no workaround needed, listed for the integrator)
+- No `?:`. Write `if (c) { a } else { b }` as an expression.
+- No `String.padStart`.
+- No truthiness on `JsValue`. Write `bool(v)`.
+- No class `get`/`set` accessors (threelil issue 1).
+- `import extern` cannot back an `extern class` (C1).
+
 ## Integrator notes
 
 (none yet)

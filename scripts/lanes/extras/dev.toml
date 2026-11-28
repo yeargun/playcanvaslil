@@ -8,7 +8,9 @@ assume_pure_property_reads=false
 [language]
 char_code_at="number"
 field_initialization="explicit"
-absence="unified"
+# absence stays "legacy" (the default, as in lilscript.toml): "unified" wraps a constructor with defaulted
+# parameters in a call adapter when it crosses to JsValue, so static assignments miss the class (lane issue C5).
+#absence="unified"
 enum_abi="explicit"
 [objective]
 codecs="raw"

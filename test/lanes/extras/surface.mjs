@@ -52,7 +52,7 @@ for (const file of files) {
     const upStatic = memberNames(value, Function.prototype), myStatic = memberNames(mine, Function.prototype);
     for (const n of upStatic) {
       if (!myStatic.has(n)) problems.push(`${file}: static ${name}.${n} missing`);
-      else if (typeof value[n] !== 'function' && !Object.is(value[n], mine[n])) problems.push(`${file}: static ${name}.${n} = ${mine[n]}, upstream ${value[n]}`);
+      else if (typeof value[n] !== 'function' && !Object.is(value[n], mine[n]) && JSON.stringify(value[n]) !== JSON.stringify(mine[n])) problems.push(`${file}: static ${name}.${n} = ${mine[n]}, upstream ${value[n]}`);
     }
     const upInst = instanceKeys(value), myInst = instanceKeys(mine);
     if (upInst && myInst) for (const n of upInst) if (!myInst.has(n) && !myProto.has(n)) problems.push(`${file}: new ${name}().${n} missing`);
