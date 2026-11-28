@@ -1,8 +1,9 @@
 // The audio listener (internal upstream): mirrors its position and orientation onto the context's AudioListener.
-import { Vec3, Mat4, newVec3, newMat4 } from "../host/core.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Mat4 } from "../../core/math/mat4.lil";
 import { AudioContext, AudioListener, ManagerView } from "./web-audio.lil";
+import { Object } from "../../host.lil";
 
-extern JsValue Object;
 
 export class Listener {
   ManagerView _manager;
@@ -11,8 +12,8 @@ export class Listener {
 
   init(JsValue manager) {
     this._manager = manager as ManagerView;
-    this.position = newVec3();
-    this.orientation = newMat4();
+    this.position = new Vec3();
+    this.orientation = new Mat4();
   }
 
   Vec3 getPosition() {

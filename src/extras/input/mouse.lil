@@ -1,10 +1,11 @@
 // Mouse button state, one byte per DOM button index and frame. Upstream grows a boolean array for any index an event
 // reports; the five indices DOM mice report are tracked here, and `update` copies only the first three, as upstream.
-import { EventHandler } from "../host/core.lil";
+import { EventHandler } from "../../core/event-handler.lil";
+import { emit } from "../host/events.lil";
 import { window, document } from "../host/dom.lil";
 import { MouseEvent, isMousePointerLocked } from "./mouse-event.lil";
+import { Object } from "../../host.lil";
 
-extern JsValue Object;
 
 // The window listeners take an options bag (`passive: false`, so wheel handlers may prevent scrolling).
 extern class ListenerTarget {
@@ -221,7 +222,7 @@ void handleUp(Mouse mouse, JsValue event) {
   if (!bool(e.event)) {
     return;
   }
-  mouse.fire("mouseup", e as JsValue);
+  emit(mouse, "mouseup", e as JsValue);
 }
 
 void handleDown(Mouse mouse, JsValue event) {
@@ -230,7 +231,7 @@ void handleDown(Mouse mouse, JsValue event) {
   if (!bool(e.event)) {
     return;
   }
-  mouse.fire("mousedown", e as JsValue);
+  emit(mouse, "mousedown", e as JsValue);
 }
 
 void handleMove(Mouse mouse, JsValue event) {
@@ -244,7 +245,7 @@ void handleMove(Mouse mouse, JsValue event) {
   mouse._lastX = e.x;
   mouse._lastY = e.y;
   mouse._lastPositionValid = !isMousePointerLocked();
-  mouse.fire("mousemove", e as JsValue);
+  emit(mouse, "mousemove", e as JsValue);
 }
 
 void handleWheel(Mouse mouse, JsValue event) {
@@ -252,5 +253,5 @@ void handleWheel(Mouse mouse, JsValue event) {
   if (!bool(e.event)) {
     return;
   }
-  mouse.fire("mousewheel", e as JsValue);
+  emit(mouse, "mousewheel", e as JsValue);
 }

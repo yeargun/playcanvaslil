@@ -1,5 +1,6 @@
 // Touch input on one element: each DOM touch event is re-fired as a TouchEvent.
-import { EventHandler } from "../host/core.lil";
+import { EventHandler } from "../../core/event-handler.lil";
+import { emit } from "../host/events.lil";
 import { DomEventTarget } from "../host/dom.lil";
 import { TouchEvent } from "./touch-event.lil";
 
@@ -72,5 +73,5 @@ export constructor TouchDevice;
 (TouchDevice as JsValue).EVENT_TOUCHCANCEL = "touchcancel";
 
 void dispatch(TouchDevice device, string name, JsValue event) {
-  device.fire(name, new TouchEvent(device as JsValue, event) as JsValue);
+  emit(device, name, new TouchEvent(device as JsValue, event) as JsValue);
 }

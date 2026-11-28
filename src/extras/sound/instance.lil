@@ -1,11 +1,12 @@
 // One playback of a sound: an AudioBufferSourceNode, recreated on every start, feeding a gain node for the volume.
 // The playback position is tracked by hand from context time, because the Web Audio API cannot report it once the
 // playback rate differs from 1. Options and accessor arguments are coerced at the API edge, as upstream does.
-import { EventHandler } from "../host/core.lil";
+import { EventHandler } from "../../core/event-handler.lil";
+import { emit } from "../host/events.lil";
 import { clamp01 } from "./manager.lil";
 import { AudioBuffer, AudioBufferSourceNode, AudioContext, AudioNode, GainNode, ManagerView, SoundView } from "./web-audio.lil";
+import { Object } from "../../host.lil";
 
-extern JsValue Object;
 extern JsValue Number;
 extern JsValue globalThis;
 
@@ -329,7 +330,7 @@ AudioBufferSourceNode sourceOf(SoundInstance instance) {
 
 // Fires a state event, then the matching option callback.
 void fireEvent(SoundInstance instance, string name, JsValue callback) {
-  instance.fire(name, undefined);
+  emit(instance, name);
   if (bool(callback)) {
     callback(instance as JsValue);
   }

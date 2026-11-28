@@ -3,11 +3,12 @@
 // `JsValue`: upstream writes `callback`, `async`, `headers`, `postdata`, `retries` and `retrying` into it, and the
 // protected `_on*` hooks receive it.
 import { URI } from "../host/core.lil";
-import { Math } from "../host/dom.lil";
 
-import extern { extend, math, now, path } from "../host/upstream-bridge.js";
+import { clamp } from "../../core/math/math.lil";
+
+import extern { extend, now, path } from "../host/upstream-bridge.js";
+import { Math, Object } from "../../host.lil";
 extern JsValue extend(JsValue target, JsValue source);
-extern JsValue math;
 extern float now();
 extern JsValue path;
 
@@ -15,7 +16,6 @@ extern JsValue path;
 extern JsValue XMLHttpRequest;
 extern JsValue Document;
 extern JsValue FormData;
-extern JsValue Object;
 extern JsValue JSON;
 
 // `new` on an extern class is refused, so the upstream URI is constructed from the bridge record.
@@ -28,10 +28,8 @@ URI newUri(string url) {
 extern string encodeURIComponent(JsValue value);
 extern void setTimeout(func()->void callback, float delay);
 
-extern class Console {
-  void log(string message);
-}
-extern Console console;
+// `console` is declared by core with a narrower contract; the retry log reaches it through the global.
+extern JsValue globalThis;
 
 extern class Xhr {
   int readyState;
@@ -417,9 +415,9 @@ export class Http {
     if (bool(options.retry) && bool(options.retries < options.maxRetries)) {
       options.retries = (options.retries as float) + 1;
       options.retrying = true;
-      float retryDelay = math.clamp(Math.pow(2.0, options.retries as float) * (httpClass().retryDelay as float), 0,
-        if (bool(options.maxRetryDelay)) { options.maxRetryDelay } else { 5000 }) as float;
-      console.log(`${method}: ${url} - Error ${xhr.status}. Retrying in ${retryDelay} ms`);
+      float maxDelay = if (bool(options.maxRetryDelay)) { options.maxRetryDelay as float } else { 5000.0 };
+      float retryDelay = clamp(Math.pow(2.0, options.retries as float) * (httpClass().retryDelay as float), 0.0, maxDelay);
+      globalThis.console.log(`${method}: ${url} - Error ${xhr.status}. Retrying in ${retryDelay} ms`);
       setTimeout(() => {
         options.retrying = false;
         (this as JsValue).request(method, url, options, options.callback);

@@ -1,6 +1,7 @@
 // Keyboard state, indexed by DOM keyCode. Upstream keys its maps by identifier strings ("Enter", "U+0041"); an
 // identifier is a bijection of its code, so one byte per code and frame holds the same state.
-import { EventHandler } from "../host/core.lil";
+import { EventHandler } from "../../core/event-handler.lil";
+import { emit } from "../host/events.lil";
 import { DomEventTarget, window, document } from "../host/dom.lil";
 import { KeyboardEvent } from "./keyboard-event.lil";
 
@@ -120,7 +121,7 @@ void dispatch(Keyboard keyboard, JsValue event, string name) {
   sharedEvent.key = event.keyCode;
   sharedEvent.element = event.target;
   sharedEvent.event = event;
-  keyboard.fire(name, sharedEvent as JsValue);
+  emit(keyboard, name, sharedEvent as JsValue);
   if (keyboard.preventDefault) {
     event.preventDefault();
   }

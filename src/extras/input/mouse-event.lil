@@ -1,10 +1,10 @@
 // The payload of Mouse events. A new event is built per DOM event, as upstream: listeners may keep it.
 import { document } from "../host/dom.lil";
-import { MouseButton } from "./constants.lil";
+import { MouseButton } from "../../constants/input.lil";
 import { Mouse, buttonPressed } from "./mouse.lil";
+import { Object } from "../../host.lil";
 
 extern JsValue Error;
-extern JsValue Object;
 
 // Read at each call: the page may lock or release the pointer at any time.
 export bool isMousePointerLocked() {

@@ -1,11 +1,13 @@
 // The application's sound manager: owns the lazily created AudioContext, the listener, the master volume and the
 // user suspend state, and unlocks a context the browser starts suspended on the first user input.
-import { EventHandler, Debug } from "../host/core.lil";
+import { EventHandler } from "../../core/event-handler.lil";
+import { Debug } from "../host/core.lil";
+import { emit } from "../host/events.lil";
 import { window } from "../host/dom.lil";
 import { Listener } from "./listener.lil";
 import { AudioBufferSourceNode, AudioContext, ManagerView } from "./web-audio.lil";
+import { Object } from "../../host.lil";
 
-extern JsValue Object;
 extern JsValue globalThis;
 
 const string CONTEXT_STATE_RUNNING = "running";
@@ -56,7 +58,7 @@ export class SoundManager extends EventHandler {
   }
 
   void destroy() {
-    this.fire("destroy", undefined);
+    emit(this, "destroy");
     AudioContext? context = this._context;
     if (context != null) {
       removeUnlockListeners(this);
@@ -110,7 +112,7 @@ void resumeContext(SoundManager manager) {
     source.start(0);
     source.onended = (JsValue event) => {
       source.disconnect(0 as JsValue);
-      manager.fire("resume", undefined);
+      emit(manager, "resume");
     };
   }, (JsValue e) => {
     Debug.error(`Attempted to resume the AudioContext on SoundManager.resume(), but it was rejected ${e}`);
@@ -125,7 +127,7 @@ void suspendContext(SoundManager manager) {
     return;
   }
   context.suspend().then((JsValue result) => {
-    manager.fire("suspend", undefined);
+    emit(manager, "suspend");
   }, (JsValue e) => {
     Debug.error(`Attempted to suspend the AudioContext on SoundManager.suspend(), but it was rejected ${e}`);
   }).catch((JsValue e) => {
@@ -159,7 +161,7 @@ Object.defineProperty(prototype, "volume", object {
   set: (this SoundManager self, float volume) => {
     float clamped = clamp01(volume);
     self._volume = clamped;
-    self.fire("volumechange", clamped);
+    emit(self, "volumechange", clamped);
   },
   configurable: true
 });
