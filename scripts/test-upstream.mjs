@@ -14,6 +14,7 @@ import { createServer } from 'node:net';
 import { resolve, join, relative } from 'node:path';
 import { laneOf, laneStatus } from './lib/lanes.mjs';
 import { acquire } from './lib/lock.mjs';
+import { exportNames } from './lib/export-names.mjs';
 
 const root = resolve(new URL('..', import.meta.url).pathname);
 const engine = join(root, 'upstream/engine');
@@ -47,6 +48,21 @@ for (const line of readFileSync(join(root, 'PORT_STATUS.md'), 'utf8').split('\n'
 }
 if (lane) for (const [f, v] of laneStatus(root, lane)) if (v.status !== 'todo' && !converted.includes(f)) converted.push(f);
 for (const f of also) if (!converted.includes(f)) converted.push(f);
+// A lane may mark a file converted before its barrel publishes it (the lane build still uses a lane-local entry).
+// Such a file is not in the package yet: it stays upstream here and is listed, instead of failing the whole run.
+const notInPackage = [];
+if (!baselineMode && existsSync(build)) {
+  const built = exportNames(build);
+  const pub = new Set(JSON.parse(readFileSync(join(root, 'test/upstream-exports.json'), 'utf8')).exports ?? []);
+  for (const f of [...converted]) {
+    if (also.includes(f)) continue;
+    const names = [...exportNames(join(engine, f))];
+    const publicOnes = names.filter((n) => pub.has(n));
+    const wired = publicOnes.length ? publicOnes.every((n) => built.has(n)) : names.some((n) => built.has(n));
+    if (!wired) { notInPackage.push(f); converted.splice(converted.indexOf(f), 1); }
+  }
+  if (notInPackage.length) console.log(`not in the package yet (lane-converted, barrel does not export them; kept upstream): ${notInPackage.length}\n  ${notInPackage.join('\n  ')}`);
+}
 const env = { ...process.env };
 const nodeArgs = ['--expose-gc', '--no-warnings'];
 if (!baselineMode && converted.length) {
@@ -94,7 +110,7 @@ for (const t of run.pending) status.set(t.fullTitle + ' @ ' + relative(engine, t
 for (const t of run.failures) status.set(t.fullTitle + ' @ ' + relative(engine, t.file ?? ''), 'failed');
 const count = (s) => [...status.values()].filter((v) => v === s).length;
 const summary = { files: files.length, tests: status.size, passed: count('passed'), failed: count('failed'),
-  pending: count('pending'), redirectedFiles: baselineMode ? 0 : converted.length, seconds: +seconds.toFixed(1) };
+  pending: count('pending'), redirectedFiles: baselineMode ? 0 : converted.length, notInPackage: notInPackage.length, seconds: +seconds.toFixed(1) };
 console.log(JSON.stringify(summary));
 
 const baselinePath = join(root, 'test/upstream-baseline.json');

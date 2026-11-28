@@ -1,0 +1,24 @@
+// Port of src/core/guid.js (playcanvas v2.24.3).
+import { Math } from "../host.lil";
+
+const string HEX = "0123456789abcdef";
+
+export string createGuid() {
+  string out = "";
+  for (int i = 0; i < 36; i++) {
+    if (i == 8 || i == 13 || i == 18 || i == 23) {
+      out += "-";
+    } else if (i == 14) {
+      out += "4";
+    } else {
+      int r = (Math.random() * 16.0).toInt();
+      int v = if (i == 19) { (r & 3) | 8 } else { r };
+      out += HEX.slice(v, v + 1);
+    }
+  }
+  return out;
+}
+
+export JsValue guid = object {
+  create: createGuid
+};

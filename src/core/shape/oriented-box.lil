@@ -1,0 +1,59 @@
+// Port of src/core/shape/oriented-box.js (playcanvas v2.24.3).
+import { defAccessor } from "../../host.lil";
+import { Mat4 } from "../math/mat4.lil";
+import { Vec3 } from "../math/vec3.lil";
+import { BoundingBox } from "./bounding-box.lil";
+import { BoundingSphere } from "./bounding-sphere.lil";
+import { Ray } from "./ray.lil";
+
+Ray tmpRay = new Ray();
+Vec3 tmpVec3 = new Vec3();
+BoundingSphere tmpSphere = new BoundingSphere();
+Mat4 tmpMat4 = new Mat4();
+
+export class OrientedBox {
+  Vec3 halfExtents;
+  Mat4 _modelTransform;
+  Mat4 _worldTransform;
+  BoundingBox _aabb;
+
+  init(Mat4? worldTransform = null, Vec3? halfExtents = null) {
+    Vec3 h = new Vec3(0.5, 0.5, 0.5);
+    if (halfExtents != null) { h.x = halfExtents.x; h.y = halfExtents.y; h.z = halfExtents.z; }
+    this.halfExtents = h;
+    Mat4 wt = worldTransform ?? new Mat4();
+    this._modelTransform = (wt.clone() as Mat4).invert();
+    this._worldTransform = wt.clone() as Mat4;
+    this._aabb = new BoundingBox(new Vec3(), h);
+  }
+
+  bool intersectsRay(Ray ray, Vec3? point = null) {
+    this._modelTransform.transformPoint(ray.origin, tmpRay.origin);
+    this._modelTransform.transformVector(ray.direction, tmpRay.direction);
+    if (point != null) {
+      bool result = this._aabb._intersectsRay(tmpRay, point);
+      tmpMat4.copy(this._modelTransform).invert().transformPoint(point, point);
+      return result;
+    }
+    return this._aabb._fastIntersectsRay(tmpRay);
+  }
+
+  bool containsPoint(Vec3 point) {
+    this._modelTransform.transformPoint(point, tmpVec3);
+    return this._aabb.containsPoint(tmpVec3);
+  }
+
+  bool intersectsBoundingSphere(BoundingSphere sphere) {
+    this._modelTransform.transformPoint(sphere.center, tmpSphere.center);
+    tmpSphere.radius = sphere.radius;
+    return this._aabb.intersectsBoundingSphere(tmpSphere);
+  }
+}
+export constructor OrientedBox;
+
+defAccessor((OrientedBox as JsValue).prototype, "worldTransform",
+  (this OrientedBox self) => self._worldTransform,
+  (this OrientedBox self, Mat4 value) => {
+    self._worldTransform.copy(value);
+    self._modelTransform.copy(value).invert();
+  });

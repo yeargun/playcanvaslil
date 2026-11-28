@@ -1,22 +1,5 @@
-// Upstream core modules this lane uses that are not native yet, bound to their one upstream copy through
-// "./upstream-bridge.js". Native core classes (EventHandler, Vec3, Mat4, ...) are imported from src/core directly.
-import extern "./upstream-bridge.js";
-
-// Upstream `Debug` (static methods): its warnings and errors are part of the debug build's behaviour.
-import extern { Debug } from "./upstream-bridge.js";
-export extern class DebugLog {
-  void warn(string message);
-  void warnOnce(string message);
-  void error(string message);
-}
-export extern DebugLog Debug;
-
-// Upstream `URI`, constructed from the bridge record (`new` on an extern class is refused, compiler issue C1).
-export extern class URI {
-  string path;
-  string? query;
-  init(string uri);
-  string toString();
-  JsValue getQuery();
-  void setQuery(JsValue params);
-}
+// Core classes this lane extends or constructs. Converted ones are re-exported natively.
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Mat4 } from "../../core/math/mat4.lil";
+export { EventHandler, emit, Vec3, Mat4 };

@@ -1,0 +1,59 @@
+// Port of src/core/ref-counted-key-cache.js (playcanvas v2.24.3).
+import { RefCountedObject } from "./ref-counted-object.lil";
+
+class CacheEntry extends RefCountedObject {
+  JsValue object;
+
+  init(JsValue obj) {
+    super();
+    this.object = obj;
+    this.incRefCount();
+  }
+}
+
+export class RefCountedKeyCache {
+  JsValue cache;
+
+  init() {
+    this.cache = new Map<JsValue, CacheEntry>();
+  }
+
+  void destroy() {
+    this.cache.forEach((JsValue entry) => {
+      JsValue obj = (entry as CacheEntry).object;
+      if (obj.truthy()) obj.destroy();
+    });
+    this.cache.clear();
+  }
+
+  void clear() {
+    this.cache.clear();
+  }
+
+  JsValue get(JsValue key) {
+    JsValue raw = this.cache.get(key);
+    if (raw.truthy()) {
+      CacheEntry entry = raw as CacheEntry;
+      entry.incRefCount();
+      return entry.object;
+    }
+    return null;
+  }
+
+  void set(JsValue key, JsValue obj) {
+    this.cache.set(key, new CacheEntry(obj));
+  }
+
+  void release(JsValue key) {
+    JsValue raw = this.cache.get(key);
+    if (raw.truthy()) {
+      CacheEntry entry = raw as CacheEntry;
+      entry.decRefCount();
+      if (entry._refCount == 0) {
+        this.cache.delete(key);
+        if (entry.object.truthy()) entry.object.destroy();
+      }
+    }
+  }
+}
+export constructor RefCountedKeyCache;

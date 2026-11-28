@@ -1,0 +1,67 @@
+// Port of src/core/sorted-loop-array.js (playcanvas v2.24.3).
+export class SortedLoopArray {
+  JsValue[] items;
+  int length;
+  int loopIndex;
+  string _sortBy;
+  func(JsValue, JsValue)->float _sortHandler;
+
+  init(JsValue args) {
+    this.items = [];
+    this.length = 0;
+    this.loopIndex = -1;
+    string sb = args.sortBy as string;
+    this._sortBy = sb;
+    this._sortHandler = (JsValue a, JsValue b) => (a[sb] as float) - (b[sb] as float);
+  }
+
+  int _binarySearch(JsValue item) {
+    int left = 0;
+    int right = this.items.length - 1;
+    string sb = this._sortBy;
+    float search = item[sb] as float;
+    while (left <= right) {
+      int middle = (left + right) >> 1;
+      float current = this.items[middle][sb] as float;
+      if (current <= search) left = middle + 1;
+      else if (current > search) right = middle - 1;
+    }
+    return left;
+  }
+
+  float _doSort(JsValue a, JsValue b) {
+    string sb = this._sortBy;
+    return (a[sb] as float) - (b[sb] as float);
+  }
+
+  void insert(JsValue item) {
+    int index = this._binarySearch(item);
+    JsValue[] arr = this.items;
+    int len = arr.length;
+    arr.push(item);
+    for (int j = len; j > index; j--) arr[j] = arr[j - 1];
+    arr[index] = item;
+    this.length++;
+    if (this.loopIndex >= index) this.loopIndex++;
+  }
+
+  void append(JsValue item) {
+    this.items.push(item);
+    this.length++;
+  }
+
+  void remove(JsValue item) {
+    int idx = this.items.indexOf(item);
+    if (idx < 0) return;
+    this.items.splice(idx, 1);
+    this.length--;
+    if (this.loopIndex >= idx) this.loopIndex--;
+  }
+
+  void sort() {
+    JsValue current = if (this.loopIndex >= 0) { this.items[this.loopIndex] } else { null };
+    (this.items as JsValue).sort(this._sortHandler);
+    if (current !== null) this.loopIndex = this.items.indexOf(current);
+  }
+}
+export constructor SortedLoopArray;

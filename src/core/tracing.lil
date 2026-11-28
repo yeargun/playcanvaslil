@@ -1,0 +1,19 @@
+// Port of src/core/tracing.js (playcanvas v2.24.3).
+import { defMethod } from "../host.lil";
+
+Set<string> traceChannels = new Set();
+
+export class Tracing {}
+export constructor Tracing;
+
+void tracingSet(string channel, bool enabled = true) {
+  if (enabled) traceChannels.add(channel);
+  else traceChannels.delete(channel);
+}
+bool tracingGet(string channel) { return traceChannels.has(channel); }
+
+JsValue tracingCtor = Tracing as JsValue;
+tracingCtor._traceChannels = traceChannels;
+tracingCtor.stack = false;
+defMethod(tracingCtor, "set", tracingSet);
+defMethod(tracingCtor, "get", tracingGet);

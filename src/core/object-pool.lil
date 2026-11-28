@@ -1,0 +1,37 @@
+// Port of src/core/object-pool.js (playcanvas v2.24.3).
+export class ObjectPool {
+  JsValue _constructor;
+  JsValue[] _pool;
+  int _count;
+
+  init(JsValue constructorFunc, int size) {
+    this._constructor = constructorFunc;
+    this._pool = [];
+    this._count = 0;
+    this._resize(size);
+  }
+
+  void _resize(int size) {
+    JsValue[] pool = this._pool;
+    JsValue ctor = this._constructor;
+    if (size > pool.length) {
+      for (int i = pool.length; i < size; i++) {
+        pool.push(new ctor());
+      }
+    }
+  }
+
+  JsValue allocate() {
+    if (this._count >= this._pool.length) {
+      this._resize(this._pool.length * 2);
+    }
+    int idx = this._count;
+    this._count = idx + 1;
+    return this._pool[idx];
+  }
+
+  void freeAll() {
+    this._count = 0;
+  }
+}
+export constructor ObjectPool;

@@ -1,0 +1,19 @@
+// Port of src/core/core.js (playcanvas v2.24.3).
+import { Array } from "../host.lil";
+
+export const string version = "2.24.3";
+export const string revision = "2e89103f4";
+
+export JsValue extend(JsValue target, JsValue ex) {
+  for (string prop in ex) {
+    JsValue copy = ex[prop];
+    if (copy instanceof Array) {
+      target[prop] = extend([], copy);
+    } else if (copy.truthy() && typeof copy === "object") {
+      target[prop] = extend(object {}, copy);
+    } else {
+      target[prop] = copy;
+    }
+  }
+  return target;
+}
