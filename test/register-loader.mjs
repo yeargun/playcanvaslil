@@ -1,3 +1,3 @@
-import { register } from "node:module";
+import { register } from 'node:module';
 
-register("./redirect-loader.mjs", import.meta.url);
+register('./redirect-loader.mjs', import.meta.url);

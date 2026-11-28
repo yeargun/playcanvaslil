@@ -1,0 +1,131 @@
+// Original-build lanes: upstream `playcanvas` (src/index.js at the submodule tag) bundled and minified by
+// Vite 8 (Rolldown + Oxc minifier), Rolldown alone, esbuild, Terser and Oxc, plus the shipped
+// build/playcanvas.min.mjs from the npm package. Every lane starts from the same release-transformed source
+// tree: upstream's own transform pipeline (utils/plugins/esbuild-transform-pipeline.mjs) with the release
+// options of utils/esbuild-build-target.mjs (jscc rel values, Debug strip list, shader chunk compaction,
+// doc-comment stripping). Console calls are kept (behaviour-preserving); the shipped min.mjs drops them.
+//   node scripts/build-original.mjs     -> comparison/original/*.mjs + reports/original-lanes.json
+import { readFileSync, writeFileSync, mkdirSync, rmSync, copyFileSync } from 'node:fs';
+import { resolve, dirname, join, relative } from 'node:path';
+import { createHash } from 'node:crypto';
+import { gzipSync, brotliCompressSync, constants } from 'node:zlib';
+import { pathToFileURL } from 'node:url';
+import { parse } from 'acorn';
+import { simple } from 'acorn-walk';
+
+const root = resolve(new URL('..', import.meta.url).pathname);
+const engine = join(root, 'upstream/engine');
+const pkg = (p) => JSON.parse(readFileSync(join(root, 'node_modules', p, 'package.json'), 'utf8')).version;
+const upstreamVersion = JSON.parse(readFileSync(join(engine, 'package.json'), 'utf8')).version;
+process.env.ENGINE_BUILD_REVISION ??= 'c46a3cf73';
+process.chdir(engine); // upstream's version helper reads the submodule's package.json via git
+const { applyTransforms, createStripTransform } = await import(pathToFileURL(join(engine, 'utils/plugins/esbuild-transform-pipeline.mjs')).href);
+const { version, revision } = await import(pathToFileURL(join(engine, 'utils/rollup-version-revision.mjs')).href);
+process.chdir(root);
+
+const target = readFileSync(join(engine, 'utils/esbuild-build-target.mjs'), 'utf8');
+const STRIP = [...target.match(/const STRIP_FUNCTIONS = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+const EXTERNAL = ['node:worker_threads', 'url'];
+const TARGET = 'es2022';
+
+// 1. Release source tree.
+const tree = join(root, '.tmp/original-src');
+rmSync(tree, { recursive: true, force: true });
+const strip = createStripTransform(STRIP);
+const opts = { jsccValues: { _CURRENT_SDK_VERSION: version, _CURRENT_SDK_REVISION: revision }, jsccKeepLines: false,
+  strip, processShaders: true, dynamicImportLegacy: false, dynamicImportSuppress: true, stripComments: true, importMetaUrl: null };
+const seen = new Set();
+const stack = [join(engine, 'src/index.js')];
+while (stack.length) {
+  const f = stack.pop();
+  if (seen.has(f)) continue;
+  seen.add(f);
+  const src = readFileSync(f, 'utf8');
+  simple(parse(src, { ecmaVersion: 'latest', sourceType: 'module' }), Object.fromEntries(
+    ['ImportDeclaration', 'ExportNamedDeclaration', 'ExportAllDeclaration', 'ImportExpression'].map((t) => [t, (n) => {
+      const s = n.source?.value;
+      if (typeof s === 'string' && s.startsWith('.')) stack.push(resolve(dirname(f), s));
+    }])));
+  const outFile = join(tree, relative(engine, f));
+  mkdirSync(dirname(outFile), { recursive: true });
+  writeFileSync(outFile, applyTransforms(src, opts, f));
+}
+const entry = join(tree, 'src/index.js');
+
+// 2. Lanes.
+const outDir = join(root, 'comparison/original');
+rmSync(outDir, { recursive: true, force: true });
+mkdirSync(outDir, { recursive: true });
+const esbuild = await import('esbuild');
+const link = async () => (await esbuild.build({ entryPoints: [entry], bundle: true, write: false, format: 'esm', target: TARGET,
+  external: EXTERNAL, legalComments: 'none', logLevel: 'silent' })).outputFiles[0].text;
+
+const lanes = {
+  async vite(file) {
+    const { build } = await import('vite');
+    const dir = join(root, '.tmp/original-vite');
+    await build({ configFile: false, logLevel: 'silent', root: tree, publicDir: false,
+      build: { outDir: dir, emptyOutDir: true, target: TARGET, minify: 'oxc', modulePreload: false, reportCompressedSize: false,
+        rolldownOptions: { input: entry, preserveEntrySignatures: 'strict', external: EXTERNAL,
+          output: { format: 'es', entryFileNames: 'vite.mjs', codeSplitting: false } } } });
+    copyFileSync(join(dir, 'vite.mjs'), file);
+  },
+  async rolldown(file) {
+    const { rolldown } = await import('rolldown');
+    const b = await rolldown({ input: entry, external: EXTERNAL, logLevel: 'silent' });
+    const { output } = await b.generate({ format: 'es', minify: true, codeSplitting: false });
+    writeFileSync(file, output[0].code);
+  },
+  async esbuild(file) {
+    const r = await esbuild.build({ entryPoints: [entry], bundle: true, write: false, format: 'esm', target: TARGET,
+      external: EXTERNAL, legalComments: 'none', minify: true, logLevel: 'silent' });
+    writeFileSync(file, r.outputFiles[0].text);
+  },
+  async terser(file) {
+    const { minify } = await import('terser');
+    const r = await minify(await link(), { module: true, ecma: 2020, compress: { passes: 2 }, mangle: true, format: { comments: false } });
+    writeFileSync(file, r.code);
+  },
+  async oxc(file) {
+    const { minify } = await import('oxc-minify');
+    const r = await minify('playcanvas.mjs', await link(), { module: true, compress: { target: TARGET }, mangle: { toplevel: true }, codegen: { removeWhitespace: true } });
+    if (r.errors?.length) throw new Error(JSON.stringify(r.errors[0]));
+    writeFileSync(file, r.code);
+  },
+  async shipped(file) {
+    copyFileSync(join(root, 'node_modules/playcanvas/build/playcanvas.min.mjs'), file);
+  },
+};
+const tools = { vite: ['Vite (Rolldown + Oxc)', `vite ${pkg('vite')}`], rolldown: ['Rolldown', `rolldown ${pkg('rolldown')}`],
+  esbuild: ['esbuild', `esbuild ${pkg('esbuild')}`], terser: ['Terser', `esbuild ${pkg('esbuild')} link + terser ${pkg('terser')}`],
+  oxc: ['Oxc', `esbuild ${pkg('esbuild')} link + oxc-minify ${pkg('oxc-minify')}`],
+  shipped: ['shipped playcanvas.min.mjs', `playcanvas@${pkg('playcanvas')} build/playcanvas.min.mjs (drops console)`] };
+
+const expected = JSON.parse(readFileSync(join(root, 'test/upstream-exports.json'), 'utf8')).exports;
+const sizes = (buf) => ({ raw: buf.length, gzip9: gzipSync(buf, { level: 9 }).length,
+  brotli11: brotliCompressSync(buf, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: buf.length } }).length });
+const results = [];
+for (const [name, run] of Object.entries(lanes)) {
+  const file = join(outDir, `${name}.mjs`);
+  const t0 = performance.now();
+  await run(file);
+  const buildSeconds = (performance.now() - t0) / 1000;
+  const buf = readFileSync(file);
+  const keys = Object.keys(await import(pathToFileURL(file).href + '?v=' + Date.now())).sort();
+  const missing = expected.filter((k) => !keys.includes(k));
+  results.push({ lane: name, tool: tools[name][0], version: tools[name][1], artifact: relative(root, file),
+    sizes: sizes(buf), sha256: createHash('sha256').update(buf).digest('hex'), buildSeconds: +buildSeconds.toFixed(3),
+    exports: keys.length, missingExports: missing });
+  const r = results.at(-1);
+  console.log(`${name.padEnd(9)} raw ${r.sizes.raw} gzip ${r.sizes.gzip9} brotli ${r.sizes.brotli11} ${r.buildSeconds}s exports ${keys.length} missing ${missing.length}`);
+}
+const best = Object.fromEntries(['raw', 'gzip9', 'brotli11'].map((m) => {
+  const r = results.reduce((a, b) => (b.sizes[m] < a.sizes[m] ? b : a));
+  return [m, { lane: r.lane, bytes: r.sizes[m] }];
+}));
+mkdirSync(join(root, 'reports'), { recursive: true });
+writeFileSync(join(root, 'reports/original-lanes.json'), JSON.stringify({ measuredAt: new Date().toISOString(),
+  upstream: `playcanvas@${upstreamVersion}`, revision, entry: 'src/index.js', target: TARGET,
+  transforms: 'upstream release pipeline (jscc rel, strip ' + STRIP.length + ' Debug functions, shader chunk compaction, doc-comment strip)',
+  sourceFiles: seen.size, lanes: results, best }, null, 1) + '\n');
+console.log('best', JSON.stringify(best));
