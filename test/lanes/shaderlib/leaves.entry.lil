@@ -16,13 +16,19 @@ import { LitMaterialOptions } from "../../../src/shaderlib/lit-material-options"
 import { MaterialProperty, convertBoolean, convertColorToLinear, convertFloat } from "../../../src/shaderlib/material-property";
 import { MaterialUniformBufferLayout, getMaterialLayout, getMaterialLayoutKey } from "../../../src/shaderlib/material-uniform-buffer-layout";
 import { shaderGeneratorShader } from "../../../src/shaderlib/shader-generator-shader";
+import { ShaderChunkMap } from "../../../src/shaderlib/shader-chunk-map";
+import { validateUserChunks } from "../../../src/shaderlib/chunk-validation";
+import { LitShader } from "../../../src/shaderlib/lit-shader";
+import { lit } from "../../../src/shaderlib/lit";
+import { particle } from "../../../src/shaderlib/particle";
+import { standard, _matTex2D } from "../../../src/shaderlib/standard";
 
 export {
   ChunkUtils, ShaderPass, ShaderPassInfo, CameraShaderParams, ShaderChunks, getProgramLibrary,
   setProgramLibrary, ShaderGenerator, LitOptionsUtils, LitShaderOptions, ProgramLibrary, ShaderUtils, createShader,
   createShaderFromCode, StandardMaterialOptions, LitMaterialOptions, MaterialProperty, convertBoolean,
   convertColorToLinear, convertFloat, MaterialUniformBufferLayout, getMaterialLayout, getMaterialLayoutKey,
-  shaderGeneratorShader
+  shaderGeneratorShader, ShaderChunkMap, validateUserChunks, LitShader, lit, particle, standard, _matTex2D
 };
 export constructor ShaderPass;
 export constructor ShaderPassInfo;
@@ -38,3 +44,5 @@ export constructor StandardMaterialOptions;
 export constructor LitMaterialOptions;
 export constructor MaterialProperty;
 export constructor MaterialUniformBufferLayout;
+export constructor ShaderChunkMap;
+export constructor LitShader;

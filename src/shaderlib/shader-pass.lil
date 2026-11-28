@@ -5,10 +5,9 @@
 
 // external upstream modules first: a single-file build evaluates them before any initializer
 import { DeviceCache } from "./upstream";
+import { Object } from "../host";
 import { LightType, ShaderPassKind } from "../constants/scene";
 import { lightTypeNames, shadowTypeNames, isVsmShadow } from "./scene-constants";
-
-extern JsValue Object;
 
 export class ShaderPassInfo {
   int index;
@@ -108,9 +107,8 @@ export class ShaderPass {
     return this.passesIndexed[index];
   }
 
-  // undefined, not null, for an unknown name, as upstream's Map lookup (needs absence = "unified")
-  ShaderPassInfo | undefined getByName(string name) {
-    return this.passesNamed.get(name);
+  JsValue getByName(string name) {
+    return (this.passesNamed as JsValue).get(name);
   }
 }
 export constructor ShaderPass;

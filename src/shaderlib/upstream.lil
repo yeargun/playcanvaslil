@@ -4,21 +4,9 @@
 // dynamic values.
 
 import extern { DeviceCache } from "../../upstream/engine/src/platform/graphics/device-cache.js";
-
 export extern JsValue DeviceCache;
 
-// ShaderChunkMap extends the host `Map`, which a LilScript class cannot do yet (lane doc, C6).
-import extern { ShaderChunkMap } from "../../upstream/engine/src/scene/shader-lib/shader-chunk-map.js";
-
-export extern JsValue ShaderChunkMap;
-
-// Debug output (deprecation and warning messages, once per message as upstream). The lane calls
-// it only through `debug` declarations (./debug.lil), which release builds strip.
-import extern { Debug } from "../../upstream/engine/src/core/debug.js";
-
-export extern JsValue Debug;
-
-// Graphics lane, not converted yet.
+// Graphics lane, not converted yet (switched to native src/graphics/* during Wave A merge).
 import extern { Shader } from "../../upstream/engine/src/platform/graphics/shader.js";
 import extern { ShaderDefinitionUtils } from "../../upstream/engine/src/platform/graphics/shader-definition-utils.js";
 import extern { UniformBufferFormat, UniformFormat } from "../../upstream/engine/src/platform/graphics/uniform-buffer-format.js";

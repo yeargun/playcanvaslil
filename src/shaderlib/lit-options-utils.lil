@@ -5,10 +5,9 @@
 // own to the options, so it reads the options dynamically. The program generators build it only on
 // a variant cache miss.
 
+import { Object } from "../host";
 import { LightType } from "../constants/scene";
 import { sortNames } from "./sort";
-
-extern JsValue Object;
 
 /** The key of the lights in their slots, as upstream (`lights:` then `slot:key,` per light). */
 export string generateLightsKey(JsValue options) {

@@ -2,6 +2,7 @@
 // shaders (GLSL/WGSL selection, chunk includes, caching by unique name), plus the defines every
 // material shader starts from.
 
+import { Object } from "../host";
 import { Shader, ShaderDefinitionUtils } from "./upstream";
 import { SHADERLANGUAGE_GLSL, SHADERLANGUAGE_WGSL } from "../constants/graphics";
 import { ShaderDef } from "../constants/scene";
@@ -11,8 +12,6 @@ import { shaderPassOf } from "./shader-pass";
 import { chunksOf } from "./shader-chunks";
 import { copyMap, mergeMaps } from "./maps";
 import { deprecated, removed } from "./debug";
-
-extern JsValue Object;
 
 // the generator of an existing shader's definition: the same shader, processed differently
 class ShaderGeneratorPassThrough extends ShaderGenerator {

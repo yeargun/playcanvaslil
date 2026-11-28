@@ -4,14 +4,13 @@
 // `options` is built by ShaderMaterial (still upstream): `shaderDesc` (the user's shader
 // description), `defines`, `shaderChunks` and the mesh flags.
 
+import { Object } from "../host";
 import { ShaderDefinitionUtils } from "./upstream";
 import { SEMANTIC_ATTR15, SEMANTIC_BLENDINDICES, SEMANTIC_BLENDWEIGHT, SHADERLANGUAGE_GLSL, SHADERLANGUAGE_WGSL } from "../constants/graphics";
-import { hashCode } from "./hash";
+import { hashCode } from "../core/hash";
 import { ShaderGenerator, definesHash } from "./shader-generator";
 import { chunksOf } from "./shader-chunks";
 import { copyMap, mergeMaps } from "./maps";
-
-extern JsValue Object;
 
 // hash of an optional shader source: 0 when absent or empty
 int sourceHash(JsValue code) {

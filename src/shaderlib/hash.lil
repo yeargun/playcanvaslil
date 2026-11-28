@@ -8,7 +8,7 @@ export int hashStep(int hash, int value) {
 
 /** Continues `hash` over the code units of `text`. */
 export int hashText(int hash, string text) {
-  for (int i = 0; i < text.length; i++) hash = hashStep(hash, text.charCodeAt(i));
+  for (int i = 0; i < text.length; i++) hash = hashStep(hash, text.codeUnitAt(i));
   return hash;
 }
 

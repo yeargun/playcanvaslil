@@ -2,14 +2,14 @@
 // as upstream's release build strips `Debug.*`; development builds forward to upstream's `Debug`,
 // so messages, their once-only filtering and their order stay upstream's.
 
-import { Debug } from "./upstream";
+import { Debug } from "../core/debug";
 
 export debug void deprecated(string message) {
-  Debug.deprecated(message);
+  (Debug as JsValue).deprecated(message);
 }
 
 export debug void warn(string message) {
-  Debug.warn(message);
+  (Debug as JsValue).warn(message);
 }
 
 /** Keeps a generated shader's key strings on it, for inspection in development builds. */
@@ -19,5 +19,5 @@ export debug void attachShaderKeys(JsValue shader, string generationKey, string 
 }
 
 export debug void removed(string message) {
-  Debug.removed(message);
+  (Debug as JsValue).removed(message);
 }
