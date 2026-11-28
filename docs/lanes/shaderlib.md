@@ -1,18 +1,31 @@
 # Lane `shaderlib`
 
-Owns upstream (v2.24.2) `src/scene/shader-lib/**`, `src/scene/materials/**`, `src/scene/shader-pass.js`
-and `src/scene/camera-shader-params.js`: 565 files, 1,342,638 bytes. LilScript lives in `src/shaderlib/`.
+Owns upstream (v2.24.3, the latest stable release) `src/scene/shader-lib/**`, `src/scene/materials/**`, `src/scene/shader-pass.js`
+and `src/scene/camera-shader-params.js`: 565 files, 1,343,738 bytes. LilScript lives in `src/shaderlib/`.
 Ledger: `docs/lanes/shaderlib.status.json`, written by `node scripts/lanes/shaderlib/status.mjs`.
 
 | Part | Files | Bytes | State |
 | --- | ---: | ---: | --- |
-| GLSL/WGSL chunks + 8 collections | 532 | 947,108 | generated; byte-identical differential; redirect pending scaffolding |
+| GLSL/WGSL chunks + 8 collections | 532 | 948,208 | generated from v2.24.3; byte-identical differential; redirect pending scaffolding |
 | `chunk-validation.js` (dev-only) | 1 | ~6 K | todo, ported with `ShaderChunks` |
-| program generators, library, utils (`shader-lib/*.js`, `programs/*`) | 14 | ~104 K | todo (design below) |
+| `chunk-utils.js` | 1 | 686 | verified (differential + upstream suite redirected) |
+| program generators, library, utils (`shader-lib/*.js`, `programs/*`) | 13 | ~103 K | todo (design below) |
 | materials | 16 | 265,149 | todo (design below) |
-| `shader-pass.js`, `camera-shader-params.js` | 2 | 16,580 | todo (leaf, next round) |
+| `shader-pass.js` | 1 | 6,178 | verified (differential + upstream suite redirected) |
+| `camera-shader-params.js` | 1 | 10,402 | converted (suite redirected; differential equal except the internal hash value, see below) |
 
 ## Tools
+
+- `scripts/lanes/shaderlib/upstream.mjs`: every lane tool reads upstream from `TARGET` (v2.24.3). While
+  `main` still pins v2.24.2 in the submodule, the release's `src/` is extracted once with `git archive`
+  into `.tmp/upstream/v2.24.3/src`, so the shared submodule checkout is never moved. Override with
+  `SHADERLIB_UPSTREAM=<tag>`.
+- `LILSCRIPT_COMPILER=~/eddocu-work/playcanvaslil/lilc node test/lanes/shaderlib/leaves.test.mjs
+  [--effort N] [--no-suite]` builds `test/lanes/shaderlib/leaves.entry.lil` (the hand-written ports not
+  yet wired into the package), runs the differential against upstream, then the unchanged upstream suite
+  with those files redirected (`test/redirect-loader.mjs`) and compares every test with
+  `test/upstream-baseline.json`. Last run (round 2): 4,167 differential checks equal, 1,540 hash classes
+  equal; suite 4,815 tests, 0 failed, 44 pending, identical to the baseline (184 s).
 
 - `node scripts/lanes/shaderlib/gen-chunks.mjs [--check]` regenerates `src/shaderlib/chunks/**` from the
   upstream submodule. It imports every upstream chunk module in Node, so the strings are upstream's exact
@@ -133,7 +146,11 @@ Native shape:
 - `ShaderMaterial`, `LitMaterial`, options builders, validator, debug: ported after `StandardMaterial`
   shares their helpers.
 
-### `ShaderPass` and `CameraShaderParams`
+### `ShaderPass` and `CameraShaderParams` (done)
+
+Constants the leaves need live in `src/shaderlib/scene-constants.lil` (`ShaderPassIndex`, `LightType`,
+`Gamma`, `Tonemap`, `FogType`, the name tables) until the shared constant modules land (R2). Upstream
+modules owned by other lanes come through `src/shaderlib/upstream.lil` (`DeviceCache`, external import).
 
 - `ShaderPassInfo` fields (`isShadow`, `isForward`, `lightType`, `shadowType`, user options via
   `Object.assign`) stay public; flags are `bool`s, `lightType`/`shadowType` ints. `passesIndexed` is the
@@ -199,6 +216,8 @@ copies.
 
 ## Compiler issues
 
+Workarounds for C3–C5 are in the converted leaves; each goes away when the language gains the form.
+
 - **C1. Required const evaluation of string concatenation costs ~25 steps per character.**
   `export const string b = "\n" + a + "...";` with `a` ~770 chars and a 4,372-char result needs
   `[language.const_evaluation] steps` ≥ 114,688 (default 65,536 fails with "const exact scalar
@@ -216,15 +235,40 @@ copies.
   In the engine this hits every chunk that is both in a collection and imported directly by a
   generator. Brotli hides most of it (repeats within the window); raw and gzip pay.
 
+- **C3. Classes have no static members.** Upstream's public statics (`ChunkUtils.decodeFunc`,
+  `ShaderPass.get`, later `ShaderChunks.get/registerValidation`, `ProgramLibrary` statics) are installed
+  at module init as `(Class as JsValue).name = (...) => fn(...)`. That keeps a dynamic property write and
+  a closure per static, and in closed world the compiler cannot drop an unused static. Repro:
+  `export class A { init() {} } export constructor A; void install() { (A as JsValue).f = () => 1; } install();`
+  wants `static int f() { return 1; }`.
+- **C4. Classes have no getter/setter members.** Public accessors (`CameraShaderParams.hash`, `.defines`,
+  `.fog`, `.clipPlanes`, ... 13 of them; `StandardMaterial` will need ~250) are defined with
+  `Object.defineProperty` on `(Class as JsValue).prototype` with `this`-typed closures. Internals call the
+  typed methods directly, so the hot path is static, but each accessor costs a descriptor literal and two
+  closures in the bundle, and property access from LilScript callers goes through `JsValue`.
+- **C5. No spelling for the empty value of a `flags enum`.** `const CameraFlags none =
+  CameraFlags.SrgbRenderTarget ^ CameraFlags.SrgbRenderTarget;` is the workaround (language docs say zero
+  is valid, but there is no `CameraFlags.none`/`CameraFlags()` literal, and `.from(0)` is optional-typed).
+
 ## Requests to the integrator
 
 - **R0 (scaffolding)**: per-lane redirect in `scripts/test-upstream.mjs` that reads
   `docs/lanes/shaderlib.status.json` (format: `{ lane, upstream, files: { "<path under src/>": { bytes,
   status, evidence? } } }`), `src/shaderlib/index.lil`, and `config/lanes/shaderlib.toml`.
 - **R1**: fold C1 and C2 into `docs/compiler-issues.md`.
+- **R1b**: fold C3–C5 into `docs/compiler-issues.md` (C3/C4 are the same need as the extras lane's
+  extern-class bridge: public class surface the compiler can see).
 - **R2**: when `scene/constants.js` is converted, include `ReflectionSource`, `AmbientSource`, `FogType`,
   `DitherMode`, `ParallaxMode`, `DetailMode` as `enum X: int` with `fromAbi`/`abi` string conversion
-  (their public values are strings); this lane will then drop its private copies.
+  (their public values are strings); this lane will then drop its private copies. The ones the leaves
+  already need are in `src/shaderlib/scene-constants.lil` (`SHADER_*`, `LIGHTTYPE_*`, `GAMMA_*`,
+  `TONEMAP_*`, `FOG_*`, `lightTypeNames`, `gammaNames`, `tonemapNames`, `shadowTypeInfo` names/vsm).
+- **R3**: the round prompt asks lanes to start with `node scripts/agent/whereami.mjs` per `AGENTS.md`;
+  neither exists on `main` yet.
+- **R4**: when wiring `src/shaderlib/index.lil`, export `ChunkUtils`, `ShaderPass`, `ShaderPassInfo`,
+  `CameraShaderParams` (with `export constructor`) and add `scene/shader-lib/chunk-utils.js`,
+  `scene/shader-pass.js`, `scene/camera-shader-params.js` to the package redirect. Until then
+  `test/lanes/shaderlib/leaves.entry.lil` is the lane's entry.
 
 ## Requests to other lanes
 

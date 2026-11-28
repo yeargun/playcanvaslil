@@ -10,10 +10,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { upstreamSrc as upstreamSrc_ } from '../../../scripts/lanes/shaderlib/upstream.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const chunksDir = path.join(root, 'src/shaderlib/chunks');
-const upstreamSrc = path.join(root, 'upstream/engine/src');
+const upstreamSrc = upstreamSrc_();
 const compiler = process.env.LILSCRIPT_COMPILER;
 if (!compiler) throw new Error('set LILSCRIPT_COMPILER (lanes use ~/eddocu-work/playcanvaslil/lilc)');
 const effortArg = process.argv.indexOf('--effort');

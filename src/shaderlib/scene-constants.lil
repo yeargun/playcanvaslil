@@ -1,0 +1,51 @@
+// The upstream `scene/constants.js` values this lane uses, as int enums and const tables.
+// Private to the lane until the integrator's shared constant modules land (lane doc, request R2);
+// then these imports switch to the shared ones. Every numeric value is upstream's public ABI.
+
+export enum ShaderPassIndex: int { Forward = 0, Prepass = 1, Shadow = 2, Pick = 3, DepthPick = 4 }
+
+export enum LightType: int { Directional = 0, Omni = 1, Spot = 2 }
+
+export enum Gamma: int { None = 0, Srgb = 1 }
+
+export enum Tonemap: int {
+  Linear = 0, Filmic = 1, Hejl = 2, Aces = 3, Aces2 = 4, Neutral = 5, None = 6, Agx = 7, AgxPunchy = 8
+}
+
+// FOG_* are strings upstream; they are converted to this enum once, at the API edge. The set is
+// open: effects supply their own fog types (DynamicSkyEffect's `dynamicSkyHaze`), which are Custom
+// and keep their name.
+export enum FogType: int { None = 0, Linear = 1, Exp = 2, Exp2 = 3, Custom = 4 }
+
+// the `FOG` define value of each built-in FogType (upstream upper-cases the fog type string)
+export const string[] fogDefineNames = ["NONE", "LINEAR", "EXP", "EXP2"];
+
+/** The FogType of a public fog type string: Custom for anything but the FOG_* values. */
+export FogType fogFromName(string name) {
+  if (name == "none") return FogType.None;
+  if (name == "linear") return FogType.Linear;
+  if (name == "exp") return FogType.Exp;
+  if (name == "exp2") return FogType.Exp2;
+  return FogType.Custom;
+}
+
+// upstream `lightTypeNames`, indexed by LIGHTTYPE_*
+export const string[] lightTypeNames = ["DIRECTIONAL", "OMNI", "SPOT"];
+
+// upstream `gammaNames`, indexed by GAMMA_*
+export const string[] gammaNames = ["NONE", "SRGB"];
+
+// upstream `tonemapNames`, indexed by TONEMAP_*
+export const string[] tonemapNames = [
+  "LINEAR", "FILMIC", "HEJL", "ACES", "ACES2", "NEUTRAL", "NONE", "AGX", "AGX_PUNCHY"
+];
+
+// upstream `shadowTypeInfo.get(type).name`, indexed by SHADOW_*; 1 is not a shadow type
+export const string[] shadowTypeNames = [
+  "PCF3_32F", "", "VSM_16F", "VSM_32F", "PCF5_32F", "PCF1_32F", "PCSS_32F", "PCF1_16F", "PCF3_16F", "PCF5_16F"
+];
+
+/** upstream `shadowTypeInfo.get(type).vsm` */
+export bool isVsmShadow(int shadowType) {
+  return shadowType == 2 || shadowType == 3;
+}

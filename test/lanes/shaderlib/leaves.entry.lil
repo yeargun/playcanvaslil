@@ -1,0 +1,12 @@
+// Test entry for the shaderlib leaves converted before the lane is wired into the package entry.
+// shader-pass comes first: it reaches the external upstream import, which a single-file build
+// must evaluate before any module initializer.
+import { ShaderPass, ShaderPassInfo } from "../../../src/shaderlib/shader-pass";
+import { ChunkUtils } from "../../../src/shaderlib/chunk-utils";
+import { CameraShaderParams } from "../../../src/shaderlib/camera-shader-params";
+
+export { ChunkUtils, ShaderPass, ShaderPassInfo, CameraShaderParams };
+export constructor ShaderPass;
+export constructor ShaderPassInfo;
+export constructor ChunkUtils;
+export constructor CameraShaderParams;

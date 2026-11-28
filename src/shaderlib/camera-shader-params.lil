@@ -1,0 +1,212 @@
+// Port of upstream scene/camera-shader-params.js: the camera parameters shader generation depends
+// on, their variant hash and the defines they supply.
+//
+// State is ints: gamma and tone mapping keep their public values, fog is a FogType (plus its
+// public name, as effects add their own fog types) and the booleans are one CameraFlags word.
+// The hash mixes those ints and the names directly, instead of hashing a key string built from
+// them; it only has to tell different parameters apart (upstream marks it internal). Setters call
+// `markDirty` through the instance, as upstream does, so a patched `markDirty` observes every
+// invalidation.
+
+import { FogType, Gamma, Tonemap, fogDefineNames, fogFromName, gammaNames, tonemapNames } from "./scene-constants";
+
+extern JsValue Object;
+
+flags enum CameraFlags: int {
+  SrgbRenderTarget = 1,
+  SsaoEnabled = 2,
+  ClipPlanes = 4,
+  SceneDepthMapLinear = 8,
+  SceneDepthMapPacked = 16,
+  SceneDepthMapReciprocal = 32
+}
+
+// the empty set (a flag enum has no spelling for it yet; lane doc, compiler issue C5)
+const CameraFlags noCameraFlags = CameraFlags.SrgbRenderTarget ^ CameraFlags.SrgbRenderTarget;
+
+// one step of upstream's string hash (`core/hash.js` hashCode), on an int
+int hashStep(int hash, int value) {
+  return ((hash << 5) - hash + value) | 0;
+}
+
+int hashString(int hash, string text) {
+  for (int i = 0; i < text.length; i++) hash = hashStep(hash, text.charCodeAt(i));
+  return hash;
+}
+
+export class CameraShaderParams {
+  int gamma;
+  int tonemap;
+  FogType fogType;
+  string fogName;
+  CameraFlags flags;
+  string[] sceneTextureNames;
+  int hashValue;
+  bool hashValid;
+  Map<string, string> defineMap;
+  bool definesDirty;
+
+  init() {
+    this.gamma = Gamma.Srgb.abi;
+    this.tonemap = Tonemap.Linear.abi;
+    this.fogType = FogType.None;
+    this.fogName = "none";
+    this.flags = noCameraFlags;
+    this.sceneTextureNames = [];
+    this.hashValue = 0;
+    this.hashValid = false;
+    this.defineMap = new Map<string, string>();
+    this.definesDirty = true;
+  }
+
+  void markDirty() {
+    this.hashValid = false;
+    this.definesDirty = true;
+  }
+
+  /** GAMMA_SRGB when the shader has to output gamma corrected color, GAMMA_NONE otherwise. */
+  int outputGamma() {
+    // gamma rendering to a render target without an sRGB format converts in the shader
+    if (this.gamma == Gamma.Srgb.abi && !this.flags.has(CameraFlags.SrgbRenderTarget)) return Gamma.Srgb.abi;
+    return Gamma.None.abi;
+  }
+
+  int computeHash() {
+    if (!this.hashValid) {
+      // the scalar parameters packed into disjoint bits (GAMMA_* and TONEMAP_* fit 8 bits each),
+      // so they never collide with each other; the names are hashed on top
+      int hash = (this.gamma & 255) | ((this.tonemap & 255) << 8) | (this.fogType.abi << 16) | (this.flags.abi << 19);
+      if (this.fogType == FogType.Custom) hash = hashString(hash, this.fogName);
+      for (string name of this.sceneTextureNames) hash = hashString(hashStep(hash, 45), name); // '-' separates
+      this.hashValue = hash;
+      this.hashValid = true;
+    }
+    return this.hashValue;
+  }
+
+  Map<string, string> buildDefines() {
+    Map<string, string> defines = this.defineMap;
+    if (this.definesDirty) {
+      this.definesDirty = false;
+      defines.clear();
+
+      CameraFlags flags = this.flags;
+      if (flags.has(CameraFlags.SceneDepthMapLinear)) {
+        defines.set("SCENE_DEPTHMAP_LINEAR", "");
+        // nested: the screenDepth chunk relies on the packed define never appearing alone
+        if (flags.has(CameraFlags.SceneDepthMapPacked)) defines.set("SCENE_DEPTHMAP_PACKED", "");
+        if (flags.has(CameraFlags.SceneDepthMapReciprocal)) defines.set("SCENE_DEPTHMAP_RECIPROCAL", "");
+      }
+
+      // each scene texture enables its write and names the color attachment it goes to, which
+      // the preprocessor substitutes into the output the sceneTexturesPS chunk writes
+      string[] names = this.sceneTextureNames;
+      for (int i = 0; i < names.length; i++) {
+        string upper = names[i].toUpperCase();
+        defines.set(`SCENE_TEXTURE_${upper}`, "");
+        defines.set(`{SCENE_TEXTURE_${upper}_SLOT}`, `${i + 1}`);
+      }
+
+      int output = this.outputGamma();
+      if (output == Gamma.Srgb.abi) defines.set("SCENE_COLORMAP_GAMMA", "");
+      if (this.fogType == FogType.Custom) defines.set("FOG", this.fogName.toUpperCase());
+      else defines.set("FOG", fogDefineNames[this.fogType.ordinal]);
+
+      // CLIP_PLANES enables clipping in the shaders supporting it; CLIP_PLANES_CAMERA makes them
+      // read the camera's planes (clipPlanesPS chunk)
+      if (flags.has(CameraFlags.ClipPlanes)) {
+        defines.set("CLIP_PLANES", "");
+        defines.set("CLIP_PLANES_CAMERA", "");
+      }
+      defines.set("TONEMAP", tonemapNames[this.tonemap]);
+      defines.set("GAMMA", gammaNames[output]);
+    }
+    return defines;
+  }
+
+  void setGamma(int value) {
+    if (this.gamma != value) {
+      this.gamma = value;
+      (this as JsValue).markDirty();
+    }
+  }
+
+  void setTonemap(int value) {
+    if (this.tonemap != value) {
+      this.tonemap = value;
+      (this as JsValue).markDirty();
+    }
+  }
+
+  /** Sets the fog type by its public name: a FOG_* value or an effect's own type. */
+  void setFog(string name) {
+    if (this.fogName != name) {
+      this.fogName = name;
+      this.fogType = fogFromName(name);
+      (this as JsValue).markDirty();
+    }
+  }
+
+  void setFlag(CameraFlags flag, bool value) {
+    if (this.flags.has(flag) != value) {
+      this.flags = this.flags ^ flag;
+      (this as JsValue).markDirty();
+    }
+  }
+
+  /**
+   * Sets the names of the scene textures the scene pass renders after the scene color, in
+   * attachment order (name i goes to attachment i + 1); null for none. Compared by value: the
+   * render passes assign it around every layer step, and an equal list must not invalidate the
+   * shader variants of every material.
+   */
+  void setSceneTextures(string[]? value) {
+    string[] names = value ?? [];
+    string[] current = this.sceneTextureNames;
+    bool same = names.length == current.length;
+    for (int i = 0; same && i < names.length; i++) same = names[i] == current[i];
+    if (!same) {
+      this.sceneTextureNames = names.slice();
+      (this as JsValue).markDirty();
+    }
+  }
+}
+export constructor CameraShaderParams;
+
+// the public accessors, with upstream's names and value types
+void defineAccessor(string name, JsValue getter, JsValue setter) {
+  JsValue descriptor = object { get: getter, configurable: true };
+  if (setter !== undefined) descriptor.set = setter;
+  Object.defineProperty((CameraShaderParams as JsValue).prototype, name, descriptor);
+}
+
+void defineFlagAccessor(string name, CameraFlags flag) {
+  defineAccessor(name,
+    (this CameraShaderParams self) => self.flags.has(flag),
+    (this CameraShaderParams self, bool value) => self.setFlag(flag, value));
+}
+
+void installAccessors() {
+  defineAccessor("hash", (this CameraShaderParams self) => self.computeHash(), undefined);
+  defineAccessor("defines", (this CameraShaderParams self) => self.buildDefines(), undefined);
+  defineAccessor("shaderOutputGamma", (this CameraShaderParams self) => self.outputGamma(), undefined);
+  defineAccessor("gammaCorrection",
+    (this CameraShaderParams self) => self.gamma,
+    (this CameraShaderParams self, int value) => self.setGamma(value));
+  defineAccessor("toneMapping",
+    (this CameraShaderParams self) => self.tonemap,
+    (this CameraShaderParams self, int value) => self.setTonemap(value));
+  defineAccessor("fog",
+    (this CameraShaderParams self) => self.fogName,
+    (this CameraShaderParams self, string value) => self.setFog(value));
+  defineAccessor("sceneTextures",
+    (this CameraShaderParams self) => self.sceneTextureNames,
+    (this CameraShaderParams self, string[]? value) => self.setSceneTextures(value));
+  defineFlagAccessor("srgbRenderTarget", CameraFlags.SrgbRenderTarget);
+  defineFlagAccessor("ssaoEnabled", CameraFlags.SsaoEnabled);
+  defineFlagAccessor("clipPlanes", CameraFlags.ClipPlanes);
+  defineFlagAccessor("sceneDepthMapLinear", CameraFlags.SceneDepthMapLinear);
+  defineFlagAccessor("sceneDepthMapPacked", CameraFlags.SceneDepthMapPacked);
+  defineFlagAccessor("sceneDepthMapReciprocal", CameraFlags.SceneDepthMapReciprocal);
+}
+installAccessors();

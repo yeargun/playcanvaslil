@@ -1,10 +1,11 @@
 {
   "lane": "shaderlib",
-  "upstream": "v2.24.2",
+  "upstream": "v2.24.3",
   "files": {
     "scene/shader-lib/chunk-utils.js": {
       "bytes": 686,
-      "status": "todo"
+      "status": "verified",
+      "evidence": "src/shaderlib/chunk-utils.lil; differential: every encoding, equal results; upstream suite matches baseline with the file redirected (leaves.test.mjs)"
     },
     "scene/shader-lib/get-program-library.js": {
       "bytes": 1193,
@@ -215,7 +216,7 @@
       "evidence": "generated into src/shaderlib/chunks/glsl/gsplat-frag-formats.lil (glslPackedWrite); test/lanes/shaderlib/chunks.differential.mjs byte-identical"
     },
     "scene/shader-lib/glsl/chunks/gsplat/frag/gsplat.js": {
-      "bytes": 4113,
+      "bytes": 4374,
       "status": "todo",
       "evidence": "generated into src/shaderlib/chunks/glsl/gsplat-frag.lil (gsplatPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical"
     },
@@ -330,7 +331,7 @@
       "evidence": "generated into src/shaderlib/chunks/glsl/gsplat-vert-formats.lil (gsplatUncompressedSHVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical"
     },
     "scene/shader-lib/glsl/chunks/gsplat/vert/gsplat.js": {
-      "bytes": 3932,
+      "bytes": 4198,
       "status": "todo",
       "evidence": "generated into src/shaderlib/chunks/glsl/gsplat-vert.lil (gsplatVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical"
     },
@@ -1603,7 +1604,7 @@
       "evidence": "generated into src/shaderlib/chunks/wgsl/gsplat-frag-formats.lil (wgslPackedWrite); test/lanes/shaderlib/chunks.differential.mjs byte-identical"
     },
     "scene/shader-lib/wgsl/chunks/gsplat/frag/gsplat.js": {
-      "bytes": 5628,
+      "bytes": 5801,
       "status": "todo",
       "evidence": "generated into src/shaderlib/chunks/wgsl/gsplat-frag.lil (gsplatPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical"
     },
@@ -1738,7 +1739,7 @@
       "evidence": "generated into src/shaderlib/chunks/wgsl/gsplat-vert-formats.lil (gsplatUncompressedSHVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical"
     },
     "scene/shader-lib/wgsl/chunks/gsplat/vert/gsplat.js": {
-      "bytes": 5261,
+      "bytes": 5461,
       "status": "todo",
       "evidence": "generated into src/shaderlib/chunks/wgsl/gsplat-vert.lil (gsplatVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical"
     },
@@ -1788,7 +1789,7 @@
       "evidence": "generated into src/shaderlib/chunks/wgsl/gsplat-vert.lil (gsplatHelpersVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical"
     },
     "scene/shader-lib/wgsl/chunks/gsplat/vert/gsplatHybrid.js": {
-      "bytes": 10307,
+      "bytes": 10507,
       "status": "todo",
       "evidence": "generated into src/shaderlib/chunks/wgsl/gsplat-vert.lil (gsplatHybridVS); test/lanes/shaderlib/chunks.differential.mjs byte-identical"
     },
@@ -2788,11 +2789,13 @@
     },
     "scene/shader-pass.js": {
       "bytes": 6178,
-      "status": "todo"
+      "status": "verified",
+      "evidence": "src/shaderlib/shader-pass.lil; differential: pass tables, defines in order, per-device cache, user options; upstream suite matches baseline with the file redirected (leaves.test.mjs)"
     },
     "scene/camera-shader-params.js": {
       "bytes": 10402,
-      "status": "todo"
+      "status": "converted",
+      "evidence": "src/shaderlib/camera-shader-params.lil; differential: 20 runs x 300 random setters, defines/getters/markDirty calls equal, hash equality classes equal (hash value is internal and differs); upstream suite matches baseline with the file redirected (leaves.test.mjs)"
     }
   }
 }

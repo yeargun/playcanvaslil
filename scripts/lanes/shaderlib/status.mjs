@@ -8,9 +8,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { TARGET, upstreamSrc } from './upstream.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-const src = path.join(root, 'upstream/engine/src');
+const src = upstreamSrc();
 const statusPath = path.join(root, 'docs/lanes/shaderlib.status.json');
 const manifestPath = path.join(root, 'src/shaderlib/chunks/manifest.json');
 
@@ -34,6 +35,15 @@ const previous = fs.existsSync(statusPath) ? JSON.parse(fs.readFileSync(statusPa
 const manifest = fs.existsSync(manifestPath) ? JSON.parse(fs.readFileSync(manifestPath, 'utf8')) : {};
 const differential = 'test/lanes/shaderlib/chunks.differential.mjs byte-identical';
 
+// hand-written ports and the tests that back them (test/lanes/shaderlib/leaves.test.mjs runs the
+// differential and then the upstream suite with these files redirected, against the baseline)
+const suite = 'upstream suite matches baseline with the file redirected (leaves.test.mjs)';
+const ported = {
+    'scene/shader-lib/chunk-utils.js': ['verified', `src/shaderlib/chunk-utils.lil; differential: every encoding, equal results; ${suite}`],
+    'scene/shader-pass.js': ['verified', `src/shaderlib/shader-pass.lil; differential: pass tables, defines in order, per-device cache, user options; ${suite}`],
+    'scene/camera-shader-params.js': ['converted', `src/shaderlib/camera-shader-params.lil; differential: 20 runs x 300 random setters, defines/getters/markDirty calls equal, hash equality classes equal (hash value is internal and differs); ${suite}`]
+};
+
 const out = {};
 for (const file of files) {
     const rel = path.relative(src, file).split(path.sep).join('/');
@@ -45,12 +55,13 @@ for (const file of files) {
         entry.evidence = `generated into src/shaderlib/chunks/${rel.split('/')[2]}/collections.lil; ${differential} (names, order, code)`;
     }
     const kept = previous[rel];
-    if (kept && kept.status !== 'todo') Object.assign(entry, { status: kept.status, evidence: kept.evidence });
+    if (ported[rel]) [entry.status, entry.evidence] = ported[rel];
+    else if (kept && kept.status !== 'todo') Object.assign(entry, { status: kept.status, evidence: kept.evidence });
     out[rel] = entry;
 }
 
 fs.mkdirSync(path.dirname(statusPath), { recursive: true });
-fs.writeFileSync(statusPath, `${JSON.stringify({ lane: 'shaderlib', upstream: 'v2.24.2', files: out }, null, 2)}\n`);
+fs.writeFileSync(statusPath, `${JSON.stringify({ lane: 'shaderlib', upstream: TARGET, files: out }, null, 2)}\n`);
 
 const all = Object.values(out);
 const sum = list => list.reduce((n, e) => n + e.bytes, 0);
