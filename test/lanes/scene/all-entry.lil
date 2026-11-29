@@ -13,11 +13,21 @@ import { FisheyeProjection } from "../../../src/scene/graphics/fisheye-projectio
 import { LightmapCache } from "../../../src/scene/graphics/lightmap-cache.lil";
 import { getBlueNoiseTexture } from "../../../src/scene/graphics/noise-textures.lil";
 import { MeshInstanceSorter } from "../../../src/scene/renderer/mesh-instance-sorter.lil";
+import { SkinInstanceCache } from "../../../src/scene/skin-instance-cache.lil";
+import { RenderAction } from "../../../src/scene/composition/render-action.lil";
+import { LightList } from "../../../src/scene/lighting/light-list.lil";
+import { LightCamera } from "../../../src/scene/renderer/light-camera.lil";
+import { LightRenderData, lightTypes } from "../../../src/scene/light.lil";
+import { Render } from "../../../src/scene/render.lil";
+import { SkyGeometry } from "../../../src/scene/skybox/sky-geometry.lil";
 
 export {
   NumericIds, PickerId, lightMaskToShaderDefs, shaderDefsToLightMask,
   CompressUtils, Decompress, ClipPlanes, MAX_CLIP_PLANES, LineWriter, AreaLightLuts,
-  FisheyeProjection, LightmapCache, getBlueNoiseTexture, MeshInstanceSorter
+  FisheyeProjection, LightmapCache, getBlueNoiseTexture, MeshInstanceSorter,
+  SkinInstanceCache, RenderAction, LightList, LightCamera,
+  LightRenderData, lightTypes,
+  Render, SkyGeometry
 };
 // PickerId is a NumericIds instance: its methods exist only when the class is exported.
 export constructor NumericIds;
@@ -29,3 +39,10 @@ export constructor AreaLightLuts;
 export constructor FisheyeProjection;
 export constructor LightmapCache;
 export constructor MeshInstanceSorter;
+export constructor SkinInstanceCache;
+export constructor RenderAction;
+export constructor LightList;
+export constructor LightCamera;
+export constructor LightRenderData;
+export constructor Render;
+export constructor SkyGeometry;
