@@ -16,16 +16,28 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { compareSides, encode, rng, pick, engine } from './app-differential.mjs';
+import { compareSides, encode, rng, pick, engine, root } from './app-differential.mjs';
+import { exportNames } from '../../../scripts/lib/export-names.mjs';
 
-const ALSO = ['src/framework/components/element/text-element.js'];
+// Redirected like the merged package (scripts/lanes/components/test.mjs): every file PORT_STATUS.md lists as
+// converted, from all lanes, that the build exports, since the native text element meets other lanes' native
+// classes (GraphNode, the default material, DeviceCache).
+function packageFiles(build) {
+    const built = exportNames(build);
+    const files = ['src/framework/components/element/text-element.js'];
+    for (const line of readFileSync(join(root, 'PORT_STATUS.md'), 'utf8').split('\n')) {
+        const m = line.match(/^\| `([^`]+)` \| \d \| [\d,]+ \| (converted|verified) \|/);
+        if (m && [...exportNames(join(engine, m[1]))].some(n => built.has(n))) files.push(m[1]);
+    }
+    return files;
+}
 
 const childMode = process.argv[2] === '--child';
 
 if (!childMode) {
     const cases = process.argv[2] ?? '300';
-    const build = process.argv[3];
-    const lines = compareSides(fileURLToPath(import.meta.url), [cases], { build, also: ALSO });
+    const build = process.argv[3] ?? join(root, '.tmp/lanes/components.mjs');
+    const lines = compareSides(fileURLToPath(import.meta.url), [cases], { build, also: packageFiles(build) });
     let entries = 0;
     for (const line of lines) entries += JSON.parse(line).length;
     console.log(`text-element differential: ${lines.length} cases, ${entries} log entries identical`);
