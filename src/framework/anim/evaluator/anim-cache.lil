@@ -1,7 +1,7 @@
 // Port of src/framework/anim/evaluator/anim-cache.js: the current key segment of one curve timeline and
 // the normalized time inside it. Float operations keep upstream's order exactly.
 import { Infinity, isFinite } from "../../host.lil";
-import { AnimInterpolation } from "../constants.lil";
+import { Interpolation } from "../../../constants/anim.lil";
 import { AnimData } from "./anim-data.lil";
 
 export class AnimCache {
@@ -64,15 +64,15 @@ export class AnimCache {
     }
 
     // Writes the output value at the current time into `result`.
-    void eval(float[] result, AnimInterpolation interpolation, AnimData output) {
+    void eval(float[] result, Interpolation interpolation, AnimData output) {
         float[] | Float32Array data = output._data;
         int comp = output._components;
         int idx0 = this._p0 * comp;
-        if (interpolation == AnimInterpolation.Step) {
+        if (interpolation == Interpolation.Step) {
                 for (int i = 0; i < comp; ++i) {
                     result[i] = data[idx0 + i];
                 }
-        } else if (interpolation == AnimInterpolation.Linear) {
+        } else if (interpolation == Interpolation.Linear) {
                 float t = clamp01(this._t);
                 int idx1 = this._p1 * comp;
                 for (int i = 0; i < comp; ++i) {

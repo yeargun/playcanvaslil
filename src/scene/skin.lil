@@ -1,0 +1,15 @@
+// Port of src/scene/skin.js (playcanvas v2.24.3).
+import { Mat4 } from "../core/math/mat4.lil";
+
+export class Skin {
+  JsValue device;
+  Mat4[] inverseBindPose;
+  string[] boneNames;
+
+  init(JsValue graphicsDevice, Mat4[] ibp, string[] boneNames) {
+    this.device = graphicsDevice;
+    this.inverseBindPose = ibp;
+    this.boneNames = boneNames;
+  }
+}
+export constructor Skin;

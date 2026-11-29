@@ -8,7 +8,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 
 const root = resolve(new URL('../../..', import.meta.url).pathname);
 const arg = (n, d) => { const i = process.argv.indexOf(n); return i >= 0 ? process.argv[i + 1] : d; };
-const build = resolve(root, arg('--build', '.tmp/lanes/framework/framework.mjs'));
+const build = resolve(root, arg('--build', '.tmp/lanes/framework.mjs'));
 const characters = Number(arg('--characters', 1000));
 const bones = 60;
 const frames = 60;

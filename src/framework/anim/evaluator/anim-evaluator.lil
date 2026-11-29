@@ -21,11 +21,12 @@ class TargetSlot {
     init(JsValue target, string path) {
         this.target = target;
         this.path = path;
-        this.value = [];
+        float[] value = [];
         int components = target.components as int;
         for (int k = 0; k < components; ++k) {
-            this.value.push(0.0);
+            value.push(0.0);
         }
+        this.value = value;
         this.curves = 0;
         this.blendCounter = 0;
         this.quat = target.type === "quaternion";

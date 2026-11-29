@@ -1,0 +1,48 @@
+// Port of src/scene/animation/animation.js (playcanvas v2.24.3).
+import { defAccessor } from "../../host.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+
+export class AnimationKey {
+  float time;
+  Vec3 position;
+  Quat rotation;
+  Vec3 scale;
+
+  init(float time, Vec3 position, Quat rotation, Vec3 scale) {
+    this.time = time;
+    this.position = position;
+    this.rotation = rotation;
+    this.scale = scale;
+  }
+}
+export constructor AnimationKey;
+
+export class AnimationNode {
+  string _name = "";
+  AnimationKey[] _keys = [];
+
+  init() {}
+}
+export constructor AnimationNode;
+
+export class Animation {
+  string name = "";
+  float duration = 0.0;
+  AnimationNode[] _nodes = [];
+  JsValue _nodeDict = object {};
+
+  init() {}
+
+  JsValue getNode(string name) {
+    return this._nodeDict[name];
+  }
+
+  void addNode(AnimationNode node) {
+    this._nodes.push(node);
+    this._nodeDict[node._name] = node as JsValue;
+  }
+}
+export constructor Animation;
+
+defAccessor((Animation as JsValue).prototype, "nodes", (this Animation self) => self._nodes);

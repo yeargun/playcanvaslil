@@ -1,0 +1,56 @@
+// Port of src/scene/morph-target.js (playcanvas v2.24.3).
+import { defAccessor } from "../host.lil";
+import { debugAssert } from "../core/debug.lil";
+import { BoundingBox } from "../core/shape/bounding-box.lil";
+
+export class MorphTarget {
+  bool used = false;
+  JsValue options;
+  JsValue _name;
+  float _defaultWeight;
+  BoundingBox? _aabb;
+  JsValue deltaPositions;
+  bool morphPositions;
+  bool morphNormals;
+
+  init(JsValue options) {
+    this.options = options;
+    this._name = options.name;
+    JsValue dw = options.defaultWeight;
+    this._defaultWeight = if (dw.truthy()) { dw as float } else { 0.0 };
+    JsValue optAabb = options.aabb;
+    this._aabb = if (optAabb !== undefined && optAabb !== null) { optAabb as BoundingBox } else { null };
+    this.deltaPositions = options.deltaPositions;
+    this.morphPositions = options.deltaPositions.truthy();
+    this.morphNormals = options.deltaNormals.truthy();
+  }
+
+  MorphTarget clone() {
+    debugAssert(this.options, "MorphTarget cannot be cloned, was it created with a preserveData option?");
+    return new MorphTarget(this.options);
+  }
+
+  void _postInit() {
+    if (!this.options.preserveData.truthy()) {
+      this.options = null;
+    }
+    this.used = true;
+  }
+}
+export constructor MorphTarget;
+
+JsValue mtProto = (MorphTarget as JsValue).prototype;
+defAccessor(mtProto, "name", (this MorphTarget self) => self._name);
+defAccessor(mtProto, "defaultWeight", (this MorphTarget self) => self._defaultWeight);
+defAccessor(mtProto, "aabb", (this MorphTarget self) => {
+  BoundingBox? aabb = self._aabb;
+  if (aabb == null) {
+    BoundingBox bb = new BoundingBox();
+    if (self.deltaPositions.truthy()) {
+      bb.compute(self.deltaPositions);
+    }
+    self._aabb = bb;
+    return bb;
+  }
+  return aabb;
+});
