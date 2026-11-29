@@ -1,0 +1,244 @@
+// Port of src/framework/asset/asset-localized.js. A LocalizedAsset tracks a default asset and the asset that replaces
+// it for the current locale, and fires `load`, `change` and `remove` for the one in use. The application and the
+// registry are host values; asset ids are user supplied numbers or null, so they stay host values too.
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { I18n } from "../i18n/i18n.lil";
+import { Asset } from "./asset.lil";
+import { accessor } from "../host.lil";
+
+// Event subscriptions: one function each, subscribed with the LocalizedAsset as scope so `off` finds them again.
+func(this: LocalizedAsset, JsValue)->void onSetLocale = (this LocalizedAsset self, JsValue locale) => self._onSetLocale(locale);
+func(this: LocalizedAsset, JsValue)->void onDefaultAssetAdd = (this LocalizedAsset self, JsValue asset) => self._onDefaultAssetAdd(asset);
+func(this: LocalizedAsset, JsValue)->void onDefaultAssetRemove = (this LocalizedAsset self, JsValue asset) => self._onDefaultAssetRemove(asset);
+func(this: LocalizedAsset, JsValue)->void onLocalizedAssetAdd = (this LocalizedAsset self, JsValue asset) => self._onLocalizedAssetAdd(asset);
+func(this: LocalizedAsset, JsValue)->void onLocalizedAssetLoad = (this LocalizedAsset self, JsValue asset) => self._onLocalizedAssetLoad(asset);
+func(this: LocalizedAsset, JsValue, JsValue, JsValue, JsValue)->void onLocalizedAssetChange =
+    (this LocalizedAsset self, JsValue asset, JsValue name, JsValue newValue, JsValue oldValue) =>
+        self._onLocalizedAssetChange(asset, name, newValue, oldValue);
+func(this: LocalizedAsset, JsValue)->void onLocalizedAssetRemove = (this LocalizedAsset self, JsValue asset) => self._onLocalizedAssetRemove(asset);
+func(this: LocalizedAsset, JsValue, JsValue)->void onLocaleAdd = (this LocalizedAsset self, JsValue locale, JsValue assetId) => self._onLocaleAdd(locale);
+func(this: LocalizedAsset, JsValue, JsValue)->void onLocaleRemove = (this LocalizedAsset self, JsValue locale, JsValue assetId) => self._onLocaleRemove(locale);
+
+export class LocalizedAsset extends EventHandler {
+    JsValue _app;
+    bool _autoLoad;
+    bool _disableLocalization;
+    JsValue _defaultAsset;      // asset id or null
+    JsValue _localizedAsset;    // asset id or null
+
+    init(JsValue app) {
+        super();
+        this._app = app;
+        this._autoLoad = false;
+        this._disableLocalization = false;
+        this._defaultAsset = null;
+        this._localizedAsset = null;
+        app.i18n.on((I18n as JsValue).EVENT_CHANGE, onSetLocale as JsValue, this as JsValue);
+    }
+
+    // `value` is an Asset or an asset id.
+    void setDefaultAsset(JsValue value) {
+        JsValue id = if (value instanceof Asset) { value.id } else { value };
+        if (this._defaultAsset === id) {
+            return;
+        }
+        if (this._defaultAsset.truthy()) {
+            this._unbindDefaultAsset();
+        }
+        this._defaultAsset = id;
+        if (this._defaultAsset.truthy()) {
+            this._bindDefaultAsset();
+        }
+        // reset localized asset
+        this._onSetLocale(this._app.i18n.locale);
+    }
+
+    // `value` is an Asset or an asset id.
+    void setLocalizedAsset(JsValue value) {
+        JsValue id = if (value instanceof Asset) { value.id } else { value };
+        if (this._localizedAsset === id) {
+            return;
+        }
+        JsValue scope = this as JsValue;
+        if (this._localizedAsset.truthy()) {
+            this._app.assets.off("add:" + this._localizedAsset, onLocalizedAssetAdd as JsValue, scope);
+            this._unbindLocalizedAsset();
+        }
+        this._localizedAsset = id;
+        if (this._localizedAsset.truthy()) {
+            JsValue asset = this._app.assets.get(this._localizedAsset);
+            if (!asset.truthy()) {
+                this._app.assets.once("add:" + this._localizedAsset, onLocalizedAssetAdd as JsValue, scope);
+            } else {
+                this._bindLocalizedAsset();
+            }
+        }
+    }
+
+    void setAutoLoad(bool value) {
+        if (this._autoLoad == value) {
+            return;
+        }
+        this._autoLoad = value;
+        if (this._autoLoad && this._localizedAsset.truthy()) {
+            this._unbindLocalizedAsset();
+            this._bindLocalizedAsset();
+        }
+    }
+
+    void setDisableLocalization(bool value) {
+        if (this._disableLocalization == value) {
+            return;
+        }
+        this._disableLocalization = value;
+        // reset localized asset
+        this._onSetLocale(this._app.i18n.locale);
+    }
+
+    void _bindDefaultAsset() {
+        JsValue asset = this._app.assets.get(this._defaultAsset);
+        if (!asset.truthy()) {
+            this._app.assets.once("add:" + this._defaultAsset, onDefaultAssetAdd as JsValue, this as JsValue);
+        } else {
+            this._onDefaultAssetAdd(asset);
+        }
+    }
+
+    void _unbindDefaultAsset() {
+        if (!this._defaultAsset.truthy()) {
+            return;
+        }
+        JsValue scope = this as JsValue;
+        this._app.assets.off("add:" + this._defaultAsset, onDefaultAssetAdd as JsValue, scope);
+        JsValue asset = this._app.assets.get(this._defaultAsset);
+        if (!asset.truthy()) {
+            return;
+        }
+        asset.off("add:localized", onLocaleAdd as JsValue, scope);
+        asset.off("remove:localized", onLocaleRemove as JsValue, scope);
+        asset.off("remove", onDefaultAssetRemove as JsValue, scope);
+    }
+
+    void _onDefaultAssetAdd(JsValue asset) {
+        if (this._defaultAsset !== asset.id) {
+            return;
+        }
+        JsValue scope = this as JsValue;
+        asset.on("add:localized", onLocaleAdd as JsValue, scope);
+        asset.on("remove:localized", onLocaleRemove as JsValue, scope);
+        asset.once("remove", onDefaultAssetRemove as JsValue, scope);
+    }
+
+    void _onDefaultAssetRemove(JsValue asset) {
+        if (this._defaultAsset !== asset.id) {
+            return;
+        }
+        JsValue scope = this as JsValue;
+        asset.off("add:localized", onLocaleAdd as JsValue, scope);
+        // upstream removes the add listener here, so the remove:localized one stays
+        asset.off("remove:localized", onLocaleAdd as JsValue, scope);
+        this._app.assets.once("add:" + this._defaultAsset, onDefaultAssetAdd as JsValue, scope);
+    }
+
+    void _bindLocalizedAsset() {
+        if (!this._autoLoad) {
+            return;
+        }
+        JsValue asset = this._app.assets.get(this._localizedAsset);
+        if (!asset.truthy()) {
+            return;
+        }
+        JsValue scope = this as JsValue;
+        asset.on("load", onLocalizedAssetLoad as JsValue, scope);
+        asset.on("change", onLocalizedAssetChange as JsValue, scope);
+        asset.on("remove", onLocalizedAssetRemove as JsValue, scope);
+        if (asset.resource.truthy()) {
+            this._onLocalizedAssetLoad(asset);
+        } else {
+            this._app.assets.load(asset);
+        }
+    }
+
+    void _unbindLocalizedAsset() {
+        JsValue asset = this._app.assets.get(this._localizedAsset);
+        if (!asset.truthy()) {
+            return;
+        }
+        JsValue scope = this as JsValue;
+        asset.off("load", onLocalizedAssetLoad as JsValue, scope);
+        asset.off("change", onLocalizedAssetChange as JsValue, scope);
+        asset.off("remove", onLocalizedAssetRemove as JsValue, scope);
+    }
+
+    void _onLocalizedAssetAdd(JsValue asset) {
+        if (this._localizedAsset !== asset.id) {
+            return;
+        }
+        this._bindLocalizedAsset();
+    }
+
+    void _onLocalizedAssetLoad(JsValue asset) {
+        emit(this, "load", asset);
+    }
+
+    void _onLocalizedAssetChange(JsValue asset, JsValue name, JsValue newValue, JsValue oldValue) {
+        emit(this, "change", asset, name, newValue, oldValue);
+    }
+
+    void _onLocalizedAssetRemove(JsValue asset) {
+        if (this._localizedAsset === asset.id) {
+            this.setLocalizedAsset(this._defaultAsset);
+        }
+        emit(this, "remove", asset);
+    }
+
+    void _onLocaleAdd(JsValue locale) {
+        if (this._app.i18n.locale !== locale) {
+            return;
+        }
+        // reset localized asset
+        this._onSetLocale(locale);
+    }
+
+    void _onLocaleRemove(JsValue locale) {
+        if (this._app.i18n.locale !== locale) {
+            return;
+        }
+        // reset localized asset
+        this._onSetLocale(locale);
+    }
+
+    void _onSetLocale(JsValue locale) {
+        if (!this._defaultAsset.truthy()) {
+            this.setLocalizedAsset(null);
+            return;
+        }
+        JsValue asset = this._app.assets.get(this._defaultAsset);
+        if (!asset.truthy() || this._disableLocalization) {
+            this.setLocalizedAsset(this._defaultAsset);
+            return;
+        }
+        JsValue localizedAssetId = asset.getLocalizedAssetId(locale);
+        if (!localizedAssetId.truthy()) {
+            this.setLocalizedAsset(this._defaultAsset);
+            return;
+        }
+        this.setLocalizedAsset(localizedAssetId);
+    }
+
+    void destroy() {
+        this.setDefaultAsset(null);
+        this._app.i18n.off((I18n as JsValue).EVENT_CHANGE, onSetLocale as JsValue, this as JsValue);
+        this.off(undefined, undefined, undefined);
+    }
+}
+export constructor LocalizedAsset;
+
+accessor(LocalizedAsset as JsValue, "defaultAsset", (this LocalizedAsset self) => self._defaultAsset,
+    (this LocalizedAsset self, JsValue value) => self.setDefaultAsset(value));
+accessor(LocalizedAsset as JsValue, "localizedAsset", (this LocalizedAsset self) => self._localizedAsset,
+    (this LocalizedAsset self, JsValue value) => self.setLocalizedAsset(value));
+accessor(LocalizedAsset as JsValue, "autoLoad", (this LocalizedAsset self) => self._autoLoad,
+    (this LocalizedAsset self, bool value) => self.setAutoLoad(value));
+accessor(LocalizedAsset as JsValue, "disableLocalization", (this LocalizedAsset self) => self._disableLocalization,
+    (this LocalizedAsset self, bool value) => self.setDisableLocalization(value));

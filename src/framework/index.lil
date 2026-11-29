@@ -85,3 +85,21 @@ export constructor Bundle;
 export constructor BundleRegistry;
 export constructor Font;
 export constructor ScriptTypes;
+
+// asset registry, list loader, references, localized assets, app options, canvas fonts (all public upstream)
+import { AssetRegistry } from "./asset/asset-registry.lil";
+import { AssetListLoader } from "./asset/asset-list-loader.lil";
+import { AssetReference } from "./asset/asset-reference.lil";
+import { LocalizedAsset } from "./asset/asset-localized.lil";
+import { AppOptions } from "./app-options.lil";
+import { CanvasFont } from "./font/canvas-font.lil";
+export { AssetRegistry, AssetListLoader, AssetReference, LocalizedAsset, AppOptions, CanvasFont };
+export constructor AssetRegistry;
+export constructor AssetListLoader;
+export constructor AssetReference;
+export constructor LocalizedAsset;
+export constructor AppOptions;
+export constructor CanvasFont;
+
+// script/ (script, script-type, script-attributes, script-registry, script-create) is native but not exported yet:
+// the upstream tests' user module scripts import upstream script.js by absolute file: URL (request 18).
