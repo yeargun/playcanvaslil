@@ -1,0 +1,20 @@
+// Upstream modules matching the public names of the lane build entry (src/scene/lane.lil), for size comparison.
+export { math } from '../../../upstream/engine/src/core/math/math.js';
+export { Vec2 } from '../../../upstream/engine/src/core/math/vec2.js';
+export { Vec3 } from '../../../upstream/engine/src/core/math/vec3.js';
+export { Vec4 } from '../../../upstream/engine/src/core/math/vec4.js';
+export { Quat } from '../../../upstream/engine/src/core/math/quat.js';
+export { Mat3 } from '../../../upstream/engine/src/core/math/mat3.js';
+export { Mat4 } from '../../../upstream/engine/src/core/math/mat4.js';
+export { CURVE_LINEAR, CURVE_SMOOTHSTEP, CURVE_SPLINE, CURVE_STEP } from '../../../upstream/engine/src/core/math/constants.js';
+export { Color } from '../../../upstream/engine/src/core/math/color.js';
+export { Curve } from '../../../upstream/engine/src/core/math/curve.js';
+export { CurveSet } from '../../../upstream/engine/src/core/math/curve-set.js';
+export { FloatPacking } from '../../../upstream/engine/src/core/math/float-packing.js';
+export { Kernel } from '../../../upstream/engine/src/core/math/kernel.js';
+export { EventHandle } from '../../../upstream/engine/src/core/event-handle.js';
+export { EventHandler } from '../../../upstream/engine/src/core/event-handler.js';
+export { Tags } from '../../../upstream/engine/src/core/tags.js';
+export { GraphNode } from '../../../upstream/engine/src/scene/graph-node.js';
+export * from './upstream-geometry.mjs';
+export { ConeBaseGeometry } from '../../../upstream/engine/src/scene/geometry/cone-base-geometry.js';

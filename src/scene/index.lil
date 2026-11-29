@@ -1,2 +1,27 @@
 // Lane barrel of `scene`: every public name this lane exports. scripts/lane-entry.mjs re-exports them from the
 // package entry. Add `import { ... } from "./..."; export { ... }; export constructor X;` here, nowhere else.
+import {
+  calculateNormals, calculateTangents, Geometry, BoxGeometry, PlaneGeometry, CircleGeometry,
+  SphereGeometry, DomeGeometry, TorusGeometry, RoundedBoxGeometry, ConeBaseGeometry,
+  ConeGeometry, CylinderGeometry, CapsuleGeometry
+} from "./geometry/index.lil";
+import { GraphNode } from "./graph-node.lil";
+
+export {
+  calculateNormals, calculateTangents, Geometry, BoxGeometry, PlaneGeometry, CircleGeometry,
+  SphereGeometry, DomeGeometry, TorusGeometry, RoundedBoxGeometry, ConeBaseGeometry,
+  ConeGeometry, CylinderGeometry, CapsuleGeometry, GraphNode
+};
+export constructor Geometry;
+export constructor BoxGeometry;
+export constructor PlaneGeometry;
+export constructor CircleGeometry;
+export constructor SphereGeometry;
+export constructor DomeGeometry;
+export constructor TorusGeometry;
+export constructor RoundedBoxGeometry;
+export constructor ConeBaseGeometry;
+export constructor ConeGeometry;
+export constructor CylinderGeometry;
+export constructor CapsuleGeometry;
+export constructor GraphNode;
