@@ -311,6 +311,16 @@ copies.
   suite still observe upstream's calls). The rest (~4 K: `Texture#...`, `BlendState#setAttachment`,
   `uSceneDepthMap`, `UniformBuffer#upload`) is graphics' code calling core's helpers, which are plain
   functions: request R12 makes them `debug` declarations for every lane.
+- Size (round 10, after merging `main` round 7 and this round's changes): 1.217 / 1.259 / 1.207, ours
+  +198,020 / 56,270 / 46,936 B vs terser +162,742 / 44,701 / 38,871. Worse than round 9 (+172,670) because main
+  switched `Shader`, `ShaderProcessorOptions` and `BindGroupFormat`/`BindTextureFormat`/`BindUniformBufferFormat`
+  in `upstream.lil` from upstream externals (which the row did not count on our side) to graphics' natives,
+  now in the bundle; the only externals left are `view-textures`, `render-pass-shader-quad`,
+  `frame-pass-color-grab`, `frame-pass-depth-grab`. This lane's own debug messages are gone from the bundle
+  (none of round 9's `Material.*`/`StandardMaterial#anisotropy`/`ShaderUtils.createShader` strings remain).
+  Literals only ours: 81 (20,069 B), only the original: 12 (10,920 B), net +9.1 K, all graphics: shader-chunk
+  source text (G-ReleaseChunks, ~7 K) and messages through core's non-`debug` helpers (R12, ~4 K). The other
+  ~26 K is code; next round splits it by lane (graphics natives vs src/shaderlib) with a graphics-only row.
 - Size (round 9, the lane's size-group row): 1.061 / 1.08 / 1.03 (raw / gzip / brotli) vs the best original
   (terser): ours +172,670 / 48,298 / 40,037 B over the externals, terser +162,742 / 44,701 / 38,871. Was 1.88 /
   1.68 / 1.63 with the collections in the barrel (they keep all 855K chars of chunk text alive in a closed
