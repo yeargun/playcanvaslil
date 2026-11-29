@@ -25,12 +25,18 @@ export function barrelExports(source) {
   return { names: [...names].sort(), ctors: [...ctors].sort() };
 }
 
+// The package exports exactly upstream's public names; a barrel's internals (exported for lane builds) stay out.
+const publicNames = new Set(JSON.parse(readFileSync(join(root, 'test/upstream-exports.json'), 'utf8')).exports);
+
 export function laneBlock() {
   const out = [BEGIN];
   for (const lane of LANES) {
     const p = join(root, 'src', lane, 'index.lil');
     if (!existsSync(p)) continue;
-    const { names, ctors } = barrelExports(readFileSync(p, 'utf8'));
+    const all = barrelExports(readFileSync(p, 'utf8'));
+    const names = all.names.filter((n) => publicNames.has(n)), ctors = all.ctors.filter((n) => publicNames.has(n));
+    const internal = all.names.filter((n) => !publicNames.has(n));
+    if (internal.length) out.push(`// ${lane} internals kept out of the package: ${internal.join(', ')}`);
     if (!names.length) { out.push(`// ${lane}: no public names yet`); continue; }
     out.push(`import { ${names.join(', ')} } from "./${lane}/index.lil";`, `export { ${names.join(', ')} };`);
     for (const c of ctors) out.push(`export constructor ${c};`);
