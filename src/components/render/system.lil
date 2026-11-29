@@ -14,7 +14,8 @@ import {
   setCustomAabb, setLayers, setLightmapped, setMaterial, setMaterialAssets, setMeshInstances, setReceiveShadows,
   setRenderStyle, setRootBone, setShadowCascadeMask, setType
 } from "./component.lil";
-import { upstreamGetDefaultMaterial, MaterialHost, MeshHost, MeshInstanceHost } from "./upstream-render.lil";
+import { MaterialHost, MeshHost, MeshInstanceHost } from "./upstream-render.lil";
+import { getDefaultMaterial } from "../../shaderlib/default-material.lil";
 
 bool hasOwn(JsValue data, string name) {
   return data.hasOwnProperty(name) as bool;
@@ -29,7 +30,7 @@ export class RenderComponentSystem extends ComponentSystem {
     this.ComponentType = RenderComponent as JsValue;
     // consumed to build customAabb, not settable component properties
     this.extraDataProperties = ["aabbCenter", "aabbHalfExtents"];
-    this.defaultMaterial = upstreamGetDefaultMaterial()(app.graphicsDevice) as MaterialHost;
+    this.defaultMaterial = getDefaultMaterial(app.graphicsDevice) as MaterialHost;
 
     JsValue self = this as JsValue;
     this.on("beforeremove", self.onBeforeRemove, self);
