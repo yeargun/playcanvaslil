@@ -1,0 +1,23 @@
+# Lane-local build of the `components` lane's standalone kernels that import upstream modules extending redirected classes (split delivery keeps EventHandler evaluated before them) (iteration, differential tests, benchmarks).
+# Used until the integrator adds config/lanes/components.toml.
+[policy]
+version = 3
+[javascript]
+strip_debug = true
+assume_pristine_builtins = true
+
+[effort]
+level = 4
+
+[objective]
+codecs = "brotli"
+
+[mangle]
+identifiers = true
+properties = true
+
+[execution]
+jobs = 1
+
+[delivery]
+mode = "split"

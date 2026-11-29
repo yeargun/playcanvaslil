@@ -1,0 +1,77 @@
+// Port of src/framework/components/layout-child/component.js (playcanvas v2.24.3).
+import { defAccessor } from "../../host.lil";
+import { emit } from "../../core/event-handler.lil";
+import { Component } from "../component.lil";
+
+export class LayoutChildComponent extends Component {
+  float _minWidth = 0.0;
+  float _minHeight = 0.0;
+  JsValue _maxWidth = null;
+  JsValue _maxHeight = null;
+  float _fitWidthProportion = 0.0;
+  float _fitHeightProportion = 0.0;
+  bool _excludeFromLayout = false;
+
+  init(JsValue system, JsValue entity) {
+    super(system, entity);
+  }
+}
+export constructor LayoutChildComponent;
+
+JsValue proto = (LayoutChildComponent as JsValue).prototype;
+defAccessor(proto, "minWidth",
+  (this LayoutChildComponent self) => self._minWidth,
+  (this LayoutChildComponent self, float value) => {
+    if (value !== self._minWidth) {
+      self._minWidth = value;
+      emit(self, "resize");
+    }
+  });
+defAccessor(proto, "minHeight",
+  (this LayoutChildComponent self) => self._minHeight,
+  (this LayoutChildComponent self, float value) => {
+    if (value !== self._minHeight) {
+      self._minHeight = value;
+      emit(self, "resize");
+    }
+  });
+defAccessor(proto, "maxWidth",
+  (this LayoutChildComponent self) => self._maxWidth,
+  (this LayoutChildComponent self, JsValue value) => {
+    if (value !== self._maxWidth) {
+      self._maxWidth = value;
+      emit(self, "resize");
+    }
+  });
+defAccessor(proto, "maxHeight",
+  (this LayoutChildComponent self) => self._maxHeight,
+  (this LayoutChildComponent self, JsValue value) => {
+    if (value !== self._maxHeight) {
+      self._maxHeight = value;
+      emit(self, "resize");
+    }
+  });
+defAccessor(proto, "fitWidthProportion",
+  (this LayoutChildComponent self) => self._fitWidthProportion,
+  (this LayoutChildComponent self, float value) => {
+    if (value !== self._fitWidthProportion) {
+      self._fitWidthProportion = value;
+      emit(self, "resize");
+    }
+  });
+defAccessor(proto, "fitHeightProportion",
+  (this LayoutChildComponent self) => self._fitHeightProportion,
+  (this LayoutChildComponent self, float value) => {
+    if (value !== self._fitHeightProportion) {
+      self._fitHeightProportion = value;
+      emit(self, "resize");
+    }
+  });
+defAccessor(proto, "excludeFromLayout",
+  (this LayoutChildComponent self) => self._excludeFromLayout,
+  (this LayoutChildComponent self, bool value) => {
+    if (value !== self._excludeFromLayout) {
+      self._excludeFromLayout = value;
+      emit(self, "resize");
+    }
+  });

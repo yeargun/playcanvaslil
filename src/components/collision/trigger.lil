@@ -1,0 +1,86 @@
+// Port of src/framework/components/collision/trigger.js (playcanvas v2.24.3).
+import { Quat } from "../../core/math/quat.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { BODYTYPE_DYNAMIC } from "../../constants/components/rigid-body.lil";
+
+Vec3 _position = new Vec3();
+Quat _rotation = new Quat();
+
+export class Trigger {
+  JsValue entity;
+  JsValue component;
+  JsValue app;
+  JsValue body = null;
+
+  init(JsValue app, JsValue component) {
+    this.entity = component.entity;
+    this.component = component;
+    this.app = app;
+    this.initialize();
+  }
+
+  void initialize() {
+    JsValue entity = this.entity;
+    JsValue shape = this.component.shape;
+    JsValue world = this.app.systems.rigidbody.physicsWorld;
+
+    if (shape.truthy() && world.truthy()) {
+      if (entity.trigger.truthy()) {
+        entity.trigger.destroy();
+      }
+
+      this._getEntityTransform(_position, _rotation);
+
+      JsValue body = world.createBody(object {
+        type: BODYTYPE_DYNAMIC,
+        mass: 1,
+        shape: shape,
+        position: _position as JsValue,
+        rotation: _rotation as JsValue,
+        entity: entity,
+        noContactResponse: true
+      });
+
+      body.setRestitution(0);
+      body.setFriction(0);
+      body.setDamping(0, 0);
+      body.setLinearFactor((Vec3 as JsValue).ZERO);
+      body.setAngularFactor((Vec3 as JsValue).ZERO);
+
+      this.body = body;
+
+      if (this.component.enabled.truthy() && entity.enabled.truthy()) {
+        this.enable();
+      }
+    }
+  }
+
+  void destroy() {
+    if (!this.body.truthy()) return;
+    this.disable();
+    this.app.systems.rigidbody.physicsWorld.destroyBody(this.body);
+    this.body = null;
+  }
+
+  void _getEntityTransform(Vec3 position, Quat rotation) {
+    position.copy(this.component.getShapePosition() as Vec3);
+    rotation.copy(this.component.getShapeRotation() as Quat);
+  }
+
+  void updateTransform() {
+    this._getEntityTransform(_position, _rotation);
+    this.body.setTransform(_position as JsValue, _rotation as JsValue);
+  }
+
+  void enable() {
+    if (!this.body.truthy()) return;
+    this.app.systems.rigidbody.addTrigger(this as JsValue);
+    this.updateTransform();
+  }
+
+  void disable() {
+    if (!this.body.truthy()) return;
+    this.app.systems.rigidbody.removeTrigger(this as JsValue);
+  }
+}
+export constructor Trigger;

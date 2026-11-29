@@ -1,0 +1,306 @@
+// Port of src/framework/components/system.js (playcanvas v2.24.3).
+// Maintains a dense insertion-ordered `Component?[]` list alongside legacy `store[guid]` so engine
+// systems iterate without `for...in` over string guids while preserving exact removal/iteration order.
+
+import { Object, Error, globalThis } from "../host.lil";
+import { EventHandler, emit } from "../core/event-handler.lil";
+import { Color } from "../core/math/color.lil";
+import { Vec2 } from "../core/math/vec2.lil";
+import { Vec3 } from "../core/math/vec3.lil";
+import { Vec4 } from "../core/math/vec4.lil";
+import { Component } from "./component.lil";
+import { upstreamDebug } from "./upstream.lil";
+
+enum SchemaPropType: int {
+  Rgb = 0,
+  Rgba = 1,
+  Vec2 = 2,
+  Vec3 = 3,
+  Vec4 = 4,
+  Primitive = 5,
+  Unknown = 6,
+}
+
+SchemaPropType parseSchemaPropType(string t) {
+  if (t == "rgb") return SchemaPropType.Rgb;
+  if (t == "rgba") return SchemaPropType.Rgba;
+  if (t == "vec2") return SchemaPropType.Vec2;
+  if (t == "vec3") return SchemaPropType.Vec3;
+  if (t == "vec4") return SchemaPropType.Vec4;
+  if (t == "boolean" || t == "number" || t == "string" || t == "entity") return SchemaPropType.Primitive;
+  return SchemaPropType.Unknown;
+}
+
+JsValue convertValue(JsValue value, string type) {
+  if (!value.truthy()) return value;
+  SchemaPropType kind = parseSchemaPropType(type);
+  if (kind == SchemaPropType.Rgb) {
+    if (value instanceof Color) return (value as Color).clone() as JsValue;
+    return new Color(value[0] as float, value[1] as float, value[2] as float) as JsValue;
+  }
+  if (kind == SchemaPropType.Rgba) {
+    if (value instanceof Color) return (value as Color).clone() as JsValue;
+    return new Color(value[0] as float, value[1] as float, value[2] as float, value[3] as float) as JsValue;
+  }
+  if (kind == SchemaPropType.Vec2) {
+    if (value instanceof Vec2) return (value as Vec2).clone() as JsValue;
+    return new Vec2(value[0] as float, value[1] as float) as JsValue;
+  }
+  if (kind == SchemaPropType.Vec3) {
+    if (value instanceof Vec3) return (value as Vec3).clone() as JsValue;
+    return new Vec3(value[0] as float, value[1] as float, value[2] as float) as JsValue;
+  }
+  if (kind == SchemaPropType.Vec4) {
+    if (value instanceof Vec4) return (value as Vec4).clone() as JsValue;
+    return new Vec4(value[0] as float, value[1] as float, value[2] as float, value[3] as float) as JsValue;
+  }
+  if (kind == SchemaPropType.Primitive) {
+    return value;
+  }
+  throw new Error(`Could not convert unhandled type: ${type}`);
+}
+
+bool isSettableProperty(JsValue obj, string key) {
+  JsValue proto = obj;
+  JsValue objProto = Object.prototype;
+  while (proto.truthy() && proto !== objProto) {
+    JsValue descriptor = Object.getOwnPropertyDescriptor(proto, key);
+    if (descriptor.truthy()) {
+      return descriptor.set !== undefined || descriptor.writable === true;
+    }
+    proto = Object.getPrototypeOf(proto);
+  }
+  return false;
+}
+
+void validateComponentOptions(ComponentSystem system, JsValue component, JsValue data) {
+  Set<string>? existing = system._validProps;
+  Set<string> valid;
+  if (existing == null) {
+    valid = new Set<string>();
+    valid.add("enabled");
+    string[] extra = system.extraDataProperties;
+    for (int i = 0; i < extra.length; i++) {
+      valid.add(extra[i]);
+    }
+    system._validProps = valid;
+  } else {
+    valid = existing;
+  }
+  JsValue keys = Object.keys(data);
+  int len = (keys["length"] as float).toInt();
+  for (int i = 0; i < len; i++) {
+    string key = keys[i] as string;
+    if (valid.has(key)) continue;
+    if (isSettableProperty(component, key)) {
+      valid.add(key);
+    } else {
+      upstreamDebug().warnOnce(`addComponent: ignoring unknown option '${key}' passed to the '${string(system.id)}' component - check for a typo.`);
+    }
+  }
+}
+
+export sealed class ComponentSystem extends EventHandler {
+  JsValue id = undefined;
+  JsValue app;
+  JsValue store;
+  JsValue schema;
+  JsValue ComponentType = undefined;
+  JsValue DataType = undefined;
+  string[] extraDataProperties = [];
+  Set<string>? _validProps = null;
+
+  // Dense insertion-ordered list of components owned by this system (separate from ScriptComponentSystem._components).
+  Component?[] _denseComponents = [];
+  int _denseCount = 0;
+  int _denseIterating = 0;
+  bool _denseDirty = false;
+
+  init(JsValue app) {
+    super();
+    this.app = app;
+    this.store = object {};
+    this.schema = [];
+  }
+
+  int componentCount() {
+    return this._denseComponents.length;
+  }
+
+  Component? componentAt(int index) {
+    return this._denseComponents[index];
+  }
+
+  void _beginIteration() {
+    this._denseIterating++;
+  }
+
+  void _endIteration() {
+    this._denseIterating--;
+    if (this._denseIterating == 0 && this._denseDirty) {
+      this._compactComponents();
+    }
+  }
+
+  void _compactComponents() {
+    Component?[] list = this._denseComponents;
+    int len = list.length;
+    int w = 0;
+    for (int i = 0; i < len; i++) {
+      Component? c = list[i];
+      if (c != null) {
+        if (w != i) list[w] = c;
+        c.slot = w;
+        w++;
+      }
+    }
+    (list as JsValue).length = w;
+    this._denseDirty = false;
+  }
+
+  void _addToDenseList(Component component) {
+    component.slot = this._denseComponents.length;
+    this._denseComponents.push(component);
+    this._denseCount++;
+  }
+
+  void _removeFromDenseList(Component component) {
+    int idx = component.slot;
+    if (idx < 0) return;
+    component.slot = -1;
+    this._denseCount--;
+    if (this._denseIterating > 0) {
+      this._denseComponents[idx] = null;
+      this._denseDirty = true;
+    } else {
+      Component?[] list = this._denseComponents;
+      int last = list.length - 1;
+      for (int i = idx; i < last; i++) {
+        Component? next = list[i + 1];
+        list[i] = next;
+        if (next != null) next.slot = i;
+      }
+      list.pop();
+    }
+  }
+
+  virtual JsValue addComponent(JsValue entity, JsValue data = undefined) {
+    if (data === undefined) data = object {};
+    JsValue Ctor = this.ComponentType;
+    JsValue component = new Ctor(this as JsValue, entity);
+
+    JsValue DT = this.DataType;
+    JsValue componentData = if (DT.truthy()) { new DT() } else { object {} };
+
+    this.store[entity.guid] = object {
+      entity: entity,
+      data: componentData
+    };
+
+    if (component instanceof Component) {
+      this._addToDenseList(component as Component);
+    }
+
+    JsValue id = this.id;
+    entity[id] = component;
+    entity.c[id] = component;
+
+    upstreamDebug().call(() => { validateComponentOptions(this, component, data); });
+
+    (this as JsValue).initializeComponentData(component, data);
+
+    emit(this, "add", entity, component);
+
+    return component;
+  }
+
+  virtual void removeComponent(JsValue entity) {
+    JsValue id = this.id;
+    JsValue rec = this.store[entity.guid];
+    JsValue component = entity.c[id];
+
+    component.fire("beforeremove");
+    emit(this, "beforeremove", entity, component);
+
+    if (component instanceof Component) {
+      this._removeFromDenseList(component as Component);
+    }
+
+    delete this.store[entity.guid];
+
+    entity[id] = undefined;
+    delete entity.c[id];
+
+    emit(this, "remove", entity, rec.data);
+  }
+
+  virtual JsValue cloneComponent(JsValue entity, JsValue clone) {
+    JsValue src = this.store[entity.guid];
+    return (this as JsValue).addComponent(clone, src.data);
+  }
+
+  virtual void initializeComponentData(JsValue component, JsValue data = undefined, JsValue properties = undefined) {
+    baseInitComponentData(this, component, data, properties);
+  }
+
+  JsValue[] getPropertiesOfType(string type) {
+    JsValue[] matching = [];
+    JsValue schema = this.schema;
+    if (!schema.truthy()) return matching;
+    int len = (schema["length"] as float).toInt();
+    for (int i = 0; i < len; i++) {
+      JsValue descriptor = schema[i];
+      if (descriptor.truthy() && typeof descriptor === "object" && descriptor.type === type) {
+        matching.push(descriptor);
+      }
+    }
+    return matching;
+  }
+
+  virtual void destroy() {
+    baseDestroySystem(this);
+  }
+}
+export constructor ComponentSystem;
+
+export void baseInitComponentData(ComponentSystem sys, JsValue component, JsValue data = undefined, JsValue properties = undefined) {
+  if (data === undefined) data = object {};
+  if (properties.truthy()) {
+    int len = (properties["length"] as float).toInt();
+    JsValue Reflect = globalThis.Reflect;
+    for (int i = 0; i < len; i++) {
+      JsValue descriptor = properties[i];
+      string name;
+      JsValue type = undefined;
+      if (typeof descriptor === "object") {
+        name = descriptor.name as string;
+        type = descriptor.type;
+      } else {
+        name = descriptor as string;
+      }
+
+      JsValue value = data[name];
+      if (value !== undefined) {
+        if (type !== undefined) {
+          value = convertValue(value, type as string);
+        }
+        component[name] = value;
+      } else {
+        JsValue compData = component.data;
+        if (compData.truthy() && (Reflect.has(compData, name) as bool)) {
+          component[name] = compData[name];
+        }
+      }
+    }
+  } else if (data.enabled !== undefined) {
+    component.enabled = data.enabled;
+  }
+
+  if (component.enabled.truthy() && component.entity.enabled.truthy()) {
+    component.onEnable();
+  }
+}
+
+export void baseDestroySystem(ComponentSystem sys) {
+  sys.off(undefined, undefined, undefined);
+}

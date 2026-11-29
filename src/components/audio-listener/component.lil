@@ -1,0 +1,27 @@
+// Port of src/framework/components/audio-listener/component.js (playcanvas v2.24.3).
+import { Component } from "../component.lil";
+
+export class AudioListenerComponent extends Component {
+  init(JsValue system, JsValue entity) {
+    super(system, entity);
+  }
+
+  void setCurrentListener() {
+    if (this._enabled && this.entity.audiolistener.truthy() && this.entity.enabled.truthy()) {
+      this.system.current = this.entity;
+      JsValue position = this.system.current.getPosition();
+      this.system.manager.listener.setPosition(position);
+    }
+  }
+
+  override void onEnable() {
+    this.setCurrentListener();
+  }
+
+  override void onDisable() {
+    if (this.system.current === this.entity) {
+      this.system.current = null;
+    }
+  }
+}
+export constructor AudioListenerComponent;

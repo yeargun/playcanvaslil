@@ -4,8 +4,8 @@
   "totalFiles": 104,
   "totalBytes": 1414896,
   "counts": {
-    "todo": 102,
-    "converted": 2,
+    "todo": 101,
+    "converted": 3,
     "verified": 0
   },
   "files": {
@@ -257,8 +257,14 @@
     },
     "src/scene/gsplat-unified/gsplat-budget-balancer.js": {
       "bytes": 9752,
-      "status": "todo",
-      "evidence": []
+      "status": "converted",
+      "evidence": [
+        "native src/next/gsplat/budget-balancer.lil (octree instances read through extern class declarations until converted)",
+        "upstream: 27 gsplat test files, 308/308 pass with this file redirected (with both sort workers), same pass list as upstream (scripts/lanes/next/test-upstream-lane.mjs)",
+        "differential test/lanes/next/budget-balancer.differential.mjs: 1,596 cuts identical (positions bit-exact, stamps, stop) over 60 random scenes, both modes",
+        "size effort 16: 1,976/987/870 B vs upstream esbuild 2,027/949/874",
+        "benchmarks/lanes/next/budget-balancer.bench.mjs: unresolved (0.59-1.34x on a saturated machine), re-measure"
+      ]
     },
     "src/scene/gsplat-unified/gsplat-director.js": {
       "bytes": 19671,

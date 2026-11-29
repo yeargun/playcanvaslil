@@ -5,7 +5,7 @@
 // key walks its own properties, so the fields keep upstream's names, order, values and defaults
 // (string-valued options keep their public string values). The generators turn them into ints.
 
-import { BlendType, LightShape } from "./scene-constants";
+import { Blend, LightShape } from "../constants/scene";
 
 export class LitShaderOptions {
   bool hasTangents = false;
@@ -14,7 +14,7 @@ export class LitShaderOptions {
   /** One of the SHADER_* passes. */
   int pass = 0;
   bool alphaTest = false;
-  int blendType = BlendType.None.abi;
+  int blendType = Blend.None.abi;
   bool separateAmbient = false;
   bool screenSpace = false;
   bool skin = false;

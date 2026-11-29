@@ -17,7 +17,55 @@ them out of the exports.
 Round 3: `main` (`d82d8e6`) has the package entry and core/math but still no lane scaffolding, so the lane
 converted the next leaf, `element/markup.js`.
 
-Converted: 2 / 70 files (42,184 B of upstream source by the ledger's byte count).
+Round 4: `main` unchanged (`d82d8e6`), still no lane scaffolding. The lane converted
+`sprite/sprite-animation-clip.js` on top of main's native `EventHandler`.
+
+Converted: 3 / 70 files (57,760 B of upstream source by the ledger's byte count).
+
+`sprite/sprite-animation-clip.js` (15.6 KB) became `src/components/sprite/sprite-animation-clip.lil`:
+- clip state is scalar (`float` time/frame/fps, `bool` flags); the class extends `src/core/event-handler.lil`;
+- the sprite, atlas, mesh instance, SpriteComponent and asset registry (other lanes, still upstream) are typed
+  `extern class` views, not `JsValue`; only `spriteAsset` (an id or an `Asset`, public) and `name` stay `JsValue`;
+- listeners are module-level functions with the clip as receiver, so `off(name, fn, clip)` matches `on`, as with
+  upstream's prototype methods; the non-upstream helpers (`clipDuration`, `setFrameAndTime`, `setTimeAndFrame`,
+  `setSprite`, `setSpriteAsset`) are module functions, so the prototype carries only upstream's names;
+- kept quirks: `_onTextureAtlasLoad` after the sprite asset was cleared dereferences the missing asset and throws
+  upstream's TypeError; `fps || Number.MIN_VALUE` (0, -0 and NaN); math.clamp's comparison order (NaN frames).
+- one deviation: `clip.loop` reads back `true`/`false`; upstream stores `data.loop || false` verbatim (a
+  truthy non-boolean comes back as itself).
+
+Lane test build (`test/lanes/components/entries/sprite-clip.lil` exports `EventHandle`, `EventHandler` and the
+clip, so the redirected run keeps one EventHandler class):
+
+    ~/eddocu-work/playcanvaslil/lilc test/lanes/components/entries/sprite-clip.lil \
+      --config scripts/lanes/components/split.toml --target js-module --out-dir .tmp/lane-components/r4/z
+
+`split.toml` = `kernel.toml` + `[delivery] mode = "split"`: the clip imports upstream `asset.js`, which extends
+the redirected `EventHandler`; a single file hoists that import above the EventHandler initializers (the compiler
+refuses it), split delivery evaluates the EventHandler chunk first. The out dir sits four levels deep (externals
+are spelled from the entry's directory).
+
+- Upstream: full suite with `core/event-handler.js`, `core/event-handle.js` and `sprite-animation-clip.js`
+  redirected: 311 files, 4,815 tests (4,771 passed, 44 pending), 0 differences from baseline.
+- Differential (`test/lanes/components/sprite-animation-clip.differential.mjs`): 30,000 seeded cases, 1,034,831
+  operations (fps/loop/speed incl. 0, -0, NaN; frame/time writes; `_update`; play/pause/resume/stop; sprite and
+  spriteAsset swaps by id, Asset and unknown id; registry add, asset load/remove, atlas load, sprite and atlas
+  change events; current-clip switches; `_destroy`), identical state (Object.is) and call/event traces after
+  every operation.
+
+| Sprite clips | Upstream ns/op | LilScript ns/op | Ratio |
+| --- | ---: | ---: | ---: |
+| `_update`, 100 clips | 35.7 | 29.1 | 0.81 |
+| `_update`, 10k clips | 142.5 | 110.4 | 0.77 |
+| frame + time writes, 1k clips | 205.2 | 160.3 | 0.78 |
+
+(`benchmarks/lanes/components/sprite-animation-clip.bench.mjs`: each side in its own process, 7 alternating
+runs; in one process the side allocated second lost up to 2x at 10k clips to memory placement, whichever it was.)
+
+Size, a loss: the clip chunk is 5,865 / 1,813 / 1,656 B raw / gzip / brotli (effort 4) vs upstream minified by
+esbuild 5,574 / 1,569 / 1,424 B. Of the brotli bytes, 114 are `publishNames` (host.lil, inlined here; one shared
+copy in the package) and ~110 the seven `Object.defineProperty` accessors (issue L3); the rest is 1,432 B vs
+upstream's whole 1,424 B. A local `accessor()` helper saved 196 B raw but cost 10 B brotli, so it was dropped.
 
 `element/markup.js` (15.0 KB) became `src/components/element/markup.lil`:
 - one reader scans the symbols once, int `Token` and `Problem` enums, no per-token arrays;
@@ -369,6 +417,26 @@ Stable once slice A lands. Everything here is also reachable as upstream's JS su
 - **L2. `for (;;)` without a `break` does not count as non-terminating.** `Token f() { for (;;) { if (x) return
   A; } }` is refused with "must return a value". Workaround: `while (cond) {...} return ...;`. Cost: none.
 
+- **L3. No accessor members on published classes.** Upstream's `get duration() {…}` / `set frame(v) {…}` can
+  only be published as `Object.defineProperty(Ctor.prototype, "frame", {get, set, configurable: true})` plus
+  `publishNames` for the `get frame` function names. Cost on SpriteAnimationClip: ~110 B brotli for the
+  descriptors and 114 B for the inlined `publishNames` loop (5,865/1,656 B raw/br vs 5,574/1,424 B upstream). Ask:
+  `get`/`set` members on classes, emitted as class-body accessors.
+- **L4. A function value cannot be `const` module data.** `const JsValue onLoad = (this Clip self) => {…};` is
+  refused ("const data cannot contain a callable identity"); a plain module binding works. Cost: none.
+- **L5. Single-file delivery refuses an `import extern` of a module that must run after source initializers**
+  (here upstream `asset.js`, which extends the redirected EventHandler). Workaround: `[delivery] mode = "split"`
+  for lane test builds. Cost: one extra request in lane builds only.
+- **Noted, no repro needed yet:** before the `_setFrame` rewrite, a 3-parameter `clamp` helper was inlined as an
+  immediately-called arrow (`((a,b)=>a>=b?b:a<=0?0:a)(v, n-1)`), which allocates per call unless V8 removes it.
+
 ## Integrator notes
 
 _(empty)_
+
+- **29 Nov, round 3: merged `198ce29`.** The lane edited `src/playcanvaslil.lil` (integrator file); the lane block
+  there is generated by `scripts/lane-entry.mjs` from `src/components/index.lil`, so the conflict was resolved
+  by regenerating it. Edit only your barrel. `src/components/upstream.lil` resolves upstream classes through
+  `process.getBuiltinModule('module').createRequire`, which works only in Node: in a browser every getter returns
+  `undefined`. Replace each getter with the owning lane's native import as they land (scene's `GraphNode` is on
+  `main` now).

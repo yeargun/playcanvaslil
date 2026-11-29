@@ -8,10 +8,7 @@
 // (`tags[i].color.value`, `tags[i].outline.attributes.thickness`, ...) are host objects, because the text element
 // and user code read them.
 
-import { Object } from "../../host.lil";
-
-extern class ConsoleHost { void warn(string message); }
-extern ConsoleHost console;
+import { Object, console, defMethod } from "../../host.lil";
 
 enum Token: int {
   Eof = 0,
@@ -394,4 +391,4 @@ export class Markup {}
 export constructor Markup;
 
 // Upstream `static evaluate(symbols)`: a non-enumerable, writable, configurable method.
-Object.defineProperty(Markup as JsValue, "evaluate", object { value: evaluate, writable: true, configurable: true });
+defMethod(Markup as JsValue, "evaluate", evaluate);

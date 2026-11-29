@@ -1,0 +1,521 @@
+// Port of upstream scene/shader-lib/programs/lit-shader.js.
+import { Object } from "../host";
+import { Debug } from "../core/debug";
+import {
+  SEMANTIC_ATTR8, SEMANTIC_ATTR9, SEMANTIC_ATTR11, SEMANTIC_ATTR12, SEMANTIC_ATTR14, SEMANTIC_ATTR15,
+  SEMANTIC_BLENDINDICES, SEMANTIC_BLENDWEIGHT, SEMANTIC_COLOR, SEMANTIC_NORMAL, SEMANTIC_POSITION, SEMANTIC_TANGENT,
+  SEMANTIC_TEXCOORD0, SEMANTIC_TEXCOORD1, SEMANTIC_TEXCOORD2, SEMANTIC_TEXCOORD3,
+  SEMANTIC_TEXCOORD4, SEMANTIC_TEXCOORD5, SEMANTIC_TEXCOORD6, SEMANTIC_TEXCOORD7,
+  SHADERLANGUAGE_GLSL, SHADERLANGUAGE_WGSL,
+  primitiveGlslToWgslTypeMap, semanticToLocation
+} from "../constants/graphics";
+import {
+  LIGHTSHAPE_PUNCTUAL, LIGHTSHAPE_RECT, LIGHTSHAPE_DISK, LIGHTSHAPE_SPHERE,
+  LIGHTTYPE_DIRECTIONAL, LIGHTTYPE_OMNI, LIGHTTYPE_SPOT,
+  SHADER_PICK, SHADER_PREPASS,
+  SPRITE_RENDERMODE_SLICED, SPRITE_RENDERMODE_TILED, shadowTypeInfo,
+  lightTypeNames, lightShapeNames, spriteRenderModeNames, fresnelNames, blendNames, lightFalloffNames,
+  cubemaProjectionNames, specularOcclusionNames, reflectionSrcNames, ambientSrcNames,
+  ditherNames, DITHER_NONE, REFLECTIONSRC_NONE
+} from "../constants/scene";
+import { decodeFunc } from "./chunk-utils";
+import { shaderPassOf, ShaderPassInfo } from "./shader-pass";
+import { validateUserChunks } from "./chunk-validation";
+import { chunksOf } from "./shader-chunks";
+import { copyMap } from "./maps";
+
+JsValue builtinAttributes = object {
+  vertex_normal: SEMANTIC_NORMAL,
+  vertex_tangent: SEMANTIC_TANGENT,
+  vertex_texCoord0: SEMANTIC_TEXCOORD0,
+  vertex_texCoord1: SEMANTIC_TEXCOORD1,
+  vertex_texCoord2: SEMANTIC_TEXCOORD2,
+  vertex_texCoord3: SEMANTIC_TEXCOORD3,
+  vertex_texCoord4: SEMANTIC_TEXCOORD4,
+  vertex_texCoord5: SEMANTIC_TEXCOORD5,
+  vertex_texCoord6: SEMANTIC_TEXCOORD6,
+  vertex_texCoord7: SEMANTIC_TEXCOORD7,
+  vertex_color: SEMANTIC_COLOR,
+  vertex_boneWeights: SEMANTIC_BLENDWEIGHT,
+  vertex_boneIndices: SEMANTIC_BLENDINDICES
+};
+
+debug void debugValidateUserChunks(JsValue userChunkMap, JsValue version) {
+  validateUserChunks(userChunkMap, version);
+}
+
+debug void debugCheckAttributeLocations(JsValue attributes) {
+  Map<int, string> used = new Map<int, string>();
+  for (string name in attributes) {
+    int location = semanticToLocation[attributes[name]] as int;
+    string? prev = used.get(location);
+    if (prev != null) {
+      (Debug as JsValue).assert(false,
+        `Vertex attributes ${prev} and ${name} both use attribute location ${location} and cannot be combined in one shader. UV sets 6 and 7 share their locations with the default instancing vertex format, UV sets 3 and 4 with the MSDF text attributes - use a custom instancing vertex format or a different UV set.`);
+    }
+    used.set(location, name);
+  }
+}
+
+export class LitShader {
+  string varyingsCode = "";
+  JsValue device;
+  JsValue options;
+  string shaderLanguage;
+  Map<string, JsValue> vDefines = new Map<string, JsValue>();
+  Map<string, JsValue> fDefines = new Map<string, JsValue>();
+  Map<string, string> includes = new Map<string, string>();
+  Map<string, JsValue> chunks;
+  JsValue attributes;
+  ShaderPassInfo shaderPassInfo;
+  bool shadowPass;
+  bool lighting;
+  bool reflections;
+  bool needsNormal;
+  bool needsSceneColor;
+  bool needsScreenSize;
+  bool needsTransforms;
+  JsValue vshader = null;
+  JsValue fshader = null;
+
+  init(JsValue device, JsValue options, bool allowWGSL = true) {
+    this.device = device;
+    this.options = options;
+
+    JsValue userChunks = options.shaderChunks;
+    bool useWgsl = bool(device.isWebGPU) && allowWGSL && (!bool(userChunks) || bool(userChunks.useWGSL));
+    string lang = if (useWgsl) { SHADERLANGUAGE_WGSL } else { SHADERLANGUAGE_GLSL };
+    this.shaderLanguage = lang;
+
+    JsValue attrs = object { vertex_position: SEMANTIC_POSITION };
+    this.attributes = attrs;
+
+    JsValue userAttrs = options.userAttributes;
+    if (bool(userAttrs)) {
+      JsValue entries = Object.entries(userAttrs);
+      float len = entries.length;
+      for (int i = 0; i < len; i++) {
+        JsValue entry = entries[i];
+        attrs[entry[1]] = entry[0];
+      }
+    }
+
+    JsValue engineChunks = chunksOf(device, lang);
+    Map<string, JsValue> chunkMap = copyMap(engineChunks);
+    this.chunks = chunkMap;
+
+    if (bool(userChunks)) {
+      JsValue userChunkMap = if (lang == SHADERLANGUAGE_GLSL) { userChunks.glsl } else { userChunks.wgsl };
+      debugValidateUserChunks(userChunkMap, userChunks.version);
+      userChunkMap.forEach((JsValue chunk, string chunkName) => {
+        if (typeof chunk === "string") {
+          string chunkStr = chunk as string;
+          for (string a in builtinAttributes) {
+            if (bool(builtinAttributes.hasOwnProperty(a)) && chunkStr.indexOf(a) >= 0) {
+              attrs[a] = builtinAttributes[a];
+            }
+          }
+        }
+        chunkMap.set(chunkName, chunk);
+      });
+    }
+
+    ShaderPassInfo passInfo = shaderPassOf(device).getByIndex(options.pass as int);
+    this.shaderPassInfo = passInfo;
+    bool isShadow = passInfo.isShadow;
+    this.shadowPass = isShadow;
+
+    bool hasLighting = (options.lights.length > 0) || bool(options.dirLightMapEnabled) || bool(options.clusteredLightingEnabled);
+    this.lighting = hasLighting;
+    bool hasRefl = (options.reflectionSource as string) != REFLECTIONSRC_NONE;
+    this.reflections = hasRefl;
+    bool needNorm = hasLighting || hasRefl ||
+      bool(options.useRefraction) || bool(options.useSpecular) ||
+      bool(options.ambientSH) || bool(options.useHeights) ||
+      bool(options.enableGGXSpecular) ||
+      (bool(options.clusteredLightingEnabled) && !isShadow) ||
+      bool(options.useClearCoatNormals);
+    this.needsNormal = needNorm && !isShadow;
+    bool dynRefr = bool(options.useDynamicRefraction);
+    this.needsSceneColor = dynRefr;
+    this.needsScreenSize = dynRefr;
+    this.needsTransforms = dynRefr;
+
+    if (bool(device.isWebGPU) && lang == SHADERLANGUAGE_GLSL && !bool(device.hasTranspilers)) {
+      (Debug as JsValue).errorOnce("Cannot use GLSL shader on WebGPU without transpilers", object { litShader: this });
+    }
+  }
+
+  void fDefineSet(JsValue condition, string name, JsValue value = "") {
+    if (bool(condition)) {
+      this.fDefines.set(name, value);
+    }
+  }
+
+  void sharedDefineSet(JsValue condition, string name, JsValue value = "") {
+    if (bool(condition)) {
+      this.vDefines.set(name, value);
+      this.fDefines.set(name, value);
+    }
+  }
+
+  void generateVertexShader(JsValue useUv, JsValue useUnmodifiedUv, JsValue mapTransforms) {
+    JsValue options = this.options;
+    Map<string, JsValue> vDefines = this.vDefines;
+    JsValue attributes = this.attributes;
+
+    Map<string, string> varyings = new Map<string, string>();
+    varyings.set("vPositionW", "vec3");
+
+    int nineSliced = options.nineSlicedMode as int;
+    if (nineSliced == SPRITE_RENDERMODE_SLICED || nineSliced == SPRITE_RENDERMODE_TILED) {
+      vDefines.set("NINESLICED", true);
+    }
+
+    if (bool(options.linearDepth)) {
+      vDefines.set("LINEAR_DEPTH", true);
+      varyings.set("vLinearDepth", "float");
+    }
+
+    if (bool(options.useRefraction) && bool(options.useDynamicRefraction) && this.shaderPassInfo.isForward) {
+      vDefines.set("LIT_DYNAMIC_REFRACTION", true);
+      varyings.set("vModelScale", "vec3");
+    }
+
+    string ditherMode = if (this.shaderPassInfo.isForward) { options.opacityDither as string } else { options.opacityShadowDither as string };
+    if (ditherMode != DITHER_NONE) {
+      this.sharedDefineSet(true, "LIT_DITHER_ID", true);
+      varyings.set("vDitherId", "float");
+    }
+
+    if (this.needsNormal) vDefines.set("NORMALS", true);
+
+    if (bool(options.useInstancing)) {
+      JsValue languageChunks = chunksOf(this.device, this.shaderLanguage);
+      JsValue curInst = this.chunks.get("transformInstancingVS");
+      if (curInst === languageChunks.get("transformInstancingVS")) {
+        attributes.instance_line1 = SEMANTIC_ATTR11;
+        attributes.instance_line2 = SEMANTIC_ATTR12;
+        attributes.instance_line3 = SEMANTIC_ATTR14;
+        attributes.instance_line4 = SEMANTIC_ATTR15;
+      }
+    }
+
+    if (this.needsNormal) {
+      attributes.vertex_normal = SEMANTIC_NORMAL;
+      varyings.set("vNormalW", "vec3");
+
+      if (bool(options.hasTangents) && (bool(options.useHeights) || bool(options.useNormals) || bool(options.useClearCoatNormals) || bool(options.enableGGXSpecular))) {
+        vDefines.set("TANGENTS", true);
+        attributes.vertex_tangent = SEMANTIC_TANGENT;
+        varyings.set("vTangentW", "vec3");
+        varyings.set("vBinormalW", "vec3");
+      } else if (bool(options.enableGGXSpecular)) {
+        vDefines.set("GGX_SPECULAR", true);
+        varyings.set("vObjectSpaceUpW", "vec3");
+      }
+    }
+
+    int numUvSets = 0;
+    int numUvVaryings = 0;
+    float uvLen = useUv.length;
+    for (int i = 0; i < uvLen; i++) {
+      if (bool(useUv[i])) {
+        vDefines.set(`UV${i}`, true);
+        attributes[`vertex_texCoord${i}`] = `TEXCOORD${i}`;
+        if (i >= 2) {
+          vDefines.set(`{UV_SET_${numUvSets}}`, i);
+          numUvSets++;
+        }
+      }
+      if (bool(useUnmodifiedUv[i])) {
+        vDefines.set(`UV${i}_UNMODIFIED`, true);
+        varyings.set(`vUv${i}`, "vec2");
+        if (i >= 2) {
+          vDefines.set(`{UV_VARYING_SET_${numUvVaryings}}`, i);
+          numUvVaryings++;
+        }
+      }
+    }
+
+    vDefines.set("UV_SET_COUNT", numUvSets);
+    vDefines.set("UV_VARYING_SET_COUNT", numUvVaryings);
+
+    int numTransforms = 0;
+    Set<int> transformDone = new Set<int>();
+    float mtLen = mapTransforms.length;
+    for (int i = 0; i < mtLen; i++) {
+      JsValue mt = mapTransforms[i];
+      if (!bool(mt)) continue;
+      int id = mt.id as int;
+      int uv = mt.uv as int;
+      string name = mt.name as string;
+      int checkId = id + uv * 100;
+      if (!transformDone.has(checkId)) {
+        transformDone.add(checkId);
+        varyings.set(`vUV${uv}_${id}`, "vec2");
+        string varName = `texture_${name}MapTransform`;
+        vDefines.set(`{TRANSFORM_NAME_${numTransforms}}`, varName);
+        vDefines.set(`{TRANSFORM_UV_${numTransforms}}`, uv);
+        vDefines.set(`{TRANSFORM_ID_${numTransforms}}`, id);
+        numTransforms++;
+      }
+    }
+
+    vDefines.set("UV_TRANSFORMS_COUNT", numTransforms);
+
+    if (bool(options.vertexColors)) {
+      attributes.vertex_color = SEMANTIC_COLOR;
+      vDefines.set("VERTEX_COLOR", true);
+      varyings.set("vVertexColor", "vec4");
+      if (bool(options.useVertexColorGamma)) {
+        vDefines.set("STD_VERTEX_COLOR_GAMMA", "");
+      }
+    }
+
+    if (bool(options.useMsdf) && bool(options.msdfTextAttribute)) {
+      attributes.vertex_outlineParameters = SEMANTIC_ATTR8;
+      attributes.vertex_shadowParameters = SEMANTIC_ATTR9;
+      vDefines.set("MSDF", true);
+    }
+
+    if (bool(options.useMorphPosition) || bool(options.useMorphNormal)) {
+      this.sharedDefineSet(true, "MORPHING", true);
+      this.sharedDefineSet(options.useMorphTextureBasedInt, "MORPHING_INT", true);
+      this.sharedDefineSet(options.useMorphPosition, "MORPHING_POSITION", true);
+      this.sharedDefineSet(options.useMorphNormal, "MORPHING_NORMAL", true);
+      attributes.morph_vertex_id = SEMANTIC_ATTR15;
+    }
+
+    if (bool(options.skin)) {
+      attributes.vertex_boneIndices = SEMANTIC_BLENDINDICES;
+      if (bool(options.batch)) {
+        this.sharedDefineSet(true, "BATCH", true);
+      } else {
+        attributes.vertex_boneWeights = SEMANTIC_BLENDWEIGHT;
+        this.sharedDefineSet(true, "SKIN", true);
+      }
+    }
+
+    debugCheckAttributeLocations(attributes);
+
+    this.sharedDefineSet(options.useInstancing, "INSTANCING", true);
+    this.sharedDefineSet(options.screenSpace, "SCREENSPACE", true);
+
+    if (bool(options.pixelSnap)) vDefines.set("PIXELSNAP", true);
+
+    bool isWgsl = this.shaderLanguage == SHADERLANGUAGE_WGSL;
+    string code = this.varyingsCode;
+    (varyings as JsValue).forEach((string type, string name) => {
+      code += `#define VARYING_${name.toUpperCase()}\n`;
+      if (isWgsl) {
+        code += `varying ${name}: ${primitiveGlslToWgslTypeMap.get(type) ?? ""};\n`;
+      } else {
+        code += `varying ${type} ${name};\n`;
+      }
+    });
+    this.varyingsCode = code;
+
+    this.includes.set("varyingsVS", code);
+    this.includes.set("varyingsPS", code);
+
+    this.vshader = "\n            #include \"litMainVS\"\n        ";
+  }
+
+  void _setupLightingDefines(bool hasAreaLights, bool clusteredLightingEnabled) {
+    Map<string, JsValue> fDefines = this.fDefines;
+    JsValue options = this.options;
+    JsValue lights = options.lights;
+    float lightCount = lights.length;
+
+    fDefines.set("LIGHT_COUNT", lightCount);
+    if (hasAreaLights) fDefines.set("AREA_LIGHTS", true);
+
+    if (clusteredLightingEnabled && this.lighting) {
+      fDefines.set("LIT_CLUSTERED_LIGHTS", true);
+      if (bool(options.clusteredLightingCookiesEnabled)) fDefines.set("CLUSTER_COOKIES", true);
+      if (bool(options.clusteredLightingAreaLightsEnabled)) {
+        fDefines.set("CLUSTER_AREALIGHTS", true);
+        int shapes = options.clusteredLightingAreaLightShapes as int;
+        if ((shapes & (1 << LIGHTSHAPE_RECT)) != 0) fDefines.set("CLUSTER_AREALIGHT_RECT", true);
+        if ((shapes & (1 << LIGHTSHAPE_DISK)) != 0) fDefines.set("CLUSTER_AREALIGHT_DISK", true);
+        if ((shapes & (1 << LIGHTSHAPE_SPHERE)) != 0) fDefines.set("CLUSTER_AREALIGHT_SPHERE", true);
+      }
+      if (bool(options.lightMaskDynamic)) fDefines.set("CLUSTER_MESH_DYNAMIC_LIGHTS", true);
+
+      if (bool(options.clusteredLightingShadowsEnabled) && !bool(options.noShadow)) {
+        JsValue clusteredShadowInfo = shadowTypeInfo.get(options.clusteredLightingShadowType as int);
+        string kind = clusteredShadowInfo.kind as string;
+        fDefines.set("CLUSTER_SHADOWS", true);
+        fDefines.set(`SHADOW_KIND_${kind}`, true);
+        fDefines.set(`CLUSTER_SHADOW_TYPE_${kind}`, true);
+      }
+    }
+
+    for (int i = 0; i < lightCount; i++) {
+      JsValue light = lights[i];
+      if (!bool(light)) continue;
+
+      int lightType = light._type as int;
+      if (clusteredLightingEnabled && lightType != LIGHTTYPE_DIRECTIONAL) continue;
+
+      int lightShape = if (hasAreaLights && bool(light._shape)) { light._shape as int } else { LIGHTSHAPE_PUNCTUAL };
+      int shadowType = light._shadowType as int;
+      bool castShadow = bool(light.castShadows) && !bool(options.noShadow);
+      JsValue shadowInfo = shadowTypeInfo.get(shadowType);
+
+      fDefines.set(`LIGHT${i}`, true);
+      fDefines.set(`LIGHT${i}TYPE`, `${lightTypeNames[lightType] as string}`);
+      fDefines.set(`LIGHT${i}SHADOWTYPE`, `${shadowInfo.name as string}`);
+      fDefines.set(`LIGHT${i}SHAPE`, `${lightShapeNames[lightShape] as string}`);
+      fDefines.set(`LIGHT${i}FALLOFF`, `${lightFalloffNames[light._falloffMode] as string}`);
+      if (bool(light.affectSpecularity)) fDefines.set(`LIGHT${i}AFFECT_SPECULARITY`, true);
+
+      JsValue cookie = light._cookie;
+      if (bool(cookie)) {
+        bool isCube = bool(cookie._cubemap);
+        if ((lightType == LIGHTTYPE_SPOT && !isCube) || (lightType == LIGHTTYPE_OMNI && isCube)) {
+          fDefines.set(`LIGHT${i}COOKIE`, true);
+          fDefines.set(`{LIGHT${i}COOKIE_CHANNEL}`, light._cookieChannel);
+          if (lightType == LIGHTTYPE_SPOT) {
+            if (bool(light._cookieTransform)) fDefines.set(`LIGHT${i}COOKIE_TRANSFORM`, true);
+            if (bool(light._cookieFalloff)) fDefines.set(`LIGHT${i}COOKIE_FALLOFF`, true);
+          }
+        }
+      }
+
+      if (castShadow) {
+        fDefines.set(`LIGHT${i}CASTSHADOW`, true);
+        if (bool(shadowInfo.pcf)) fDefines.set(`LIGHT${i}SHADOW_PCF`, true);
+
+        if (bool(light._normalOffsetBias) && !bool(light._isVsm)) fDefines.set(`LIGHT${i}_SHADOW_SAMPLE_NORMAL_OFFSET`, true);
+        if (lightType == LIGHTTYPE_DIRECTIONAL) {
+          fDefines.set(`LIGHT${i}_SHADOW_SAMPLE_ORTHO`, true);
+          if (bool(light.usesCascadeBlend)) fDefines.set(`LIGHT${i}_SHADOW_CASCADE_BLEND`, true);
+          if ((light.shadowCascadeCount as int) > 1) fDefines.set(`LIGHT${i}_SHADOW_CASCADES`, true);
+        }
+        if (bool(shadowInfo.pcf) || bool(shadowInfo.pcss) || bool(this.device.isWebGPU)) {
+          fDefines.set(`LIGHT${i}_SHADOW_SAMPLE_SOURCE_ZBUFFER`, true);
+        }
+        if (lightType == LIGHTTYPE_OMNI) fDefines.set(`LIGHT${i}_SHADOW_SAMPLE_POINT`, true);
+
+        fDefines.set(`SHADOW_KIND_${shadowInfo.kind as string}`, true);
+        if (lightType == LIGHTTYPE_DIRECTIONAL) fDefines.set("SHADOW_DIRECTIONAL", true);
+      }
+    }
+  }
+
+  void prepareForwardPass(JsValue lightingUv) {
+    JsValue options = this.options;
+    bool clustered = bool(options.clusteredLightingEnabled);
+    bool hasAreaLights = clustered && bool(options.clusteredLightingAreaLightsEnabled);
+    if (!hasAreaLights) {
+      JsValue lights = options.lights;
+      float len = lights.length;
+      for (int i = 0; i < len; i++) {
+        JsValue light = lights[i];
+        if (bool(light) && bool(light._shape) && (light._shape as int) != LIGHTSHAPE_PUNCTUAL) {
+          hasAreaLights = true;
+          break;
+        }
+      }
+    }
+    bool addAmbient = !bool(options.lightMapEnabled) || bool(options.lightMapWithoutAmbient);
+    bool hasTBN = this.needsNormal && (bool(options.useNormals) || bool(options.useClearCoatNormals) || bool(options.useHeights) || bool(options.enableGGXSpecular));
+
+    if (bool(options.useSpecular)) {
+      this.fDefineSet(true, "LIT_SPECULAR");
+      this.fDefineSet(this.reflections, "LIT_REFLECTIONS");
+      this.fDefineSet(options.useClearCoat, "LIT_CLEARCOAT");
+      this.fDefineSet((options.fresnelModel as int) > 0, "LIT_SPECULAR_FRESNEL");
+      this.fDefineSet(options.useSheen, "LIT_SHEEN");
+      this.fDefineSet(options.useIridescence, "LIT_IRIDESCENCE");
+    }
+    this.fDefineSet((this.lighting && bool(options.useSpecular)) || this.reflections, "LIT_SPECULAR_OR_REFLECTION");
+    this.fDefineSet(this.needsSceneColor, "LIT_SCENE_COLOR");
+    this.fDefineSet(this.needsScreenSize, "LIT_SCREEN_SIZE");
+    this.fDefineSet(this.needsTransforms, "LIT_TRANSFORMS");
+    this.fDefineSet(this.needsNormal, "LIT_NEEDS_NORMAL");
+    this.fDefineSet(this.lighting, "LIT_LIGHTING");
+    this.fDefineSet(options.useMetalness, "LIT_METALNESS");
+    this.fDefineSet(options.enableGGXSpecular, "LIT_GGX_SPECULAR");
+    this.fDefineSet(options.useAnisotropy, "LIT_ANISOTROPY");
+    this.fDefineSet(options.useSpecularityFactor, "LIT_SPECULARITY_FACTOR");
+    this.fDefineSet(options.useCubeMapRotation, "CUBEMAP_ROTATION");
+    this.fDefineSet(options.occludeSpecularFloat, "LIT_OCCLUDE_SPECULAR_FLOAT");
+    this.fDefineSet(options.separateAmbient, "LIT_SEPARATE_AMBIENT");
+    this.fDefineSet(options.lightMapEnabled, "LIT_LIGHTMAP");
+    this.fDefineSet(options.dirLightMapEnabled, "LIT_DIR_LIGHTMAP");
+    this.fDefineSet((options.skyboxIntensity as float) > 0.0, "LIT_SKYBOX_INTENSITY");
+    this.fDefineSet(options.clusteredLightingShadowsEnabled, "LIT_CLUSTERED_SHADOWS");
+    this.fDefineSet(options.clusteredLightingAreaLightsEnabled, "LIT_CLUSTERED_AREA_LIGHTS");
+    this.fDefineSet(hasTBN, "LIT_TBN");
+    this.fDefineSet(addAmbient, "LIT_ADD_AMBIENT");
+    this.fDefineSet(options.hasTangents, "LIT_TANGENTS");
+    this.fDefineSet(options.useNormals, "LIT_USE_NORMALS");
+    this.fDefineSet(options.useClearCoatNormals, "LIT_USE_CLEARCOAT_NORMALS");
+    this.fDefineSet(options.useRefraction, "LIT_REFRACTION");
+    this.fDefineSet(options.useDynamicRefraction, "LIT_DYNAMIC_REFRACTION");
+    this.fDefineSet(options.dispersion, "LIT_DISPERSION");
+    this.fDefineSet(options.useDiffuseTransmission, "LIT_DIFFUSE_TRANSMISSION");
+    this.fDefineSet(options.useHeights, "LIT_HEIGHTS");
+    this.fDefineSet(options.opacityFadesSpecular, "LIT_OPACITY_FADES_SPECULAR");
+    this.fDefineSet(options.alphaToCoverage, "LIT_ALPHA_TO_COVERAGE");
+    this.fDefineSet(options.alphaTest, "LIT_ALPHA_TEST");
+    this.fDefineSet(options.useMsdf, "LIT_MSDF");
+    this.fDefineSet(options.ssao, "LIT_SSAO");
+    this.fDefineSet(options.useAo, "LIT_AO");
+    this.fDefineSet(options.msdfTextAttribute, "LIT_MSDF_TEXT_ATTRIBUTE");
+    this.fDefineSet(options.shadowCatcher, "LIT_SHADOW_CATCHER");
+    this.fDefineSet(true, "LIT_FRESNEL_MODEL", fresnelNames[options.fresnelModel]);
+    this.fDefineSet(true, "LIT_NONE_SLICE_MODE", spriteRenderModeNames[options.nineSlicedMode]);
+    this.fDefineSet(true, "LIT_BLEND_TYPE", blendNames[options.blendType]);
+    this.fDefineSet(true, "LIT_CUBEMAP_PROJECTION", cubemaProjectionNames[options.cubeMapProjection]);
+    this.fDefineSet(true, "LIT_OCCLUDE_SPECULAR", specularOcclusionNames[options.occludeSpecular]);
+    this.fDefineSet(true, "LIT_REFLECTION_SOURCE", reflectionSrcNames[options.reflectionSource]);
+    this.fDefineSet(true, "LIT_AMBIENT_SOURCE", ambientSrcNames[options.ambientSource]);
+
+    this.fDefineSet(true, "{lightingUv}", if (lightingUv == null) { "" } else { lightingUv });
+    this.fDefineSet(true, "{reflectionDecode}", decodeFunc(options.reflectionEncoding as string));
+    this.fDefineSet(true, "{reflectionCubemapDecode}", decodeFunc(options.reflectionCubemapEncoding as string));
+    this.fDefineSet(true, "{ambientDecode}", decodeFunc(options.ambientEncoding as string));
+
+    bool useSceneEnv = bool(options.useSceneEnv);
+    this.fDefineSet(true, "{LIT_ENV_ATLAS}", if (useSceneEnv) { "scene_envAtlas" } else { "texture_envAtlas" });
+    this.fDefineSet(true, "{LIT_ENV_CUBEMAP}", if (useSceneEnv) { "scene_skybox" } else { "texture_cubeMap" });
+
+    this._setupLightingDefines(hasAreaLights, clustered);
+  }
+
+  void preparePrepassPass() {
+    JsValue options = this.options;
+    this.fDefineSet(options.alphaTest, "LIT_ALPHA_TEST");
+    this.fDefineSet(true, "STD_OPACITY_DITHER", ditherNames[options.opacityShadowDither]);
+  }
+
+  void prepareShadowPass() {
+    this.fDefineSet(this.options.alphaTest, "LIT_ALPHA_TEST");
+  }
+
+  void generateFragmentShader(JsValue frontendDecl, JsValue frontendCode, JsValue lightingUv) {
+    JsValue options = this.options;
+    this.includes.set("frontendDeclPS", if (frontendDecl == null) { "" } else { frontendDecl as string });
+    this.includes.set("frontendCodePS", if (frontendCode == null) { "" } else { frontendCode as string });
+
+    this.fDefineSet(options.useClipPlanes, "CLIP_PLANES");
+    this.fDefineSet(options.useClipPlanes, "CLIP_PLANES_MESH");
+
+    int pass = options.pass as int;
+    if (pass == SHADER_PICK) {
+    } else if (pass == SHADER_PREPASS) {
+      this.preparePrepassPass();
+    } else if (this.shadowPass) {
+      this.prepareShadowPass();
+    } else {
+      this.prepareForwardPass(lightingUv);
+    }
+
+    this.fshader = "\n            #include \"litMainPS\"\n        ";
+  }
+}
+export constructor LitShader;
