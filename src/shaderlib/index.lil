@@ -33,6 +33,9 @@ export constructor StandardMaterial;
 
 // Internals: upstream tests import these by path, so the test entry (src/playcanvaslil-internal.lil) exports them
 // and the redirect reaches one copy; scripts/lane-entry.mjs keeps them out of the published package.
+// The chunk collections (`shaderChunksGLSL`, ...) are not here: evaluating them keeps all 855K chars of chunk text in
+// any build that imports the barrel. Only the lane's test entry exports them; the package gets the chunk data when
+// AppBase registers it (`addChunks` over the `chunks/<lang>/collections.lil` tables).
 import { ShaderPassInfo } from "./shader-pass";
 import { CameraShaderParams } from "./camera-shader-params";
 import { getProgramLibrary, setProgramLibrary } from "./get-program-library";

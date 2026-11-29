@@ -49,12 +49,19 @@ export async function createTestApp({ webgpu = false } = {}) {
     return { app, device, scene: app.scene, teardown: () => { app.destroy(); jsdomTeardown(); } };
 }
 
-// our side of the device setup the application does for upstream: the chunk maps (upstream's strings,
-// chunks.differential.mjs proves ours byte-identical) and the program library
-export async function setupOurDevice(device) {
-    const gc = await loadSrc('platform/graphics/constants.js');
+// The engine chunk collections our side registers: the build's own (generated `chunks/<lang>/collections.lil`,
+// so program generation runs on our chunk data); builds from before round 9 fall back to upstream's strings.
+export async function ourCollections() {
+    if (ours.shaderChunksGLSL && ours.shaderChunksWGSL) return { shaderChunksGLSL: ours.shaderChunksGLSL, shaderChunksWGSL: ours.shaderChunksWGSL };
     const { shaderChunksGLSL } = await loadSrc('scene/shader-lib/glsl/collections/shader-chunks-glsl.js');
     const { shaderChunksWGSL } = await loadSrc('scene/shader-lib/wgsl/collections/shader-chunks-wgsl.js');
+    return { shaderChunksGLSL, shaderChunksWGSL };
+}
+
+// our side of the device setup the application does for upstream: the chunk maps and the program library
+export async function setupOurDevice(device) {
+    const gc = await loadSrc('platform/graphics/constants.js');
+    const { shaderChunksGLSL, shaderChunksWGSL } = await ourCollections();
     ours.ShaderChunks.get(device, gc.SHADERLANGUAGE_GLSL).add(shaderChunksGLSL);
     ours.ShaderChunks.get(device, gc.SHADERLANGUAGE_WGSL).add(shaderChunksWGSL);
     ours.setProgramLibrary(device, new ours.ProgramLibrary(device));

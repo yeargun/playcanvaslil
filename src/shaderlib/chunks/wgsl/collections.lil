@@ -285,6 +285,7 @@ import {
   thicknessPS,
   transmissionPS
 } from "./standard-frag";
+import { chunkCollection } from "../../chunk-collection";
 
 // wgsl/collections/compose-chunks-wgsl.js: composeChunksWGSL
 export const string[] composeChunkNamesWGSL = [
@@ -311,6 +312,7 @@ export const string[] composeChunkCodeWGSL = [
   "        result = {COMPOSE_OUTPUT_FN{i}}(result, uv);\n",
   "\n        #ifdef COMPOSE_EFFECT_DEBUG\n            result = {COMPOSE_DEBUG_FN}();\n        #endif\n    "
 ];
+export JsValue composeChunksWGSL = chunkCollection(composeChunkNamesWGSL, composeChunkCodeWGSL);
 
 // wgsl/collections/gsplat-chunks-wgsl.js: gsplatChunksWGSL
 export const string[] gsplatChunkNamesWGSL = [
@@ -373,6 +375,7 @@ export const string[] gsplatChunkCodeWGSL = [
   gsplatContainerReadVS,
   gsplatContainerFloatReadVS
 ];
+export JsValue gsplatChunksWGSL = chunkCollection(gsplatChunkNamesWGSL, gsplatChunkCodeWGSL);
 
 // wgsl/collections/particle-chunks-wgsl.js: particleChunksWGSL
 export const string[] particleChunkNamesWGSL = [
@@ -461,6 +464,7 @@ export const string[] particleChunkCodeWGSL = [
   particle_TBNVS,
   particle_wrapVS
 ];
+export JsValue particleChunksWGSL = chunkCollection(particleChunkNamesWGSL, particleChunkCodeWGSL);
 
 // wgsl/collections/shader-chunks-wgsl.js: shaderChunksWGSL
 export const string[] shaderChunkNamesWGSL = [
@@ -821,3 +825,4 @@ export const string[] shaderChunkCodeWGSL = [
   "\n",
   "\n#define VERTEXSHADER\n"
 ];
+export JsValue shaderChunksWGSL = chunkCollection(shaderChunkNamesWGSL, shaderChunkCodeWGSL);

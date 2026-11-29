@@ -87,9 +87,15 @@ function validationArea() {
 
 // ---- material uniform buffer layout
 
+// the element types material properties declare (arrays are `count`, never a raw *ARRAY type: with one, upstream's
+// UniformFormat computes a NaN byteSize, the graphics lane's native one 0; that edge belongs to graphics)
 const uniformTypes = [gc.UNIFORMTYPE_FLOAT, gc.UNIFORMTYPE_VEC2, gc.UNIFORMTYPE_VEC3, gc.UNIFORMTYPE_VEC4, gc.UNIFORMTYPE_INT,
-    gc.UNIFORMTYPE_UINT, gc.UNIFORMTYPE_IVEC2, gc.UNIFORMTYPE_MAT4, gc.UNIFORMTYPE_MAT3, gc.UNIFORMTYPE_FLOATARRAY,
-    gc.UNIFORMTYPE_VEC4ARRAY, gc.UNIFORMTYPE_VEC2ARRAY];
+    gc.UNIFORMTYPE_UINT, gc.UNIFORMTYPE_IVEC2, gc.UNIFORMTYPE_MAT4, gc.UNIFORMTYPE_MAT3];
+// UniformFormat fields compared by name: the layout's formats come from upstream's class on one side and from the
+// graphics lane's native class on the other, whose own-field order differs
+const uniformFields = ['name', 'shortName', 'type', 'updateType', 'numComponents', 'count', 'byteSize', 'offset', 'invalid', 'isArrayType'];
+// `invalid` is set only when true upstream, a typed bool natively: compared as truthiness
+const uniformPrims = u => uniformFields.map(k => `${k}=${showValue(k === 'invalid' ? !!u[k] : u[k])}`).join(' ');
 const uniformNames = ['material_diffuse', 'material_opacity', 'material_gloss', 'material_emissive', 'texture_diffuseMapTransform0',
     'texture_diffuseMapTransform1', 'material_alphaTest', 'uArr', 'material_specular', 'uZ', 'uA'];
 
@@ -99,7 +105,7 @@ function describeLayout(layout) {
     const bgf = layout.bindGroupFormat;
     return [
         `key=${layout.key} size=${ubf.byteSize}`,
-        ...ubf.uniforms.map(u => `  ${prims(u)}`),
+        ...ubf.uniforms.map(u => `  ${uniformPrims(u)}`),
         `  map=${[...ubf.map.keys()].join(',')}`,
         `bind ubf=${bgf.uniformBufferFormats.map(prims).join(' | ')}`,
         `bind tex=${bgf.textureFormats.map(prims).join(' | ')}`,
@@ -196,6 +202,12 @@ const types = up.standardMaterialParameterTypes;
 const paramKeys = Object.keys(types);
 const tex2d = new Texture(device, { name: 'v2d', width: 2, height: 2 });
 const texCube = new Texture(device, { name: 'vcube', width: 2, height: 2, cubemap: true });
+// our validator tests `instanceof` the Texture class the build binds (graphics' native one since round 9's merge);
+// builds that export it get their own instances, as the package's redirected Texture gives them
+const ourTex = ours.Texture && ours.Texture !== Texture ? new Map([
+    [tex2d, new ours.Texture(device, { name: 'v2d', width: 2, height: 2 })],
+    [texCube, new ours.Texture(device, { name: 'vcube', width: 2, height: 2, cubemap: true })]
+]) : new Map();
 function randomValue(type) {
     if (chance(0.35)) {
         return pick([1, 2.5, -0, NaN, '1', 'x', true, false, null, undefined, [1, 2], [1, 2, 3], [1, 2, 3, 4], new Float32Array(3), {}, tex2d, texCube, 2 ** 32 + 2, 1e9]);
@@ -235,9 +247,9 @@ function validatorArea() {
         }
         if (chance(0.3)) entries.push(['mappingFormat', pick(['path', 'id', undefined])]);
         const removeInvalid = chance(0.6);
-        const make = () => {
+        const make = (mine) => {
             const d = {};
-            for (const [k, v] of entries) d[k] = Array.isArray(v) ? v.slice() : v && v.constructor === Object ? structuredClone(v) : v;
+            for (const [k, v] of entries) d[k] = Array.isArray(v) ? v.slice() : v && v.constructor === Object ? structuredClone(v) : mine && ourTex.has(v) ? ourTex.get(v) : v;
             return d;
         };
         const label = `#${it} removeInvalid=${removeInvalid} ${showValue(entries)}`;
@@ -246,14 +258,14 @@ function validatorArea() {
         const run = (V) => {
             const v = new V();
             v.removeInvalid = removeInvalid;
-            const data = make();
+            const data = make(V === ours.StandardMaterialValidator);
             let result;
             try {
                 result = v.validate(data);
             } finally {
                 run.last = `data=${showValue(data)} valid=${v.valid}`;
             }
-            const again = v.validate(make());
+            const again = v.validate(make(V === ours.StandardMaterialValidator));
             return `result=${result} again=${again} ${run.last} enumValidators=${Object.keys(v.enumValidators)}`;
         };
         const res = both(() => run(up.StandardMaterialValidator), () => run(ours.StandardMaterialValidator));
