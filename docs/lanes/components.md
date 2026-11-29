@@ -39,6 +39,15 @@ Round 6 evidence: `node scripts/test-upstream.mjs --lane components --build .lan
 yet (next round). Native audit, lane (47 files, 8,142 lines): jsvalue 1,526, stringCmp 62, optionals 254. The
 JsValue count grew with the four big components (public `slots`, `layers`, scroll-view entity options).
 
+Round 8 (30 Nov): merged `main` `cac908b` (51 commits). Bridges that still loaded upstream copies of classes other
+lanes have converted now return the native classes: StandardMaterial, Texture (element, sprite, camera),
+GraphNode, MorphInstance, SkinInstanceCache, getDefaultMaterial (render/model), SoundInstance/SoundInstance3d,
+Light, and the scrollbar/scroll-view GraphNode and ElementDragHelper (now the lane's native one). `upstreamDebug()`
+is gone: script/model/render call `core/debug.lil` functions, and the render clip-plane assert goes through the
+public `Debug.assert` because tests stub it. With that the four scroll files pass redirected, so the hold entries
+can go (request 8). Test command is now `node scripts/lanes/components/test.mjs [filters] [--no-hold]`
+(request 9): 312 files, 4,774/4,818 passed, 44 pending, same list as upstream, 314 files redirected, `--no-hold`.
+
 Round 7 (30 Nov): merged `main` `9bfdb31` (upstream pin v2.24.3; no v2.24.2→v2.24.3 change touches this lane).
 The 8 `components/*/constants.js` files are the integrator's (`src/constants/components/*.lil`, converted on
 `main`), so they left this lane's status file: the lane owns 62 files. Slice D landed, 13 files, 370 KB upstream:
@@ -475,6 +484,16 @@ Stable once slice A lands. Everything here is also reachable as upstream's JS su
 7. **Internal names in the package** (new, r5). `AnimComponentBinder`, `Markup`, `Trigger` are not upstream public
    names, so the entry drops them and their redirects silently stay upstream. A lane-internal-names list the test
    build keeps (not the published one) would let internal files count as converted.
+
+8. **Drop the scroll holds** (new, r8). The four `scrollbar`/`scroll-view` entries in `test/redirect-hold.json`
+   pass now (their bridges loaded upstream `GraphNode`, so `instanceof` failed on native entities). Please remove
+   them.
+9. **Lane test mode redirects too little** (new, r8). `test-upstream.mjs --lane components` redirects only the
+   integrator's converted files plus the lane's. Lane code imports other lanes' native classes (GraphNode,
+   getDefaultMaterial, Light...) while upstream tests then load upstream copies of the same files, so `instanceof`
+   and device caches split (23 false failures after merging main). `scripts/lanes/components/test.mjs` runs the
+   merged-package shape instead (every converted row of `PORT_STATUS.md` plus the lane status file via
+   `--also`). Consider making that the `--lane` default.
 
 ## Compiler issues
 
