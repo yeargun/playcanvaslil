@@ -200,9 +200,9 @@ export constructor SoundSlot;
 export constructor SpriteAnimationClip;
 export constructor ZoneComponent;
 export constructor ZoneComponentSystem;
-// framework internals kept out of the package: AnimBlendTree, AnimBlendTree1D, AnimBlendTreeCartesian2D, AnimBlendTreeDirect, AnimBlendTreeDirectional2D, AnimCache, AnimNode, AnimState, AnimTargetValue, AnimTransition, findAvailableLocale, getLang, getPluralFn, replaceLang
-import { AnimBinder, AnimClip, AnimController, AnimCurve, AnimData, AnimEvaluator, AnimEvents, AnimSnapshot, AnimStateGraph, AnimTarget, AnimTrack } from "./framework/index.lil";
-export { AnimBinder, AnimClip, AnimController, AnimCurve, AnimData, AnimEvaluator, AnimEvents, AnimSnapshot, AnimStateGraph, AnimTarget, AnimTrack };
+// framework internals kept out of the package: AnimBlendTree, AnimBlendTree1D, AnimBlendTreeCartesian2D, AnimBlendTreeDirect, AnimBlendTreeDirectional2D, AnimCache, AnimNode, AnimState, AnimTargetValue, AnimTransition, AssetFile, ScriptTypes, findAvailableLocale, getApplication, getLang, getPluralFn, replaceLang, setApplication
+import { AnimBinder, AnimClip, AnimController, AnimCurve, AnimData, AnimEvaluator, AnimEvents, AnimSnapshot, AnimStateGraph, AnimTarget, AnimTrack, Bundle, BundleRegistry, Font, SceneRegistry, SceneRegistryItem, script } from "./framework/index.lil";
+export { AnimBinder, AnimClip, AnimController, AnimCurve, AnimData, AnimEvaluator, AnimEvents, AnimSnapshot, AnimStateGraph, AnimTarget, AnimTrack, Bundle, BundleRegistry, Font, SceneRegistry, SceneRegistryItem, script };
 export constructor AnimBinder;
 export constructor AnimClip;
 export constructor AnimController;
@@ -214,6 +214,11 @@ export constructor AnimSnapshot;
 export constructor AnimStateGraph;
 export constructor AnimTarget;
 export constructor AnimTrack;
+export constructor Bundle;
+export constructor BundleRegistry;
+export constructor Font;
+export constructor SceneRegistry;
+export constructor SceneRegistryItem;
 // extras internals kept out of the package: GamePad, GamePadButton, getFetchCredentials
 import { Controller, GamePads, Http, Keyboard, KeyboardEvent, Mouse, MouseEvent, Sound, SoundInstance, SoundInstance3d, SoundManager, Touch, TouchDevice, TouchEvent, getTouchTargetCoords, http } from "./extras/index.lil";
 export { Controller, GamePads, Http, Keyboard, KeyboardEvent, Mouse, MouseEvent, Sound, SoundInstance, SoundInstance3d, SoundManager, Touch, TouchDevice, TouchEvent, getTouchTargetCoords, http };

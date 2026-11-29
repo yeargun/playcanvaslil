@@ -11,24 +11,15 @@
 // Graphics lane, not converted yet.
 import extern { Shader } from "../../upstream/engine/src/platform/graphics/shader.js";
 import extern { ShaderProcessorOptions } from "../../upstream/engine/src/platform/graphics/shader-processor-options.js";
-import extern { UniformBufferFormat, UniformFormat } from "../../upstream/engine/src/platform/graphics/uniform-buffer-format.js";
 import extern { BindGroupFormat, BindTextureFormat, BindUniformBufferFormat } from "../../upstream/engine/src/platform/graphics/bind-group-format.js";
-import extern { BindGroup } from "../../upstream/engine/src/platform/graphics/bind-group.js";
-import extern { UniformBuffer } from "../../upstream/engine/src/platform/graphics/uniform-buffer.js";
-import extern { Texture } from "../../upstream/engine/src/platform/graphics/texture.js";
 // Scene lane, not converted yet (its closure holds only identity-free leaves).
 import extern { isViewTexture, getViewTextures } from "../../upstream/engine/src/scene/renderer/view-textures.js";
 
 export extern JsValue Shader;
 export extern JsValue ShaderProcessorOptions;
-export extern JsValue UniformBufferFormat;
-export extern JsValue UniformFormat;
 export extern JsValue BindGroupFormat;
 export extern JsValue BindTextureFormat;
 export extern JsValue BindUniformBufferFormat;
-export extern JsValue BindGroup;
-export extern JsValue UniformBuffer;
-export extern JsValue Texture;
 export extern bool isViewTexture(string name);
 export extern JsValue getViewTextures(JsValue viewUniformFormat);
 
@@ -41,3 +32,13 @@ export JsValue DeviceCache = NativeDeviceCache as JsValue;
 export JsValue ShaderDefinitionUtils = NativeShaderDefinitionUtils as JsValue;
 export JsValue BlendState = NativeBlendState as JsValue;
 export JsValue DepthState = NativeDepthState as JsValue;
+import { UniformBufferFormat as NativeUniformBufferFormat } from "../graphics/uniform-buffer-format.lil";
+import { UniformFormat as NativeUniformFormat } from "../graphics/uniform-buffer-format.lil";
+import { BindGroup as NativeBindGroup } from "../graphics/bind-group.lil";
+import { UniformBuffer as NativeUniformBuffer } from "../graphics/uniform-buffer.lil";
+import { Texture as NativeTexture } from "../graphics/texture.lil";
+export JsValue UniformBufferFormat = NativeUniformBufferFormat as JsValue;
+export JsValue UniformFormat = NativeUniformFormat as JsValue;
+export JsValue BindGroup = NativeBindGroup as JsValue;
+export JsValue UniformBuffer = NativeUniformBuffer as JsValue;
+export JsValue Texture = NativeTexture as JsValue;

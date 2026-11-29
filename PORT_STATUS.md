@@ -11,20 +11,20 @@ Statuses: `todo` (upstream JS), `converted` (LilScript, upstream tests redirecte
 
 | Phase | verified (files / bytes) | converted | todo | total |
 | --- | ---: | ---: | ---: | ---: |
-| 1 | 17 / 136,628 | 270 / 2,173,581 | 897 / 5,746,534 | 1184 / 8,056,743 |
+| 1 | 17 / 136,628 | 299 / 2,470,868 | 868 / 5,449,247 | 1184 / 8,056,743 |
 | 2 | 0 / 0 | 0 / 0 | 30 / 382,338 | 30 / 382,338 |
 | 3 | 0 / 0 | 30 / 234,610 | 147 / 1,024,003 | 177 / 1,258,613 |
-| total | 17 / 136,628 | 300 / 2,408,191 | 1074 / 7,152,875 | 1391 / 9,697,694 |
+| total | 17 / 136,628 | 329 / 2,705,478 | 1045 / 6,855,588 | 1391 / 9,697,694 |
 
 Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<lane>.status.json` on `main`):
 
 | Lane | verified | converted | todo | total |
 | --- | ---: | ---: | ---: | ---: |
-| graphics | 0 / 0 | 53 / 240,113 | 43 / 705,843 | 96 / 945,956 |
+| graphics | 0 / 0 | 73 / 499,346 | 23 / 446,610 | 96 / 945,956 |
 | shaderlib | 17 / 136,628 | 16 / 258,902 | 531 / 948,040 | 564 / 1,343,570 |
 | scene | 0 / 0 | 49 / 400,879 | 54 / 828,614 | 103 / 1,229,493 |
 | components | 0 / 0 | 37 / 444,402 | 25 / 805,884 | 62 / 1,250,286 |
-| framework | 0 / 0 | 23 / 114,653 | 140 / 1,113,840 | 163 / 1,228,493 |
+| framework | 0 / 0 | 32 / 152,707 | 131 / 1,075,786 | 163 / 1,228,493 |
 | extras | 0 / 0 | 14 / 170,430 | 206 / 1,545,093 | 220 / 1,715,523 |
 | next | 0 / 0 | 28 / 228,281 | 74 / 1,180,286 | 102 / 1,408,567 |
 | integrator | 0 / 0 | 80 / 550,531 | 1 / 25,275 | 81 / 575,806 |
@@ -325,15 +325,15 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/app-options.js` | 1 | 4,084 | todo |  | framework |
 | `src/framework/app-stats.js` | 1 | 17,881 | todo |  | framework |
 | `src/framework/application.js` | 1 | 12,697 | todo |  | framework |
-| `src/framework/asset/asset-file.js` | 1 | 762 | todo |  | framework |
+| `src/framework/asset/asset-file.js` | 1 | 762 | converted | upstream framework/{scene-registry,bundle,handlers,asset,application,components/element,components/script} (37 files, 670 tests) + full suite, against the lane test build: same list | framework |
 | `src/framework/asset/asset-list-loader.js` | 1 | 8,285 | todo |  | framework |
 | `src/framework/asset/asset-localized.js` | 1 | 6,623 | todo |  | framework |
 | `src/framework/asset/asset-reference.js` | 1 | 6,744 | todo |  | framework |
 | `src/framework/asset/asset-registry.js` | 1 | 34,785 | todo |  | framework |
 | `src/framework/asset/asset.js` | 1 | 30,871 | todo |  | framework |
 | `src/framework/asset/constants.js` | 1 | 2,790 | converted | upstream suite (redirected) | integrator |
-| `src/framework/bundle/bundle-registry.js` | 1 | 12,095 | todo |  | framework |
-| `src/framework/bundle/bundle.js` | 1 | 2,641 | todo |  | framework |
+| `src/framework/bundle/bundle-registry.js` | 1 | 12,095 | converted | upstream framework/{scene-registry,bundle,handlers,asset,application,components/element,components/script} (37 files, 670 tests) + full suite, against the lane test build: same list | framework |
+| `src/framework/bundle/bundle.js` | 1 | 2,641 | converted | upstream framework/{scene-registry,bundle,handlers,asset,application,components/element,components/script} (37 files, 670 tests) + full suite, against the lane test build: same list | framework |
 | `src/framework/components/anim/component-binder.js` | 1 | 11,053 | converted | src/components/anim/component-binder.lil, internal: reached through the native AnimComponent; upstream anim-controller.test imports upstream component-binder.js directly (not public), so that one test file still runs upstream's copy; Slice C native LilScript; full upstream suite 4774/4818 same list with lane + slice C redirected (90 files, 29 Nov r6) | components |
 | `src/framework/components/anim/component-layer.js` | 1 | 12,696 | converted | Slice B native LilScript; full upstream suite 4774/4818 same list with lane redirected (29 Nov r5); upstream anim component tests | components |
 | `src/framework/components/anim/component.js` | 1 | 29,545 | converted | Slice C native LilScript; full upstream suite 4774/4818 same list with lane + slice C redirected (90 files, 29 Nov r6) | components |
@@ -411,8 +411,8 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/entity.js` | 1 | 33,062 | todo |  | framework |
 | `src/framework/font/canvas-font.js` | 1 | 17,167 | todo |  | framework |
 | `src/framework/font/constants.js` | 1 | 70 | converted | upstream suite (redirected) | integrator |
-| `src/framework/font/font.js` | 1 | 2,925 | todo |  | framework |
-| `src/framework/globals.js` | 1 | 202 | todo |  | framework |
+| `src/framework/font/font.js` | 1 | 2,925 | converted | upstream framework/{scene-registry,bundle,handlers,asset,application,components/element,components/script} (37 files, 670 tests) + full suite, against the lane test build: same list | framework |
+| `src/framework/globals.js` | 1 | 202 | converted | upstream framework/{scene-registry,bundle,handlers,asset,application,components/element,components/script} (37 files, 670 tests) + full suite, against the lane test build: same list | framework |
 | `src/framework/graphics/picker.js` | 1 | 21,287 | todo |  | framework |
 | `src/framework/graphics/primitive-cache.js` | 1 | 3,349 | todo |  | framework |
 | `src/framework/graphics/render-pass-picker.js` | 1 | 8,362 | todo |  | framework |
@@ -530,15 +530,15 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/physics/physics-body.js` | 1 | 5,476 | todo |  | framework |
 | `src/framework/physics/physics-joint.js` | 1 | 2,069 | todo |  | framework |
 | `src/framework/physics/physics-world.js` | 1 | 17,430 | todo |  | framework |
-| `src/framework/scene-registry-item.js` | 1 | 1,028 | todo |  | framework |
-| `src/framework/scene-registry.js` | 1 | 16,531 | todo |  | framework |
-| `src/framework/script.js` | 1 | 1,729 | todo |  | framework |
+| `src/framework/scene-registry-item.js` | 1 | 1,028 | converted | upstream framework/{scene-registry,bundle,handlers,asset,application,components/element,components/script} (37 files, 670 tests) + full suite, against the lane test build: same list | framework |
+| `src/framework/scene-registry.js` | 1 | 16,531 | converted | upstream framework/{scene-registry,bundle,handlers,asset,application,components/element,components/script} (37 files, 670 tests) + full suite, against the lane test build: same list | framework |
+| `src/framework/script.js` | 1 | 1,729 | converted | upstream framework/{scene-registry,bundle,handlers,asset,application,components/element,components/script} (37 files, 670 tests) + full suite, against the lane test build: same list | framework |
 | `src/framework/script/constants.js` | 1 | 1,091 | converted | upstream suite (redirected) | integrator |
 | `src/framework/script/script-attributes.js` | 1 | 15,781 | todo |  | framework |
 | `src/framework/script/script-create.js` | 1 | 6,858 | todo |  | framework |
 | `src/framework/script/script-registry.js` | 1 | 11,450 | todo |  | framework |
 | `src/framework/script/script-type.js` | 1 | 3,723 | todo |  | framework |
-| `src/framework/script/script-types.js` | 1 | 141 | todo |  | framework |
+| `src/framework/script/script-types.js` | 1 | 141 | converted | upstream framework/{scene-registry,bundle,handlers,asset,application,components/element,components/script} (37 files, 670 tests) + full suite, against the lane test build: same list | framework |
 | `src/framework/script/script.js` | 1 | 16,297 | todo |  | framework |
 | `src/framework/template.js` | 1 | 1,433 | todo |  | framework |
 | `src/framework/xr/constants.js` | 3 | 5,964 | converted | upstream suite (redirected) | integrator |
@@ -564,31 +564,31 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/xr/xr-views.js` | 3 | 7,802 | todo |  | next |
 | `src/index.js` | 1 | 25,275 | todo |  | integrator |
 | `src/platform/graphics/bind-group-format.js` | 1 | 16,363 | todo |  | graphics |
-| `src/platform/graphics/bind-group.js` | 1 | 16,640 | todo |  | graphics |
+| `src/platform/graphics/bind-group.js` | 1 | 16,640 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/blend-state-utils.js` | 1 | 2,265 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/blend-state.js` | 1 | 19,180 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/buffer-utils.js` | 1 | 2,285 | todo |  | graphics |
-| `src/platform/graphics/built-in-textures.js` | 1 | 1,509 | todo |  | graphics |
+| `src/platform/graphics/built-in-textures.js` | 1 | 1,509 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/compute-pass.js` | 1 | 6,351 | todo |  | graphics |
-| `src/platform/graphics/compute.js` | 1 | 28,241 | todo |  | graphics |
+| `src/platform/graphics/compute.js` | 1 | 28,241 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/constants.js` | 1 | 66,553 | converted | upstream suite; diff shapes-core (pixelFormatInfo + tables) | integrator |
 | `src/platform/graphics/debug-graphics.js` | 1 | 1,539 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/depth-state.js` | 1 | 7,291 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/device-cache.js` | 1 | 1,631 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/draw-commands.js` | 1 | 5,541 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
-| `src/platform/graphics/dynamic-buffer.js` | 1 | 3,168 | todo |  | graphics |
-| `src/platform/graphics/dynamic-buffers.js` | 1 | 6,235 | todo |  | graphics |
+| `src/platform/graphics/dynamic-buffer.js` | 1 | 3,168 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
+| `src/platform/graphics/dynamic-buffers.js` | 1 | 6,235 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/frame-pass.js` | 1 | 12,207 | todo |  | graphics |
 | `src/platform/graphics/gpu-profiler.js` | 1 | 9,165 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/graphics-device-create.js` | 1 | 8,710 | todo |  | graphics |
 | `src/platform/graphics/graphics-device.js` | 1 | 71,292 | todo |  | graphics |
-| `src/platform/graphics/index-buffer.js` | 1 | 10,631 | todo |  | graphics |
+| `src/platform/graphics/index-buffer.js` | 1 | 10,631 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/mesh-instance-storage.js` | 1 | 9,505 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/multi-sampled-texture-cache.js` | 1 | 1,003 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/null/null-bind-group-format.js` | 1 | 156 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/null/null-bind-group.js` | 1 | 169 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/null/null-draw-commands.js` | 1 | 193 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
-| `src/platform/graphics/null/null-dynamic-buffers.js` | 1 | 1,735 | todo |  | graphics |
+| `src/platform/graphics/null/null-dynamic-buffers.js` | 1 | 1,735 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/null/null-graphics-device.js` | 1 | 4,449 | todo |  | graphics |
 | `src/platform/graphics/null/null-index-buffer.js` | 1 | 205 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/null/null-render-target.js` | 1 | 271 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
@@ -599,10 +599,10 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/platform/graphics/primitive-utils.js` | 1 | 1,136 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/render-pass.js` | 1 | 36,590 | todo |  | graphics |
 | `src/platform/graphics/render-target.js` | 1 | 52,513 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
-| `src/platform/graphics/scene-color-map-handle.js` | 1 | 2,787 | todo |  | graphics |
-| `src/platform/graphics/scene-depth-map-handle.js` | 1 | 4,984 | todo |  | graphics |
+| `src/platform/graphics/scene-color-map-handle.js` | 1 | 2,787 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
+| `src/platform/graphics/scene-depth-map-handle.js` | 1 | 4,984 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/scope-id.js` | 1 | 1,205 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
-| `src/platform/graphics/scope-space.js` | 1 | 1,335 | todo |  | graphics |
+| `src/platform/graphics/scope-space.js` | 1 | 1,335 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/shader-chunks/compute/dispatch-threads.js` | 1 | 1,776 | converted | test/lanes/graphics/shader-chunks.check.mjs: byte-identical to the upstream default export (16/16); consumed by shader-definition-utils under the redirected suite; default-export modules are not redirectable, upstream importers keep upstream copies | graphics |
 | `src/platform/graphics/shader-chunks/compute/scene-color.js` | 1 | 2,917 | converted | test/lanes/graphics/shader-chunks.check.mjs: byte-identical to the upstream default export (16/16); consumed by shader-definition-utils under the redirected suite; default-export modules are not redirectable, upstream importers keep upstream copies | graphics |
 | `src/platform/graphics/shader-chunks/compute/scene-depth.js` | 1 | 3,946 | converted | test/lanes/graphics/shader-chunks.check.mjs: byte-identical to the upstream default export (16/16); consumed by shader-definition-utils under the redirected suite; default-export modules are not redirectable, upstream importers keep upstream copies | graphics |
@@ -627,23 +627,23 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/platform/graphics/storage-buffer.js` | 1 | 7,769 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/texture-utils.js` | 1 | 4,593 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/texture-view.js` | 1 | 2,946 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
-| `src/platform/graphics/texture.js` | 1 | 68,919 | todo |  | graphics |
+| `src/platform/graphics/texture.js` | 1 | 68,919 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/transform-feedback.js` | 1 | 15,930 | todo |  | graphics |
-| `src/platform/graphics/uniform-buffer-format.js` | 1 | 11,417 | todo |  | graphics |
-| `src/platform/graphics/uniform-buffer.js` | 1 | 16,007 | todo |  | graphics |
+| `src/platform/graphics/uniform-buffer-format.js` | 1 | 11,417 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
+| `src/platform/graphics/uniform-buffer.js` | 1 | 16,007 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/upload-stream.js` | 1 | 3,130 | todo |  | graphics |
 | `src/platform/graphics/version.js` | 1 | 383 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/versioned-object.js` | 1 | 475 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
-| `src/platform/graphics/vertex-buffer.js` | 1 | 8,042 | todo |  | graphics |
+| `src/platform/graphics/vertex-buffer.js` | 1 | 8,042 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/vertex-format.js` | 1 | 14,438 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
-| `src/platform/graphics/vertex-iterator.js` | 1 | 17,247 | todo |  | graphics |
+| `src/platform/graphics/vertex-iterator.js` | 1 | 17,247 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/view-bind-group-format.js` | 1 | 2,131 | todo |  | graphics |
 | `src/platform/graphics/webgl/webgl-bind-group-format.js` | 1 | 402 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/webgl/webgl-bind-group.js` | 1 | 1,676 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/webgl/webgl-buffer.js` | 1 | 2,554 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/webgl/webgl-draw-commands.js` | 1 | 2,538 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
-| `src/platform/graphics/webgl/webgl-dynamic-buffer.js` | 1 | 2,427 | todo |  | graphics |
-| `src/platform/graphics/webgl/webgl-dynamic-buffers.js` | 1 | 4,000 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-dynamic-buffer.js` | 1 | 2,427 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
+| `src/platform/graphics/webgl/webgl-dynamic-buffers.js` | 1 | 4,000 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/webgl/webgl-gpu-profiler.js` | 1 | 5,434 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/webgl/webgl-graphics-device.js` | 1 | 137,067 | todo |  | graphics |
 | `src/platform/graphics/webgl/webgl-index-buffer.js` | 1 | 951 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
@@ -652,12 +652,12 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/platform/graphics/webgl/webgl-shader-input.js` | 1 | 3,234 | todo |  | graphics |
 | `src/platform/graphics/webgl/webgl-shader-processor-glsl.js` | 1 | 5,260 | todo |  | graphics |
 | `src/platform/graphics/webgl/webgl-shader.js` | 1 | 18,748 | todo |  | graphics |
-| `src/platform/graphics/webgl/webgl-texture.js` | 1 | 41,440 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-texture.js` | 1 | 41,440 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/webgl/webgl-uniform-buffer.js` | 1 | 552 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/webgl/webgl-upload-stream.js` | 1 | 8,606 | todo |  | graphics |
-| `src/platform/graphics/webgl/webgl-vertex-buffer.js` | 1 | 5,676 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-vertex-buffer.js` | 1 | 5,676 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/webgl/webgl-xr-bridge.js` | 1 | 10,118 | todo |  | graphics |
-| `src/platform/graphics/webgl/webgl-xr-msaa-copy.js` | 1 | 6,793 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-xr-msaa-copy.js` | 1 | 6,793 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/webgpu/constants.js` | 2 | 5,536 | todo |  | next |
 | `src/platform/graphics/webgpu/navigator-gpu.js` | 2 | 1,173 | todo |  | next |
 | `src/platform/graphics/webgpu/webgpu-bind-group-format.js` | 2 | 8,981 | todo |  | next |
