@@ -28,3 +28,41 @@ export JsValue upstreamAnimTarget() {
   if (_AnimTarget === null) _AnimTarget = loadUpstream("./framework/anim/evaluator/anim-target.js", "AnimTarget");
   return _AnimTarget;
 }
+
+JsValue _DefaultAnimBinder = null;
+export JsValue upstreamDefaultAnimBinder() {
+  if (_DefaultAnimBinder === null) {
+    _DefaultAnimBinder = loadUpstream("./framework/anim/binder/default-anim-binder.js", "DefaultAnimBinder");
+  }
+  return _DefaultAnimBinder;
+}
+
+JsValue _AnimEvaluator = null;
+export JsValue upstreamAnimEvaluator() {
+  if (_AnimEvaluator === null) {
+    _AnimEvaluator = loadUpstream("./framework/anim/evaluator/anim-evaluator.js", "AnimEvaluator");
+  }
+  return _AnimEvaluator;
+}
+
+JsValue _AnimController = null;
+export JsValue upstreamAnimController() {
+  if (_AnimController === null) {
+    _AnimController = loadUpstream("./framework/anim/controller/anim-controller.js", "AnimController");
+  }
+  return _AnimController;
+}
+
+JsValue _AnimStateGraph = null;
+export JsValue upstreamAnimStateGraph() {
+  if (_AnimStateGraph === null) {
+    _AnimStateGraph = loadUpstream("./framework/anim/state-graph/anim-state-graph.js", "AnimStateGraph");
+  }
+  return _AnimStateGraph;
+}
+
+JsValue _Entity = null;
+export JsValue upstreamEntity() {
+  if (_Entity === null) _Entity = loadUpstream("./framework/entity.js", "Entity");
+  return _Entity;
+}

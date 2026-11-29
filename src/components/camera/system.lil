@@ -1,0 +1,200 @@
+// The public CameraComponentSystem (upstream framework/components/camera/system.js).
+//
+// Options are applied in upstream's `_properties` order, each through the same path as the public setter (the
+// module setters of component.lil for the ones with side effects, the scene camera's field for plain forwards), so
+// the events and dirty flags happen in upstream's order. `rect`, `scissorRect`, `clearColor` and `projectionOffset`
+// also accept arrays, as upstream. The active cameras are a typed list kept stably sorted by priority.
+
+import { Array, defAccessor } from "../../host.lil";
+import { Color } from "../../core/math/color.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { Filter } from "../../constants/graphics.lil";
+import { AspectMode, Gamma, Projection, Tonemap } from "../../constants/scene.lil";
+import { ComponentSystem, baseInitComponentData, baseDestroySystem } from "../system.lil";
+import {
+  CameraComponent, copyClearColors, setClearColorBuffer, setClearDepthBuffer, setClearStencilBuffer, setFarClip,
+  setLayers, setNearClip, setPriority, setRect, setRenderSceneColorMap, setRenderSceneDepthMap, setRenderTarget
+} from "./component.lil";
+
+bool hasOwn(JsValue data, string name) {
+  return data.hasOwnProperty(name) as bool;
+}
+
+bool isArray(JsValue value) {
+  return value.isArray();
+}
+
+Vec4 toVec4(JsValue value) {
+  if (isArray(value)) return new Vec4(value[0] as float, value[1] as float, value[2] as float, value[3] as float);
+  return value as Vec4;
+}
+
+Color toColor(JsValue value) {
+  if (isArray(value)) return new Color(value[0] as float, value[1] as float, value[2] as float, value[3] as float);
+  return value as Color;
+}
+
+Vec2 toVec2(JsValue value) {
+  if (isArray(value)) return new Vec2(value[0] as float, value[1] as float);
+  return value as Vec2;
+}
+
+// Stable insertion sort by priority: upstream's `cameras.sort((a, b) => a.priority - b.priority)` on a list that
+// is sorted already except for the one camera added or removed.
+void sortByPriority(CameraComponent[] cameras) {
+  int len = cameras.length;
+  for (int i = 1; i < len; i++) {
+    CameraComponent camera = cameras[i];
+    int j = i - 1;
+    while (j >= 0 && cameras[j]._priority - camera._priority > 0.0) {
+      cameras[j + 1] = cameras[j];
+      j--;
+    }
+    cameras[j + 1] = camera;
+  }
+}
+
+export class CameraComponentSystem extends ComponentSystem {
+  // Holds all the active camera components.
+  CameraComponent[] cameras = [];
+
+  init(JsValue app) {
+    super(app);
+    this.id = "camera";
+    this.ComponentType = CameraComponent as JsValue;
+
+    JsValue self = this as JsValue;
+    this.on("beforeremove", self.onBeforeRemove, self);
+    this.app.on("prerender", self.onAppPrerender, self);
+  }
+
+  override void initializeComponentData(JsValue component, JsValue data = undefined, JsValue properties = undefined) {
+    CameraComponent c = component as CameraComponent;
+    if (hasOwn(data, "aspectRatio")) c._camera.aspectRatio = data.aspectRatio as float;
+    if (hasOwn(data, "aspectRatioMode")) c._camera.aspectRatioMode = data.aspectRatioMode as AspectMode;
+    if (hasOwn(data, "calculateProjection")) c._camera.calculateProjection = data.calculateProjection;
+    if (hasOwn(data, "calculateTransform")) c._camera.calculateTransform = data.calculateTransform;
+    if (hasOwn(data, "clearColor")) c._camera.clearColor = toColor(data.clearColor);
+    if (hasOwn(data, "clearColorBuffer")) setClearColorBuffer(c, data.clearColorBuffer as bool);
+    if (hasOwn(data, "clearDepth")) c._camera.clearDepth = data.clearDepth as float;
+    if (hasOwn(data, "clearDepthBuffer")) setClearDepthBuffer(c, data.clearDepthBuffer as bool);
+    if (hasOwn(data, "clearStencilBuffer")) setClearStencilBuffer(c, data.clearStencilBuffer as bool);
+    if (hasOwn(data, "clipIntersection")) c._camera.clipIntersection = data.clipIntersection as bool;
+    if (hasOwn(data, "clippingPlanes")) c._camera.clippingPlanes = data.clippingPlanes;
+    if (hasOwn(data, "renderSceneColorMap")) setRenderSceneColorMap(c, data.renderSceneColorMap);
+    if (hasOwn(data, "renderSceneDepthMap")) setRenderSceneDepthMap(c, data.renderSceneDepthMap);
+    if (hasOwn(data, "sceneColorMapMipmaps")) c._camera.sceneColorMapMipmaps = data.sceneColorMapMipmaps as bool;
+    if (hasOwn(data, "sceneColorMapMipmapFilter")) c._camera.sceneColorMapMipmapFilter = data.sceneColorMapMipmapFilter as Filter;
+    if (hasOwn(data, "cullFaces")) c._camera.cullFaces = data.cullFaces as bool;
+    if (hasOwn(data, "farClip")) setFarClip(c, data.farClip as float);
+    if (hasOwn(data, "flipFaces")) c._camera.flipFaces = data.flipFaces as bool;
+    if (hasOwn(data, "fog")) c._camera.fogParams = data.fog;
+    if (hasOwn(data, "fov")) c._camera.fov = data.fov as float;
+    if (hasOwn(data, "frustumCulling")) c._camera.frustumCulling = data.frustumCulling as bool;
+    if (hasOwn(data, "horizontalFov")) c._camera.horizontalFov = data.horizontalFov as bool;
+    if (hasOwn(data, "layers")) setLayers(c, data.layers as int[]);
+    if (hasOwn(data, "renderTarget")) setRenderTarget(c, data.renderTarget);
+    if (hasOwn(data, "nearClip")) setNearClip(c, data.nearClip as float);
+    if (hasOwn(data, "orthoHeight")) c._camera.orthoHeight = data.orthoHeight as float;
+    if (hasOwn(data, "projection")) c._camera.projection = data.projection as Projection;
+    if (hasOwn(data, "projectionOffset")) c._camera.projectionOffset = toVec2(data.projectionOffset);
+    if (hasOwn(data, "priority")) setPriority(c, data.priority as float);
+    if (hasOwn(data, "rect")) setRect(c, toVec4(data.rect));
+    if (hasOwn(data, "scissorRect")) c._camera.scissorRect = toVec4(data.scissorRect);
+    if (hasOwn(data, "aperture")) c._camera.aperture = data.aperture as float;
+    if (hasOwn(data, "shutter")) c._camera.shutter = data.shutter as float;
+    if (hasOwn(data, "sensitivity")) c._camera.sensitivity = data.sensitivity as float;
+    if (hasOwn(data, "gammaCorrection")) c._camera.shaderParams.gammaCorrection = data.gammaCorrection as Gamma;
+    if (hasOwn(data, "toneMapping")) c._camera.shaderParams.toneMapping = data.toneMapping as Tonemap;
+
+    baseInitComponentData(this, component, data);
+  }
+
+  override JsValue cloneComponent(JsValue entity, JsValue clone) {
+    CameraComponent c = entity.camera as CameraComponent;
+    JsValue cs = c as JsValue;
+
+    // the keys in upstream's `_properties` order, read through the public getters
+    JsValue data = object {
+      enabled: c._enabled,
+      aspectRatio: c._camera.aspectRatio,
+      aspectRatioMode: c._camera.aspectRatioMode,
+      calculateProjection: c._camera.calculateProjection,
+      calculateTransform: c._camera.calculateTransform,
+      clearColor: c._camera.clearColor,
+      clearColorBuffer: c._camera.clearColorBuffer,
+      clearDepth: c._camera.clearDepth,
+      clearDepthBuffer: c._camera.clearDepthBuffer,
+      clearStencilBuffer: c._camera.clearStencilBuffer,
+      clipIntersection: c._camera.clipIntersection,
+      // the clipping planes as assigned, without changes to the returned planes that are not assigned
+      clippingPlanes: c._camera._clipPlanes.assigned,
+      renderSceneColorMap: c._renderSceneColorMap > 0,
+      renderSceneDepthMap: c._renderSceneDepthMap > 0,
+      sceneColorMapMipmaps: c._camera.sceneColorMapMipmaps,
+      sceneColorMapMipmapFilter: c._camera.sceneColorMapMipmapFilter,
+      cullFaces: c._camera.cullFaces,
+      farClip: c._camera.farClip,
+      flipFaces: c._camera.flipFaces,
+      fog: c._camera.fogParams,
+      fov: c._camera.fov,
+      frustumCulling: c._camera.frustumCulling,
+      horizontalFov: c._camera.horizontalFov,
+      layers: c._camera.layers,
+      renderTarget: c._camera.renderTarget,
+      nearClip: c._camera.nearClip,
+      orthoHeight: c._camera.orthoHeight,
+      projection: c._camera.projection,
+      projectionOffset: c._camera.projectionOffset,
+      priority: c._priority,
+      rect: c._camera.rect,
+      scissorRect: c._camera.scissorRect,
+      aperture: c._camera.aperture,
+      shutter: c._camera.shutter,
+      sensitivity: c._camera.sensitivity,
+      gammaCorrection: cs.gammaCorrection,
+      toneMapping: cs.toneMapping
+    };
+
+    CameraComponent component = this.addComponent(clone, data) as CameraComponent;
+
+    // the clear colors of the other color attachments are not component data
+    copyClearColors(component, c);
+
+    return component as JsValue;
+  }
+
+  void onBeforeRemove(JsValue entity, CameraComponent component) {
+    this.removeCamera(component);
+    component.onBeforeRemove();
+  }
+
+  void onAppPrerender() {
+    CameraComponent[] cameras = this.cameras;
+    int len = cameras.length;
+    for (int i = 0; i < len; i++) {
+      cameras[i].onAppPrerender();
+    }
+  }
+
+  void addCamera(CameraComponent camera) {
+    this.cameras.push(camera);
+    sortByPriority(this.cameras);
+  }
+
+  void removeCamera(CameraComponent camera) {
+    int index = this.cameras.indexOf(camera);
+    if (index >= 0) {
+      this.cameras.splice(index, 1);
+      sortByPriority(this.cameras);
+    }
+  }
+
+  override void destroy() {
+    JsValue self = this as JsValue;
+    this.app.off("prerender", self.onAppPrerender, self);
+    baseDestroySystem(this);
+  }
+}
+export constructor CameraComponentSystem;

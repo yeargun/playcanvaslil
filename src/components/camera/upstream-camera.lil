@@ -19,3 +19,16 @@ export JsValue upstreamDebugGraphics() {
   if (_DebugGraphics === null) _DebugGraphics = loadUpstream("./platform/graphics/debug-graphics.js", "DebugGraphics");
   return _DebugGraphics;
 }
+
+// Scene classes the camera component wraps (scene lane, still upstream).
+JsValue _Camera = null;
+export JsValue upstreamCamera() {
+  if (_Camera === null) _Camera = loadUpstream("./scene/camera.js", "Camera");
+  return _Camera;
+}
+
+JsValue _ShaderPass = null;
+export JsValue upstreamShaderPass() {
+  if (_ShaderPass === null) _ShaderPass = loadUpstream("./scene/shader-pass.js", "ShaderPass");
+  return _ShaderPass;
+}

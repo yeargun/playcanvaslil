@@ -1,0 +1,379 @@
+// The public SoundComponent (upstream framework/components/sound/component.js).
+//
+// The component's settings are typed fields: volume, pitch and the distance settings floats, `positional` a bool and
+// the distance model a `DistanceModel` (a value outside DISTANCE_* is kept as given, for the getter and the
+// instances, as upstream stores it verbatim). Setters push the new value to the instances of every non-overlapping
+// slot through one typed loop per property, not upstream's `instance[property]` string dispatch. The slots stay a
+// plain object keyed by name, as upstream's: it is public (`slots`), user code indexes and edits it, and `for…in`
+// over it fixes the order slots are visited in. Entities, the sound instances and the system's tools flag belong to
+// other lanes or the editor and are reached through the extern views below.
+
+import { defAccessor } from "../../host.lil";
+import { debugWarn } from "../../core/debug.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { DistanceModel, distanceModelAbi, distanceModelFrom } from "../../constants/sound.lil";
+import { Component } from "../component.lil";
+import { SoundSlot, SoundComponentHost, SoundInstanceHost, slotLoaded, slotPaused, slotPlaying, slotStopped } from "./slot.lil";
+
+extern class SoundEntityHost {
+  bool enabled;
+  JsValue path;
+  Vec3 getPosition();
+}
+
+// The per-instance settings a component setter forwards (upstream's `_updateSoundInstances` property names).
+enum InstanceSetting: int { Volume = 0, Pitch = 1, MaxDistance = 2, RefDistance = 3, RollOffFactor = 4 }
+
+// The slot getters `isPlaying(name)` and the others read (upstream's `_getSlotProperty` property names).
+enum SlotQuery: int { IsPlaying = 0, IsLoaded = 1, IsPaused = 2, IsStopped = 3 }
+const string[] slotQueryNames = ["isPlaying", "isLoaded", "isPaused", "isStopped"];
+
+bool querySlot(SoundSlot slot, SlotQuery query) {
+  return match (query) {
+    SlotQuery.IsPlaying => slotPlaying(slot),
+    SlotQuery.IsLoaded => slotLoaded(slot),
+    SlotQuery.IsPaused => slotPaused(slot),
+    SlotQuery.IsStopped => slotStopped(slot)
+  };
+}
+
+// The value a slot or component holds for one entry of the public `slots` object.
+SoundSlot slotAt(JsValue slots, string key) {
+  return slots[key] as SoundSlot;
+}
+
+export class SoundComponent extends Component {
+  float _volume = 1.0;
+  float _pitch = 1.0;
+  bool _positional = true;
+  float _refDistance = 1.0;
+  float _maxDistance = 10000.0;
+  float _rollOffFactor = 1.0;
+  // A DISTANCE_* model, or null with the value as given in `_distanceModelOther`.
+  DistanceModel? _distanceModel = DistanceModel.Linear;
+  JsValue _distanceModelOther = null;
+  JsValue _slots = object {};
+  // Keys of the non-overlapping slots that were playing when the component was disabled.
+  Set<string> _playingBeforeDisable = new Set();
+
+  init(JsValue system, JsValue entity) {
+    super(system, entity);
+  }
+
+  SoundEntityHost _owner() {
+    return this.entity as SoundEntityHost;
+  }
+
+  bool _isActive() {
+    return this._enabled && this._owner().enabled;
+  }
+
+  SoundComponentHost _asHost() {
+    return this as JsValue as SoundComponentHost;
+  }
+
+  override void onEnable() {
+    // do not run if running in Editor
+    if (this.system._inTools.truthy()) return;
+
+    JsValue slots = this._slots;
+    Set<string> playingBeforeDisable = this._playingBeforeDisable;
+    for (string key in slots) {
+      SoundSlot slot = slotAt(slots, key);
+      // play if autoPlay is true or if the slot was paused when the component got disabled
+      if (slot._autoPlay && slotStopped(slot)) {
+        slot.play();
+      } else if (playingBeforeDisable.has(key)) {
+        slot.resume();
+      } else if (!slotLoaded(slot)) {
+        // start loading slots
+        slot.load();
+      }
+    }
+  }
+
+  override void onDisable() {
+    JsValue slots = this._slots;
+    Set<string> playingBeforeDisable = new Set();
+    for (string key in slots) {
+      SoundSlot slot = slotAt(slots, key);
+      // pause non-overlapping sounds, remembering them so that onEnable resumes them
+      if (!slot._overlap && slotPlaying(slot)) {
+        slot.pause();
+        playingBeforeDisable.add(key);
+      }
+    }
+    this._playingBeforeDisable = playingBeforeDisable;
+  }
+
+  void onBeforeRemove() {
+    this.off(undefined, undefined, undefined);
+  }
+
+  SoundSlot? addSlot(JsValue name, JsValue options) {
+    JsValue slots = this._slots;
+    if (slots[name].truthy()) {
+      debugWarn(`A sound slot with name ${name} already exists on Entity ${this._owner().path}`);
+      return null;
+    }
+
+    SoundSlot slot = new SoundSlot(this._asHost(), name, options);
+    slots[name] = slot;
+
+    if (slot._autoPlay && this._isActive()) slot.play();
+    return slot;
+  }
+
+  void removeSlot(JsValue name) {
+    JsValue slots = this._slots;
+    JsValue slot = slots[name];
+    if (slot.truthy()) {
+      (slot as SoundSlot).stop();
+      delete slots[name];
+    }
+  }
+
+  JsValue slot(JsValue name) {
+    return this._slots[name];
+  }
+
+  bool _querySlot(JsValue name, SlotQuery query) {
+    if (!this._isActive()) return false;
+    JsValue slot = this._slots[name];
+    if (!slot.truthy()) {
+      debugWarn(`Trying to get ${slotQueryNames[query.ordinal]} from sound slot with name ${name} which does not exist`);
+      return false;
+    }
+    return querySlot(slot as SoundSlot, query);
+  }
+
+  bool isPlaying(JsValue name) {
+    return this._querySlot(name, SlotQuery.IsPlaying);
+  }
+
+  bool isLoaded(JsValue name) {
+    return this._querySlot(name, SlotQuery.IsLoaded);
+  }
+
+  bool isPaused(JsValue name) {
+    return this._querySlot(name, SlotQuery.IsPaused);
+  }
+
+  bool isStopped(JsValue name) {
+    return this._querySlot(name, SlotQuery.IsStopped);
+  }
+
+  JsValue play(JsValue name) {
+    if (!this._isActive()) return null;
+    JsValue slot = this._slots[name];
+    if (!slot.truthy()) {
+      debugWarn(`Trying to play sound slot with name ${name} which does not exist`);
+      return null;
+    }
+    return (slot as SoundSlot).play();
+  }
+
+  void pause(JsValue name = undefined) {
+    JsValue slots = this._slots;
+    if (name.truthy()) {
+      JsValue slot = slots[name];
+      if (!slot.truthy()) {
+        debugWarn(`Trying to pause sound slot with name ${name} which does not exist`);
+        return;
+      }
+      (slot as SoundSlot).pause();
+    } else {
+      for (string key in slots) slotAt(slots, key).pause();
+    }
+  }
+
+  void resume(JsValue name = undefined) {
+    JsValue slots = this._slots;
+    if (name.truthy()) {
+      JsValue found = slots[name];
+      if (!found.truthy()) {
+        debugWarn(`Trying to resume sound slot with name ${name} which does not exist`);
+        return;
+      }
+      SoundSlot slot = found as SoundSlot;
+      if (slotPaused(slot)) slot.resume();
+    } else {
+      for (string key in slots) slotAt(slots, key).resume();
+    }
+  }
+
+  void stop(JsValue name = undefined) {
+    JsValue slots = this._slots;
+    if (name.truthy()) {
+      JsValue slot = slots[name];
+      if (!slot.truthy()) {
+        debugWarn(`Trying to stop sound slot with name ${name} which does not exist`);
+        return;
+      }
+      (slot as SoundSlot).stop();
+    } else {
+      for (string key in slots) slotAt(slots, key).stop();
+    }
+  }
+}
+export constructor SoundComponent;
+
+// Writes one setting to the instances of every non-overlapping slot: volume and pitch scaled by the slot's own.
+void updateInstances(SoundComponent component, InstanceSetting setting, float value) {
+  JsValue slots = component._slots;
+  for (string key in slots) {
+    SoundSlot slot = slotAt(slots, key);
+    if (!slot._overlap) {
+      SoundInstanceHost[] instances = slot.instances;
+      int len = instances.length;
+      for (int i = 0; i < len; i++) {
+        SoundInstanceHost instance = instances[i];
+        if (setting == InstanceSetting.Volume) {
+          instance.volume = slot._volume * value;
+        } else if (setting == InstanceSetting.Pitch) {
+          instance.pitch = slot._pitch * value;
+        } else if (setting == InstanceSetting.MaxDistance) {
+          instance.maxDistance = value;
+        } else if (setting == InstanceSetting.RefDistance) {
+          instance.refDistance = value;
+        } else {
+          instance.rollOffFactor = value;
+        }
+      }
+    }
+  }
+}
+
+// The public distance model: the DISTANCE_* string, or the value as given.
+export JsValue getDistanceModel(SoundComponent component) {
+  DistanceModel? model = component._distanceModel;
+  if (model != null) return distanceModelAbi(model);
+  return component._distanceModelOther;
+}
+
+export void setDistanceModel(SoundComponent component, JsValue value) {
+  DistanceModel? model = null;
+  if (typeof value === "string") model = distanceModelFrom(value as string);
+  component._distanceModel = model;
+  component._distanceModelOther = if (model == null) { value } else { null };
+
+  JsValue slots = component._slots;
+  for (string key in slots) {
+    SoundSlot slot = slotAt(slots, key);
+    if (!slot._overlap) {
+      SoundInstanceHost[] instances = slot.instances;
+      int len = instances.length;
+      for (int i = 0; i < len; i++) instances[i].distanceModel = value;
+    }
+  }
+}
+
+export void setPositional(SoundComponent component, bool value) {
+  component._positional = value;
+
+  JsValue slots = component._slots;
+  for (string key in slots) {
+    SoundSlot slot = slotAt(slots, key);
+    // recreate non overlapping sounds
+    if (!slot._overlap) {
+      SoundInstanceHost[] instances = slot.instances;
+      // A stopped instance leaves `instances`, hence the walk backwards; the new ones join at the end.
+      int i = instances.length - 1;
+      while (i >= 0) {
+        bool isPlaying = instances[i].isPlaying || instances[i].isSuspended;
+        JsValue currentTime = instances[i].currentTime;
+        if (isPlaying) instances[i].stop();
+
+        SoundInstanceHost instance = slot._createInstance();
+        if (isPlaying) {
+          instance.play();
+          instance.currentTime = currentTime;
+        }
+        instances.push(instance);
+        i--;
+      }
+    }
+  }
+}
+
+export void setSlots(SoundComponent component, JsValue newValue) {
+  // stop previous slots
+  JsValue oldValue = component._slots;
+  if (oldValue.truthy()) {
+    for (string key in oldValue) slotAt(oldValue, key).stop();
+  }
+
+  // convert data to slots
+  JsValue slots = object {};
+  for (string key in newValue) {
+    JsValue item = newValue[key];
+    if (!(item instanceof SoundSlot)) {
+      JsValue name = item.name;
+      if (name.truthy()) slots[name] = new SoundSlot(component._asHost(), name, item);
+    } else {
+      slots[item.name] = item;
+    }
+  }
+  component._slots = slots;
+
+  // call onEnable in order to start autoPlay slots
+  if (component._isActive()) component.onEnable();
+}
+
+export void setVolume(SoundComponent component, float value) {
+  component._volume = value;
+  updateInstances(component, InstanceSetting.Volume, value);
+}
+
+export void setPitch(SoundComponent component, float value) {
+  component._pitch = value;
+  updateInstances(component, InstanceSetting.Pitch, value);
+}
+
+export void setMaxDistance(SoundComponent component, float value) {
+  component._maxDistance = value;
+  updateInstances(component, InstanceSetting.MaxDistance, value);
+}
+
+export void setRefDistance(SoundComponent component, float value) {
+  component._refDistance = value;
+  updateInstances(component, InstanceSetting.RefDistance, value);
+}
+
+export void setRollOffFactor(SoundComponent component, float value) {
+  component._rollOffFactor = value;
+  updateInstances(component, InstanceSetting.RollOffFactor, value);
+}
+
+JsValue soundCtor = SoundComponent as JsValue;
+soundCtor.EVENT_PLAY = "play";
+soundCtor.EVENT_PAUSE = "pause";
+soundCtor.EVENT_RESUME = "resume";
+soundCtor.EVENT_STOP = "stop";
+soundCtor.EVENT_END = "end";
+
+JsValue soundProto = soundCtor.prototype;
+defAccessor(soundProto, "distanceModel",
+  (this SoundComponent self) => getDistanceModel(self),
+  (this SoundComponent self, JsValue value) => { setDistanceModel(self, value); });
+defAccessor(soundProto, "maxDistance",
+  (this SoundComponent self) => self._maxDistance,
+  (this SoundComponent self, float value) => { setMaxDistance(self, value); });
+defAccessor(soundProto, "refDistance",
+  (this SoundComponent self) => self._refDistance,
+  (this SoundComponent self, float value) => { setRefDistance(self, value); });
+defAccessor(soundProto, "rollOffFactor",
+  (this SoundComponent self) => self._rollOffFactor,
+  (this SoundComponent self, float value) => { setRollOffFactor(self, value); });
+defAccessor(soundProto, "pitch",
+  (this SoundComponent self) => self._pitch,
+  (this SoundComponent self, float value) => { setPitch(self, value); });
+defAccessor(soundProto, "volume",
+  (this SoundComponent self) => self._volume,
+  (this SoundComponent self, float value) => { setVolume(self, value); });
+defAccessor(soundProto, "positional",
+  (this SoundComponent self) => self._positional,
+  (this SoundComponent self, bool value) => { setPositional(self, value); });
+defAccessor(soundProto, "slots",
+  (this SoundComponent self) => self._slots,
+  (this SoundComponent self, JsValue value) => { setSlots(self, value); });

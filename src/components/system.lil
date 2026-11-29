@@ -150,7 +150,7 @@ export sealed class ComponentSystem extends EventHandler {
       Component? c = list[i];
       if (c != null) {
         if (w != i) list[w] = c;
-        c.slot = w;
+        c._denseSlot = w;
         w++;
       }
     }
@@ -159,15 +159,15 @@ export sealed class ComponentSystem extends EventHandler {
   }
 
   void _addToDenseList(Component component) {
-    component.slot = this._denseComponents.length;
+    component._denseSlot = this._denseComponents.length;
     this._denseComponents.push(component);
     this._denseCount++;
   }
 
   void _removeFromDenseList(Component component) {
-    int idx = component.slot;
+    int idx = component._denseSlot;
     if (idx < 0) return;
-    component.slot = -1;
+    component._denseSlot = -1;
     this._denseCount--;
     if (this._denseIterating > 0) {
       this._denseComponents[idx] = null;
@@ -178,7 +178,7 @@ export sealed class ComponentSystem extends EventHandler {
       for (int i = idx; i < last; i++) {
         Component? next = list[i + 1];
         list[i] = next;
-        if (next != null) next.slot = i;
+        if (next != null) next._denseSlot = i;
       }
       list.pop();
     }

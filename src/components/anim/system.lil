@@ -1,0 +1,184 @@
+// The public AnimComponentSystem (upstream framework/components/anim/system.js).
+//
+// Updates walk the system's dense insertion-ordered component list (upstream's `for…in store` order). The options
+// `initializeComponentData` takes are user data: their keys are written to the component as given, as upstream does.
+import { upstreamAnimTrack } from "./upstream-anim.lil";
+import { Object, globalThis } from "../../host.lil";
+import { ComponentSystem, baseInitComponentData, baseDestroySystem } from "../system.lil";
+import { AnimComponent } from "./component.lil";
+import { AnimComponentLayer } from "./component-layer.lil";
+
+// The options initializeComponentData applies itself, after the plain properties.
+bool isComplexOption(string key) {
+  return key == "animationAssets" || key == "stateGraph" || key == "layers" || key == "masks";
+}
+
+export class AnimComponentSystem extends ComponentSystem {
+  init(JsValue app) {
+    super(app);
+    this.id = "anim";
+    this.ComponentType = AnimComponent as JsValue;
+    // `layers` is read-only (managed through addLayer) and `masks` is not a component property; both are consumed
+    // in initializeComponentData.
+    this.extraDataProperties = ["layers", "masks"];
+    JsValue self = this as JsValue;
+    this.on("beforeremove", self.onBeforeRemove, self);
+    this.app.systems.on("animationUpdate", self.onAnimationUpdate, self);
+    this.app.systems.on("meshInstancesChange", self.onMeshInstancesChange, self);
+  }
+
+  override void initializeComponentData(JsValue component, JsValue data = undefined, JsValue properties = undefined) {
+    baseInitComponentData(this, component, data);
+    AnimComponent anim = component as AnimComponent;
+    JsValue keys = Object.keys(data);
+    int count = (keys["length"] as float).toInt();
+    for (int i = 0; i < count; i++) {
+      string key = keys[i] as string;
+      if (!isComplexOption(key)) component[key] = data[key];
+    }
+    if (data.stateGraph.truthy()) {
+      component.stateGraph = data.stateGraph;
+      anim.loadStateGraph(component.stateGraph);
+    }
+    JsValue layers = data.layers;
+    if (layers.truthy()) {
+      int layerCount = (layers["length"] as float).toInt();
+      for (int i = 0; i < layerCount; i++) cloneLayer(this, anim, layers[i]);
+    }
+    if (data.animationAssets.truthy()) {
+      component.animationAssets = Object.assign(component.animationAssets, data.animationAssets);
+    }
+    JsValue masks = data.masks;
+    if (masks.truthy()) {
+      JsValue maskKeys = Object.keys(masks);
+      int maskCount = (maskKeys["length"] as float).toInt();
+      for (int i = 0; i < maskCount; i++) {
+        JsValue key = maskKeys[i];
+        if (component.layers[key].truthy()) {
+          JsValue maskData = masks[key].mask;
+          JsValue mask = object {};
+          JsValue paths = Object.keys(maskData);
+          int pathCount = (paths["length"] as float).toInt();
+          for (int j = 0; j < pathCount; j++) mask[globalThis.decodeURI(paths[j])] = maskData[paths[j]];
+          component.layers[key].mask = mask;
+        }
+      }
+    }
+  }
+
+  // Advances the enabled, playing components in insertion order; components added during the pass wait for the
+  // next update, removed ones are skipped.
+  void onAnimationUpdate(float dt) {
+    this._beginIteration();
+    try {
+      int count = this.componentCount();
+      for (int i = 0; i < count; i++) {
+        AnimComponent? anim = this.componentAt(i) as? AnimComponent;
+        if (anim != null && anim._enabled && anim.entity.enabled.truthy() && anim._playing) anim.update(dt);
+      }
+    } finally {
+      this._endIteration();
+    }
+  }
+
+  // Rebinds every component animating a hierarchy that contains the entity whose mesh instances changed: targets
+  // that reference mesh instances (morph weights, material textures) are resolved once and cached. Disabled
+  // components are included, as they keep their bindings and are not rebound when re-enabled.
+  void onMeshInstancesChange(JsValue component) {
+    this._beginIteration();
+    try {
+      int count = this.componentCount();
+      for (int i = 0; i < count; i++) {
+        AnimComponent? anim = this.componentAt(i) as? AnimComponent;
+        // `rebind` through the instance: user code may replace it.
+        if (anim != null && anim.animatesEntity(component.entity)) (anim as JsValue).rebind();
+      }
+    } finally {
+      this._endIteration();
+    }
+  }
+
+  override JsValue cloneComponent(JsValue entity, JsValue clone) {
+    AnimComponent anim = entity.anim as AnimComponent;
+    JsValue masks = undefined;
+    // When the component animates from its own entity, the layer mask paths move from the old entity to the clone.
+    JsValue rootBone = anim._rootBone as JsValue;
+    if (!rootBone.truthy() || rootBone === entity) {
+      masks = object {};
+      AnimComponentLayer[] layers = anim._layers;
+      for (int i = 0; i < layers.length; i++) {
+        JsValue layerMask = layers[i]._mask;
+        if (layerMask.truthy()) {
+          JsValue mask = object {};
+          JsValue paths = Object.keys(layerMask);
+          int pathCount = (paths["length"] as float).toInt();
+          for (int j = 0; j < pathCount; j++) {
+            JsValue path = paths[j];
+            // The base of every mask path maps from the previous entity to the clone.
+            JsValue pathArr = path.split("/");
+            pathArr.shift();
+            pathArr.unshift(clone.name);
+            mask[pathArr.join("/")] = layerMask[path];
+          }
+          masks[string(i)] = object { mask: mask };
+        }
+      }
+    }
+    return this.addComponent(clone, object {
+      enabled: anim._enabled,
+      stateGraphAsset: anim._stateGraphAsset,
+      animationAssets: anim._animationAssets,
+      speed: anim._speed,
+      activate: anim._activate,
+      playing: anim._playing,
+      rootBone: rootBone,
+      stateGraph: anim._stateGraph,
+      layers: anim._layers,
+      layerIndices: anim._layerIndices,
+      parameters: anim._parameters,
+      normalizeWeights: anim._normalizeWeights,
+      masks: masks
+    });
+  }
+
+  void onBeforeRemove(JsValue entity, JsValue component) {
+    (component as AnimComponent).onBeforeRemove();
+  }
+
+  override void destroy() {
+    baseDestroySystem(this);
+    JsValue self = this as JsValue;
+    this.app.systems.off("animationUpdate", self.onAnimationUpdate, self);
+    this.app.systems.off("meshInstancesChange", self.onMeshInstancesChange, self);
+  }
+}
+export constructor AnimComponentSystem;
+
+// Layers added through addLayer are not part of the state graph, so loadStateGraph has not recreated them: resolve
+// (or create) the clone's layer by name, then assign the source layer's animations.
+void cloneLayer(AnimComponentSystem system, AnimComponent anim, JsValue layer) {
+  AnimComponentLayer cloned = anim.addLayer(layer.name, layer.weight, layer.mask, layer.blendType);
+  JsValue controller = layer._controller;
+  JsValue states = controller.states;
+  int stateCount = (states["length"] as float).toInt();
+  JsValue EMPTY = upstreamAnimTrack().EMPTY;
+  for (int i = 0; i < stateCount; i++) {
+    JsValue animationList = controller._states[states[i]]._animationList;
+    int nodeCount = (animationList["length"] as float).toInt();
+    for (int j = 0; j < nodeCount; j++) {
+      JsValue node = animationList[j];
+      JsValue animTrack = node.animTrack;
+      if (!animTrack.truthy() || animTrack === EMPTY) {
+        JsValue animationAsset = system.app.assets.get(layer._component._animationAssets[`${layer.name}:${node.name}`].asset);
+        // An animation asset that has not loaded yet is assigned once it has; a loaded one is already assigned.
+        if (animationAsset.truthy() && !animationAsset.loaded.truthy()) {
+          animationAsset.once("load", () => {
+            cloned.assignAnimation(node.name, animationAsset.resource, undefined, undefined);
+          });
+        }
+      } else {
+        cloned.assignAnimation(node.name, animTrack, undefined, undefined);
+      }
+    }
+  }
+}
