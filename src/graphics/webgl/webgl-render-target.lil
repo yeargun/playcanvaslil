@@ -1,0 +1,436 @@
+// Port of src/platform/graphics/webgl/webgl-render-target.js (playcanvas v2.24.3).
+// The framebuffers of a render target: the single-sampled one with the target's textures attached, and with MSAA
+// a multi-sampled one rendered to and resolved from (plus a pair per color buffer with MRT). The GL calls and their
+// order match upstream. The device reads the framebuffers and `suppliedColorFramebuffer` by upstream's names.
+import { defAccessor, defMethod } from "../../host.lil";
+import { debugAssert, debugCall, debugWarnOnce } from "../../core/debug.lil";
+import { platform } from "../../core/platform.lil";
+import { PIXELFORMAT_RGBA8 } from "../../constants/graphics.lil";
+import { popGpuMarker, pushGpuMarker } from "../debug-graphics.lil";
+import { DeviceCache } from "../device-cache.lil";
+import { getMultisampledTextureCache } from "../multi-sampled-texture-cache.lil";
+import { RenderTarget } from "../render-target.lil";
+import { Texture } from "../texture.lil";
+
+// The depth and stencil options of a target, through its public getters (render-target.lil keeps them private).
+bool hasDepth(RenderTarget target) {
+  return (target as JsValue).depth.truthy();
+}
+
+bool hasStencil(RenderTarget target) {
+  return (target as JsValue).stencil.truthy();
+}
+
+// Attaches one layer of a texture to the bound framebuffer: a cubemap face, a 2D array layer, a volume slice, or
+// the 2D texture itself.
+void attachTexture(JsValue gl, JsValue attachment, Texture texture, int layer, int mipLevel) {
+  JsValue glTexture = texture.impl._glTexture;
+  if (texture._arrayLength > 0 || texture._volume) {
+    gl.framebufferTextureLayer(gl.FRAMEBUFFER, attachment, glTexture, mipLevel, layer);
+  } else {
+    JsValue target = if (texture._cubemap) { (gl.TEXTURE_CUBE_MAP_POSITIVE_X as int) + layer } else { gl.TEXTURE_2D };
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, attachment, target, glTexture, mipLevel);
+  }
+}
+
+// Creates the GL texture of a target's buffer, clamped to the largest render buffer size, when it has none yet.
+void ensureGlTexture(JsValue device, Texture texture) {
+  if (!texture.impl._glTexture.truthy()) {
+    int maxSize = device.maxRenderBufferSize as int;
+    texture._width = if (texture._width < maxSize) { texture._width } else { maxSize };
+    texture._height = if (texture._height < maxSize) { texture._height } else { maxSize };
+    device.setTexture(texture, 0);
+  }
+}
+
+int colorBufferCountOf(RenderTarget target) {
+  JsValue buffers = target._colorBuffers;
+  return if (buffers === undefined || buffers === null) { 0 } else { buffers["length"] as int };
+}
+
+// The multi-sampled framebuffer of one color buffer and the single-sampled one it resolves to, with MSAA and MRT.
+class FramebufferPair {
+  JsValue msaaFB;
+  JsValue resolveFB;
+
+  init(JsValue msaaFB, JsValue resolveFB) {
+    this.msaaFB = msaaFB;
+    this.resolveFB = resolveFB;
+  }
+
+  // upstream deletes the framebuffers as renderbuffers, kept as the GL stream
+  void destroy(JsValue gl) {
+    if (this.msaaFB.truthy()) {
+      gl.deleteRenderbuffer(this.msaaFB);
+      this.msaaFB = null;
+    }
+    if (this.resolveFB.truthy()) {
+      gl.deleteRenderbuffer(this.resolveFB);
+      this.resolveFB = null;
+    }
+  }
+}
+
+// The framebuffer configurations of a device found complete, validated once each. It crosses to `DeviceCache`,
+// which empties it on context loss by upstream's method name, so they are validated again after the restore.
+JsValue createValidatedFboConfigs() {
+  Set<string> keys = new Set<string>();
+  return object {
+    keys: keys,
+    loseContext: (JsValue device) => keys.clear()
+  };
+}
+
+DeviceCache validatedFboConfigs = new DeviceCache();
+
+// The configuration a framebuffer's completeness depends on: attachment formats, depth and stencil, samples and
+// the framebuffer's role. Dimensions do not affect it.
+string fboConfigKey(RenderTarget target, string type) {
+  string colorFormats = "";
+  JsValue buffers = target._colorBuffers;
+  if (buffers !== undefined && buffers !== null) {
+    int count = buffers["length"] as int;
+    for (int i = 0; i < count; i++) {
+      JsValue buffer = buffers[i];
+      if (i > 0) colorFormats += ",";
+      colorFormats += if (buffer === undefined || buffer === null) { -1 } else { (buffer as Texture)._format };
+    }
+  }
+
+  string depthInfo = "";
+  if (hasDepth(target)) {
+    JsValue depthBuffer = target._depthBuffer;
+    if (depthBuffer.truthy()) depthInfo = "dt" + (depthBuffer as Texture)._format;
+    else depthInfo = if (hasStencil(target)) { "ds" } else { "d" };
+  }
+  return type + ":" + colorFormats + ":" + depthInfo + ":" + target._samples;
+}
+
+// Asserts the bound framebuffer is complete (debug only); `type` names the framebuffer in the message.
+void checkFbo(JsValue device, RenderTarget target, string type) {
+  string key = fboConfigKey(target, type);
+  Set<string> validated = validatedFboConfigs.get(device, createValidatedFboConfigs).keys as Set<string>;
+  if (validated.has(key)) return;
+
+  JsValue gl = device.gl;
+  JsValue status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+  string? errorCode = null;
+  if (status === gl.FRAMEBUFFER_INCOMPLETE_ATTACHMENT) errorCode = "FRAMEBUFFER_INCOMPLETE_ATTACHMENT";
+  else if (status === gl.FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT) errorCode = "FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT";
+  else if (status === gl.FRAMEBUFFER_INCOMPLETE_DIMENSIONS) errorCode = "FRAMEBUFFER_INCOMPLETE_DIMENSIONS";
+  else if (status === gl.FRAMEBUFFER_UNSUPPORTED) errorCode = "FRAMEBUFFER_UNSUPPORTED";
+
+  if (status === gl.FRAMEBUFFER_COMPLETE) validated.add(key);
+
+  debugAssert(errorCode == null, "Framebuffer creation failed with error code " + (errorCode ?? "undefined") + ", render target: " + target.name + " " + type, target);
+}
+
+export class WebglRenderTarget {
+  JsValue _glFrameBuffer = null;
+  JsValue _glDepthBuffer = null;
+  JsValue _glResolveFrameBuffer = null;
+  // with MSAA and MRT, a framebuffer pair per color buffer, so each resolves separately
+  FramebufferPair[]? colorMrtFramebuffers = null;
+  JsValue[] _glMsaaColorBuffers = [];
+  JsValue _glMsaaDepthBuffer = null;
+  // the multisampled texture cache's key of `_glMsaaDepthBuffer`, when it is shared
+  string? msaaDepthBufferKey = null;
+  // the single-sampled framebuffer supplied for rendering: undefined for none, null for the default framebuffer
+  JsValue suppliedColorFramebuffer = undefined;
+  bool _isInitialized = false;
+
+  void destroy(JsValue device) {
+    JsValue gl = device.gl;
+    this._isInitialized = false;
+
+    if (this._glFrameBuffer.truthy()) {
+      if (this._glFrameBuffer !== this.suppliedColorFramebuffer) gl.deleteFramebuffer(this._glFrameBuffer);
+      this._glFrameBuffer = null;
+    }
+
+    if (this._glDepthBuffer.truthy()) {
+      gl.deleteRenderbuffer(this._glDepthBuffer);
+      this._glDepthBuffer = null;
+    }
+
+    if (this._glResolveFrameBuffer.truthy()) {
+      if (this._glResolveFrameBuffer !== this.suppliedColorFramebuffer) gl.deleteFramebuffer(this._glResolveFrameBuffer);
+      this._glResolveFrameBuffer = null;
+    }
+
+    for (JsValue buffer of this._glMsaaColorBuffers) gl.deleteRenderbuffer(buffer);
+    this._glMsaaColorBuffers.length = 0;
+
+    FramebufferPair[]? pairs = this.colorMrtFramebuffers;
+    if (pairs != null) {
+      for (FramebufferPair pair of pairs) pair.destroy(gl);
+    }
+    this.colorMrtFramebuffers = null;
+
+    if (this._glMsaaDepthBuffer.truthy()) {
+      this._glMsaaDepthBuffer = null;
+      // the cache counts its references
+      string? key = this.msaaDepthBufferKey;
+      if (key != null) getMultisampledTextureCache(device).release(key);
+    }
+
+    this.suppliedColorFramebuffer = undefined;
+  }
+
+  // Upstream's `init(device, target)` (`init` is the constructor here): creates the framebuffers.
+  void initFramebuffers(JsValue device, RenderTarget target) {
+    JsValue gl = device.gl;
+
+    debugAssert(!this._isInitialized, "Render target already initialized.");
+    this._isInitialized = true;
+
+    int[] buffers = [];
+
+    if (this.suppliedColorFramebuffer !== undefined) {
+      this._glFrameBuffer = this.suppliedColorFramebuffer;
+    } else {
+      debugCall(() => {
+        if (target.getWidth() <= 0 || target.getHeight() <= 0) {
+          debugWarnOnce("Invalid render target size: " + target.getWidth() + " x " + target.getHeight(), target);
+        }
+      });
+
+      // the main framebuffer
+      this._glFrameBuffer = gl.createFramebuffer();
+      device.setFramebuffer(this._glFrameBuffer);
+
+      // the color buffers
+      int colorBufferCount = colorBufferCountOf(target);
+      int attachmentBase = gl.COLOR_ATTACHMENT0 as int;
+      for (int i = 0; i < colorBufferCount; ++i) {
+        JsValue buffer = target.getColorBuffer(i);
+        if (buffer.truthy()) {
+          Texture colorBuffer = buffer as Texture;
+          ensureGlTexture(device, colorBuffer);
+          attachTexture(gl, attachmentBase + i, colorBuffer, target._layer, target._mipLevel);
+          buffers.push(attachmentBase + i);
+        }
+      }
+
+      gl.drawBuffers(buffers);
+
+      JsValue depthBuffer = target._depthBuffer;
+      if (depthBuffer.truthy() || hasDepth(target)) {
+        JsValue attachmentPoint = if (hasStencil(target)) { gl.DEPTH_STENCIL_ATTACHMENT } else { gl.DEPTH_ATTACHMENT };
+
+        if (depthBuffer.truthy()) {
+          // the supplied depth / stencil buffer
+          Texture depthTexture = depthBuffer as Texture;
+          ensureGlTexture(device, depthTexture);
+          attachTexture(gl, attachmentPoint, depthTexture, target._layer, target._mipLevel);
+        } else if (target._samples <= 1) {
+          // a new depth / stencil buffer, unless the target renders with MSAA and has none to resolve to
+          if (!this._glDepthBuffer.truthy()) this._glDepthBuffer = gl.createRenderbuffer();
+
+          JsValue internalFormat = if (hasStencil(target)) { gl.DEPTH24_STENCIL8 } else { gl.DEPTH_COMPONENT32F };
+          gl.bindRenderbuffer(gl.RENDERBUFFER, this._glDepthBuffer);
+          gl.renderbufferStorage(gl.RENDERBUFFER, internalFormat, target.getWidth(), target.getHeight());
+          gl.framebufferRenderbuffer(gl.FRAMEBUFFER, attachmentPoint, gl.RENDERBUFFER, this._glDepthBuffer);
+          gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+        }
+      }
+
+      debugCall(() => checkFbo(device, target, ""));
+    }
+
+    if (target._samples > 1) this.initMsaa(device, target, buffers);
+  }
+
+  // The multi-sampled framebuffer rendered to; the framebuffer created so far becomes the one resolved to.
+  void initMsaa(JsValue device, RenderTarget target, int[] buffers) {
+    JsValue gl = device.gl;
+    int samples = target._samples;
+    int width = target.getWidth();
+    int height = target.getHeight();
+
+    this._glResolveFrameBuffer = this._glFrameBuffer;
+    this._glFrameBuffer = gl.createFramebuffer();
+    device.setFramebuffer(this._glFrameBuffer);
+
+    int colorBufferCount = colorBufferCountOf(target);
+
+    // the multi-sampled color buffers
+    if (this.suppliedColorFramebuffer !== undefined) {
+      JsValue buffer = gl.createRenderbuffer();
+      this._glMsaaColorBuffers.push(buffer);
+
+      JsValue internalFormat = if (device.backBufferFormat === PIXELFORMAT_RGBA8) { gl.RGBA8 } else { gl.RGB8 };
+      gl.bindRenderbuffer(gl.RENDERBUFFER, buffer);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, internalFormat, width, height);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, buffer);
+    } else {
+      for (int i = 0; i < colorBufferCount; ++i) {
+        JsValue colorBuffer = target.getColorBuffer(i);
+        if (colorBuffer.truthy()) {
+          JsValue buffer = gl.createRenderbuffer();
+          this._glMsaaColorBuffers.push(buffer);
+
+          gl.bindRenderbuffer(gl.RENDERBUFFER, buffer);
+          gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, colorBuffer.impl._glInternalFormat, width, height);
+          gl.framebufferRenderbuffer(gl.FRAMEBUFFER, (gl.COLOR_ATTACHMENT0 as int) + i, gl.RENDERBUFFER, buffer);
+        }
+      }
+    }
+
+    if (hasDepth(target)) this.initMsaaDepth(device, target);
+
+    debugCall(() => checkFbo(device, target, "MSAA"));
+
+    if (colorBufferCount > 1) {
+      // framebuffers resolving each color buffer on its own
+      this._createMsaaMrtFramebuffers(device, target, colorBufferCount);
+
+      // rendering goes back to the main framebuffer
+      device.setFramebuffer(this._glFrameBuffer);
+      gl.drawBuffers(buffers);
+    }
+  }
+
+  // The multi-sampled depth / stencil buffer. A supplied depth buffer shares one per layer and size between the
+  // targets rendering to it, through the device's multisampled texture cache.
+  void initMsaaDepth(JsValue device, RenderTarget target) {
+    JsValue gl = device.gl;
+    debugAssert(!this._glMsaaDepthBuffer.truthy());
+    JsValue internalFormat = if (hasStencil(target)) { gl.DEPTH24_STENCIL8 } else { gl.DEPTH_COMPONENT32F };
+    JsValue attachmentPoint = if (hasStencil(target)) { gl.DEPTH_STENCIL_ATTACHMENT } else { gl.DEPTH_ATTACHMENT };
+
+    string? key = null;
+    JsValue depthBuffer = target._depthBuffer;
+    if (depthBuffer.truthy()) {
+      key = (depthBuffer as Texture).id + ":" + target.getLayer(depthBuffer) + ":" + target.getWidth() + ":" + target.getHeight() + ":" +
+        target._samples + ":" + internalFormat + ":" + attachmentPoint;
+      // a hit adds a reference
+      this._glMsaaDepthBuffer = getMultisampledTextureCache(device).get(key);
+    }
+
+    if (!this._glMsaaDepthBuffer.truthy()) {
+      JsValue renderbuffer = gl.createRenderbuffer();
+      this._glMsaaDepthBuffer = renderbuffer;
+      gl.bindRenderbuffer(gl.RENDERBUFFER, renderbuffer);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, target._samples, internalFormat, target.getWidth(), target.getHeight());
+
+      // the cache destroys it by this method
+      renderbuffer.destroy = (this JsValue self) => {
+        gl.deleteRenderbuffer(self);
+      };
+
+      if (key != null) getMultisampledTextureCache(device).set(key, renderbuffer);
+    }
+
+    this.msaaDepthBufferKey = key;
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, attachmentPoint, gl.RENDERBUFFER, this._glMsaaDepthBuffer);
+  }
+
+  void _createMsaaMrtFramebuffers(JsValue device, RenderTarget target, int colorBufferCount) {
+    JsValue gl = device.gl;
+    FramebufferPair[] pairs = [];
+    this.colorMrtFramebuffers = pairs;
+
+    for (int i = 0; i < colorBufferCount; ++i) {
+      Texture colorBuffer = target.getColorBuffer(i) as Texture;
+
+      // the multi-sampled source
+      JsValue srcFramebuffer = gl.createFramebuffer();
+      device.setFramebuffer(srcFramebuffer);
+      JsValue buffer = this._glMsaaColorBuffers[i];
+
+      gl.bindRenderbuffer(gl.RENDERBUFFER, buffer);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, target._samples, colorBuffer.impl._glInternalFormat, target.getWidth(), target.getHeight());
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, buffer);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+
+      debugCall(() => checkFbo(device, target, "MSAA-MRT-src" + i));
+
+      // the single-sampled destination
+      JsValue dstFramebuffer = gl.createFramebuffer();
+      device.setFramebuffer(dstFramebuffer);
+      attachTexture(gl, gl.COLOR_ATTACHMENT0, colorBuffer, target._layer, 0);
+
+      pairs.push(new FramebufferPair(srcFramebuffer, dstFramebuffer));
+
+      debugCall(() => checkFbo(device, target, "MSAA-MRT-dst" + i));
+    }
+  }
+
+  void loseContext() {
+    this._glFrameBuffer = null;
+    this._glDepthBuffer = null;
+    this._glResolveFrameBuffer = null;
+    this._glMsaaColorBuffers.length = 0;
+    this._glMsaaDepthBuffer = null;
+    this.msaaDepthBufferKey = null;
+    this.colorMrtFramebuffers = null;
+    this.suppliedColorFramebuffer = undefined;
+    this._isInitialized = false;
+  }
+
+  void internalResolve(JsValue device, JsValue src, JsValue dst, RenderTarget target, int mask) {
+    debugAssert(src !== dst, "Source and destination framebuffers must be different when blitting.");
+
+    // the blit is clipped by the scissor test, so it covers the whole target
+    int width = target.getWidth();
+    int height = target.getHeight();
+    device.setScissor(0, 0, width, height);
+
+    JsValue gl = device.gl;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, src);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, dst);
+    gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, mask, gl.NEAREST);
+  }
+
+  void resolve(JsValue device, RenderTarget target, bool color, bool depth) {
+    JsValue gl = device.gl;
+
+    FramebufferPair[]? pairs = this.colorMrtFramebuffers;
+    if (pairs != null) {
+      // with MRT, each color buffer resolves on its own
+      if (color) {
+        for (int i = 0; i < pairs.length; i++) {
+          FramebufferPair pair = pairs[i];
+          pushGpuMarker(device, "RESOLVE-MRT" + i);
+          this.internalResolve(device, pair.msaaFB, pair.resolveFB, target, gl.COLOR_BUFFER_BIT as int);
+          popGpuMarker(device);
+        }
+      }
+
+      if (depth) {
+        pushGpuMarker(device, "RESOLVE-MRT-DEPTH");
+        this.internalResolve(device, this._glFrameBuffer, this._glResolveFrameBuffer, target, gl.DEPTH_BUFFER_BIT as int);
+        popGpuMarker(device);
+      }
+    } else {
+      // whether this target resolves into the framebuffer of the active XR session
+      JsValue xrFramebuffer = device.defaultFramebuffer;
+      bool isXrFramebuffer = xrFramebuffer.truthy() && this._glResolveFrameBuffer === xrFramebuffer;
+
+      // visionOS blits into the opaque XR framebuffer wrongly (scaled to a sub-region), so the color goes through
+      // a scratch texture and a fullscreen quad instead
+      bool resolveColor = color;
+      if (color && isXrFramebuffer && platform.visionos.truthy()) {
+        pushGpuMarker(device, "RESOLVE-XR-COLOR-QUAD");
+        device.resolveMsaaColorToXrFramebufferViaQuads(this._glFrameBuffer, this._glResolveFrameBuffer, target.getWidth(), target.getHeight());
+        popGpuMarker(device);
+        resolveColor = false;
+      }
+
+      if (resolveColor || depth) {
+        pushGpuMarker(device, "RESOLVE");
+        int mask = (if (resolveColor) { gl.COLOR_BUFFER_BIT as int } else { 0 }) | (if (depth) { gl.DEPTH_BUFFER_BIT as int } else { 0 });
+        this.internalResolve(device, this._glFrameBuffer, this._glResolveFrameBuffer, target, mask);
+        popGpuMarker(device);
+      }
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this._glFrameBuffer);
+  }
+}
+export constructor WebglRenderTarget;
+
+JsValue webglRenderTargetProto = (WebglRenderTarget as JsValue).prototype;
+defMethod(webglRenderTargetProto, "init", (this WebglRenderTarget self, JsValue device, RenderTarget target) => self.initFramebuffers(device, target));
+defAccessor(webglRenderTargetProto, "initialized", (this WebglRenderTarget self) => self._isInitialized);
