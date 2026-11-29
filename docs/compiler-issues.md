@@ -170,3 +170,11 @@ key, as JavaScript's own NamedEvaluation does for class members.
     (literals stay inline, which is also the speed-first choice), and `dist/playcanvaslil.raw.mjs` loads (907,560 B,
     1,141 exports). The compiler issue stands for the pooled objectives: the pool's declaration can land after a
     module initializer that reads it.
+
+22. **(Integrator, round 8) `[policy.resources] retained_bytes` cannot raise the 256 MB service default.** After the
+    round-8 merges the engine build fails in ~20 s with `Candidate(Budget(MemoryExhausted(Baseline)))`. The project
+    value is `min`'d with the service ceiling (`ServiceOptions::default().retained_bytes = 256_000_000`, raised only
+    by the CLI flag `--retained-bytes`), so `retained_bytes = 12000000000` in `lilscript.toml` has no effect and the
+    message doesn't say which ceiling bound. Worked around: `scripts/build.mjs` passes `--retained-bytes
+    12000000000` (build then takes ~85 s). Ask: name the binding ceiling in the error, and document that the project
+    key only lowers it.

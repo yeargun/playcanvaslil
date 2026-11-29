@@ -58,7 +58,9 @@ function buildEngine({dev, entry, target}) {
     if (entry === INTERNAL_ENTRY) toml = toml.replace(/^strip_debug = true$/m, 'strip_debug = false')
     writeFileSync(config, toml)
   }
-  const r = spawnSync(compiler, ['--config', config, '--target', 'js-module', '--mode', dev ? 'development' : 'production', '--out-dir', out],
+  // The service default memory ceiling (256 MB) is below what the merged engine needs; the project policy
+  // (lilscript.toml [policy.resources]) still bounds it.
+  const r = spawnSync(compiler, ['--config', config, '--target', 'js-module', '--mode', dev ? 'development' : 'production', '--retained-bytes', '12000000000', '--out-dir', out],
     {cwd:root, stdio:['ignore', 'inherit', 'pipe'], encoding:'utf8', maxBuffer:1 << 28})
   const status = r.status ?? 1
   const err = (r.stderr ?? '').split('\n').filter(l => !(dev && /policy\.tactics/.test(l))).join('\n').trim()

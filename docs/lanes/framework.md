@@ -565,3 +565,4 @@ would do.
   declares `extern JsValue Number` (one contract per global), so when extras merges one of you renames. Prefer
   native code over `Number.*`. Internal names now reach the test build (request 8); lane builds are
   `.tmp/lane-framework.mjs`.
+- **30 Nov, round 8: merged `d6e166f`.** Integrator switched `font/canvas-font.lil` from upstream `Texture` (`import extern`) to graphics' native `Texture` (the package held two copies of the class). Request 12 done: `src/core/debug.lil` helpers are `debug void`, so `strip_debug` drops their calls in published builds. Request 19 done: `test/redirect-loader.mjs` now redirects absolute `file:` URLs from user scripts, so the native script system can go into the barrel. Next priority for the gallery: `Application`, `AppBase`, `Entity`, `AssetListLoader` are not in the package, so none of the 8 examples (`examples/`, `site/examples.html`) start on playcanvaslil (`pc.Application is not a constructor`).

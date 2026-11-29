@@ -526,3 +526,4 @@ Workarounds for C3–C5 are in the converted leaves; each goes away when the lan
   `BindGroupFormat` (+ texture/uniform-buffer formats), `view-textures.js`. Merge `main`.
 - Round 7 (merged `9729179`): `src/shaderlib/upstream.lil` now takes `Shader`, `ShaderProcessorOptions` and the
   bind-group formats from the native graphics modules (no more `import extern` of those three upstream files).
+- **30 Nov, round 8: merged `f27906e`** cleanly; suite on the merged package 4,818 / 4,774 / 0 / 44, same list. 29 calls go through `(Debug as JsValue).x(...)`, which `strip_debug` cannot drop; use the `debug void` helpers in `core/debug.lil` (`debugAssert`, `debugWarnOnce`...) so release builds lose them.

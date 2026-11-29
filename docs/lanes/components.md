@@ -578,3 +578,4 @@ Stable once slice A lands. Everything here is also reachable as upstream's JS su
   (camera, element, sprite), `StandardMaterial` (element, sprite), `Light`, `SoundInstance(3d)`: all converted by
   their owners, so switch them next. Rule of thumb: a getter whose upstream file is `converted`/`verified` in
   `PORT_STATUS.md` must return the native class.
+- **30 Nov, round 8: merged `a7a959d`.** Conflicts in `upstream.lil`, `render/upstream-render.lil`, `scrollbar/upstream-scroll.lil` (both sides had switched the same bridges to native): kept `main`'s `upstreamDebug`, dropped the duplicate getters/imports, kept your `upstreamGetDefaultMaterial` and scroll imports. Calls through `upstreamDebug()`/`(Debug as JsValue).x(...)` are not stripped in release: use `debugAssert`/`debugWarn`... from `core/debug.lil` (now `debug void`). Hold list stays empty (request 8).
