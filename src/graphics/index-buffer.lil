@@ -1,0 +1,160 @@
+// Port of src/platform/graphics/index-buffer.js (playcanvas v2.24.3).
+import { Math } from "../host.lil";
+import { debugAssert, debugError, debugTrace } from "../core/debug.lil";
+import { TRACEID_VRAM_IB } from "../constants/core.lil";
+import { BUFFER_STATIC, typedArrayIndexFormats, typedArrayIndexFormatsByteSize } from "../constants/graphics.lil";
+import { isArrayBufferView, validUploadRange } from "./vertex-buffer.lil";
+
+int nextId = 0;
+
+// BufferUtils.createStorageView(buffer, arrayType) over the whole buffer: storage can be an ArrayBuffer or a view.
+JsValue createStorageView(JsValue storage, JsValue arrayType, int numBytes) {
+  bool isView = isArrayBufferView(storage);
+  JsValue arrayBuffer = if (isView) { storage.buffer } else { storage };
+  int offset = if (isView) { storage.byteOffset as int } else { 0 };
+  int elementSize = arrayType.BYTES_PER_ELEMENT as int;
+  debugAssert(offset % elementSize == 0,
+    "Buffer storage cannot be viewed as " + arrayType.name + " at byte offset " + offset + ", as it is not a multiple of " + elementSize + ".");
+  return new arrayType(arrayBuffer, offset, Math.trunc(float(numBytes) / float(elementSize)));
+}
+
+export class IndexBuffer {
+  JsValue device = null;
+  int format = 0;
+  int numIndices = 0;
+  int usage = 0;
+  int id = 0;
+  JsValue impl = null;
+  int bytesPerIndex = 0;
+  int numBytes = 0;
+  JsValue storage = null;
+
+  init(JsValue graphicsDevice, int format, int numIndices, int usage = BUFFER_STATIC, JsValue initialData = undefined, JsValue options = undefined) {
+    this.device = graphicsDevice;
+    this.format = format;
+    this.numIndices = numIndices;
+    this.usage = usage;
+
+    this.id = nextId;
+    nextId++;
+
+    this.impl = graphicsDevice.createIndexBufferImpl(this, options);
+
+    int bytesPerIndex = typedArrayIndexFormatsByteSize[format];
+    this.bytesPerIndex = bytesPerIndex;
+    this.numBytes = numIndices * bytesPerIndex;
+
+    if (initialData.truthy()) {
+      this.setData(initialData);
+    } else {
+      this.storage = new ArrayBuffer(this.numBytes) as JsValue;
+    }
+
+    this.adjustVramSizeTracking(graphicsDevice._vram, this.numBytes);
+
+    this.device.buffers.add(this);
+  }
+
+  void destroy() {
+    JsValue device = this.device;
+    device.buffers.delete(this);
+
+    if (device.indexBuffer === this) {
+      device.indexBuffer = null;
+    }
+
+    if (this.impl.initialized.truthy()) {
+      this.impl.destroy(device);
+      this.adjustVramSizeTracking(device._vram, -(this.storage.byteLength as int));
+    }
+  }
+
+  void adjustVramSizeTracking(JsValue vram, int size) {
+    float cur = vram.ib as float;
+    debugTrace(TRACEID_VRAM_IB, "" + this.id + " size: " + size + " vram.ib: " + cur + " => " + (cur + float(size)));
+    vram.ib = cur + float(size);
+  }
+
+  void loseContext() {
+    this.impl.loseContext();
+  }
+
+  void restoreContext() {
+    this.unlock();
+  }
+
+  int getFormat() {
+    return this.format;
+  }
+
+  int getNumIndices() {
+    return this.numIndices;
+  }
+
+  JsValue lock() {
+    return this.storage;
+  }
+
+  void unlock(JsValue byteOffset = undefined, JsValue byteLength = undefined) {
+    if (byteOffset !== undefined || byteLength !== undefined) {
+      float off = if (byteOffset == null) { 0.0 } else { byteOffset as float };
+      float len = if (byteLength == null) { float(this.numBytes) - off } else { byteLength as float };
+      if (!validUploadRange(off, len, this.numBytes)) {
+        return;
+      }
+      this.impl.unlock(this, off, len);
+      return;
+    }
+    this.impl.unlock(this, undefined, undefined);
+  }
+
+  bool setData(JsValue data) {
+    if (data.byteLength !== this.numBytes) {
+      debugError("IndexBuffer: wrong initial data size: expected " + this.numBytes + ", got " + data.byteLength);
+      return false;
+    }
+    this.storage = data;
+    this.unlock();
+    return true;
+  }
+
+  void writeData(JsValue data, int count) {
+    JsValue indices = createStorageView(this.storage, typedArrayIndexFormats[this.format], this.numBytes);
+
+    // more indices than needed: copy only `count` of them
+    if ((data["length"] as int) > count) {
+      if (isArrayBufferView(data)) {
+        indices.set(data.subarray(0, count));
+      } else {
+        for (int i = 0; i < count; i++) {
+          indices[i] = data[i];
+        }
+      }
+    } else {
+      indices.set(data);
+    }
+
+    this.unlock();
+  }
+
+  int readData(JsValue data) {
+    // reading only: no unlock needed
+    JsValue indices = createStorageView(this.storage, typedArrayIndexFormats[this.format], this.numBytes);
+    int count = this.numIndices;
+
+    if (isArrayBufferView(data)) {
+      // a typed array destination takes as much as it can hold
+      int dataLength = data["length"] as int;
+      debugAssert(dataLength >= count, "Destination array is too small to receive all index data.");
+      data.set(if (dataLength >= count) { indices } else { indices.subarray(0, dataLength) });
+    } else {
+      data["length"] = 0;
+      for (int i = 0; i < count; i++) {
+        data[i] = indices[i];
+      }
+    }
+
+    return count;
+  }
+}
+export constructor IndexBuffer;

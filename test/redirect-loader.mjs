@@ -24,7 +24,12 @@ const externalClosure = new Set();
 // the half-evaluated bundle: TDZ).
 // The shader utilities are shared too: an external's own copy would read a second shader-pass registry, whose
 // pass indices the build's renderer never allocated.
-const SHARED_FROM_BUILD = new Set(['src/core/debug.js', 'src/scene/shader-lib/shader-utils.js'].map((f) => upstreamSrc + f));
+const SHARED_FROM_BUILD = new Set([
+  'src/core/debug.js', 'src/scene/shader-lib/shader-utils.js',
+  // graphics-device.js reaches these only at call time; one copy keeps its getResourceCounts instanceof checks true
+  'src/platform/graphics/vertex-buffer.js', 'src/platform/graphics/index-buffer.js',
+  'src/platform/graphics/uniform-buffer.js', 'src/platform/graphics/storage-buffer.js', 'src/platform/graphics/texture.js',
+].map((f) => upstreamSrc + f));
 
 const buildNames = config?.build ? exportNames(config.build) : new Set();
 // Public `playcanvas` names must come from the build: a redirected file may fall back to upstream only for internals.

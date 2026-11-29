@@ -454,3 +454,6 @@ Workarounds for C3–C5 are in the converted leaves; each goes away when the lan
   barrel, 4 public names over core/math). Per the never-worse rule this lane fixes the loss before converting
   more: rebuild the row with `node scripts/size-groups.mjs lane-shaderlib` and attribute the bytes (externals
   pulled in, accessor installs, chunk tables).
+- Round 6 (30 Nov): `src/shaderlib/upstream.lil` now binds `UniformBufferFormat`, `UniformFormat`, `BindGroup`,
+  `UniformBuffer`, `Texture` to the native graphics classes. Still upstream: `Shader`, `ShaderProcessorOptions`,
+  `BindGroupFormat` (+ texture/uniform-buffer formats), `view-textures.js`. Merge `main`.

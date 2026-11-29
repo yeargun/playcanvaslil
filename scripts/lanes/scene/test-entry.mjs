@@ -1,4 +1,4 @@
-// Builds the scene lane's test module: the package entry (src/playcanvaslil.lil) plus the lane's internal modules
+// Builds the scene lane's test module: the test entry (src/playcanvaslil-internal.lil: package + core internals) plus the lane's internal modules
 // listed in test/lanes/scene/all-entry.lil, in one build so a single copy of every class exists. Upstream tests that
 // import internal files (immediate/line-writer.js, picker-id.js, ...) then run against the port instead of falling
 // back to upstream through test/redirect-loader.mjs.
@@ -12,12 +12,12 @@ import { resolve, join } from 'node:path';
 const root = resolve(new URL('../../..', import.meta.url).pathname);
 const dir = join(root, '.tmp/lane-scene');
 mkdirSync(dir, { recursive: true });
-const entry = readFileSync(join(root, 'src/playcanvaslil.lil'), 'utf8').replace(/(from |import )"\.\//g, '$1"../../src/');
+const entry = readFileSync(join(root, 'src/playcanvaslil-internal.lil'), 'utf8').replace(/(from |import )"\.\//g, '$1"../../src/');
 const internal = readFileSync(join(root, 'test/lanes/scene/all-entry.lil'), 'utf8').replaceAll('from "../../../src/', 'from "../../src/');
 const tag = process.argv[2] ? `-${process.argv[2]}` : '';
 const file = join(dir, `test-entry${tag}.lil`);
 // The lane's upstream externals evaluate before any source initializer (compiler issue 18), like shaderlib's.
-const externals = 'import "../../src/scene/upstream.lil";\n';
+const externals = ""; // the entry imports src/externs.lil first (scripts/lane-entry.mjs)
 writeFileSync(file, `${externals}${entry}\n// --- scene lane internals (test/lanes/scene/all-entry.lil) ---\n${internal}`);
 const r = spawnSync(process.execPath, ['scripts/build.mjs', '--dev', '--entry', file, '--out', `.tmp/lanes/scene-test${tag}.mjs`],
   { cwd: root, stdio: 'inherit' });

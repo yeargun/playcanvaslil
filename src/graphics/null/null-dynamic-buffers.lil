@@ -1,0 +1,28 @@
+// Port of src/platform/graphics/null/null-dynamic-buffers.js (playcanvas v2.24.3).
+import { DynamicBuffer } from "../dynamic-buffer.lil";
+import { DynamicBufferAllocation, DynamicBuffers } from "../dynamic-buffers.lil";
+
+export class NullDynamicBuffers extends DynamicBuffers {
+  DynamicBuffer buffer;
+  int storageSize = 0;
+
+  init(JsValue device) {
+    super(device, 0, 0);
+    this.buffer = new DynamicBuffer(device);
+  }
+
+  override void alloc(DynamicBufferAllocation allocation, int size) {
+    // nothing reads the data back, so the storage of the single buffer serves every allocation, grown to the
+    // largest one asked for
+    if (this.storageSize < size) {
+      this.storageSize = size;
+      this.buffer.setStorage(new ArrayBuffer(size) as JsValue);
+    }
+
+    allocation.gpuBuffer = this.buffer;
+    allocation.offset = 0;
+    allocation.storageBuffer = this.buffer;
+    allocation.storageOffset = 0;
+  }
+}
+export constructor NullDynamicBuffers;

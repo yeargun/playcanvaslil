@@ -8,7 +8,10 @@ import { BoundingBox } from "../core/shape/bounding-box.lil";
 import { SEMANTIC_POSITION } from "../constants/graphics.lil";
 import { Morph, morphAabb } from "./morph.lil";
 import { MorphTarget } from "./morph-target.lil";
-import { BlendState, DebugGraphics, RenderPassShaderQuad, RenderTarget, ShaderUtils } from "./upstream.lil";
+import { RenderPassShaderQuad, ShaderUtils } from "./upstream.lil";
+import { BlendState } from "../graphics/blend-state.lil";
+import { popGpuMarker, pushGpuMarker } from "../graphics/debug-graphics.lil";
+import { RenderTarget } from "../graphics/render-target.lil";
 
 const float WEIGHT_EPSILON = 0.00001;
 
@@ -71,12 +74,12 @@ export class MorphInstance {
     if (morph._morphPositions) {
       JsValue texture = morph._createTexture("MorphRTPos", morph._renderTextureFormat);
       this.texturePositions = texture;
-      this.rtPositions = new RenderTarget(object { colorBuffer: texture, depth: false });
+      this.rtPositions = new RenderTarget(object { colorBuffer: texture, depth: false }) as JsValue;
     }
     if (morph._morphNormals) {
       JsValue texture = morph._createTexture("MorphRTNrm", morph._renderTextureFormat);
       this.textureNormals = texture;
-      this.rtNormals = new RenderTarget(object { colorBuffer: texture, depth: false });
+      this.rtNormals = new RenderTarget(object { colorBuffer: texture, depth: false }) as JsValue;
     }
 
     this._textureParams[0] = float(morph.morphTextureWidth);
@@ -211,7 +214,7 @@ void updateTextureRenderTarget(MorphInstance instance, JsValue renderTarget, int
   JsValue device = instance.device;
   instance.setAabbUniforms(isPos);
   instance.morphTextureId.setValue(if (isPos) { morph.targetsTexturePositions } else { morph.targetsTextureNormals });
-  device.setBlendState(BlendState.NOBLEND);
+  device.setBlendState((BlendState as JsValue).NOBLEND);
 
   instance.countId.setValue(activeCount);
   instance.morphFactor.setValue(instance._shaderMorphWeights);
@@ -230,12 +233,12 @@ void updateTextureRenderTarget(MorphInstance instance, JsValue renderTarget, int
 
 void updateTextureMorph(MorphInstance instance, int activeCount) {
   JsValue device = instance.device;
-  DebugGraphics.pushGpuMarker(device, "MorphUpdate");
+  pushGpuMarker(device, "MorphUpdate");
   // render while targets are active, or once more to clear the textures when none is
   if (activeCount > 0 || !instance.zeroTextures) {
     if (instance.rtPositions.truthy()) updateTextureRenderTarget(instance, instance.rtPositions, activeCount, true);
     if (instance.rtNormals.truthy()) updateTextureRenderTarget(instance, instance.rtNormals, activeCount, false);
     instance.zeroTextures = activeCount == 0;
   }
-  DebugGraphics.popGpuMarker(device);
+  popGpuMarker(device);
 }

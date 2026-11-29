@@ -18,6 +18,22 @@ Status (2026-11-29, round 6): converted **49 / 103 files, 400,879 / 1,229,493 B*
 `npm run native-audit` (scene): 52 files, 6,478 lines, 517 `JsValue`, 7 string comparisons, 8 string matches,
 0 unions, 148 optionals.
 
+Round 7 (2026-11-29), the size row (integrator note of round 4: 1.409 / 1.489 / 1.446 for 24 names):
+- `node scripts/size-groups.mjs lane-scene` no longer builds (request 9), so `scripts/lanes/scene/size-row.mjs`
+  builds the row lane-side, same method ((core-math + scene) − core-math, effort 16, 34 names now that
+  `lane-entry.mjs` publishes Camera/Light/Mesh/...). Against `build-original.mjs` it reads 0.608 / 0.661 / 0.639,
+  but that original bundles the 20 upstream modules we import external (request 10).
+  `scripts/lanes/scene/size-fair.mjs` links the original with exactly our externals (esbuild/terser/oxc lanes):
+  **before 0.997 / 1.059 / 1.026, after this round 0.988 / 1.058 / 1.023** (ours +115,864 / 35,134 / 29,328 vs
+  best +117,255 / 33,210 / 28,670). The row still loses on gzip and brotli.
+- `scripts/lanes/scene/attribute.mjs <module> [filter] [--dump <source>]` charges output bytes to `.lil` sources
+  via the external source map. Mapped scene code is 0.877 of upstream's per-file esbuild minification; the loss is
+  glue: duplicate field stores (compiler issue 13), enum ladders (14), argument temporaries (15); together about
+  2.7 KB raw / 0.5 KB gzip. The rest of the gzip gap (~1.4 KB) is not attributed yet.
+- GraphNode declares its constant initial values on the fields (−1,030 B raw at effort 16).
+- Gate: full suite with 95 files redirected, 4,774 passed / 44 pending / 0 failed, same list as upstream; GraphNode
+  differential bit-exact (300 programs, 8.2M floats, events and find equal).
+
 Round 6 (2026-11-29), finishing the interrupted round's WIP (13 files: light, light-list, light-camera, mesh,
 morph-instance, skin-instance, skin-instance-cache, render, sprite, batch, skin-batch-instance, render-action,
 sky-geometry; Skeleton/Animation without string dictionaries; GraphNode recursion as upstream):
@@ -374,6 +390,31 @@ Found in round 3 (GraphNode):
     narrowed variable is non-null, or keep the value as `JsValue` when upstream relies on reading through
     `undefined` (graph-node's `parentWorldScale`).
 
+Found in round 7 (size row; `node scripts/lanes/scene/attribute.mjs` maps output bytes to sources):
+
+13. **Fields are initialized twice under `field_initialization = "explicit"`.** language.md §5 says construction
+    "initializes each slot once"; the JS output writes a type default first and then the `init` value whenever
+    `init` is in a derived class (after `super()`) or the assignment follows any other statement. Repro (effort 4):
+    `class Base { int z = 1; init() {} } class Derived extends Base { int a; init(int a) { super(); this.a = a; } }`
+    → `constructor(a){super();this.a=0;this.a=a}`; `class Computed { int a; Float32Array buf; init(int n) { int m =
+    n * 2; this.a = m; this.buf = new Float32Array(m); } }` → `this.buf=new Float32Array(0);let b=a*2|0;this.a=b;
+    this.buf=new Float32Array(b)` (a throwaway allocation per construction). Measured with an acorn pass over the
+    effort-16 scene row (`.tmp/lane-scene/dupinit.mjs`): **1,892 B raw** of duplicate stores in 14 classes (Light
+    288, MorphInstance 293, Morph 142, Sprite 102, Mesh 76, ...; GraphNode's 595 removed in source this round by
+    declaring the constant initial values on the fields). No source workaround for the parameter-dependent ones.
+14. **Enum `.ordinal` and `Kind.from(abi)` emit value ladders.** `enum Mode: int { A = 0, ..., F = 5 }`:
+    `names[m.ordinal]` → `function c(a){return a===0?0:a===1?1:...:5}` (identity, since ABI = ordinal) and
+    `Mode.from(v)` → `function d(a){return a===0||a===1||...||a===5?a:null}` (a contiguous range: `a>>>0<6?a:null`).
+    14 such helpers in the scene row, **1,250 B raw** (`Ah` alone lists 31 values for the vertex semantic enum).
+    Measured together with 13 by deleting the duplicate stores and rewriting the ladders in a copy of the
+    effort-16 scene row (`.tmp/lane-scene/whatif.mjs`, measurement only): **−2,024 raw / −411 gzip / −258 brotli**.
+15. **Arguments of a method call on a nominal field are hoisted into temporaries.** With
+    `assume_pure_property_reads = false`, `other.p.copy(this.p)` (`p` a field of a LilScript class, `copy` a final
+    method) → `let c,b=a.p;(c=this.p,b).copy(c)` instead of `a.p.copy(this.p)`, and `other.q.set(this.q.x,
+    this.q.y)` → `let d=a.q;(e=this.q.x,f=this.q.y,d).set(e,f)`. The receiver is a local and the reads are fields
+    of program classes (data, not host getters), so the order cannot be observed. 81 sites / 100 temporaries in
+    the effort-16 scene row, about 660 B raw (GraphNode `_cloneInternal`, `Light.setColor`, `getBoundingBox`, ...).
+
 ## 7. Requests to the integrator
 
 1. (round 4) **Internal modules are untested by `--lane` runs.** `test/redirect-loader.mjs` silently serves a
@@ -397,6 +438,19 @@ Found in round 3 (GraphNode):
    once the scene lane's 49 files are in (`Candidate(Budget(WorkExhausted(Baseline)))` after 4.7 s; effort 4 with
    4e10 builds in 8 s). The published build needs a larger budget, or a compiler issue if the baseline itself
    should fit.
+9. (round 7) **`scripts/size-groups.mjs lane-scene` cannot build the scene group**: its entry imports only
+   `./shaderlib/upstream.lil` first, and the scene group needs `import "./scene/upstream.lil";` before it ("a foreign
+   module must evaluate after a source initializer"). The package entry will need the same line once it exports
+   Camera/Light/Mesh (`scripts/lane-entry.mjs` now generates those 34 names). `scripts/lanes/scene/size-row.mjs`
+   builds the row lane-side with that import.
+10. (round 7) **The original side of a lane row bundles what our side leaves external.** Our scene build imports
+   20 upstream modules (graphics Texture, VertexBuffer, RenderTarget, ...) as externals; `build-original.mjs
+   --subset-names` bundles them into the original, so the 34-name row reads 0.614 / 0.661 / 0.641 when it really is
+   about even. `scripts/lanes/scene/size-fair.mjs` links the original with exactly our externals (esbuild, terser
+   and oxc lanes, build-original's options). Please give `build-original.mjs` an `--external-from <our build>`
+   option so the published lane rows are fair both ways.
+11. (round 7) The core-math base grew from 34,422 to 54,379 B raw on `main` (best original 31,308): it now pulls
+   `graphics/shader-definition-utils.lil` and an 8.9 KB GLSL output chunk through `shaderlib/upstream.lil`.
 4. Done, thanks: scaffolding, shared constants, `--lane` test option with one exit code.
 
 ## Upstream moves
@@ -423,3 +477,6 @@ Found in round 3 (GraphNode):
   lines) first, so keep your externs in `upstream.lil` and the order takes care of itself. Merge `main` before your
   next commit to `upstream.lil`. Lane builds are now `.tmp/lane-scene.mjs` and use the test entry (internals
   included).
+- Round 6 (30 Nov): `src/scene/upstream.lil` now binds `Texture`, `IndexBuffer`, `VertexBuffer`, `VertexIterator`,
+  `SceneColorMapHandle`, `SceneDepthMapHandle` to the native graphics classes (graphics G7); the merge of your
+  `f1f5802` kept main's side of `upstream.lil` (native `ShaderUtils`). Merge `main` before your next commit.
