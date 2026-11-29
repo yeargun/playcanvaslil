@@ -1,30 +1,17 @@
 // The public SpriteAnimationClip (upstream framework/components/sprite/sprite-animation-clip.js).
 //
-// Clip state is scalar (float time and frame, bool flags). The sprite, its atlas, the owning SpriteComponent and
-// the asset registry belong to other lanes and are still upstream objects, reached through the extern classes
-// below. Event listeners are module-level functions with the clip as receiver, so each one has a single identity
+// Clip state is scalar (float time and frame, bool flags). The sprite, its atlas and the asset registry belong to
+// other lanes and are still upstream objects, reached through the extern views of upstream-sprite.lil and below.
+// The owning component is reached through the `SpriteComponentHost` view, not the native SpriteComponent: the
+// component imports the clip, and the view keeps the clip testable against a stand-in component (the clip
+// differential). Event listeners are module-level functions with the clip as receiver, so each one has a single identity
 // and `off(name, fn, clip)` finds the function `on` registered, as upstream's prototype methods do.
 
 import { upstreamAsset } from "../upstream.lil";
+import { EventHandleHost, MeshInstanceHost, SpriteHost, TextureAtlasHost } from "./upstream-sprite.lil";
 import { defAccessor } from "../../host.lil";
 import { EventHandler, emit } from "../../core/event-handler.lil";
 import { SPRITE_RENDERMODE_SIMPLE } from "../../constants/scene.lil";
-
-extern class EventHandleHost { void off(); }
-
-extern class TextureAtlasHost {
-  JsValue texture;
-  void on(string name, JsValue callback, JsValue scope);
-  void off(string name, JsValue callback, JsValue scope);
-}
-
-extern class SpriteHost {
-  JsValue[] frameKeys;
-  TextureAtlasHost? atlas;
-  int renderMode;
-  EventHandleHost on(string name, JsValue callback, JsValue scope);
-  void off(string name, JsValue callback, JsValue scope);
-}
 
 extern class AssetHost {
   JsValue id;
@@ -46,12 +33,7 @@ extern class AppHost { AssetRegistryHost assets; }
 extern class SystemHost { AppHost app; }
 extern class EntityHost { bool enabled; }
 
-extern class MeshInstanceHost {
-  void setParameter(string name, JsValue data);
-  void deleteParameter(string name);
-}
-
-extern class SpriteComponentHost {
+export extern class SpriteComponentHost {
   JsValue currentClip;
   MeshInstanceHost? _meshInstance;
   float speed;
@@ -275,7 +257,7 @@ float clipDuration(SpriteAnimationClip clip) {
 }
 
 // The `frame` setter: show the frame, then move time to its start.
-void setFrameAndTime(SpriteAnimationClip clip, float value) {
+export void setFrameAndTime(SpriteAnimationClip clip, float value) {
   clip._setFrame(value);
   clip._setTime(clip._frame / frameRate(clip));
 }
@@ -292,7 +274,7 @@ void setTimeAndFrame(SpriteAnimationClip clip, float value) {
   }
 }
 
-void setSprite(SpriteAnimationClip clip, SpriteHost? value) {
+export void setSprite(SpriteAnimationClip clip, SpriteHost? value) {
   SpriteHost? old = clip._sprite;
   JsValue self = clip as JsValue;
   if (old != null) {
@@ -342,7 +324,7 @@ void setSprite(SpriteAnimationClip clip, SpriteHost? value) {
   else setFrameAndTime(clip, clip._frame);
 }
 
-void setSpriteAsset(SpriteAnimationClip clip, JsValue value) {
+export void setSpriteAsset(SpriteAnimationClip clip, JsValue value) {
   AssetRegistryHost assets = clip._component.system.app.assets;
   JsValue id = value;
   JsValue HostAsset = upstreamAsset();

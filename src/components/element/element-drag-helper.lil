@@ -1,0 +1,273 @@
+// ElementDragHelper (upstream framework/components/element/element-drag-helper.js): drags an element by mouse,
+// touch or XR select input, optionally along one axis.
+
+import { Error, console, defAccessor } from "../../host.lil";
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { platform } from "../../core/platform.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Plane } from "../../core/shape/plane.lil";
+import { Ray } from "../../core/shape/ray.lil";
+import { GraphNode, nodeEnabled } from "../../scene/graph-node.lil";
+import { CameraComponent } from "../camera/component.lil";
+import { ScreenComponent } from "../screen/component.lil";
+import { AppHost, screenOf } from "./element-base.lil";
+import { ElementComponent } from "./component.lil";
+
+enum DragAxis: int { None, X, Y }
+
+Vec2 inputScreenPosition = new Vec2();
+Vec3 inputWorldPosition = new Vec3();
+Ray ray = new Ray();
+Plane plane = new Plane();
+Vec3 normal = new Vec3();
+// the drag point in the element's local frame, set by screenToLocal
+Vec3 point = new Vec3();
+Quat entityRotation = new Quat();
+Vec3 forward = new Vec3(0.0, 0.0, -1.0);
+
+JsValue onMouseDownOrTouchStart = (this ElementDragHelper self, JsValue event) => { self.startDrag(event); };
+JsValue onMouseUpOrTouchEnd = (this ElementDragHelper self) => { self.endDrag(); };
+JsValue onMove = (this ElementDragHelper self, JsValue event) => { self.move(event); };
+
+export class ElementDragHelper extends EventHandler {
+  ElementComponent _element;
+  AppHost _app;
+  DragAxis axis = DragAxis.None;
+  bool _enabled = true;
+  Vec3 _dragScale = new Vec3();
+  Vec3 _dragStartMousePosition = new Vec3();
+  Vec3 _dragStartHandlePosition = new Vec3();
+  Vec3 _deltaMousePosition = new Vec3();
+  Vec3 _deltaHandlePosition = new Vec3();
+  bool _isDragging = false;
+  bool _hasDragListeners = false;
+  CameraComponent? _dragCamera = null;
+
+  init(JsValue element, JsValue axis = undefined) {
+    super();
+    if (!element.truthy() || !(element instanceof ElementComponent)) {
+      throw new Error("Element was null or not an ElementComponent");
+    }
+    if (axis.truthy() && axis !== "x" && axis !== "y") {
+      throw new Error(`Unrecognized axis: ${string(axis)}`);
+    }
+
+    this._element = element as ElementComponent;
+    this._app = element.system.app as AppHost;
+    if (axis === "x") {
+      this.axis = DragAxis.X;
+    } else if (axis === "y") {
+      this.axis = DragAxis.Y;
+    }
+
+    this.toggleLifecycleListeners(true);
+  }
+
+  void toggleLifecycleListeners(bool on) {
+    ElementComponent element = this._element;
+    JsValue self = this as JsValue;
+    if (on) {
+      element.on("mousedown", onMouseDownOrTouchStart, self);
+      element.on("touchstart", onMouseDownOrTouchStart, self);
+      element.on("selectstart", onMouseDownOrTouchStart, self);
+    } else {
+      element.off("mousedown", onMouseDownOrTouchStart, self);
+      element.off("touchstart", onMouseDownOrTouchStart, self);
+      element.off("selectstart", onMouseDownOrTouchStart, self);
+    }
+  }
+
+  void toggleDragListeners(bool on) {
+    // prevent multiple listeners
+    if (this._hasDragListeners && on) return;
+
+    // mouse events, if mouse is available
+    if (this._app.mouse.truthy()) {
+      this.toggleListener(on, "mousemove", onMove);
+      this.toggleListener(on, "mouseup", onMouseUpOrTouchEnd);
+    }
+
+    // touch events, if touch is available
+    if (platform.touch.truthy()) {
+      this.toggleListener(on, "touchmove", onMove);
+      this.toggleListener(on, "touchend", onMouseUpOrTouchEnd);
+      this.toggleListener(on, "touchcancel", onMouseUpOrTouchEnd);
+    }
+
+    // webxr events
+    this.toggleListener(on, "selectmove", onMove);
+    this.toggleListener(on, "selectend", onMouseUpOrTouchEnd);
+
+    this._hasDragListeners = on;
+  }
+
+  void toggleListener(bool on, string name, JsValue callback) {
+    if (on) {
+      this._element.on(name, callback, this as JsValue);
+    } else {
+      this._element.off(name, callback, this as JsValue);
+    }
+  }
+
+  void startDrag(JsValue event) {
+    if (this._isDragging || !this._enabled) return;
+
+    this._dragCamera = event.camera as CameraComponent?;
+    this.calculateDragScale();
+
+    if (this.screenToLocal(event)) {
+      this.toggleDragListeners(true);
+      this._isDragging = true;
+      this._dragStartMousePosition.copy(point);
+      this._dragStartHandlePosition.copy(this._element.node().getLocalPosition());
+
+      emit(this, "drag:start");
+    }
+  }
+
+  void endDrag() {
+    if (this._isDragging) {
+      this._isDragging = false;
+      this.toggleDragListeners(false);
+
+      emit(this, "drag:end");
+    }
+  }
+
+  // Intersects the input ray with the element's plane; on a hit, writes the hit in the element's local frame to
+  // `point`.
+  bool screenToLocal(JsValue event) {
+    JsValue inputSource = event.inputSource;
+    if (inputSource.truthy()) {
+      ray.set(inputSource.getOrigin() as Vec3, inputSource.getDirection() as Vec3);
+    } else {
+      this.determineInputPosition(event);
+      this.chooseRayOriginAndDirection();
+    }
+
+    GraphNode node = this._element.node();
+    // the inverse of the entity's forward direction: its world z axis
+    node.getWorldTransform().getZ(normal).normalize(null);
+    plane.setFromPointNormal(node.getPosition(), normal);
+
+    if (plane.intersectsRay(ray, point)) {
+      entityRotation.copy(node.getRotation()).invert(null).transformVector(point, point);
+      point.mul(this._dragScale);
+      return true;
+    }
+
+    return false;
+  }
+
+  void determineInputPosition(JsValue event) {
+    float devicePixelRatio = this._app.graphicsDevice.maxPixelRatio;
+
+    if (typeof event.x !== "undefined" && typeof event.y !== "undefined") {
+      inputScreenPosition.x = (event.x as float) * devicePixelRatio;
+      inputScreenPosition.y = (event.y as float) * devicePixelRatio;
+    } else if (event.changedTouches.truthy()) {
+      JsValue touch = event.changedTouches[0];
+      inputScreenPosition.x = (touch.x as float) * devicePixelRatio;
+      inputScreenPosition.y = (touch.y as float) * devicePixelRatio;
+    } else {
+      console.warn("Could not determine position from input event");
+    }
+  }
+
+  void chooseRayOriginAndDirection() {
+    if (this.isWithin2DScreen()) {
+      ray.origin.set(inputScreenPosition.x, -inputScreenPosition.y, 0.0);
+      ray.direction.copy(forward);
+    } else {
+      CameraComponent camera = this._dragCamera as JsValue as CameraComponent;
+      inputWorldPosition.copy(camera.screenToWorld(inputScreenPosition.x, inputScreenPosition.y, 1.0, inputWorldPosition, null, null));
+      ray.origin.copy((camera.entity as GraphNode).getPosition());
+      ray.direction.copy(inputWorldPosition).sub(ray.origin).normalize();
+    }
+  }
+
+  bool isWithin2DScreen() {
+    ScreenComponent? sc = screenOf(this._element.screen);
+    return sc != null && sc._screenSpace;
+  }
+
+  void calculateDragScale() {
+    ElementComponent element = this._element;
+    GraphNode? current = element.node()._parent;
+    ScreenComponent? screen = screenOf(element.screen);
+    bool within2DScreen = screen != null && screen._screenSpace;
+    float screenScale = 1.0;
+    if (within2DScreen && screen != null) screenScale = screen.scale;
+    Vec3 dragScale = this._dragScale;
+
+    dragScale.set(screenScale, screenScale, screenScale);
+
+    while (current != null) {
+      // Stop at the screen of a screen space element. The element can be a direct child of its screen, so test
+      // each ancestor before its scale is applied, not after moving on
+      if (within2DScreen && (current as JsValue).screen.truthy()) {
+        break;
+      }
+      dragScale.mul(current.getLocalScale());
+      current = current._parent;
+    }
+
+    dragScale.x = 1.0 / dragScale.x;
+    dragScale.y = 1.0 / dragScale.y;
+    dragScale.z = 0.0;
+  }
+
+  void move(JsValue event) {
+    ElementComponent element = this._element;
+    GraphNode node = element.node();
+    if (!this._isDragging || !this._enabled || !element._enabled || !nodeEnabled(node)) return;
+    if (!this.screenToLocal(event)) return;
+
+    Vec3 deltaHandlePosition = this._deltaHandlePosition;
+    this._deltaMousePosition.sub2(point, this._dragStartMousePosition);
+    deltaHandlePosition.add2(this._dragStartHandlePosition, this._deltaMousePosition);
+
+    // keep the constrained axis where it is
+    Vec3 currentPosition = node.getLocalPosition();
+    if (this.axis == DragAxis.X) {
+      deltaHandlePosition.y = currentPosition.y;
+    } else if (this.axis == DragAxis.Y) {
+      deltaHandlePosition.x = currentPosition.x;
+    }
+
+    node.localPosition.copy(deltaHandlePosition);
+    element.positionChanged();
+
+    emit(this, "drag:move", deltaHandlePosition);
+  }
+
+  void destroy() {
+    this.toggleLifecycleListeners(false);
+    this.toggleDragListeners(false);
+  }
+}
+export constructor ElementDragHelper;
+
+
+JsValue dragHelperCtor = ElementDragHelper as JsValue;
+dragHelperCtor.EVENT_DRAGSTART = "drag:start";
+dragHelperCtor.EVENT_DRAGEND = "drag:end";
+dragHelperCtor.EVENT_DRAGMOVE = "drag:move";
+
+JsValue dragHelperProto = dragHelperCtor.prototype;
+defAccessor(dragHelperProto, "_axis", (this ElementDragHelper self) => axisName(self.axis));
+defAccessor(dragHelperProto, "enabled",
+  (this ElementDragHelper self) => self._enabled,
+  (this ElementDragHelper self, bool value) => { self._enabled = value; });
+defAccessor(dragHelperProto, "isDragging", (this ElementDragHelper self) => self._isDragging);
+
+// upstream's `_axis`: 'x', 'y' or null
+JsValue axisName(DragAxis axis) {
+  return match (axis) {
+    DragAxis.X => "x" as JsValue,
+    DragAxis.Y => "y" as JsValue,
+    DragAxis.None => null
+  };
+}
