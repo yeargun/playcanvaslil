@@ -1,0 +1,92 @@
+// Port of src/scene/area-light-luts.js (playcanvas v2.24.3).
+import { defMethod } from "../host.lil";
+import { FloatPacking } from "../core/math/float-packing.lil";
+import {
+  ADDRESS_CLAMP_TO_EDGE, FILTER_LINEAR, FILTER_NEAREST,
+  PIXELFORMAT_RGBA16F, TEXTURETYPE_DEFAULT
+} from "../constants/graphics.lil";
+import { DeviceCache, Texture } from "./upstream.lil";
+
+class AreaLightCacheEntry {
+  JsValue texture0;
+  JsValue texture1;
+
+  init(JsValue texture0, JsValue texture1) {
+    this.texture0 = texture0;
+    this.texture1 = texture1;
+  }
+
+  void destroy() {
+    if (this.texture0.truthy()) this.texture0.destroy();
+    if (this.texture1.truthy()) this.texture1.destroy();
+  }
+}
+
+JsValue deviceCache = new DeviceCache();
+
+export JsValue createAreaLightLutTexture(JsValue device, int format, int size, string postfix = "") {
+  return new Texture(device, object {
+    name: "AreaLightLUT" + postfix,
+    width: size,
+    height: size,
+    format: format,
+    addressU: ADDRESS_CLAMP_TO_EDGE,
+    addressV: ADDRESS_CLAMP_TO_EDGE,
+    type: TEXTURETYPE_DEFAULT,
+    magFilter: FILTER_LINEAR,
+    minFilter: FILTER_NEAREST,
+    anisotropy: 1,
+    mipmaps: false
+  });
+}
+
+export void applyAreaLightLutTextures(JsValue device, JsValue texture1, JsValue texture2) {
+  deviceCache.remove(device);
+  deviceCache.get(device, () => new AreaLightCacheEntry(texture1, if (texture1 === texture2) { null } else { texture2 }));
+  device.scope.resolve("areaLightsLutTex1").setValue(texture1);
+  device.scope.resolve("areaLightsLutTex2").setValue(texture2);
+}
+
+export void createAreaLightLutPlaceholder(JsValue device) {
+  JsValue texture = createAreaLightLutTexture(device, PIXELFORMAT_RGBA16F, 2, "placeholder");
+  JsValue pixels = texture.lock();
+  pixels.fill(0);
+  texture.unlock();
+  applyAreaLightLutTextures(device, texture, texture);
+}
+
+Uint16Array convertToHalfFloat(JsValue data) {
+  int count = data["length"] as int;
+  Uint16Array ret = new Uint16Array(count);
+  JsValue f2h = (FloatPacking as JsValue).float2Half;
+  for (int i = 0; i < count; i++) {
+    ret[i] = f2h(data[i]) as int;
+  }
+  return ret;
+}
+
+JsValue buildLutTexture(JsValue device, Uint16Array data, int format) {
+  JsValue texture = createAreaLightLutTexture(device, format, 64, "");
+  texture.lock().set(data);
+  texture.unlock();
+  return texture;
+}
+
+export void setAreaLightLuts(JsValue device, JsValue ltcMat1, JsValue ltcMat2) {
+  Uint16Array data1 = convertToHalfFloat(ltcMat1);
+  Uint16Array data2 = convertToHalfFloat(ltcMat2);
+  JsValue tex1 = buildLutTexture(device, data1, PIXELFORMAT_RGBA16F);
+  JsValue tex2 = buildLutTexture(device, data2, PIXELFORMAT_RGBA16F);
+  applyAreaLightLutTextures(device, tex1, tex2);
+}
+
+export class AreaLightLuts {
+  init() {}
+}
+export constructor AreaLightLuts;
+
+JsValue ctor = AreaLightLuts as JsValue;
+defMethod(ctor, "createTexture", createAreaLightLutTexture);
+defMethod(ctor, "applyTextures", applyAreaLightLutTextures);
+defMethod(ctor, "createPlaceholder", createAreaLightLutPlaceholder);
+defMethod(ctor, "set", setAreaLightLuts);
