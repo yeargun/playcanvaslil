@@ -15,10 +15,11 @@ import {
 } from "../constants/scene";
 import { standardMaterialParameterTypes, standardMaterialRemovedParameters } from "./standard-material-parameters";
 
+// upstream's `values.indexOf(value) >= 0`: a number strictly equal to one of the values (2.5 is not 2)
 func(JsValue)->bool createEnumValidator(int[] values) {
   return (JsValue value) => {
     if (typeof value !== "number") return false;
-    int v = value as int;
+    float v = value as float;
     for (int i = 0; i < values.length; i++) {
       if (values[i] == v) return true;
     }
@@ -104,7 +105,9 @@ export class StandardMaterialValidator {
         if (!(bool(val.center) && val.center instanceof Array && val.center.length == 3)) {
           this.setInvalid(key, data);
         }
-        if (!(bool(val.halfExtents) && val.halfExtents instanceof Array && val.halfExtents.length == 3)) {
+        // read again: the center check may have removed it, and upstream then throws here
+        JsValue box = data[key];
+        if (!(bool(box.halfExtents) && box.halfExtents instanceof Array && box.halfExtents.length == 3)) {
           this.setInvalid(key, data);
         }
       } else if (type == "cubemap") {
