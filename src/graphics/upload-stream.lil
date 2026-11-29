@@ -1,0 +1,45 @@
+// Port of src/platform/graphics/upload-stream.js (playcanvas v2.24.3).
+// The device and its platform implementation are host values until the device layer is native.
+
+// Device lost handler, registered with the stream as the receiver.
+JsValue onDeviceLost = (this UploadStream self) => { self._onDeviceLost(); };
+
+export class UploadStream {
+  JsValue device;
+  bool useSingleBuffer;
+  JsValue impl = undefined;
+  JsValue _deviceLostEvent = null;
+
+  init(JsValue device, bool useSingleBuffer = false) {
+    this.device = device;
+    this.useSingleBuffer = useSingleBuffer;
+
+    // the platform specific implementation
+    this.impl = device.createUploadStreamImpl(this as JsValue);
+    this._deviceLostEvent = device.on("devicelost", onDeviceLost, this as JsValue);
+  }
+
+  void destroy() {
+    if (this._deviceLostEvent != null) this._deviceLostEvent.off();
+    this._deviceLostEvent = null;
+
+    if (this.impl != null) this.impl.destroy();
+    this.impl = null;
+  }
+
+  // Uploads `size` elements of `data` (default: all of them) to `target`, from element `offset` of the target.
+  void upload(JsValue data, JsValue target, int offset = 0, int? size = null) {
+    JsValue impl = this.impl;
+    if (impl != null) {
+      impl.upload(data, target, offset, size ?? (data["length"] as int));
+    }
+  }
+
+  void _onDeviceLost() {
+    JsValue impl = this.impl;
+    if (impl != null && impl._onDeviceLost != null) {
+      impl._onDeviceLost();
+    }
+  }
+}
+export constructor UploadStream;
