@@ -1,10 +1,11 @@
 // Upstream engine tests (upstream/engine/test, mocha + chai + jsdom), unchanged, with upstream's own options.
 //   node scripts/test-upstream.mjs --baseline        run against upstream src; writes test/upstream-baseline.json
 //   node scripts/test-upstream.mjs [--build <file>]  redirect every converted/verified file in PORT_STATUS.md (and
-//                                                    bare `playcanvas`) to the playcanvaslil build; compare with baseline
+//                                                    bare `playcanvas`) to the playcanvaslil test build
+//                                                    (dist/playcanvaslil-internal.mjs); compare with baseline
 //   node scripts/test-upstream.mjs --lane <lane>     redirect the integrator's converted files (PORT_STATUS.md) plus the
 //                                                    lane's converted/verified files (docs/lanes/<lane>.status.json) to
-//                                                    .tmp/lanes/<lane>.mjs (`node scripts/build.mjs --lane <lane>`)
+//                                                    .tmp/lane-<lane>.mjs (`node scripts/build.mjs --lane <lane>`)
 //   --also a.js,b.js  redirect these upstream files too (work in progress).  Extra args filter test files by substring.
 // Exit code 0 means the same pass/fail list as the upstream baseline. Runs hold the machine-wide test lock
 // (upstream test/fixtures.mjs listens on the fixed port 3210, so two runs at once collide).
@@ -23,7 +24,9 @@ const baselineMode = argv.includes('--baseline');
 const buildIdx = argv.indexOf('--build');
 const laneIdx = argv.indexOf('--lane');
 const lane = laneIdx >= 0 ? argv[laneIdx + 1] : null;
-const build = resolve(root, buildIdx >= 0 ? argv[buildIdx + 1] : lane ? `.tmp/lanes/${lane}.mjs` : 'dist/playcanvaslil.mjs');
+// Default: the test build (package + internals, scripts/lane-entry.mjs), so redirected files find their internals.
+const defaultBuild = existsSync(join(root, 'dist/playcanvaslil-internal.mjs')) ? 'dist/playcanvaslil-internal.mjs' : 'dist/playcanvaslil.mjs';
+const build = resolve(root, buildIdx >= 0 ? argv[buildIdx + 1] : lane ? `.tmp/lane-${lane}.mjs` : defaultBuild);
 // --also a.js,b.js: redirect these upstream files too (work in progress, not yet `converted` in the ledger).
 const alsoIdx = argv.indexOf('--also');
 const also = alsoIdx >= 0 ? argv[alsoIdx + 1].split(',').filter(Boolean) : [];
