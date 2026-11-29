@@ -1,0 +1,299 @@
+// Port of src/extras/mini-stats/render2d.js: the overlay's quads in one streamed vertex buffer, drawn as one mesh
+// instance on the UI layer. A vertex is 8 floats (position xy + mode, uv, 1/height, vertical fraction) whose last
+// slot holds the packed RGBA color bytes, written through a Uint32Array view of the same buffer.
+import { Infinity } from "../../framework/host.lil";
+import { debugWarnOnce } from "../../core/debug.lil";
+import {
+  BLENDEQUATION_ADD, BLENDMODE_SRC_ALPHA, BLENDMODE_ONE_MINUS_SRC_ALPHA, BLENDMODE_ONE,
+  BUFFER_STATIC, BUFFER_STREAM, CULLFACE_NONE, INDEXFORMAT_UINT16, PRIMITIVE_TRIANGLES,
+  SEMANTIC_POSITION, SEMANTIC_TEXCOORD0, SEMANTIC_COLOR, TYPE_FLOAT32, TYPE_UINT8
+} from "../../constants/graphics.lil";
+import { BlendState } from "../../graphics/blend-state.lil";
+import { DepthState } from "../../graphics/depth-state.lil";
+import { VertexFormat } from "../../graphics/vertex-format.lil";
+import { GraphNode } from "../../scene/graph-node.lil";
+import { IndexBuffer, Mesh, MeshInstance, ShaderMaterial, VertexBuffer } from "../host/upstream.lil";
+import { Graph } from "./graph.lil";
+
+// The fragment shader's branch per quad (the vertex position's z): solid color, atlas text, graph history.
+export enum QuadMode: int { Solid = 0, Text = 1, Graph = 2 }
+
+const int FLOATS_PER_VERTEX = 8;
+const int FLOATS_PER_QUAD = 32;
+const int MAX_QUADS = 8192;
+// Every pass bit (upstream's 0xFFFFFFFF number), set for the one frame the overlay draws.
+const float ALL_PASSES = 4294967295.0;
+
+const string vertexShaderGLSL = "\n    attribute vec3 vertex_position;\n    attribute vec4 vertex_texCoord0;\n    attribute vec4 vertex_color;\n    varying vec4 uv0;\n    varying vec4 color;\n    varying float mode;\n    void main(void) {\n        gl_Position = vec4(vertex_position.xy * 2.0 - 1.0, 0.5, 1.0);\n        uv0 = vertex_texCoord0;\n        color = vertex_color;\n        mode = vertex_position.z;\n    }\n";
+const string vertexShaderWGSL = "\n    attribute vertex_position: vec3f;\n    attribute vertex_texCoord0: vec4f;\n    attribute vertex_color: vec4f;\n    varying uv0: vec4f;\n    varying color: vec4f;\n    varying mode: f32;\n    @vertex fn vertexMain(input: VertexInput) -> VertexOutput {\n        var output: VertexOutput;\n        output.position = vec4f(input.vertex_position.xy * 2.0 - 1.0, 0.5, 1.0);\n        output.uv0 = input.vertex_texCoord0;\n        output.color = input.vertex_color;\n        output.mode = input.vertex_position.z;\n        return output;\n    }\n";
+const string fragmentShaderGLSL = "\n    varying vec4 uv0;\n    varying vec4 color;\n    varying float mode;\n    uniform vec4 clr;\n    uniform sampler2D graphTex;\n    uniform sampler2D wordsTex;\n    void main(void) {\n        float alpha = 1.0;\n        if (mode > 1.5) {\n            vec4 sampleValue = texture2D(graphTex, uv0.xy);\n            float fill = step(uv0.w, sampleValue.r) * 0.18;\n            float edge = (1.0 - step(uv0.z, abs(uv0.w - sampleValue.r))) * 0.60;\n            float budget = (1.0 - step(uv0.z * 0.5, abs(uv0.w - sampleValue.a))) * 0.16;\n            alpha = max(fill, max(edge, budget)) * step(0.001, sampleValue.a);\n        } else if (mode > 0.5) {\n            alpha = texture2D(wordsTex, vec2(uv0.x, 1.0 - uv0.y)).a;\n        }\n        gl_FragColor = vec4(color.rgb, color.a * alpha) * clr;\n    }\n";
+const string fragmentShaderWGSL = "\n    varying uv0: vec4f;\n    varying color: vec4f;\n    varying mode: f32;\n    uniform clr: vec4f;\n    var graphTex: texture_2d<f32>;\n    var graphTex_sampler: sampler;\n    var wordsTex: texture_2d<f32>;\n    var wordsTex_sampler: sampler;\n    @fragment fn fragmentMain(input: FragmentInput) -> FragmentOutput {\n        var alpha = 1.0;\n        if (input.mode > 1.5) {\n            let sampleValue = textureSampleLevel(graphTex, graphTex_sampler, input.uv0.xy, 0.0);\n            let fill = step(input.uv0.w, sampleValue.r) * 0.18;\n            let edge = (1.0 - step(input.uv0.z, abs(input.uv0.w - sampleValue.r))) * 0.60;\n            let budget = (1.0 - step(input.uv0.z * 0.5, abs(input.uv0.w - sampleValue.a))) * 0.16;\n            alpha = max(fill, max(edge, budget)) * step(0.001, sampleValue.a);\n        } else if (input.mode > 0.5) {\n            alpha = textureSampleLevel(wordsTex, wordsTex_sampler, vec2f(input.uv0.x, 1.0 - input.uv0.y), 0.0).a;\n        }\n        var output: FragmentOutput;\n        output.color = vec4f(input.color.rgb, input.color.a * alpha) * uniform.clr;\n        return output;\n    }\n";
+
+export class Render2d {
+  JsValue device = null;
+  VertexFormat format;
+  JsValue mesh = null;
+  // The mesh's one primitive (a plain object the mesh reads); `count` is 6 per quad.
+  JsValue prim = null;
+  int quads = 0;
+  bool dirty = false;
+  int maxQuads = 0;
+  Float32Array data = new Float32Array(0);
+  // The color slots of `data`, as packed RGBA bytes.
+  Uint32Array colors = new Uint32Array(0);
+  JsValue buffer = null;
+  JsValue indexBuffer = null;
+  JsValue material = null;
+  JsValue meshInstance = null;
+  JsValue[] meshInstances = [];
+  JsValue layer = null;
+  bool rendered = false;
+  Float32Array clr = new Float32Array(0);
+  float targetWidth = 0.0;
+  float targetHeight = 0.0;
+  float clipLeft = 0.0;
+  float clipBottom = 0.0;
+  float clipRight = 0.0;
+  float clipTop = 0.0;
+
+  init(JsValue device, int maxQuads = 128) {
+    this.device = device;
+    this.format = new VertexFormat(device, [
+      object { semantic: SEMANTIC_POSITION, components: 3, type: TYPE_FLOAT32 },
+      object { semantic: SEMANTIC_TEXCOORD0, components: 4, type: TYPE_FLOAT32 },
+      object { semantic: SEMANTIC_COLOR, components: 4, type: TYPE_UINT8, normalize: true }
+    ]);
+    this.mesh = new Mesh(device);
+    this.prim = object { type: PRIMITIVE_TRIANGLES, indexed: true, base: 0, baseVertex: 0, count: 0 };
+    this.mesh.primitive = [this.prim];
+    this.quads = 0;
+    this.dirty = true;
+    this.maxQuads = 0;
+    this.data = new Float32Array(0);
+    this.colors = new Uint32Array(0);
+    this.buffer = null;
+    this.indexBuffer = null;
+    this.resize(maxQuads);
+    this.material = new ShaderMaterial(object {
+      uniqueName: "MiniStats",
+      vertexGLSL: vertexShaderGLSL,
+      fragmentGLSL: fragmentShaderGLSL,
+      vertexWGSL: vertexShaderWGSL,
+      fragmentWGSL: fragmentShaderWGSL,
+      attributes: object {
+        vertex_position: SEMANTIC_POSITION,
+        vertex_texCoord0: SEMANTIC_TEXCOORD0,
+        vertex_color: SEMANTIC_COLOR
+      }
+    });
+    this.material.cull = CULLFACE_NONE;
+    this.material.depthState = (DepthState as JsValue).NODEPTH;
+    this.material.blendState = new BlendState(true,
+      BLENDEQUATION_ADD, BLENDMODE_SRC_ALPHA, BLENDMODE_ONE_MINUS_SRC_ALPHA,
+      BLENDEQUATION_ADD, BLENDMODE_ONE, BLENDMODE_ONE_MINUS_SRC_ALPHA) as JsValue;
+    this.material.update();
+    this.meshInstance = new MeshInstance(this.mesh, this.material, new GraphNode("MiniStatsMesh") as JsValue);
+    this.meshInstance.cull = false;
+    this.meshInstance.castShadows = false;
+    this.meshInstance.shaderPassMask = 0;
+    // The overlay must sort after UI elements when the layer uses manual sorting.
+    this.meshInstance.drawOrder = Infinity;
+    this.meshInstances = [this.meshInstance];
+    this.layer = null;
+    this.rendered = false;
+    this.clr = new Float32Array(4);
+    this.material.setParameter("clr", this.clr);
+    this.targetWidth = 1.0;
+    this.targetHeight = 1.0;
+    this.clipLeft = 0.0;
+    this.clipBottom = 0.0;
+    this.clipRight = 0.0;
+    this.clipTop = 0.0;
+    this.setClip(0.0, 0.0, Infinity, Infinity);
+  }
+
+  void resize(int capacity) {
+    // Positions and UVs as floats, packed colors as 32-bit words over the same storage.
+    ArrayBuffer storage = new ArrayBuffer(capacity * FLOATS_PER_QUAD * 4);
+    Float32Array data = new Float32Array(storage);
+    if (this.buffer !== null) {
+      data.set(this.data);
+      this.buffer.destroy();
+      this.indexBuffer.destroy();
+    }
+    Uint16Array indices = new Uint16Array(capacity * 6);
+    for (int i = 0; i < capacity; i++) {
+      int offset = i * 6;
+      int vertex = i * 4;
+      indices[offset] = vertex;
+      indices[offset + 1] = vertex + 1;
+      indices[offset + 2] = vertex + 2;
+      indices[offset + 3] = vertex;
+      indices[offset + 4] = vertex + 2;
+      indices[offset + 5] = vertex + 3;
+    }
+    this.maxQuads = capacity;
+    this.data = data;
+    this.colors = new Uint32Array(storage);
+    this.buffer = new VertexBuffer(this.device, this.format as JsValue, capacity * 4, object { usage: BUFFER_STREAM });
+    this.indexBuffer = new IndexBuffer(this.device, INDEXFORMAT_UINT16, capacity * 6, BUFFER_STATIC, indices);
+    this.mesh.vertexBuffer = this.buffer;
+    this.mesh.indexBuffer[0] = this.indexBuffer;
+    this.dirty = true;
+  }
+
+  void destroy() {
+    this.setLayer(null);
+    this.meshInstance.destroy();
+    this.material.destroy();
+  }
+
+  void setClip(float x, float y, float w, float h) {
+    this.clipLeft = x;
+    this.clipBottom = y;
+    this.clipRight = x + w;
+    this.clipTop = y + h;
+  }
+
+  // Positions and UVs are in bottom-left coordinates (CSS and texture pixels); the quad is clipped to the clip
+  // rectangle. Returns the quad's index, or -1 when nothing is left of it or the quad limit is reached.
+  int quad(float x, float y, float w, float h, float u, float v, float uw, float uh, JsValue texture,
+      QuadMode mode = QuadMode.Solid, float color = 4294967295.0) {
+    float x0 = x.max(this.clipLeft);
+    float y0 = y.max(this.clipBottom);
+    float x1 = (x + w).min(this.clipRight);
+    float y1 = (y + h).min(this.clipTop);
+    if (x1 <= x0 || y1 <= y0) {
+      return -1;
+    }
+    if (this.quads == this.maxQuads) {
+      if (this.maxQuads >= MAX_QUADS) {
+        debugWarnOnce("MiniStats: maximum number of quads exceeded.");
+        return -1;
+      }
+      this.resize(this.maxQuads * 2);
+    }
+    float tw = textureSize(texture, true);
+    float th = textureSize(texture, false);
+    float u0 = (u + (x0 - x) / w * uw) / tw;
+    float u1 = (u + (x1 - x) / w * uw) / tw;
+    float v0 = (v + (y0 - y) / h * uh) / th;
+    float v1 = (v + (y1 - y) / h * uh) / th;
+    float bottom = (y0 - y) / h;
+    float top = (y1 - y) / h;
+    float z = mode.abi;
+    float invHeight = 1.0 / h;
+    Float32Array data = this.data;
+    Uint32Array colors = this.colors;
+    // ToInt32 of the unsigned number: the same 32 bits once stored in the Uint32Array.
+    int packed = color.toInt();
+    int offset = this.quads * FLOATS_PER_QUAD;
+    for (int i = 0; i < 4; i++) {
+      bool right = i == 1 || i == 2;
+      bool upper = i >= 2;
+      data[offset] = (if (right) { x1 } else { x0 }) / this.targetWidth;
+      data[offset + 1] = (if (upper) { y1 } else { y0 }) / this.targetHeight;
+      data[offset + 2] = z;
+      data[offset + 3] = if (right) { u1 } else { u0 };
+      data[offset + 4] = if (upper) { v1 } else { v0 };
+      data[offset + 5] = invHeight;
+      data[offset + 6] = if (upper) { top } else { bottom };
+      colors[offset + 7] = packed;
+      offset += FLOATS_PER_VERTEX;
+    }
+    int index = this.quads;
+    this.quads = index + 1;
+    this.prim.count = (this.prim.count as int) + 6;
+    this.dirty = true;
+    return index;
+  }
+
+  void rect(float x, float y, float w, float h, float color) {
+    this.quad(x, y, w, h, 0.0, 0.0, 0.0, 0.0, null, QuadMode.Solid, color);
+  }
+
+  void graph(Graph graph, float x, float y, float w, float h, float color) {
+    graph.quad = this.quad(x, y, w, h, graph.cursor - w, graph.yOffset + 0.5, w, 0.0, graph.texture, QuadMode.Graph,
+      color);
+    graph.renderWidth = w;
+  }
+
+  // Scrolls a graph quad's history to the graph's cursor without rebuilding the geometry.
+  void graphCursor(Graph graph) {
+    if (graph.quad < 0) {
+      return;
+    }
+    int offset = graph.quad * FLOATS_PER_QUAD + 3;
+    float width = graph.texture.width as float;
+    float u0 = (graph.cursor - graph.renderWidth) / width;
+    float u1 = graph.cursor / width;
+    Float32Array data = this.data;
+    data[offset] = u0;
+    data[offset + 8] = u1;
+    data[offset + 16] = u1;
+    data[offset + 24] = u0;
+    this.dirty = true;
+  }
+
+  void startFrame() {
+    this.quads = 0;
+    this.prim.count = 0;
+  }
+
+  void setLayer(JsValue layer) {
+    if (this.layer !== layer) {
+      this.meshInstance.shaderPassMask = 0;
+      JsValue previous = this.layer;
+      if (previous !== undefined && previous !== null) {
+        previous.removeMeshInstances(this.meshInstances);
+      }
+      this.layer = layer;
+      if (layer !== undefined && layer !== null) {
+        layer.addMeshInstances(this.meshInstances);
+      }
+    }
+  }
+
+  void frameUpdate() {
+    this.rendered = false;
+    this.meshInstance.shaderPassMask = 0;
+  }
+
+  void onPreRenderLayer(JsValue camera, JsValue layer, JsValue transparent) {
+    if (!this.rendered && (this.prim.count as int) > 0 && layer === this.layer &&
+        transparent === this.meshInstance.transparent) {
+      // Cameras already have their culled lists. The pass mask suppresses later draws without removing the overlay
+      // from its layer or changing those lists. No quads (a zero-size canvas) leaves it masked: no empty draw.
+      this.meshInstance.shaderPassMask = ALL_PASSES;
+      this.rendered = true;
+    }
+  }
+
+  void onPostRenderLayer() {
+    this.meshInstance.shaderPassMask = 0;
+  }
+
+  void render(JsValue layer, JsValue graphTexture, JsValue wordsTexture, float[] clr) {
+    if (this.dirty) {
+      this.buffer.setData(this.data.buffer);
+      this.dirty = false;
+    }
+    Float32Array own = this.clr;
+    for (int i = 0; i < 4; i++) {
+      own[i] = clr[i];
+    }
+    this.material.setParameter("graphTex", graphTexture);
+    this.material.setParameter("wordsTex", wordsTexture);
+    this.setLayer(layer);
+  }
+}
+export constructor Render2d;
+
+// `texture?.width ?? 1` (or the height).
+float textureSize(JsValue texture, bool width) {
+  if (texture === undefined || texture === null) {
+    return 1.0;
+  }
+  JsValue size = if (width) { texture.width } else { texture.height };
+  return if (size === undefined || size === null) { 1.0 } else { size as float };
+}

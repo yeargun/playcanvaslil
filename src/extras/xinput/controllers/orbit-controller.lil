@@ -1,0 +1,117 @@
+// Port of src/extras/input/controllers/orbit-controller.js: the pose orbits a focus point at a distance. `rotate`
+// deltas turn the view around the focus within `yawRange`/`pitchRange`, the first two `move` components pan the
+// focus (across the ground with `horizontalPan`), and the third scales the distance within `zoomRange`.
+import { defAccessor } from "../../../host.lil";
+import { Quat } from "../../../core/math/quat.lil";
+import { Vec2 } from "../../../core/math/vec2.lil";
+import { Vec3 } from "../../../core/math/vec3.lil";
+import { InputController, InputFrame } from "../input.lil";
+import { damp } from "../math.lil";
+import { Pose } from "../pose.lil";
+
+Vec3 VEC3_ZERO = (Vec3 as JsValue).ZERO as Vec3;
+
+Vec3 dir = new Vec3(0.0, 0.0, 0.0);
+Vec3 offset = new Vec3(0.0, 0.0, 0.0);
+Vec3 angles = new Vec3(0.0, 0.0, 0.0);
+Quat rotation = new Quat(0.0, 0.0, 0.0, 1.0);
+
+export class OrbitController extends InputController {
+  // The focus point and angles (root), and the offset from it along the view (child).
+  Pose _targetRootPose;
+  Pose _rootPose;
+  Pose _targetChildPose;
+  Pose _childPose;
+  // In the range 0 to 1, where 0 means no damping and 1 full damping.
+  float rotateDamping;
+  float moveDamping;
+  float zoomDamping;
+  // Pan across the horizontal plane (right and forward, level with the ground) instead of the plane of the view.
+  bool horizontalPan;
+
+  init() {
+    super();
+    this._targetRootPose = new Pose();
+    this._rootPose = new Pose();
+    this._targetChildPose = new Pose();
+    this._childPose = new Pose();
+    this.rotateDamping = 0.98;
+    this.moveDamping = 0.98;
+    this.zoomDamping = 0.98;
+    this.horizontalPan = false;
+  }
+
+  override void attach(Pose pose, bool smooth = true) {
+    this._targetRootPose.set(pose.getFocus(dir), pose.angles, 0.0);
+    this._targetChildPose.position.set(0.0, 0.0, pose.distance);
+    if (!smooth) {
+      this._rootPose.copy(this._targetRootPose);
+      this._childPose.copy(this._targetChildPose);
+    }
+  }
+
+  override void detach() {
+    this._targetRootPose.copy(this._rootPose);
+    this._targetChildPose.copy(this._childPose);
+  }
+
+  // `frame` holds `move` ([x, y, zoom]) and `rotate` ([yaw, pitch]) deltas.
+  override JsValue update(InputFrame frame, float dt) {
+    JsValue data = (frame as JsValue).read();
+    JsValue move = data.move;
+    JsValue rotate = data.rotate;
+
+    // move
+    if (this.horizontalPan) {
+      // turned only by the yaw of the view, so forward stays level with the ground
+      offset.set(move[0] as float, 0.0, -(move[1] as float));
+      rotation.setFromEulerAngles(0.0, this._rootPose.angles.y, 0.0).transformVector(offset, offset);
+    } else {
+      offset.set(move[0] as float, move[1] as float, 0.0);
+      rotation.setFromEulerAngles(this._rootPose.angles as JsValue, 0.0, 0.0).transformVector(offset, offset);
+    }
+    this._targetRootPose.move(offset);
+    float dist = this._targetChildPose.position.z;
+    this._targetChildPose.move(offset.set(0.0, 0.0, dist * (1.0 + (move[2] as float)) - dist));
+
+    // rotate
+    this._targetRootPose.rotate(angles.set(-(rotate[1] as float), -(rotate[0] as float), 0.0));
+
+    // smoothing
+    this._rootPose.lerp(this._rootPose, this._targetRootPose, damp(this.moveDamping, dt),
+      damp(this.rotateDamping, dt), 1.0);
+    this._childPose.lerp(this._childPose, this._targetChildPose, damp(this.zoomDamping, dt), 1.0, 1.0);
+
+    // calculate final pose
+    rotation.setFromEulerAngles(this._rootPose.angles as JsValue, 0.0, 0.0)
+      .transformVector(this._childPose.position, offset)
+      .add(this._rootPose.position);
+    return this._pose.set(offset, this._rootPose.angles, this._childPose.position.z) as JsValue;
+  }
+
+  override void destroy() {
+    (this as JsValue).detach();
+  }
+}
+export constructor OrbitController;
+
+JsValue proto = (OrbitController as JsValue).prototype;
+defAccessor(proto, "pitchRange",
+  (this OrbitController self) => self._targetRootPose.pitchRange,
+  (this OrbitController self, Vec2 range) => {
+    self._targetRootPose.pitchRange.copy(range);
+    self._rootPose.copy(self._targetRootPose.rotate(VEC3_ZERO));
+  });
+defAccessor(proto, "yawRange",
+  (this OrbitController self) => self._targetRootPose.yawRange,
+  (this OrbitController self, Vec2 range) => {
+    self._targetRootPose.yawRange.copy(range);
+    self._rootPose.copy(self._targetRootPose.rotate(VEC3_ZERO));
+  });
+// Upstream's getter reads the root pose's range, while the setter writes the child pose's (kept).
+defAccessor(proto, "zoomRange",
+  (this OrbitController self) => self._targetRootPose.zRange,
+  (this OrbitController self, Vec2 range) => {
+    self._targetChildPose.zRange.copy(range);
+    self._childPose.copy(self._targetChildPose.move(VEC3_ZERO));
+  });

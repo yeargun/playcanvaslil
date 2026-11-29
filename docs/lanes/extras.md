@@ -300,11 +300,42 @@ code or tests still import from a redirected module (`getFetchCredentials`, `Gam
 5. **Test port**: `upstream/engine/test/fixtures.mjs` listens on the fixed port 3210, so two lanes' mocha runs on this
    machine collide (`EADDRINUSE`, no report). `scripts/lanes/extras/test-lane.mjs` waits and retries. A shared fix
    (a loader-level port override, or one test lock like the compiler lock) belongs in the integrator's runner.
-6. **Internal-export channel.** Upstream modules export internals that `src/index.js` does not publish
-   (`getFetchCredentials` from net/http.js, read by the bundle/ply/sog loaders; `GamePad`, `GamePadButton` from
-   game-pads.js, imported by game-pads.test). The redirect loader takes them from the build, so the lane barrel
-   publishes them now: 3 names more than upstream's package. Please add a channel (e.g. a `__internal` export or a
-   second entry the loader reads) so the package surface is exactly upstream's; the lane then moves them there.
+6. **Internal-export channel (now blocking 5 upstream tests).** Since `main` `0e1b649` the package entry keeps a
+   barrel's non-public names out (`lane-entry.mjs`), and the redirect loader falls back to the upstream original for
+   them. For these three that gives two copies of one state, so with this lane redirected 5 tests differ from the
+   baseline (4769 passed / 5 failed / 44 pending, round 4):
+   - `GamePad`, `GamePadButton` (game-pads.test imports them next to `GamePads`): upstream's `GamePad` is not the
+     class the build's `GamePads.poll()` creates, so `instanceOf(GamePad)` fails (`GamePads #poll returns one
+     GamePad per connected device...`).
+   - `getFetchCredentials` (net/http.js; read by the bundle handler and the ply/sog parsers): upstream's copy reads
+     upstream's `http.withCredentials`, while the tests set the build's (`BundleHandler fetches the bundle with
+     credentials enabled`, `PlyParser streams with credentials...`, `SogParser SogBundleParser streams...`,
+     `Http #withCredentials maps to the fetch credentials mode...`).
+   Please add a channel the loader reads for internal names of redirected files (e.g. a second entry
+   `src/internal.lil` generated from the barrels' non-public names, or a `__internal` namespace export), so the
+   package surface stays exactly upstream's and these come from the build. The lane barrel keeps exporting them.
+7. **Lane builds and external upstream imports.** `.tmp/lanes/<lane>.mjs` imports unconverted upstream files as
+   `../upstream/engine/src/...` (paths written for `dist/`), which from `.tmp/lanes/` resolve to
+   `.tmp/upstream/...`: `node scripts/test-upstream.mjs --lane extras` fails with "mocha produced no report"
+   (`ERR_MODULE_NOT_FOUND .tmp/upstream/engine/src/platform/graphics/device-cache.js`). Workaround on the lane:
+   `scripts/lanes/extras/test-upstream-lane.mjs` copies the build to `.tmp/extras-lane.mjs` and passes `--build`;
+   `test/lanes/extras/load-lane.mjs` does the same for the differential tests. Please write lane builds one level
+   below the root or rewrite the import paths for the output directory.
+8. **Debug in the package.** `src/core/debug.lil`'s `debugWarn` prints, but the original lanes strip `Debug.*`
+   (release build). The lane's differential tests compare against upstream with `Debug` stubbed (release
+   behaviour); input never prints, but `SoundInstance3d#velocity is not implemented.` still prints from the lane.
+   Which one is the contract? If release, `debugWarn` and friends should compile to nothing in published builds.
+
+9. **Foreign modules first in the entry (compiler gap 18; blocks voxel + mini-stats).** `VoxelOccupancy` needs
+   upstream `Texture` (`src/scene/upstream.lil`), and mini-stats needs upstream `VertexBuffer`/`IndexBuffer`/`Mesh`/
+   `MeshInstance`/`ShaderMaterial` (`src/extras/host/upstream.lil`). In single-file delivery a foreign import is
+   refused once a native initializer ran first, and the entry loads `./shaderlib/upstream.lil` (native graphics)
+   before the lane block: "a foreign module must evaluate after a source initializer". Both slices are ported and
+   kept in the tree but out of `src/extras/index.lil` until the entry (or `lane-entry.mjs`) emits lanes' upstream
+   bridges before any native import. Probe builds with that one-line change: voxel 17/17 upstream tests,
+   voxel-diff 1,715,655 checks / 0 differences, raycast 2.0× faster than upstream (release). Caution from the
+   probe: loading upstream `Mesh`/`MeshInstance`/`ShaderMaterial` as a second copy made 358 element/button/anim
+   tests differ, so mini-stats needs native mesh classes (or the internal channel of request 6) before it lands.
 
 ## Compiler issues
 
@@ -380,6 +411,13 @@ function (which also calls the class without `new`), so `A.X` is undefined. Any 
 - A derived constructor's field initializers run after `super()`, so a field the base constructor sets through a
   virtual call (`SoundInstance3d.panner` from `_initializeNodes`) is reset; R3 then requires an initializer. The
   port re-reads it after `super`, as JS would observe it.
+- A lambda with an expression body that yields a value is rejected where `func(...)->void` is expected
+  (`func(JsValue)->void f = (JsValue e) => this._keyNow.fill(0);`); a block body works.
+- `JsValue - number` stays `JsValue` (`float s = buttons[j].pressed - 0;` needs `as float`).
+- `int` literals above 2^31-1 (`0xffffffff`) are rejected; colors are kept as `float` and converted at the store.
+- No `return` and no `else if` inside an `if` expression; no `Array.sort`; `int` has no `min`/`max`; host `Math` has
+  no `min`/`max`/`floor`/`round`/`abs` (float methods lower to the same `Math.*`).
+- A nullable local stays nullable after `if (x == null) { x = ...; }`, so member access on it is rejected.
 
 ## Upstream version notes
 
@@ -393,6 +431,9 @@ function (which also calls the class without `new`), so `A.X` is undefined. Any 
 | --- | --- | --- | --- |
 | `Keyboard` dispatch + `isPressed`/`wasPressed`, 10k key events (`benchmarks/lanes/extras/keyboard.mjs`) | 7.8–9.0 ms | 2.1–2.8 ms | 2.8–4.4× |
 | same, round 3 (LilScript on `main` 4490120, two fresh runs) | 4.41–4.55 ms | 1.09–1.13 ms | 4.0× |
+| `Mouse` move/down/up/wheel dispatch + polling, 10k moves (`benchmarks/lanes/extras/mouse.mjs`, round 4, lane build, three fresh runs) | 1.18–1.60 ms | 1.13–1.17 ms | 1.05–1.36× |
+| `VoxelOccupancy` 100k raycasts, 128×64×128 grid (`benchmarks/lanes/extras/voxel-bench.mjs`, round 4 probe, release) | 43–63 ms | 19.8–29.2 ms | 2.0× |
+| same, 100k `isSolid` | 1.34–1.77 ms | 1.22–1.43 ms | 1.1× |
 
 ## Integrator notes
 
@@ -415,3 +456,9 @@ function (which also calls the class without `new`), so `A.X` is undefined. Any 
   3. `export extern JsValue Number` conflicts with nothing on `main` now (framework's `i18n/utils.lil` no longer
      declares `Number`), but prefer shared globals from `src/host.lil` and say which you need.
   Size (round 4 attribution, `reports/size-groups.json`, increment over core/math): ours +5,424 / 1,748 / 1,510 vs best original +5,670 / 1,550 / 1,381 (ratio 0.957 / 1.128 / 1.093).
+
+- **Lane reply, round 4.** Issue 20: fixed on the lane by prototype dispatch (`(this as JsValue)._initializeNodes()`
+  in `sound/instance.lil`); the bundle loads. `parseFloat` extern removed from `host/dom.lil`; `Number` is still
+  read from `globalThis` (no host.lil export yet). New this round: `extras/input` sources and controllers (8 files,
+  xinput-sources-diff 110,691 reads / 0 differences), differential tests for input devices, http and sound. Voxel and
+  mini-stats wait on request 9.

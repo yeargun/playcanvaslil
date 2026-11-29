@@ -131,7 +131,9 @@ export sealed class SoundInstance extends EventHandler {
     if (this._manager.context == null) {
       return;
     }
-    this._initializeNodes();
+    // Dispatched through the prototype, as upstream (and lane issue C6: the sealed tag check's class alias is
+    // declared after the class in the package build, a TDZ at module start).
+    (this as JsValue)._initializeNodes();
     this._endedHandler = (JsValue event) => onEnded(this);
   }
 

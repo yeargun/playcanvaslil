@@ -1,6 +1,8 @@
 // Lane barrel: every public name of the extras lane (upstream extras/, platform/input, sound, net, deprecated).
 // Only names upstream src/index.js exports; internals (Listener, GamePad, ...) are imported from their modules.
 // Constants are exported by the package entry from src/constants.
+// voxel/ and mini-stats/ are ported but stay out of the barrel until the entry evaluates foreign (upstream) modules
+// before native initializers (compiler gap 18; integrator request 9).
 import {
   KeyboardEvent, Keyboard, MouseEvent, Mouse,
   getTouchTargetCoords, Touch, TouchEvent, TouchDevice,
@@ -11,13 +13,21 @@ import { Sound, SoundManager, SoundInstance, SoundInstance3d } from "./sound/ind
 // a redirected module: `getFetchCredentials` (bundle/ply/sog loaders) and `GamePad`, `GamePadButton`
 // (game-pads.test). They are published until the package has an internal-export channel, so one copy exists.
 import { Http, http, getFetchCredentials } from "./net/index.lil";
+import {
+  InputDelta, InputFrame, InputSource, InputConsumer, InputController, Pose,
+  KeyboardMouseSource, MultiTouchSource, SingleGestureSource, DualGestureSource, GamepadSource,
+  FlyController, FocusController, OrbitController
+} from "./xinput/index.lil";
 
 export {
   KeyboardEvent, Keyboard, MouseEvent, Mouse,
   getTouchTargetCoords, Touch, TouchEvent, TouchDevice,
   GamePads, GamePad, GamePadButton, Controller,
   Sound, SoundManager, SoundInstance, SoundInstance3d,
-  Http, http, getFetchCredentials
+  Http, http, getFetchCredentials,
+  InputDelta, InputFrame, InputSource, InputConsumer, InputController, Pose,
+  KeyboardMouseSource, MultiTouchSource, SingleGestureSource, DualGestureSource, GamepadSource,
+  FlyController, FocusController, OrbitController
 };
 export constructor KeyboardEvent;
 export constructor Keyboard;
@@ -35,3 +45,17 @@ export constructor SoundManager;
 export constructor SoundInstance;
 export constructor SoundInstance3d;
 export constructor Http;
+export constructor InputDelta;
+export constructor InputFrame;
+export constructor InputSource;
+export constructor InputConsumer;
+export constructor InputController;
+export constructor Pose;
+export constructor KeyboardMouseSource;
+export constructor MultiTouchSource;
+export constructor SingleGestureSource;
+export constructor DualGestureSource;
+export constructor GamepadSource;
+export constructor FlyController;
+export constructor FocusController;
+export constructor OrbitController;

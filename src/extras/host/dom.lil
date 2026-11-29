@@ -1,7 +1,7 @@
 // The DOM and browser/JS host surface this lane touches beyond src/host.lil.
 // Centralized here so no extern global is duplicated across src/extras modules.
 // Globals like `window` and `document` are read at each use: test fixtures replace them between runs.
-import { Math } from "../../host.lil";
+import { Math, globalThis } from "../../host.lil";
 export { Math };
 
 export extern class DomEventTarget {
@@ -23,10 +23,11 @@ export extern JsValue XMLHttpRequest;
 export extern JsValue Document;
 export extern JsValue FormData;
 export extern JsValue JSON;
-export extern JsValue Number;
 export extern JsValue Promise;
+// `Number` is read from globalThis: framework/i18n/utils.lil declares the global `Number` with another extern
+// contract (`NumberHost`), and the compiler accepts one contract per global.
+export JsValue Number = globalThis.Number;
 
 export extern void setTimeout(func()->void callback, float delay);
-export extern float parseFloat(JsValue value);
 export extern bool isFinite(float value);
 export extern bool isNaN(float value);

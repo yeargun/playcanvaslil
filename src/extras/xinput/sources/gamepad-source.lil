@@ -1,0 +1,61 @@
+// Port of src/extras/input/sources/gamepad-source.js: each `read` polls the connected standard gamepads for
+// `buttons` deltas (the buttons of `buttonCode`) and `leftStick`/`rightStick` deltas `[x, y]`.
+import { globalThis } from "../../../host.lil";
+import { InputSource, InputDelta, appendDelta } from "../input.lil";
+
+const int BUTTON_COUNT = 12;
+
+export class GamepadSource extends InputSource {
+  // Each button's last state (upstream's `+pressed`, so a non-boolean `pressed` keeps its number).
+  Float64Array _buttonPrev;
+
+  init() {
+    super(object {
+      buttons: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      leftStick: [0, 0],
+      rightStick: [0, 0]
+    });
+    this._buttonPrev = new Float64Array(BUTTON_COUNT);
+  }
+
+  override JsValue read() {
+    JsValue gamepads = globalThis.navigator.getGamepads();
+    for (int i = 0; i < gamepads.length; i++) {
+      JsValue gp = gamepads[i];
+      // connected, standard mapping, two sticks and enough buttons
+      if (!bool(gp) || gp.mapping !== "standard" || gp.axes.length < 4 || gp.buttons.length < BUTTON_COUNT) {
+        continue;
+      }
+      JsValue buttons = gp.buttons;
+      JsValue axes = gp.axes;
+      // Upstream writes the button deltas onto the InputDelta object itself, not into its values, so `read()`
+      // never reports them; kept as is.
+      JsValue buttonDelta = this.deltas.buttons;
+      Float64Array prev = this._buttonPrev;
+      for (int j = 0; j < BUTTON_COUNT; j++) {
+        float state = (buttons[j].pressed - 0) as float;
+        buttonDelta[j] = state - prev[j];
+        prev[j] = state;
+      }
+      appendDelta(this.deltas.leftStick as InputDelta, axes[0] as float, axes[1] as float);
+      appendDelta(this.deltas.rightStick as InputDelta, axes[2] as float, axes[3] as float);
+    }
+    return super.read();
+  }
+}
+export constructor GamepadSource;
+
+(GamepadSource as JsValue).buttonCode = object {
+  A: 0,
+  B: 1,
+  X: 2,
+  Y: 3,
+  LB: 4,
+  RB: 5,
+  LT: 6,
+  RT: 7,
+  SELECT: 8,
+  START: 9,
+  LEFT_STICK: 10,
+  RIGHT_STICK: 11
+};
