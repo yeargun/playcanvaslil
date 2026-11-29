@@ -1,0 +1,674 @@
+// Port of src/framework/anim/controller/anim-controller.js: drives one anim component layer through its state
+// graph. Each update advances the time in the active state, takes the highest priority transition whose exit time
+// and conditions are met, and sets the evaluator's clip weights for the active (and, while transitioning, the
+// previous) states. State names are user strings; predicates and interruption sources are enums.
+import { getter, accessor, isFinite } from "../../host.lil";
+import { debugWarnOnce, debugError } from "../../../core/debug.lil";
+import { sortPriority } from "../../../core/sort.lil";
+import {
+    AnimCondition, AnimInterruption, animInterruptionAbi, animInterruptionFrom,
+    ANIM_PARAMETER_TRIGGER, ANIM_STATE_START, ANIM_STATE_END, ANIM_STATE_ANY, ANIM_CONTROL_STATES
+} from "../../../constants/anim-controller.lil";
+import { AnimClip, setClipTime, setClipSpeed } from "../evaluator/anim-clip.lil";
+import { AnimEvaluator } from "../evaluator/anim-evaluator.lil";
+import { AnimTrack } from "../evaluator/anim-track.lil";
+import { AnimNode, AnimBlendTree, nodeSpeed, nodeTrack } from "./anim-node.lil";
+import { AnimState, timelineDuration, isPlayable, isLeaf, normalizedWeight } from "./anim-state.lil";
+import { AnimTransition, AnimTransitionCondition, hasExitTime } from "./anim-transition.lil";
+
+// The START and END states play no animation, so they have no timeline to measure the exit time of a
+// transition out of them against.
+bool hasTimeline(string? stateName) {
+    return stateName != ANIM_STATE_START && stateName != ANIM_STATE_END;
+}
+
+// JavaScript's `!!name` for a state name.
+bool present(string? name) {
+    return name != null && name != "";
+}
+
+// A source state of the transition in progress, with its weight in the blend. The `.previous.${i}` clip names
+// of its animations are built once per node rather than every frame.
+class PreviousState {
+    string name;
+    float weight;
+    AnimNode[] _nodes;
+    string[] _clipNames;
+
+    init(string name, float weight) {
+        this.name = name;
+        this.weight = weight;
+        this._nodes = [];
+        this._clipNames = [];
+    }
+
+    // `${animation.name}.previous.${index}` for the j-th animation of the state.
+    string clipName(int j, AnimNode animation, int index) {
+        if (j < this._nodes.length && this._nodes[j] == animation) {
+            return this._clipNames[j];
+        }
+        string name = `${animation._name}.previous.${index}`;
+        if (j < this._nodes.length) {
+            this._nodes[j] = animation;
+            this._clipNames[j] = name;
+        } else if (j == this._nodes.length) {
+            this._nodes.push(animation);
+            this._clipNames.push(name);
+        }
+        return name;
+    }
+}
+
+export class AnimController {
+    AnimEvaluator _animEvaluator;
+    JsValue _eventHandler;          // the anim component (fires the clips' anim events), or null
+    JsValue _findParameter;         // (name) => the component's parameter object { type, value }
+    JsValue _consumeTrigger;        // (name) => void
+    JsValue findParameter;          // upstream's bound arrow, passed to the blend trees
+    Record<AnimState> _states;      // read by the anim system by name
+    string[] _stateNames;
+    Map<string, AnimTransition[]> _findTransitionsFromStateCache;
+    Map<string, AnimTransition[]> _findTransitionsBetweenStatesCache;
+    string? _previousStateName;
+    string _activeStateName;
+    float _activeStateDuration;
+    bool _activeStateDurationDirty;
+    bool _playing;
+    bool _activate;
+    AnimTransition[] _transitions;
+    float _currTransitionTime;
+    float _totalTransitionTime;
+    bool _isTransitioning;
+    AnimInterruption _interruption;     // the public `_transitionInterruptionSource`
+    PreviousState[] _transitionPreviousStates;
+    float _timeInState;
+    float _timeInStateBefore;
+
+    // `states` and `transitions` are the state graph's data arrays.
+    init(AnimEvaluator animEvaluator, JsValue states, JsValue transitions, bool activate, JsValue eventHandler,
+         JsValue findParameter, JsValue consumeTrigger) {
+        this._animEvaluator = animEvaluator;
+        this._eventHandler = eventHandler;
+        this._findParameter = findParameter;
+        this._consumeTrigger = consumeTrigger;
+        this._states = record {};
+        this._stateNames = [];
+        this._findTransitionsFromStateCache = new Map<string, AnimTransition[]>();
+        this._findTransitionsBetweenStatesCache = new Map<string, AnimTransition[]>();
+        this._previousStateName = null;
+        this._activeStateName = ANIM_STATE_START;
+        this._activeStateDuration = 0.0;
+        this._activeStateDurationDirty = true;
+        this._playing = false;
+        this._currTransitionTime = 1.0;
+        this._totalTransitionTime = 1.0;
+        this._isTransitioning = false;
+        this._interruption = AnimInterruption.None;
+        this._transitionPreviousStates = [];
+        this._timeInState = 0.0;
+        this._timeInStateBefore = 0.0;
+        this._transitions = [];
+        this._activate = activate;
+        this.findParameter = null;
+        this.findParameter = ((string name) => this._findParameter(name)) as JsValue;
+        for (JsValue data of states) {
+            string name = data.name as string;
+            JsValue speed = data.speed;
+            JsValue loop = data.loop;
+            this._states[name] = new AnimState(this as JsValue, name,
+                if (speed === undefined) { 1.0 } else { speed as float },
+                if (loop === undefined) { true } else { loop as bool },
+                data.blendTree);
+            this._stateNames.push(name);
+        }
+        AnimTransition[] list = [];
+        for (JsValue transition of transitions) {
+            list.push(new AnimTransition(transition));
+        }
+        this._transitions = list;
+        for (AnimTransition transition of list) {
+            if (hasExitTime(transition) && !hasTimeline(transition._from)) {
+                string from = transition._from ?? "null";
+                debugWarnOnce(`AnimController: The exit time of the transition from ${from} to ${transition._to} is ignored, as the ${from} state plays no animation.`);
+            }
+        }
+    }
+
+    JsValue assignMask(JsValue mask) {
+        return this._animEvaluator.assignMask(mask);
+    }
+
+    AnimState? _findState(string? stateName) {
+        return this._states[stateName ?? "null"];
+    }
+
+    // The active state, which the caller knows exists (upstream dereferences it unguarded).
+    AnimState _active() {
+        return this._findState(this._activeStateName) as JsValue as AnimState;
+    }
+
+    // The `activeStateDuration` getter: the longest track among the active state's clips, cached until the
+    // active state or its animations change.
+    float _activeDuration() {
+        if (this._activeStateDurationDirty) {
+            float maxDuration = 0.0;
+            AnimNode[] animations = this._active()._animationList;
+            for (int i = 0; i < animations.length; ++i) {
+                AnimClip? activeClip = this._animEvaluator.findClip(animations[i]._name);
+                if (activeClip != null) {
+                    maxDuration = maxDuration.max(activeClip._track._duration);
+                }
+            }
+            this._activeStateDuration = maxDuration;
+            this._activeStateDurationDirty = false;
+        }
+        return this._activeStateDuration;
+    }
+
+    // The rate at which the time in the active state advances: the playback speed of the state's first clip
+    // (which differs from the state speed in blend trees), else the state speed.
+    float _timeScale() {
+        AnimState state = this._active();
+        AnimNode[] animations = state._animationList;
+        AnimClip? activeClip = if (animations.length > 0) { this._animEvaluator.findClip(animations[0]._name) } else { null };
+        return if (activeClip != null) { activeClip._speed } else { state._speed };
+    }
+
+    // Absent when the active state's first animation has no clip in the evaluator.
+    float? _getActiveStateProgressForTime(float time) {
+        string name = this._activeStateName;
+        if (name == ANIM_STATE_START || name == ANIM_STATE_END || name == ANIM_STATE_ANY) {
+            return 1.0;
+        }
+        AnimClip? activeClip = this._animEvaluator.findClip(this._active()._animationList[0]._name);
+        if (activeClip != null) {
+            // the time in state advances at the clip speed, so it is already the clip's playback time. For a
+            // clip playing in reverse it runs from 0 towards negative values.
+            return (if (activeClip._speed < 0.0) { -time } else { time }) / activeClip._track._duration;
+        }
+        return null;
+    }
+
+    // The transitions out of the state, in priority order (cached).
+    AnimTransition[] _findTransitionsFromState(string? stateName) {
+        string key = stateName ?? "null";
+        AnimTransition[]? cached = this._findTransitionsFromStateCache.get(key);
+        if (cached != null) return cached;
+        AnimTransition[] transitions = this._transitions.filter((AnimTransition transition) => transition._from == stateName);
+        sortPriority(transitions as JsValue);
+        this._findTransitionsFromStateCache.set(key, transitions);
+        return transitions;
+    }
+
+    // The transitions from the source to the destination state, in priority order (cached).
+    AnimTransition[] _findTransitionsBetweenStates(string sourceStateName, string destinationStateName) {
+        string key = `${sourceStateName}->${destinationStateName}`;
+        AnimTransition[]? cached = this._findTransitionsBetweenStatesCache.get(key);
+        if (cached != null) return cached;
+        AnimTransition[] transitions = this._transitions.filter((AnimTransition transition) =>
+            transition._from == sourceStateName && transition._to == destinationStateName);
+        sortPriority(transitions as JsValue);
+        this._findTransitionsBetweenStatesCache.set(key, transitions);
+        return transitions;
+    }
+
+    bool _transitionHasConditionsMet(AnimTransition transition) {
+        for (AnimTransitionCondition condition of transition._conditions) {
+            JsValue parameter = this._findParameter(condition.parameterName);
+            AnimCondition? predicate = condition._predicate;
+            if (predicate == null) continue;    // an unknown predicate always holds
+            // a number, or a boolean (compared as JavaScript does) for BOOLEAN and TRIGGER parameters
+            float value = parameter.value as float;
+            float target = condition.value;
+            if (predicate == AnimCondition.ErThan) {                // GREATER_THAN
+                if (!(value > target)) return false;
+            } else if (predicate == AnimCondition.Than) {           // LESS_THAN
+                if (!(value < target)) return false;
+            } else if (predicate == AnimCondition.ErThanEqualTo) {  // GREATER_THAN_EQUAL_TO
+                if (!(value >= target)) return false;
+            } else if (predicate == AnimCondition.ThanEqualTo) {    // LESS_THAN_EQUAL_TO
+                if (!(value <= target)) return false;
+            } else if (predicate == AnimCondition.To) {             // EQUAL_TO
+                if (!(value == target)) return false;
+            } else if (predicate == AnimCondition.QualTo) {         // NOT_EQUAL_TO
+                if (!(value != target)) return false;
+            }
+        }
+        return true;
+    }
+
+    // Whether the transition can be taken this frame: it does not lead to the active state, its exit time (if
+    // any, and if its source has a timeline) falls within the frame, and its conditions hold.
+    bool _transitionAvailable(AnimTransition transition) {
+        if (transition._to == this._activeStateName) {
+            return false;
+        }
+        if (hasExitTime(transition) && hasTimeline(transition._from)) {
+            float exitTime = transition._exitTime ?? 0.0;
+            float? before = this._getActiveStateProgressForTime(this._timeInStateBefore);
+            float? now = this._getActiveStateProgressForTime(this._timeInState);
+            // when the exit time is smaller than 1 and the state is looping, check for an exit each loop
+            // (upstream's `null - Math.floor(null)` is 0)
+            if (exitTime < 1.0 && this._active()._loop) {
+                before = if (before != null) { before - before.floor() } else { 0.0 };
+                now = if (now != null) { now - now.floor() } else { 0.0 };
+            }
+            if (before == null || now == null) {
+                // no clip: the progress is null at both times, which never equals the exit time
+                return false;
+            }
+            if (now == before) {
+                // with no time elapsed, the exit time is met only when the progress is exactly on it
+                if (now != exitTime) return false;
+            } else if (!(exitTime > before && exitTime <= now)) {
+                return false;
+            }
+        }
+        return this._transitionHasConditionsMet(transition);
+    }
+
+    // The first available transition of the list, or `found` if one was already taken. Every candidate is
+    // still checked, as upstream's filter calls each one's parameter lookups.
+    AnimTransition? _firstAvailable(AnimTransition[] transitions, AnimTransition? found) {
+        AnimTransition? result = found;
+        for (AnimTransition transition of transitions) {
+            if (this._transitionAvailable(transition) && result == null) {
+                result = transition;
+            }
+        }
+        return result;
+    }
+
+    // The highest priority transition to take: between `from` and `to` when both are given, otherwise out of
+    // the active, previous and ANY states as the current interruption source allows.
+    AnimTransition? _findTransition(string? from = null, string? to = null) {
+        AnimTransition? transition = null;
+        if (present(from) && present(to)) {
+            transition = this._firstAvailable(this._findTransitionsBetweenStates(from as JsValue as string,
+                to as JsValue as string), null);
+        } else if (!this._isTransitioning) {
+            transition = this._firstAvailable(this._findTransitionsFromState(this._activeStateName), null);
+            transition = this._firstAvailable(this._findTransitionsFromState(ANIM_STATE_ANY), transition);
+        } else {
+            AnimInterruption source = this._interruption;
+            if (source == AnimInterruption.Prev) {
+                transition = this._firstAvailable(this._findTransitionsFromState(this._previousStateName), null);
+                transition = this._firstAvailable(this._findTransitionsFromState(ANIM_STATE_ANY), transition);
+            } else if (source == AnimInterruption.Next) {
+                transition = this._firstAvailable(this._findTransitionsFromState(this._activeStateName), null);
+                transition = this._firstAvailable(this._findTransitionsFromState(ANIM_STATE_ANY), transition);
+            } else if (source == AnimInterruption.PrevNext) {
+                transition = this._firstAvailable(this._findTransitionsFromState(this._previousStateName), null);
+                transition = this._firstAvailable(this._findTransitionsFromState(this._activeStateName), transition);
+                transition = this._firstAvailable(this._findTransitionsFromState(ANIM_STATE_ANY), transition);
+            } else if (source == AnimInterruption.NextPrev) {
+                transition = this._firstAvailable(this._findTransitionsFromState(this._activeStateName), null);
+                transition = this._firstAvailable(this._findTransitionsFromState(this._previousStateName), transition);
+                transition = this._firstAvailable(this._findTransitionsFromState(ANIM_STATE_ANY), transition);
+            }
+        }
+        if (transition != null) {
+            if (transition._to == ANIM_STATE_END) {
+                AnimTransition startTransition = this._findTransitionsFromState(ANIM_STATE_START)[0];
+                transition._to = startTransition._to;
+            }
+            return transition;
+        }
+        return null;
+    }
+
+    void updateStateFromTransition(AnimTransition transition) {
+        // with a source, transition from the active state whatever the source (the previous, active or ANY
+        // state); otherwise the previous state is cleared
+        string? previous = null;
+        if (present(transition._from)) {
+            previous = this._activeStateName;
+        }
+        this._previousStateName = previous;
+        this._activeStateName = transition._to;
+        // the new active state's duration is recalculated from its animations
+        this._activeStateDurationDirty = true;
+
+        // turn off the triggers this transition required
+        for (AnimTransitionCondition condition of transition._conditions) {
+            JsValue parameter = this._findParameter(condition.parameterName);
+            if (parameter.type === ANIM_PARAMETER_TRIGGER) {
+                this._consumeTrigger(condition.parameterName);
+            }
+        }
+
+        if (this._findState(this._previousStateName) != null) {
+            if (!this._isTransitioning) {
+                this._transitionPreviousStates = [];
+            }
+            // record the source state of the transition
+            this._transitionPreviousStates.push(new PreviousState(this._previousStateName as JsValue as string, 1.0));
+
+            // a transition taken during another one reweights the earlier sources by the progress through it
+            float progress = if (this._totalTransitionTime != 0.0) {
+                this._currTransitionTime / this._totalTransitionTime
+            } else {
+                1.0
+            };
+            float interpolatedTime = progress.min(1.0);
+            PreviousState[] previousStates = this._transitionPreviousStates;
+            int last = previousStates.length - 1;
+            for (int i = 0; i < previousStates.length; ++i) {
+                PreviousState previous = previousStates[i];
+                if (!this._isTransitioning) {
+                    previous.weight = 1.0;
+                } else if (i != last) {
+                    previous.weight *= (1.0 - interpolatedTime);
+                } else {
+                    previous.weight = interpolatedTime;
+                }
+                AnimState state = this._findState(previous.name) as JsValue as AnimState;
+                // the clips of previous states are renamed by their position in the list, to tell apart the clips
+                // of one state added during different transitions
+                AnimNode[] animations = state._animationList;
+                for (int j = 0; j < animations.length; ++j) {
+                    AnimNode animation = animations[j];
+                    string clipName = previous.clipName(j, animation, i);
+                    AnimClip? found = this._animEvaluator.findClip(clipName);
+                    AnimClip clip = if (found != null) { found } else {
+                        this._animEvaluator.findClip(animation._name) as JsValue as AnimClip
+                    };
+                    if (found == null) {
+                        clip._name = clipName;
+                    }
+                    // pause the clips of older previous states to reduce their cost
+                    if (i != last) {
+                        clip.pause();
+                    }
+                }
+            }
+        }
+
+        this._isTransitioning = true;
+        this._totalTransitionTime = transition._time;
+        this._currTransitionTime = 0.0;
+        this._interruption = transition._interruption;
+
+        AnimState activeState = this._active();
+        float offset = transition._transitionOffset ?? 0.0;
+        bool hasTransitionOffset = offset > 0.0 && offset < 1.0;
+
+        // the time in the new state starts at 0, or at the transition offset into its timeline
+        float timeInState = 0.0;
+        if (hasTransitionOffset) {
+            timeInState = timelineDuration(activeState) * offset;
+        }
+        this._timeInState = timeInState;
+        this._timeInStateBefore = timeInState;
+
+        // add a clip to the evaluator for each animation of the new state
+        AnimNode[] animations = activeState._animationList;
+        for (int i = 0; i < animations.length; ++i) {
+            AnimNode animation = animations[i];
+            AnimClip? found = this._animEvaluator.findClip(animation._name);
+            AnimClip clip = if (found != null) { found } else { this._newClip(activeState, animation) };
+            if (found != null) {
+                clip.reset();
+            }
+            if (transition._time > 0.0) {
+                clip._blendWeight = 0.0;
+            } else {
+                clip._blendWeight = normalizedWeight(animation);
+            }
+            clip.play();
+            if (hasTransitionOffset) {
+                setClipTime(clip, timelineDuration(activeState) * offset);
+            } else {
+                float startTime = if (activeState._speed >= 0.0) { 0.0 } else { this._activeDuration() };
+                setClipTime(clip, startTime);
+            }
+        }
+    }
+
+    AnimClip _newClip(AnimState activeState, AnimNode animation) {
+        float animationSpeed = nodeSpeed(animation);
+        float speed = if (isFinite(animationSpeed)) { animationSpeed } else { activeState._speed };
+        AnimClip clip = new AnimClip(nodeTrack(animation), this._timeInState, speed, true, activeState._loop,
+            this._eventHandler);
+        clip._name = animation._name;
+        this._animEvaluator.addClip(clip);
+        return clip;
+    }
+
+    // Moves to the state, through its transition from the active state when the graph has one, otherwise at once.
+    void _transitionToState(string newStateName) {
+        if (this._findState(newStateName) == null) {
+            return;
+        }
+        AnimTransition? transition = this._findTransition(this._activeStateName, newStateName);
+        if (transition != null) {
+            this.updateStateFromTransition(transition);
+        } else {
+            this._animEvaluator.removeClips();
+            this.updateStateFromTransition(new AnimTransition(object { from: null, to: newStateName }));
+        }
+    }
+
+    // `speed` and `loop` are left unchanged when absent.
+    void assignAnimation(string pathString, AnimTrack animTrack, float? speed = null, bool? loop = null) {
+        string[] path = pathString.split(".");
+        string name = path[0];
+        AnimState? found = this._findState(name);
+        AnimState state = if (found != null) { found } else { this._addState(name, speed) };
+        state.addAnimation(path, animTrack);
+        this._animEvaluator.updateClipTrack(state._name, animTrack);
+        if (speed != null) {
+            state._speed = speed;
+        }
+        if (loop != null) {
+            state._loop = loop;
+        }
+
+        if (!this._playing && this._activate && playable(this)) {
+            this.play();
+        }
+
+        // a new animation changes the active state's duration
+        this._activeStateDurationDirty = true;
+    }
+
+    AnimState _addState(string name, float? speed) {
+        AnimState state = if (speed != null) {
+            new AnimState(this as JsValue, name, speed)
+        } else {
+            new AnimState(this as JsValue, name)
+        };
+        this._states[name] = state;
+        this._stateNames.push(name);
+        return state;
+    }
+
+    bool removeNodeAnimations(string nodeName) {
+        if (ANIM_CONTROL_STATES.indexOf(nodeName) != -1) {
+            return false;
+        }
+        AnimState? state = this._findState(nodeName);
+        if (state == null) {
+            debugError("Attempting to unassign animation tracks from a state that does not exist.", nodeName as JsValue);
+            return false;
+        }
+        state._animationList = [];
+        state._updateHasAnimations();
+        return true;
+    }
+
+    void play(string? stateName = null) {
+        if (present(stateName)) {
+            this._transitionToState(stateName as JsValue as string);
+        }
+        this._playing = true;
+    }
+
+    void pause() {
+        this._playing = false;
+    }
+
+    void reset() {
+        this._previousStateName = null;
+        this._activeStateName = ANIM_STATE_START;
+        this._playing = false;
+        this._currTransitionTime = 1.0;
+        this._totalTransitionTime = 1.0;
+        this._isTransitioning = false;
+        this._timeInState = 0.0;
+        this._timeInStateBefore = 0.0;
+        this._animEvaluator.removeClips();
+    }
+
+    void rebind() {
+        this._animEvaluator.rebind();
+    }
+
+    void update(float deltaTime) {
+        if (!this._playing) {
+            return;
+        }
+        float dt = deltaTime;
+        // advance the time when looping or when the active state has not reached the end of its duration
+        if (this._active()._loop || this._timeInState < this._activeDuration()) {
+            float timeScale = this._timeScale();
+            this._timeInStateBefore = this._timeInState;
+            this._timeInState += dt * timeScale;
+            // a non looping state stops at its duration; the frame is shortened to the real time it took to get
+            // there (the time in state advances at the time scale)
+            if (!this._active()._loop && this._timeInState > this._activeDuration()) {
+                this._timeInState = this._activeDuration();
+                dt = (this._activeDuration() - this._timeInStateBefore) / timeScale;
+            }
+        }
+
+        // take a transition when one is available from the active state
+        AnimTransition? transition = this._findTransition(this._activeStateName);
+        if (transition != null) {
+            this.updateStateFromTransition(transition);
+        }
+
+        if (this._isTransitioning) {
+            this._currTransitionTime += dt;
+            if (this._currTransitionTime <= this._totalTransitionTime) {
+                float interpolatedTime = if (this._totalTransitionTime != 0.0) {
+                    this._currTransitionTime / this._totalTransitionTime
+                } else {
+                    1.0
+                };
+                // the previous states' animations are weighted by (1 - interpolatedTime)
+                PreviousState[] previousStates = this._transitionPreviousStates;
+                for (int i = 0; i < previousStates.length; ++i) {
+                    PreviousState previous = previousStates[i];
+                    AnimState state = this._findState(previous.name) as JsValue as AnimState;
+                    float stateWeight = previous.weight;
+                    AnimNode[] animations = state._animationList;
+                    for (int j = 0; j < animations.length; ++j) {
+                        AnimNode animation = animations[j];
+                        AnimClip? clip = this._animEvaluator.findClip(previous.clipName(j, animation, i));
+                        if (clip != null) {
+                            clip._blendWeight = (1.0 - interpolatedTime) * normalizedWeight(animation) * stateWeight;
+                        }
+                    }
+                }
+                // the active state's animations are weighted by interpolatedTime
+                AnimNode[] animations = this._active()._animationList;
+                for (int i = 0; i < animations.length; ++i) {
+                    AnimNode animation = animations[i];
+                    AnimClip clip = this._animEvaluator.findClip(animation._name) as JsValue as AnimClip;
+                    clip._blendWeight = interpolatedTime * normalizedWeight(animation);
+                }
+            } else {
+                this._isTransitioning = false;
+                // the transition has ended: remove the previous states' clips from the evaluator
+                int activeClips = this._active()._animationList.length;
+                int totalClips = this._animEvaluator._clips.length;
+                for (int i = 0; i < totalClips - activeClips; ++i) {
+                    this._animEvaluator.removeClip(0);
+                }
+                this._transitionPreviousStates = [];
+                // and weight the active state's clips so they sum to 1
+                this._setActiveWeights(false);
+            }
+        } else {
+            AnimState state = this._active();
+            if (!isLeaf(state._blendTree as JsValue as AnimNode)) {
+                this._setActiveWeights(true);
+            }
+        }
+        this._animEvaluator.update(dt, this._active()._hasAnimations);
+    }
+
+    // Sets each active state clip's weight to its animation's normalized weight, and with `sync` its speed to
+    // the animation's when the animation's tree synchronizes its children.
+    void _setActiveWeights(bool sync) {
+        AnimNode[] animations = this._active()._animationList;
+        for (int i = 0; i < animations.length; ++i) {
+            AnimNode animation = animations[i];
+            AnimClip? clip = this._animEvaluator.findClip(animation._name);
+            if (clip != null) {
+                clip._blendWeight = normalizedWeight(animation);
+                if (sync && (animation._parent as JsValue as AnimBlendTree)._syncAnimations) {
+                    setClipSpeed(clip, nodeSpeed(animation));
+                }
+            }
+        }
+    }
+}
+export constructor AnimController;
+
+// Whether every state has all its animations assigned.
+bool playable(AnimController controller) {
+    bool result = true;
+    for (string name of controller._stateNames) {
+        if (!isPlayable(controller._findState(name) as JsValue as AnimState)) {
+            result = false;
+        }
+    }
+    return result;
+}
+
+// The `activeStateCurrentTime` setter: moves the time in state and the active state's clips to the time.
+void setActiveStateCurrentTime(AnimController controller, float time) {
+    controller._timeInStateBefore = time;
+    controller._timeInState = time;
+    AnimNode[] animations = controller._active()._animationList;
+    for (int i = 0; i < animations.length; ++i) {
+        AnimClip? clip = controller._animEvaluator.findClip(animations[i]._name);
+        if (clip != null) {
+            setClipTime(clip, time);
+        }
+    }
+}
+
+getter(AnimController as JsValue, "animEvaluator", (this AnimController self) => self._animEvaluator);
+accessor(AnimController as JsValue, "activeState",
+    (this AnimController self) => self._findState(self._activeStateName),
+    (this AnimController self, string stateName) => { self._activeStateName = stateName; });
+getter(AnimController as JsValue, "activeStateName", (this AnimController self) => self._activeStateName);
+getter(AnimController as JsValue, "activeStateAnimations", (this AnimController self) => self._active()._animationList);
+accessor(AnimController as JsValue, "previousState",
+    (this AnimController self) => self._findState(self._previousStateName),
+    (this AnimController self, string? stateName) => { self._previousStateName = stateName; });
+getter(AnimController as JsValue, "previousStateName", (this AnimController self) => self._previousStateName);
+getter(AnimController as JsValue, "playable", (this AnimController self) => playable(self));
+accessor(AnimController as JsValue, "playing",
+    (this AnimController self) => self._playing,
+    (this AnimController self, bool value) => { self._playing = value; });
+getter(AnimController as JsValue, "activeStateProgress",
+    (this AnimController self) => self._getActiveStateProgressForTime(self._timeInState));
+getter(AnimController as JsValue, "activeStateDuration", (this AnimController self) => self._activeDuration());
+accessor(AnimController as JsValue, "activeStateCurrentTime",
+    (this AnimController self) => self._timeInState,
+    (this AnimController self, float time) => { setActiveStateCurrentTime(self, time); });
+getter(AnimController as JsValue, "transitioning", (this AnimController self) => self._isTransitioning);
+getter(AnimController as JsValue, "transitionProgress",
+    (this AnimController self) => self._currTransitionTime / self._totalTransitionTime);
+getter(AnimController as JsValue, "states", (this AnimController self) => self._stateNames);
+getter(AnimController as JsValue, "_activeStateTimeScale", (this AnimController self) => self._timeScale());
+// Tests read and set the interruption source by its public string.
+accessor(AnimController as JsValue, "_transitionInterruptionSource",
+    (this AnimController self) => animInterruptionAbi(self._interruption),
+    (this AnimController self, string source) => {
+        self._interruption = animInterruptionFrom(source) ?? AnimInterruption.None;
+    });
