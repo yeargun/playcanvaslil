@@ -141,7 +141,17 @@ export constructor SingleContactResult;
 export constructor SpriteAnimationClip;
 export constructor ZoneComponent;
 export constructor ZoneComponentSystem;
-// framework: no public names yet
+// framework internals kept out of the package: AnimCache, AnimTargetValue, findAvailableLocale, getLang, getPluralFn, replaceLang
+import { AnimClip, AnimCurve, AnimData, AnimEvaluator, AnimEvents, AnimSnapshot, AnimTarget, AnimTrack } from "./framework/index.lil";
+export { AnimClip, AnimCurve, AnimData, AnimEvaluator, AnimEvents, AnimSnapshot, AnimTarget, AnimTrack };
+export constructor AnimClip;
+export constructor AnimCurve;
+export constructor AnimData;
+export constructor AnimEvaluator;
+export constructor AnimEvents;
+export constructor AnimSnapshot;
+export constructor AnimTarget;
+export constructor AnimTrack;
 import { Keyboard, KeyboardEvent } from "./extras/index.lil";
 export { Keyboard, KeyboardEvent };
 export constructor Keyboard;
