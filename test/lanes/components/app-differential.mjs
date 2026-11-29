@@ -11,18 +11,19 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { laneOf, laneStatus } from '../../../scripts/lib/lanes.mjs';
+import { laneStatus } from '../../../scripts/lib/lanes.mjs';
 import { exportNames } from '../../../scripts/lib/export-names.mjs';
 
 const root = resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 const engine = join(root, 'upstream/engine');
 
-// The same redirect set as `node scripts/test-upstream.mjs --lane components --also <also>`.
+// The same redirect set as `node scripts/lanes/components/test.mjs --also <also>`: every converted file in
+// PORT_STATUS.md (the lane imports other lanes' native classes) plus this lane's.
 function redirectFiles(build, also) {
     const files = [];
     for (const line of readFileSync(join(root, 'PORT_STATUS.md'), 'utf8').split('\n')) {
         const m = line.match(/^\| `([^`]+)` \| \d \| [\d,]+ \| (converted|verified) \|/);
-        if (m && laneOf(m[1]) === 'integrator') files.push(m[1]);
+        if (m) files.push(m[1]);
     }
     for (const [f, v] of laneStatus(root, 'components')) if (v.status !== 'todo' && !files.includes(f)) files.push(f);
     const built = exportNames(build);
