@@ -1,0 +1,49 @@
+// Test-only entry for effect-leaves-diff.mjs and benchmarks/lanes/extras/sky-noise.mjs: the dynamic sky noise, the
+// SMAA lookup and the texture renderer shaders, which no barrel publishes (they are internals of effects and of
+// TextureRenderer). Built by the test into .tmp/lanes/effect-leaves-internal/.
+import {
+  DynamicSkyNoise, getDynamicSkyNoise, noiseHash, valueNoise, fractalNoise, cellularNoise, noiseHash3,
+  cellularLattice, gradientLattice, cellularNoise3, gradientNoise3, cloudChannels, noiseTexels, ValueRange, shapeValues,
+  detailValues, volumeLayers
+} from "../../../src/extras/effects/dynamic-sky/dynamic-sky-noise.lil";
+import { SmaaLookupTextures, createSmaaLookupTextures, getSmaaLookupData } from "../../../src/extras/effects/smaa/smaa-lookup.lil";
+import { textureShaderDesc, sceneDepthShaderDesc } from "../../../src/extras/renderers/texture-renderer-shaders.lil";
+import { Texture } from "../../../src/graphics/texture.lil";
+
+export {
+  noiseHash, valueNoise, fractalNoise, cellularNoise, noiseHash3, cellularLattice, gradientLattice, cellularNoise3,
+  gradientNoise3, textureShaderDesc, sceneDepthShaderDesc
+};
+export constructor Texture;
+
+// The noise of a device as upstream's getter-shaped object, for the test to drive like upstream's.
+export JsValue skyNoise(JsValue device) {
+  DynamicSkyNoise noise = getDynamicSkyNoise(device);
+  return object {
+    cloudMap: () => noise.cloudMap() as JsValue,
+    shapeMap: () => noise.shapeMap() as JsValue,
+    detailMap: () => noise.detailMap() as JsValue,
+    destroy: () => noise.destroy()
+  };
+}
+
+export JsValue smaaLookupData() {
+  return getSmaaLookupData() as JsValue;
+}
+
+export JsValue smaaLookupTextures(JsValue device) {
+  SmaaLookupTextures lookup = createSmaaLookupTextures(device);
+  return object { area: lookup.area as JsValue, search: lookup.search as JsValue, ready: lookup.ready };
+}
+
+// The RGBA8 texels of the cloud noise at another size, with any channels equalized.
+export Uint8Array cloudTexels(int size, int equalizeMask) {
+  return noiseTexels(cloudChannels(size), size * size, equalizeMask);
+}
+
+// The R8 layers of the shape (or detail) noise volume at another size, with the value range found.
+export JsValue volumeTexels(bool shape, int size) {
+  Float32Array values = new Float32Array(size * size * size);
+  ValueRange range = if (shape) { shapeValues(values, size) } else { detailValues(values, size) };
+  return object { min: range.min, max: range.max, layers: volumeLayers(values, size, range) };
+}

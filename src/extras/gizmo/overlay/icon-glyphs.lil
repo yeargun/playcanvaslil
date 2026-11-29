@@ -1,0 +1,39 @@
+// Port of src/extras/gizmo/overlay/icon-glyphs.js (playcanvas v2.24.3): the glyph of each overlay icon, named for the
+// component it marks, as SVG content in a 24 by 24 CSS pixel box centered on the origin, y down. The glyphs are
+// stroked white, 1.6 pixels wide, and drawn in the theme color by their alpha. An entity with several of the
+// components shows the first glyph in OVERLAY_ICONS order.
+
+export enum OverlayIcon: int { Camera, Light, AudioListener, Sound, ParticleSystem, Anim, Animation, Script }
+
+export const OverlayIcon[] OVERLAY_ICONS = [OverlayIcon.Camera, OverlayIcon.Light, OverlayIcon.AudioListener, OverlayIcon.Sound, OverlayIcon.ParticleSystem, OverlayIcon.Anim, OverlayIcon.Animation, OverlayIcon.Script];
+
+// the glyph of the anim and animation components
+const string PLAY = "\n        <circle r=\"9\"/>\n        <path d=\"M-2.5 -4.5L4.5 0L-2.5 4.5Z\" fill=\"white\" stroke=\"none\"/>";
+
+// The name of an icon, as upstream's glyph key.
+export string iconName(OverlayIcon icon) {
+  return match (icon) {
+    OverlayIcon.Camera => "camera",
+    OverlayIcon.Light => "light",
+    OverlayIcon.AudioListener => "audiolistener",
+    OverlayIcon.Sound => "sound",
+    OverlayIcon.ParticleSystem => "particlesystem",
+    OverlayIcon.Anim => "anim",
+    OverlayIcon.Animation => "animation",
+    OverlayIcon.Script => "script"
+  };
+}
+
+// The SVG content of an icon.
+export string iconGlyph(OverlayIcon icon) {
+  return match (icon) {
+    OverlayIcon.Camera => "\n        <rect x=\"-8\" y=\"-5\" width=\"11\" height=\"10\"/>\n        <path d=\"M4 0L9 -4V4Z\" fill=\"white\" stroke=\"none\"/>",
+    OverlayIcon.Light => "\n        <circle r=\"4.5\" fill=\"white\" stroke=\"none\"/>\n        <path d=\"M7.5 0H10.5M-7.5 0H-10.5M0 7.5V10.5M0 -7.5V-10.5\n                 M5.303 5.303L7.425 7.425M-5.303 5.303L-7.425 7.425\n                 M5.303 -5.303L7.425 -7.425M-5.303 -5.303L-7.425 -7.425\"/>",
+    OverlayIcon.AudioListener => "\n        <path d=\"M-3 -1V-5A3 3 0 0 1 3 -5V-1A3 3 0 0 1 -3 -1Z\"/>\n        <path d=\"M-6 -1A6 6 0 0 0 6 -1M0 5V8.5M-4 8.5H4\"/>",
+    OverlayIcon.Sound => "\n        <path d=\"M-7.5 -3H-4L0.5 -7V7L-4 3H-7.5Z\" stroke-linejoin=\"round\"/>\n        <path d=\"M2.75 -2.681A3.5 3.5 0 0 1 2.75 2.681M5 -5.362A7 7 0 0 1 5 5.362\" stroke-linecap=\"round\"/>",
+    OverlayIcon.ParticleSystem => "\n        <g fill=\"white\" stroke=\"none\">\n            <circle r=\"3.2\"/>\n            <circle cy=\"-7.5\" r=\"2.2\"/>\n            <circle cx=\"-6.495\" cy=\"-3.75\" r=\"1.6\"/>\n            <circle cx=\"-6.495\" cy=\"3.75\" r=\"2.2\"/>\n            <circle cy=\"7.5\" r=\"1.6\"/>\n            <circle cx=\"6.495\" cy=\"3.75\" r=\"2.2\"/>\n            <circle cx=\"6.495\" cy=\"-3.75\" r=\"1.6\"/>\n        </g>",
+    OverlayIcon.Anim => PLAY,
+    OverlayIcon.Animation => PLAY,
+    OverlayIcon.Script => "\n        <path d=\"M-4.5 -5.5L-10 0L-4.5 5.5M4.5 -5.5L10 0L4.5 5.5M1.8 -8L-1.8 8\"/>"
+  };
+}

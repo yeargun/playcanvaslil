@@ -1,0 +1,28 @@
+// Port of src/extras/gizmo/pool.js (playcanvas v2.24.3): records reused across frames, taken in order each frame
+// and created as needed. A subclass overrides `next` to prepare the record it hands out.
+export sealed class Pool<T> {
+  // The records created so far.
+  T[] items = [];
+  // The number of records taken this frame.
+  int count = 0;
+  func()->T create;
+
+  init(func()->T create) {
+    this.create = create;
+  }
+
+  // The next record.
+  virtual T next() {
+    // a count past the end (the records were dropped mid-frame) creates a record too
+    T item;
+    if (this.count < this.items.length) {
+      item = this.items[this.count];
+    } else {
+      func()->T make = this.create;
+      item = make();
+      this.items.push(item);
+    }
+    this.count++;
+    return item;
+  }
+}
