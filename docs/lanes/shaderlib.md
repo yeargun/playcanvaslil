@@ -321,3 +321,25 @@ Workarounds for C3–C5 are in the converted leaves; each goes away when the lan
   because single-file delivery hoists foreign imports and refused them after source initializers. The test loader
   now resolves what the bundle's upstream externals import to the upstream originals (they otherwise cycle back
   into the half-evaluated bundle: TDZ on `SEMANTIC_POSITION`). Full suite green with 93 files redirected.
+- **29 Nov, round 4: not merged.** `lane/shaderlib` `9978fdc` on top of `main` (with `lane/graphics` merged)
+  builds and loads, but the full upstream suite loses 91 tests and 3 go missing (`directional-shadow-cull-requests`
+  23, `directional-shadow-bounds` 8, `clipping-planes` 4, `camera-after-passes` 3, `mesh-instance-scope-parameters`,
+  `frame-pass-camera-frame`). All fail as `ShaderPass.get(device).getByIndex(pass)` → `undefined` inside upstream
+  `ShaderUtils.getCoreDefines` (from `StandardMaterial`/`ShaderMaterial.getShaderVariant`). Cause: two copies of
+  converted modules. `src/shaderlib/upstream.lil` now imports `scene/graphics/env-lighting.js` and
+  `scene/renderer/view-textures.js` as externals; everything they import transitively loads as upstream originals
+  (in the published package too, not only in tests), and that closure holds 27 modules already converted on `main`
+  (`scene/shader-pass.js`, `shader-lib/get-program-library.js`, `chunk-utils.js`, `core/math/*`, ...), so there
+  are two `ShaderPass` registries. Rule from now on: **an external upstream import must not reach a converted
+  module that has identity** (registries, caches, classes users `instanceof`). Measure with the closure script in
+  round 4's notes (`git show main:docs/design.md`, "External closures"). Fix one of:
+  1. Drop the `EnvLighting` / `isViewTexture` / `getViewTextures` externals: take them through a callback the
+     scene lane's code installs, or ask scene (owner of both files) to convert them first.
+  2. Until then keep the code that needs them out of the barrel.
+  Then run the full suite on the whole package (`npm run build:lane shaderlib && npm run test:lane shaderlib`), not
+  only the leaves entry, and commit a green tip. Graphics' native `device-cache`, `blend-state`, `depth-state`,
+  `debug-graphics`, `shader-definition-utils` are on `main` now: switch those imports in `upstream.lil` to them.
+  **Size is also the worst row of the package**: ours +12,628 / 4,213 / 3,598 vs best original +6,720 / 2,504 / 2,206 (ratio 1.879 / 1.683 / 1.631) (measured on round 3's
+  barrel, 4 public names over core/math). Per the never-worse rule this lane fixes the loss before converting
+  more: rebuild the row with `node scripts/size-groups.mjs lane-shaderlib` and attribute the bytes (externals
+  pulled in, accessor installs, chunk tables).

@@ -1,0 +1,67 @@
+// Port of src/platform/graphics/webgl/webgl-buffer.js (playcanvas v2.24.3).
+import { defAccessor, defMethod, globalThis } from "../../host.lil";
+import { BUFFER_DYNAMIC, BUFFER_GPUDYNAMIC, BUFFER_STATIC, BUFFER_STREAM } from "../../constants/graphics.lil";
+
+export class WebglBuffer {
+  JsValue bufferId = null;
+  JsValue uploadView = null;
+
+  init() {}
+
+  void destroy(JsValue device) {
+    this.uploadView = null;
+    if (this.bufferId.truthy()) {
+      device.gl.deleteBuffer(this.bufferId);
+      this.bufferId = null;
+    }
+  }
+
+  void loseContext() {
+    this.bufferId = null;
+  }
+
+  void unlockBuffer(JsValue device, int usage, int target, JsValue storage, JsValue byteOffset = undefined, JsValue byteLength = undefined) {
+    JsValue gl = device.gl;
+    int bOff = if (byteOffset === undefined) { 0 } else { byteOffset as int };
+    int storageByteLength = storage.byteLength as int;
+    int bLen = if (byteLength === undefined) { storageByteLength - bOff } else { byteLength as int };
+
+    JsValue backingBuf = if (storage.buffer !== undefined && storage.buffer !== null) { storage.buffer } else { storage };
+    if (this.uploadView.truthy() && this.uploadView.buffer !== backingBuf) {
+      this.uploadView = null;
+    }
+
+    if (!this.bufferId.truthy()) {
+      int glUsage = 0;
+      if (usage == BUFFER_STATIC) glUsage = gl.STATIC_DRAW as int;
+      else if (usage == BUFFER_DYNAMIC) glUsage = gl.DYNAMIC_DRAW as int;
+      else if (usage == BUFFER_STREAM) glUsage = gl.STREAM_DRAW as int;
+      else if (usage == BUFFER_GPUDYNAMIC) glUsage = gl.DYNAMIC_COPY as int;
+
+      this.bufferId = gl.createBuffer();
+      gl.bindBuffer(target, this.bufferId);
+      gl.bufferData(target, storage, glUsage);
+    } else {
+      gl.bindBuffer(target, this.bufferId);
+      if (bOff == 0 && bLen == storageByteLength) {
+        gl.bufferSubData(target, 0, storage);
+      } else {
+        int offset = if (storage.byteOffset !== undefined && storage.byteOffset !== null) { storage.byteOffset as int } else { 0 };
+        JsValue view = this.uploadView;
+        if (!view.truthy() || view.buffer !== backingBuf || (view.byteOffset as int) != offset || (view.byteLength as int) != storageByteLength) {
+          JsValue u8Ctor = globalThis.Uint8Array;
+          view = new u8Ctor(backingBuf, offset, storageByteLength);
+          this.uploadView = view;
+        }
+        gl.bufferSubData(target, bOff, view, bOff, bLen);
+      }
+    }
+  }
+}
+export constructor WebglBuffer;
+
+JsValue wbProto = (WebglBuffer as JsValue).prototype;
+defAccessor(wbProto, "initialized", (this WebglBuffer self) => self.bufferId.truthy());
+defMethod(wbProto, "unlock", (this WebglBuffer self, JsValue device, int usage, int target, JsValue storage, JsValue byteOffset = undefined, JsValue byteLength = undefined) => {
+  self.unlockBuffer(device, usage, target, storage, byteOffset, byteLength);
+});

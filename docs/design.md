@@ -138,3 +138,25 @@ Each decision with the measurement behind it. Newest last.
   1.088 and 1.077. The original subset also contains the five upstream graphics files that our bundle leaves
   external, so the real gap is wider. Next: attribute bytes per module (`npm run analyze`) and fix the largest
   contributors (accessor/static installs, compiler issues C3/C4 in shaderlib; `publishNames` tables).
+
+## 2026-11-29 · Round 4: graphics merge, external closures, test entry
+
+- **Merged** graphics `0c5027c` (52 files native: render state, device cache, scope/version, vertex format, render
+  target, storage buffer, null and webgl leaves, shader chunks, shader definition utils). `src/shaderlib/upstream.lil`
+  now takes `DeviceCache` and `ShaderDefinitionUtils` from the native graphics modules. Merge fixes: framework's
+  `i18n/utils.lil` uses a native `isInteger` (`n % 1.0 == 0.0`) instead of an `extern Number` contract (the compiler
+  allows one contract per global). `[policy.resources] logical_work` raised to 2e10 for the larger package.
+- **External closures.** Every upstream module the bundle imports as an external loads its own imports, transitively,
+  as upstream originals. A converted module inside that closure then exists twice: two registries, two classes for
+  `instanceof`, two `Debug`s. `npm run external-closure` lists, for each external, the converted modules its closure
+  holds (exit 1 when any). Now: 3 externals (`shader.js`, `uniform-buffer-format.js`, `bind-group-format.js`), 34
+  converted copies, all identity-free leaves (constants, Debug, math, shader chunks, platform) except `Debug`.
+  Rule: **an external may not reach a converted module with identity** (registries, caches, classes users test with
+  `instanceof`). Shaderlib `9978fdc` broke it (`env-lighting.js`, `view-textures.js` reach `ShaderPass`: two
+  registries, 91 failing tests), so it was not merged.
+- **Extras not merged:** compiler issue 20 (sealed-dispatch tag binding declared after the subclass that assigns it).
+- **Size attribution** (`scripts/size-groups.mjs` → `reports/size-groups.json`): each entry section built on top of
+  core/math, ours vs best original lane per codec. Losing rows: shaderlib 1.88/1.68/1.63, scene 1.41/1.49/1.45,
+  core-shapes 1.19/1.23/1.18, framework 1.12/1.24/1.18, core-math (base) 1.10/1.15/1.13, core-events
+  1.09/1.17/1.16, extras 0.96/1.13/1.09, runtime utilities 1.09/1.07/1.03. Winning: constants 0.50/0.55/0.52,
+  components 0.99/1.01/0.98.

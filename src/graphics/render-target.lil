@@ -1,0 +1,596 @@
+// Port of src/platform/graphics/render-target.js (playcanvas v2.24.3).
+// Boolean flags packed into int _flags; origin and depthResolveMode stored as int enums internally.
+import { defAccessor } from "../host.lil";
+import { debugAssert, debugDeprecated, debugRemoved, debugError, debugTrace, debugWarn, debugWarnOnce } from "../core/debug.lil";
+import { TRACEID_RENDER_TARGET_ALLOC } from "../constants/core.lil";
+import {
+  DepthResolve, RenderTargetFlag,
+  DEPTHRESOLVE_MAX, DEPTHRESOLVE_MIN, DEPTHRESOLVE_SAMPLE0,
+  PIXELFORMAT_DEPTH, PIXELFORMAT_DEPTH16, PIXELFORMAT_DEPTHSTENCIL, PIXELFORMAT_R32F,
+  RENDERTARGET_ORIGIN_BOTTOM, RENDERTARGET_ORIGIN_NATIVE, RENDERTARGET_ORIGIN_TOP,
+  depthResolveAbi, depthResolveFrom, isMultisampleResolveCapablePixelFormat, isSrgbPixelFormat,
+  renderTargetFlagAbi
+} from "../constants/graphics.lil";
+import { popGpuMarker, pushGpuMarker } from "./debug-graphics.lil";
+import { calcLevelDimension } from "./texture-utils.lil";
+
+int nextId = 0;
+
+flags enum RtFlags: int {
+  Depth = 1,
+  Stencil = 2,
+  TransientColor = 4,
+  TransientDepth = 8,
+  FlipY = 16,
+  Mipmaps = 32
+}
+
+export class RenderTarget {
+  int id;
+  string name = "Untitled";
+  JsValue _device = undefined;
+  JsValue _colorBuffer = undefined;
+  JsValue _colorBuffers = undefined;
+  JsValue _depthBuffer = undefined;
+  JsValue _resolveBuffers = null;
+  JsValue _depthResolveBuffer = null;
+  int _flags = 0;
+  int _samples = 1;
+  bool autoResolve = true;
+  DepthResolve _depthResolveModeEnum = DepthResolve.Min;
+  int _layer = 0;
+  int _mipLevel = 0;
+  JsValue _width = undefined;
+  JsValue _height = undefined;
+  RenderTargetFlag _originEnum = RenderTargetFlag.OriginNative;
+  JsValue impl = undefined;
+
+  init(JsValue options = undefined) {
+    JsValue opts = if (options !== undefined && options !== null) { options } else { object {} };
+    debugAssert(!opts.isGraphicsDevice.truthy(), "RenderTarget constructor no longer accepts GraphicsDevice parameter.");
+    this.id = nextId;
+    nextId++;
+
+    JsValue device = undefined;
+    if (opts.colorBuffer.truthy() && opts.colorBuffer.device !== undefined && opts.colorBuffer.device !== null) {
+      device = opts.colorBuffer.device;
+    } else if (opts.colorBuffers.truthy() && opts.colorBuffers[0].truthy() && opts.colorBuffers[0].device !== undefined && opts.colorBuffers[0].device !== null) {
+      device = opts.colorBuffers[0].device;
+    } else if (opts.depthBuffer.truthy() && opts.depthBuffer.device !== undefined && opts.depthBuffer.device !== null) {
+      device = opts.depthBuffer.device;
+    } else {
+      device = opts.graphicsDevice;
+    }
+    debugAssert(device, "Failed to obtain the device, colorBuffer nor depthBuffer store it.");
+    this._device = device;
+
+    int maxSamples = device.maxSamples as int;
+    JsValue suppliedColorBuffers = undefined;
+    if (opts.colorBuffers !== undefined && opts.colorBuffers !== null) {
+      suppliedColorBuffers = opts.colorBuffers;
+    } else if (opts.colorBuffer.truthy()) {
+      JsValue arr = [];
+      arr.push(opts.colorBuffer);
+      suppliedColorBuffers = arr;
+    }
+
+    JsValue msColorBuffer = undefined;
+    if (suppliedColorBuffers !== undefined) {
+      int scLen = suppliedColorBuffers["length"] as int;
+      for (int i = 0; i < scLen; i++) {
+        JsValue cb = suppliedColorBuffers[i];
+        if (cb.truthy() && (cb.samples as int) > 1) {
+          msColorBuffer = cb;
+          break;
+        }
+      }
+    }
+    JsValue msDepthBuffer = undefined;
+    if (opts.depthBuffer.truthy() && opts.depthBuffer.samples !== undefined && opts.depthBuffer.samples !== null && (opts.depthBuffer.samples as int) > 1) {
+      msDepthBuffer = opts.depthBuffer;
+    }
+    JsValue msBuffer = if (msColorBuffer !== undefined) { msColorBuffer } else { msDepthBuffer };
+    bool explicitMsaa = msBuffer !== undefined;
+
+    if (explicitMsaa) {
+      this._samples = msBuffer.samples as int;
+      if (opts.samples !== undefined && (opts.samples as int) != this._samples) {
+        string rtName = if (opts.name !== undefined && opts.name !== null) { opts.name as string } else { msBuffer.name as string };
+        debugWarnOnce("RenderTarget '" + rtName + "': the samples option (" + opts.samples + ") does not match the multisampled buffer (" + this._samples + " samples); using the buffer's sample count.");
+      }
+    } else {
+      int reqSamples = if (opts.samples !== undefined && opts.samples !== null) { opts.samples as int } else { 1 };
+      this._samples = if (reqSamples < maxSamples) { reqSamples } else { maxSamples };
+      if (device.isWebGPU.truthy()) {
+        this._samples = if (this._samples > 1) { maxSamples } else { 1 };
+      }
+
+      if (this._samples > 1 && suppliedColorBuffers !== undefined) {
+        bool anyVol = false;
+        int scLen = suppliedColorBuffers["length"] as int;
+        for (int i = 0; i < scLen; i++) {
+          JsValue cb = suppliedColorBuffers[i];
+          if (cb.truthy() && cb.volume.truthy()) { anyVol = true; break; }
+        }
+        if (anyVol) {
+          string rtName = if (opts.name !== undefined && opts.name !== null) { opts.name as string } else { suppliedColorBuffers[0].name as string };
+          debugWarnOnce("RenderTarget '" + rtName + "': rendering to a volume texture does not support multisampling, the samples option is ignored.");
+          this._samples = 1;
+        }
+      }
+    }
+
+    this._colorBuffer = opts.colorBuffer;
+    if (opts.colorBuffer.truthy()) {
+      JsValue cbs = [];
+      cbs.push(opts.colorBuffer);
+      this._colorBuffers = cbs;
+    }
+
+    this._depthBuffer = opts.depthBuffer;
+    int layerOptsCount = (if (opts.face !== undefined) { 1 } else { 0 }) +
+      (if (opts.layer !== undefined) { 1 } else { 0 }) +
+      (if (opts.slice !== undefined) { 1 } else { 0 });
+    debugAssert(layerOptsCount <= 1, "When constructing RenderTarget, only one of the options face, layer and slice can be used.");
+    if (opts.slice !== undefined && opts.slice !== null) this._layer = opts.slice as int;
+    else if (opts.layer !== undefined && opts.layer !== null) this._layer = opts.layer as int;
+    else if (opts.face !== undefined && opts.face !== null) this._layer = opts.face as int;
+    else this._layer = 0;
+
+    bool hasDepth = false;
+    bool hasStencil = false;
+    if (this._depthBuffer.truthy()) {
+      int format = this._depthBuffer._format as int;
+      if (format == PIXELFORMAT_DEPTH || format == PIXELFORMAT_DEPTH16) {
+        hasDepth = true;
+      } else if (format == PIXELFORMAT_DEPTHSTENCIL) {
+        hasDepth = true;
+        hasStencil = true;
+      } else if (format == PIXELFORMAT_R32F && this._depthBuffer.device.isWebGPU.truthy() && this._samples > 1) {
+        hasDepth = true;
+      } else {
+        debugWarn("Incorrect depthBuffer format. Must be PIXELFORMAT_DEPTH or PIXELFORMAT_DEPTHSTENCIL");
+      }
+    } else {
+      hasDepth = if (opts.depth !== undefined && opts.depth !== null) { opts.depth.truthy() } else { true };
+      hasStencil = if (opts.stencil !== undefined && opts.stencil !== null) { opts.stencil.truthy() } else { false };
+    }
+
+    if (opts.colorBuffers.truthy()) {
+      debugAssert(!this._colorBuffers.truthy(), "When constructing RenderTarget and options.colorBuffers is used, options.colorBuffer must not be used.");
+      if (!this._colorBuffers.truthy()) {
+        this._colorBuffers = opts.colorBuffers.slice();
+        this._colorBuffer = opts.colorBuffers[0];
+      }
+    }
+
+    JsValue resolveOption = undefined;
+    if (opts.resolveBuffers !== undefined && opts.resolveBuffers !== null) {
+      resolveOption = opts.resolveBuffers;
+    } else if (opts.resolveBuffer !== undefined) {
+      JsValue arr = [];
+      arr.push(opts.resolveBuffer);
+      resolveOption = arr;
+    }
+    debugAssert(!(opts.resolveBuffers.truthy() && opts.resolveBuffer.truthy()), "When constructing RenderTarget and options.resolveBuffers is used, options.resolveBuffer must not be used.");
+    if (resolveOption.truthy()) {
+      if (explicitMsaa) {
+        this._resolveBuffers = resolveOption.slice();
+      } else {
+        JsValue cbName = if (this._colorBuffer.truthy()) { this._colorBuffer.name } else { undefined };
+        JsValue n = if (opts.name !== undefined && opts.name !== null) { opts.name } else { cbName };
+        debugError("RenderTarget '" + n + "': resolveBuffer(s) are only supported when the color buffers are multisampled textures. With a single-sampled colorBuffer and samples > 1, the colorBuffer itself is the resolve target. The resolve buffers are ignored.");
+      }
+    }
+
+    if (opts.depthResolveBuffer.truthy()) {
+      if (msDepthBuffer !== undefined) {
+        this._depthResolveBuffer = opts.depthResolveBuffer;
+      } else {
+        JsValue dbName = if (this._depthBuffer.truthy()) { this._depthBuffer.name } else { undefined };
+        JsValue n = if (opts.name !== undefined && opts.name !== null) { opts.name } else { dbName };
+        debugError("RenderTarget '" + n + "': depthResolveBuffer is only supported when the depthBuffer is a multisampled texture. The depth resolve buffer is ignored.");
+      }
+    }
+
+    this.autoResolve = if (opts.autoResolve !== undefined && opts.autoResolve !== null) { opts.autoResolve.truthy() } else { true };
+
+    JsValue chosenName = opts.name;
+    if (!chosenName.truthy() && this._colorBuffer.truthy()) chosenName = this._colorBuffer.name;
+    if (!chosenName.truthy() && this._depthBuffer.truthy()) chosenName = this._depthBuffer.name;
+    this.name = if (chosenName.truthy()) { chosenName as string } else { "Untitled" };
+
+    string drm = if (opts.depthResolveMode !== undefined && opts.depthResolveMode !== null) { opts.depthResolveMode as string } else { DEPTHRESOLVE_MIN };
+    this._setDepthResolveMode(drm);
+
+    if (explicitMsaa) {
+      if (this._colorBuffers.truthy()) {
+        int cbLen = this._colorBuffers["length"] as int;
+        for (int index = 0; index < cbLen; index++) {
+          JsValue cb = this._colorBuffers[index];
+          debugAssert((cb.samples as int) == this._samples,
+            "RenderTarget '" + this.name + "': all color buffers must have the same sample count, but color buffer " + index + " has " + cb.samples + " samples while " + this._samples + " are expected.", this);
+          int fmt = cb.format as int;
+          debugAssert(fmt != PIXELFORMAT_DEPTH && fmt != PIXELFORMAT_DEPTH16 && fmt != PIXELFORMAT_DEPTHSTENCIL,
+            "RenderTarget '" + this.name + "': a depth format texture cannot be used as a color buffer, use the depthBuffer option.", this);
+        }
+      }
+      if (this._resolveBuffers.truthy()) {
+        int rbLen = this._resolveBuffers["length"] as int;
+        for (int index = 0; index < rbLen; index++) {
+          JsValue rb = this._resolveBuffers[index];
+          if (!rb.truthy()) continue;
+          JsValue cb = if (this._colorBuffers.truthy()) { this._colorBuffers[index] } else { undefined };
+          debugAssert(cb, "RenderTarget '" + this.name + "': resolveBuffer at index " + index + " has no matching color buffer.", this);
+          if (!cb.truthy()) continue;
+          debugAssert((rb.samples as int) == 1,
+            "RenderTarget '" + this.name + "': resolveBuffer at index " + index + " must be single-sampled, but has " + rb.samples + " samples.", this);
+          debugAssert(rb.format === cb.format,
+            "RenderTarget '" + this.name + "': resolveBuffer at index " + index + " format does not match its color buffer format.", this);
+          debugAssert(rb.width === cb.width && rb.height === cb.height,
+            "RenderTarget '" + this.name + "': resolveBuffer at index " + index + " dimensions (" + rb.width + "x" + rb.height + ") do not match its color buffer (" + cb.width + "x" + cb.height + ").", this);
+          debugAssert(isMultisampleResolveCapablePixelFormat(cb.format as int),
+            "RenderTarget '" + this.name + "': color buffer format at index " + index + " cannot be hardware-resolved; omit the resolveBuffer and resolve in a shader using textureLoad.", this);
+        }
+      }
+      JsValue db = this._depthBuffer;
+      if (db.truthy()) {
+        debugAssert((db.samples as int) == this._samples,
+          "RenderTarget '" + this.name + "': the depth buffer must have the same sample count as the color buffers, but has " + db.samples + " samples while " + this._samples + " are expected.", this);
+        if ((db.samples as int) > 1) {
+          int fmt = db.format as int;
+          debugAssert(fmt == PIXELFORMAT_DEPTH || fmt == PIXELFORMAT_DEPTH16 || fmt == PIXELFORMAT_DEPTHSTENCIL,
+            "RenderTarget '" + this.name + "': a multisampled depthBuffer must use a depth format.", this);
+        }
+      }
+      JsValue drb = this._depthResolveBuffer;
+      if (drb.truthy() && db.truthy()) {
+        debugAssert((drb.samples as int) == 1,
+          "RenderTarget '" + this.name + "': depthResolveBuffer must be single-sampled, but has " + drb.samples + " samples.", this);
+        debugAssert((drb.format as int) == PIXELFORMAT_R32F,
+          "RenderTarget '" + this.name + "': depthResolveBuffer must use the PIXELFORMAT_R32F format.", this);
+        debugAssert(drb.width === db.width && drb.height === db.height,
+          "RenderTarget '" + this.name + "': depthResolveBuffer dimensions (" + drb.width + "x" + drb.height + ") do not match the depth buffer (" + db.width + "x" + db.height + ").", this);
+      }
+    }
+
+    bool transientSupported = device.supportsTransientAttachments.truthy();
+    bool reqTransientColor = opts.transientColor.truthy();
+    bool transientColor = reqTransientColor && transientSupported && this._samples > 1 && !explicitMsaa;
+    if (reqTransientColor && explicitMsaa) {
+      debugWarnOnce("RenderTarget '" + this.name + "' was created with transientColor and multisampled color buffers. A user-provided multisampled texture cannot be transient (memoryless); the transientColor flag is ignored.");
+    }
+    bool reqTransientDepth = opts.transientDepth.truthy();
+    bool transientDepth = reqTransientDepth && transientSupported && !this._depthBuffer.truthy();
+    if (reqTransientDepth && this._depthBuffer.truthy()) {
+      debugWarnOnce("RenderTarget '" + this.name + "' was created with both transientDepth and a depthBuffer. Transient depth applies to the engine-allocated depth buffer only and cannot be used with a provided depthBuffer; the transientDepth flag is ignored.");
+    }
+
+    if (opts.origin !== undefined) {
+      debugAssert(opts.origin === RENDERTARGET_ORIGIN_TOP || opts.origin === RENDERTARGET_ORIGIN_BOTTOM || opts.origin === RENDERTARGET_ORIGIN_NATIVE,
+        "RenderTarget '" + this.name + "': invalid origin option '" + opts.origin + "'.");
+      if (opts.flipY !== undefined) {
+        debugWarnOnce("RenderTarget '" + this.name + "': both 'origin' and 'flipY' options are specified, 'origin' takes precedence.");
+      }
+    }
+
+    bool flipY = false;
+    bool isWebGPU = device.isWebGPU.truthy();
+    if (opts.origin === RENDERTARGET_ORIGIN_TOP) {
+      flipY = !isWebGPU;
+      this._originEnum = RenderTargetFlag.OriginTop;
+    } else if (opts.origin === RENDERTARGET_ORIGIN_BOTTOM) {
+      flipY = isWebGPU;
+      this._originEnum = RenderTargetFlag.OriginBottom;
+    } else if (opts.origin === RENDERTARGET_ORIGIN_NATIVE) {
+      flipY = false;
+      this._originEnum = RenderTargetFlag.OriginNative;
+    } else {
+      if (opts.flipY !== undefined) {
+        debugDeprecated("RenderTarget \"flipY\" option is deprecated, use the \"origin\" option instead. Typical migration: flipY: !device.isWebGPU -> origin: RENDERTARGET_ORIGIN_TOP, flipY: device.isWebGPU -> origin: RENDERTARGET_ORIGIN_BOTTOM.");
+      }
+      flipY = opts.flipY.truthy();
+      this._originEnum = if (flipY) {
+        if (isWebGPU) { RenderTargetFlag.OriginBottom } else { RenderTargetFlag.OriginTop }
+      } else {
+        RenderTargetFlag.OriginNative
+      };
+    }
+
+    this._mipLevel = if (opts.mipLevel !== undefined && opts.mipLevel !== null) { opts.mipLevel as int } else { 0 };
+    if (this._mipLevel > 0 && explicitMsaa) {
+      debugError("Rendering to a mipLevel is not supported for multisampled color buffers (they have a single mip level). Ignoring mipLevel " + this._mipLevel + " for render target " + this.name);
+      this._mipLevel = 0;
+    }
+    if (this._mipLevel > 0 && hasDepth) {
+      debugError("Rendering to a mipLevel is not supported when render target uses a depth buffer. Ignoring mipLevel " + this._mipLevel + " for render target " + this.name, object {
+        renderTarget: this,
+        options: opts
+      });
+      this._mipLevel = 0;
+    }
+
+    bool mipmaps = opts.mipLevel === undefined;
+    this._flags = (if (hasDepth) { RtFlags.Depth.abi } else { 0 }) |
+      (if (hasStencil) { RtFlags.Stencil.abi } else { 0 }) |
+      (if (transientColor) { RtFlags.TransientColor.abi } else { 0 }) |
+      (if (transientDepth) { RtFlags.TransientDepth.abi } else { 0 }) |
+      (if (flipY) { RtFlags.FlipY.abi } else { 0 }) |
+      (if (mipmaps) { RtFlags.Mipmaps.abi } else { 0 });
+
+    this.evaluateDimensions();
+    this.validateMrt();
+    this.validateLayer();
+
+    this.impl = device.createRenderTargetImpl(this);
+
+    int mrtLen = if (this._colorBuffers.truthy()) { this._colorBuffers["length"] as int } else { 0 };
+    debugTrace(TRACEID_RENDER_TARGET_ALLOC, "Alloc: Id " + this.id + " " + this.name + ": " + this.getWidth() + "x" + this.getHeight() +
+      " [samples: " + this._samples + "]" +
+      (if (mrtLen > 0) { "[MRT: " + mrtLen + "]" } else { "" }) +
+      (if (this._colorBuffer.truthy()) { "[Color]" } else { "" }) +
+      (if (hasDepth) { "[Depth]" } else { "" }) +
+      (if (hasStencil) { "[Stencil]" } else { "" }) +
+      "[Layer:" + this._layer + "]");
+  }
+
+  void _setDepthResolveMode(string value) {
+    DepthResolve? parsed = depthResolveFrom(value);
+    debugAssert(parsed != null, "RenderTarget '" + this.name + "': invalid depthResolveMode '" + value + "'.", this);
+    if (parsed != null) {
+      this._depthResolveModeEnum = parsed;
+    }
+  }
+
+  int getWidth() {
+    if (this._width !== undefined && this._width !== null) return this._width as int;
+    return this._device.width as int;
+  }
+
+  int getHeight() {
+    if (this._height !== undefined && this._height !== null) return this._height as int;
+    return this._device.height as int;
+  }
+
+  void destroy() {
+    debugTrace(TRACEID_RENDER_TARGET_ALLOC, "DeAlloc: Id " + this.id + " " + this.name);
+    JsValue device = this._device;
+    if (device.truthy()) {
+      device.targets.delete(this);
+      if (device.renderTarget === this) {
+        device.setRenderTarget(null);
+      }
+      this.destroyFrameBuffers();
+    }
+  }
+
+  void destroyFrameBuffers() {
+    JsValue device = this._device;
+    if (device.truthy()) {
+      this.impl.destroy(device);
+    }
+  }
+
+  void destroyTextureBuffers() {
+    if (this._depthBuffer.truthy()) this._depthBuffer.destroy();
+    this._depthBuffer = null;
+
+    if (this._colorBuffers.truthy()) {
+      int len = this._colorBuffers["length"] as int;
+      for (int i = 0; i < len; i++) this._colorBuffers[i].destroy();
+    }
+    this._colorBuffers = null;
+    this._colorBuffer = null;
+
+    if (this._resolveBuffers.truthy()) {
+      int len = this._resolveBuffers["length"] as int;
+      for (int i = 0; i < len; i++) {
+        JsValue rb = this._resolveBuffers[i];
+        if (rb.truthy()) rb.destroy();
+      }
+    }
+    this._resolveBuffers = null;
+
+    if (this._depthResolveBuffer.truthy()) this._depthResolveBuffer.destroy();
+    this._depthResolveBuffer = null;
+  }
+
+  void resize(int width, int height) {
+    if (this._mipLevel > 0) {
+      debugWarn("Only a render target rendering to mipLevel 0 can be resized, ignoring.", this);
+      return;
+    }
+
+    if (this._depthBuffer.truthy()) this._depthBuffer.resize(width, height);
+    if (this._colorBuffers.truthy()) {
+      int len = this._colorBuffers["length"] as int;
+      for (int i = 0; i < len; i++) this._colorBuffers[i].resize(width, height);
+    }
+    if (this._resolveBuffers.truthy()) {
+      int len = this._resolveBuffers["length"] as int;
+      for (int i = 0; i < len; i++) {
+        JsValue rb = this._resolveBuffers[i];
+        if (rb.truthy()) rb.resize(width, height);
+      }
+    }
+    if (this._depthResolveBuffer.truthy()) this._depthResolveBuffer.resize(width, height);
+
+    if (this._width !== width || this._height !== height) {
+      this.destroyFrameBuffers();
+      JsValue device = this._device;
+      if (device.renderTarget === this) {
+        device.setRenderTarget(null);
+      }
+      this.evaluateDimensions();
+      this.validateMrt();
+      this.impl = device.createRenderTargetImpl(this);
+    }
+  }
+
+  void validateMrt() {
+    if (this._colorBuffers.truthy()) {
+      int len = this._colorBuffers["length"] as int;
+      if (len > 1) {
+        JsValue first = this._colorBuffers[0];
+        for (int i = 1; i < len; i++) {
+          JsValue cb = this._colorBuffers[i];
+          debugAssert(cb.width === first.width, "All render target color buffers must have the same width", this);
+          debugAssert(cb.height === first.height, "All render target color buffers must have the same height", this);
+          debugAssert(cb.cubemap === first.cubemap, "All render target color buffers must have the same cubemap setting", this);
+          debugAssert(cb.volume === first.volume, "All render target color buffers must have the same volume setting", this);
+          debugAssert(cb.arrayLength === first.arrayLength, "All render target color buffers must have the same arrayLength", this);
+        }
+      }
+    }
+  }
+
+  void validateLayer() {
+    int layer = this._layer;
+    bool layered = false;
+    int cbLen = if (this._colorBuffers.truthy()) { this._colorBuffers["length"] as int } else { 0 };
+    for (int i = 0; i <= cbLen; i++) {
+      JsValue buffer = if (i < cbLen) { this._colorBuffers[i] } else { this._depthBuffer };
+      if (!buffer.truthy()) continue;
+      if (buffer.volume.truthy()) {
+        debugAssert(buffer !== this._depthBuffer, "RenderTarget '" + this.name + "': a volume texture cannot be used as a depth buffer.", this);
+        layered = true;
+        int d = (buffer.depth as int) >> this._mipLevel;
+        if (d < 1) d = 1;
+        debugAssert(layer >= 0 && layer < d, "RenderTarget '" + this.name + "': depth slice " + layer + " is out of range for a volume texture with " + d + " depth slices.", this);
+      } else if (buffer.cubemap.truthy()) {
+        layered = true;
+        debugAssert(layer >= 0 && layer < 6, "RenderTarget '" + this.name + "': face " + layer + " is out of range for a cubemap.", this);
+      } else if (buffer.array.truthy()) {
+        layered = true;
+        int al = buffer.arrayLength as int;
+        debugAssert(layer >= 0 && layer < al, "RenderTarget '" + this.name + "': layer " + layer + " is out of range for a texture array with " + al + " layers.", this);
+      }
+    }
+    debugAssert(layer == 0 || layered, "RenderTarget '" + this.name + "': face / layer " + layer + " requires a cubemap, a 2D array or a volume texture color or depth buffer.", this);
+  }
+
+  int getLayer(JsValue texture) {
+    if (texture.truthy() && (texture.cubemap.truthy() || texture.array.truthy() || texture.volume.truthy())) {
+      return this._layer;
+    }
+    return 0;
+  }
+
+  void evaluateDimensions() {
+    JsValue buffer = if (this._colorBuffer !== undefined && this._colorBuffer !== null) { this._colorBuffer } else { this._depthBuffer };
+    if (buffer.truthy()) {
+      int w = buffer.width as int;
+      int h = buffer.height as int;
+      if (this._mipLevel > 0) {
+        w = calcLevelDimension(w, this._mipLevel);
+        h = calcLevelDimension(h, this._mipLevel);
+      }
+      this._width = w;
+      this._height = h;
+    }
+  }
+
+  void initRt() {
+    this.impl.init(this._device, this);
+  }
+
+  void loseContext() {
+    this.impl.loseContext();
+  }
+
+  void resolve(bool color = true, JsValue depth = undefined) {
+    bool d = if (depth === undefined) { this._depthBuffer.truthy() } else { depth.truthy() };
+    if (this._device.truthy() && this._samples > 1) {
+      pushGpuMarker(this._device, "RESOLVE-RT:" + this.name + ":" + (if (color) { "[color]" } else { "" }) + ":" + (if (d) { "[depth]" } else { "" }));
+      this.impl.resolve(this._device, this, color, d);
+      popGpuMarker(this._device);
+    }
+  }
+
+  bool copy(RenderTarget source, JsValue color = undefined, JsValue depth = undefined) {
+    if (!this._device.truthy()) {
+      if (source._device.truthy()) {
+        this._device = source._device;
+      } else {
+        debugError("Render targets are not initialized");
+        return false;
+      }
+    }
+
+    pushGpuMarker(this._device, "COPY-RT:" + source.name + "->" + this.name);
+    bool success = this._device.copyRenderTarget(source, this, color, depth).truthy();
+    popGpuMarker(this._device);
+    return success;
+  }
+
+  JsValue getColorBuffer(int index) {
+    if (this._colorBuffers.truthy()) return this._colorBuffers[index];
+    return undefined;
+  }
+
+  JsValue getResolveBuffer(int index = 0) {
+    if (this._resolveBuffers.truthy()) {
+      JsValue rb = this._resolveBuffers[index];
+      if (rb !== undefined && rb !== null) return rb;
+    }
+    return null;
+  }
+
+  bool isColorBufferSrgb(int index = 0) {
+    if (this._device.backBuffer === this) {
+      return isSrgbPixelFormat(this._device.backBufferFormat as int);
+    }
+    JsValue cb = this.getColorBuffer(index);
+    return if (cb.truthy()) { isSrgbPixelFormat(cb.format as int) } else { false };
+  }
+}
+export constructor RenderTarget;
+
+JsValue rtProto = (RenderTarget as JsValue).prototype;
+// Expose `init` method matching upstream (LilScript `init` keyword is constructor).
+rtProto.init = (this RenderTarget self) => { self.impl.init(self._device, self); };
+defAccessor(rtProto, "initialized", (this RenderTarget self) => self.impl.initialized);
+defAccessor(rtProto, "device", (this RenderTarget self) => self._device);
+defAccessor(rtProto, "flipY",
+  (this RenderTarget self) => (self._flags & RtFlags.FlipY.abi) != 0,
+  (this RenderTarget self, JsValue value) => {
+    debugDeprecated("RenderTarget#flipY is deprecated, use the \"origin\" option of the RenderTarget constructor instead. Typical migration: flipY: !device.isWebGPU -> origin: RENDERTARGET_ORIGIN_TOP, flipY: device.isWebGPU -> origin: RENDERTARGET_ORIGIN_BOTTOM.");
+    bool v = value.truthy();
+    if (v) self._flags |= RtFlags.FlipY.abi;
+    else self._flags &= RtFlags.FlipY.abi ^ -1;
+    bool isWebGPU = self._device.isWebGPU.truthy();
+    self._originEnum = if (v) {
+      if (isWebGPU) { RenderTargetFlag.OriginBottom } else { RenderTargetFlag.OriginTop }
+    } else {
+      RenderTargetFlag.OriginNative
+    };
+  });
+defAccessor(rtProto, "origin", (this RenderTarget self) => renderTargetFlagAbi(self._originEnum));
+defAccessor(rtProto, "samples", (this RenderTarget self) => self._samples);
+defAccessor(rtProto, "depthResolveMode",
+  (this RenderTarget self) => depthResolveAbi(self._depthResolveModeEnum),
+  (this RenderTarget self, string value) => { self._setDepthResolveMode(value); });
+defAccessor(rtProto, "transientColor", (this RenderTarget self) => (self._flags & RtFlags.TransientColor.abi) != 0);
+defAccessor(rtProto, "transientDepth", (this RenderTarget self) => (self._flags & RtFlags.TransientDepth.abi) != 0);
+defAccessor(rtProto, "depth", (this RenderTarget self) => (self._flags & RtFlags.Depth.abi) != 0);
+defAccessor(rtProto, "stencil", (this RenderTarget self) => (self._flags & RtFlags.Stencil.abi) != 0);
+defAccessor(rtProto, "colorBuffer", (this RenderTarget self) => self._colorBuffer);
+defAccessor(rtProto, "colorBufferCount", (this RenderTarget self) => if (self._colorBuffers.truthy()) { self._colorBuffers["length"] as int } else { 0 });
+defAccessor(rtProto, "resolveBuffer", (this RenderTarget self) => self.getResolveBuffer(0));
+defAccessor(rtProto, "depthBuffer", (this RenderTarget self) => self._depthBuffer);
+defAccessor(rtProto, "depthResolveBuffer", (this RenderTarget self) => self._depthResolveBuffer);
+defAccessor(rtProto, "face", (this RenderTarget self) => self._layer);
+defAccessor(rtProto, "layer", (this RenderTarget self) => self._layer);
+defAccessor(rtProto, "slice", (this RenderTarget self) => self._layer);
+defAccessor(rtProto, "mipLevel", (this RenderTarget self) => self._mipLevel);
+defAccessor(rtProto, "mipmaps", (this RenderTarget self) => (self._flags & RtFlags.Mipmaps.abi) != 0);
+defAccessor(rtProto, "width", (this RenderTarget self) => self.getWidth());
+defAccessor(rtProto, "height", (this RenderTarget self) => self.getHeight());
+defAccessor(rtProto, "_glFrameBuffer",
+  (this RenderTarget self) => {
+    debugDeprecated("RenderTarget#_glFrameBuffer is deprecated. Use RenderTarget.impl#_glFrameBuffer instead.");
+    return self.impl._glFrameBuffer;
+  },
+  (this RenderTarget self, JsValue value) => {
+    debugRemoved("RenderTarget#_glFrameBuffer setter was removed. Use RenderTarget.impl#_glFrameBuffer instead.");
+  });

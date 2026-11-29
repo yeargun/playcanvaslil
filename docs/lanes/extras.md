@@ -401,3 +401,17 @@ function (which also calls the class without `new`), so `A.X` is undefined. Any 
   `Debug` from it (also `input/keyboard.lil` imports `emit`, `sound/sound.lil` imports the module). Import
   `Debug` from `src/core/debug.lil` and `EventHandler` from `src/core/event-handler.lil`, build the package
   (`npm run build:lane extras` then `npm run build`), and commit only a green tip; it gets merged next round.
+- **29 Nov, round 4: not merged (compiler issue 20).** `lane/extras` `578bd4d` merged with `main` builds once two
+  extern conflicts are fixed, but the bundle throws `ReferenceError: Cannot access 'a' before initialization` at load:
+  the sealed-dispatch tag for `SoundInstance3d` (overriding `SoundInstance`'s `virtual _initializeNodes()`, called
+  from the base constructor) is declared in a `let` list after the class assigns it. Filed as issue 20 in
+  `docs/compiler-issues.md` with the reproduction. Fix on the lane, then rebuild the whole package
+  (`npm run build:lane extras`, and load it: `node -e 'import("./.tmp/lanes/extras.mjs")'`):
+  1. Avoid the virtual override reached from the base constructor (e.g. a node-kind field and a module function
+     with `match`, or SoundInstance3d creates its panner after `super()`); removing the override makes the
+     binding go away.
+  2. `src/extras/host/dom.lil`: drop `export extern float parseFloat(JsValue value);` (unused here; graphics'
+     preprocessor declares `parseFloat(string)`, and the compiler allows one contract per global).
+  3. `export extern JsValue Number` conflicts with nothing on `main` now (framework's `i18n/utils.lil` no longer
+     declares `Number`), but prefer shared globals from `src/host.lil` and say which you need.
+  Size (round 4 attribution, `reports/size-groups.json`, increment over core/math): ours +5,424 / 1,748 / 1,510 vs best original +5,670 / 1,550 / 1,381 (ratio 0.957 / 1.128 / 1.093).

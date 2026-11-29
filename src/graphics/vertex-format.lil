@@ -1,0 +1,217 @@
+// Port of src/platform/graphics/vertex-format.js (playcanvas v2.24.3).
+// Keeps public `elements` objects + flat Int32Array columns for fast device/iterator consumption.
+import { Object, defAccessor, defMethod, parseInt } from "../host.lil";
+import { debugAssert, debugRemoved } from "../core/debug.lil";
+import { hashCode } from "../core/hash.lil";
+import { bitPackingAny, bitPackingSet } from "../core/math/bit-packing.lil";
+import { roundUp } from "../core/math/math.lil";
+import { StringIds } from "../core/string-ids.lil";
+import {
+  SEMANTIC_TEXCOORD, SEMANTIC_ATTR11, SEMANTIC_ATTR12, SEMANTIC_ATTR14, SEMANTIC_ATTR15,
+  SEMANTIC_COLOR, SEMANTIC_TANGENT, TYPE_FLOAT32,
+  semanticToLocation, typedArrayTypesByteSize, vertexTypesNames
+} from "../constants/graphics.lil";
+import { DeviceCache } from "./device-cache.lil";
+
+StringIds stringIds = new StringIds();
+DeviceCache deviceCache = new DeviceCache();
+
+bool isWebgpuValidElementSize(int sz) {
+  return sz == 2 || sz == 4 || sz == 8 || sz == 12 || sz == 16;
+}
+
+bool isElementValid(JsValue graphicsDevice, JsValue elementDesc) {
+  int comps = elementDesc.components as int;
+  int tp = elementDesc.type as int;
+  int elementSize = comps * typedArrayTypesByteSize[tp];
+  if (graphicsDevice.isWebGPU.truthy() && !isWebgpuValidElementSize(elementSize)) {
+    return false;
+  }
+  return true;
+}
+
+export class VertexFormat {
+  JsValue device;
+  JsValue[] _elements = [];
+  int _uvMask = 0;
+  bool hasColor = false;
+  bool hasTangents = false;
+  int verticesByteSize = 0;
+  JsValue vertexCount;
+  bool interleaved;
+  bool instancing = false;
+  int size = 0;
+  int batchingHash = 0;
+  string shaderProcessingHashString = "";
+  string renderingHashString = "";
+  int renderingHash = 0;
+
+  // Flat SoA columns matching _elements for fast device & VertexIterator loops:
+  // colFlags bit 0 = normalize, bit 1 = asInt.
+  Int32Array colSlot = new Int32Array(0);
+  Int32Array colType = new Int32Array(0);
+  Int32Array colComponents = new Int32Array(0);
+  Int32Array colOffset = new Int32Array(0);
+  Int32Array colStride = new Int32Array(0);
+  Int32Array colFlags = new Int32Array(0);
+
+  init(JsValue graphicsDevice, JsValue description, JsValue vertexCount = undefined) {
+    this.device = graphicsDevice;
+    this.vertexCount = vertexCount;
+    this.interleaved = vertexCount === undefined;
+
+    int len = description["length"] as int;
+    int totalSize = 0;
+    for (int i = 0; i < len; i++) {
+      JsValue desc = description[i];
+      int elemBytes = (desc.components as int) * typedArrayTypesByteSize[desc.type as int];
+      totalSize += ((elemBytes + 3) >> 2) << 2;
+    }
+    this.size = totalSize;
+
+    bool hasVc = vertexCount.truthy();
+    int vc = if (hasVc) { vertexCount as int } else { 0 };
+    JsValue hasOwn = Object.prototype.hasOwnProperty;
+
+    int offset = 0;
+    for (int i = 0; i < len; i++) {
+      JsValue elementDesc = description[i];
+      int comps = elementDesc.components as int;
+      int tp = elementDesc.type as int;
+      int elementSize = comps * typedArrayTypesByteSize[tp];
+      string sem = elementDesc.semantic as string;
+
+      debugAssert(isElementValid(graphicsDevice, elementDesc),
+        "WebGPU does not support the format of vertex element " + sem + " : " + vertexTypesNames[tp] + " x " + comps);
+
+      if (hasVc) {
+        offset = roundUp(float(offset), float(elementSize)).toInt();
+        debugAssert((elementSize % 4) == 0,
+          "Non-interleaved vertex format with element size not multiple of 4 can have performance impact on some platforms. Element size: " + elementSize);
+      }
+
+      bool asInt = elementDesc.asInt.truthy();
+      bool normalize = if (asInt) { false } else { elementDesc.normalize.truthy() };
+      int elemOffset = if (!hasVc && hasOwn.call(elementDesc, "offset").truthy()) { elementDesc.offset as int } else { offset };
+      int elemStride = if (hasVc) { elementSize } else { if (hasOwn.call(elementDesc, "stride").truthy()) { elementDesc.stride as int } else { this.size } };
+
+      JsValue element = object {
+        name: sem,
+        offset: elemOffset,
+        stride: elemStride,
+        dataType: tp,
+        numComponents: comps,
+        normalize: normalize,
+        size: elementSize,
+        asInt: asInt
+      };
+      this._elements.push(element);
+
+      if (hasVc) {
+        offset += elementSize * vc;
+      } else {
+        offset += ((elementSize + 3) >> 2) << 2;
+      }
+
+      if (sem.startsWith(SEMANTIC_TEXCOORD)) {
+        int uvIndex = parseInt(sem.slice(SEMANTIC_TEXCOORD.length), 10).toInt();
+        debugAssert(uvIndex >= 0 && uvIndex < 8, "Unsupported texture coordinate semantic " + sem);
+        this._uvMask = bitPackingSet(this._uvMask, 1, uvIndex);
+      } else if (sem == SEMANTIC_COLOR) {
+        this.hasColor = true;
+      } else if (sem == SEMANTIC_TANGENT) {
+        this.hasTangents = true;
+      }
+    }
+
+    if (hasVc) {
+      this.verticesByteSize = offset;
+    }
+
+    this._evaluateHash();
+  }
+
+  bool hasUv(int index) {
+    return bitPackingAny(this._uvMask, index);
+  }
+
+  void update() {
+    debugAssert(!this.device.isWebGPU.truthy(), "VertexFormat#update is not supported on WebGPU and VertexFormat cannot be modified.");
+    this._evaluateHash();
+  }
+
+  void _evaluateHash() {
+    string[] stringElementsBatch = [];
+    string[] stringElementsRender = [];
+    int len = this._elements.length;
+
+    Int32Array slots = new Int32Array(len);
+    Int32Array types = new Int32Array(len);
+    Int32Array comps = new Int32Array(len);
+    Int32Array offsets = new Int32Array(len);
+    Int32Array strides = new Int32Array(len);
+    Int32Array flags = new Int32Array(len);
+
+    for (int i = 0; i < len; i++) {
+      JsValue el = this._elements[i];
+      string name = el.name as string;
+      int dataType = el.dataType as int;
+      int numComponents = el.numComponents as int;
+      bool normalize = el.normalize.truthy();
+      int off = el.offset as int;
+      int str = el.stride as int;
+      int sz = el.size as int;
+      bool asInt = el.asInt.truthy();
+
+      JsValue loc = semanticToLocation[name];
+      slots[i] = if (loc !== undefined) { loc as int } else { -1 };
+      types[i] = dataType;
+      comps[i] = numComponents;
+      offsets[i] = off;
+      strides[i] = str;
+      flags[i] = (if (normalize) { 1 } else { 0 }) | (if (asInt) { 2 } else { 0 });
+
+      string stringElementBatch = name + dataType + numComponents + (if (normalize) { "true" } else { "false" }) + (if (asInt) { "true" } else { "false" });
+      stringElementsBatch.push(stringElementBatch);
+
+      string stringElementRender = stringElementBatch + off + str + sz;
+      stringElementsRender.push(stringElementRender);
+    }
+
+    this.colSlot = slots;
+    this.colType = types;
+    this.colComponents = comps;
+    this.colOffset = offsets;
+    this.colStride = strides;
+    this.colFlags = flags;
+
+    (stringElementsBatch as JsValue).sort();
+    string batchingString = stringElementsBatch.join(",");
+    this.batchingHash = hashCode(batchingString);
+    this.shaderProcessingHashString = batchingString;
+    this.renderingHashString = stringElementsRender.join("_");
+    this.renderingHash = stringIds.get(this.renderingHashString);
+  }
+}
+export constructor VertexFormat;
+
+JsValue vfProto = (VertexFormat as JsValue).prototype;
+defAccessor(vfProto, "elements", (this VertexFormat self) => self._elements);
+defAccessor(vfProto, "uvMask", (this VertexFormat self) => self._uvMask);
+
+VertexFormat getDefaultInstancingFormat(JsValue graphicsDevice) {
+  return deviceCache.get(graphicsDevice, () => new VertexFormat(graphicsDevice, [
+    object { semantic: SEMANTIC_ATTR11, components: 4, type: TYPE_FLOAT32 },
+    object { semantic: SEMANTIC_ATTR12, components: 4, type: TYPE_FLOAT32 },
+    object { semantic: SEMANTIC_ATTR14, components: 4, type: TYPE_FLOAT32 },
+    object { semantic: SEMANTIC_ATTR15, components: 4, type: TYPE_FLOAT32 }
+  ])) as VertexFormat;
+}
+
+JsValue vfCtor = VertexFormat as JsValue;
+defMethod(vfCtor, "getDefaultInstancingFormat", getDefaultInstancingFormat);
+defMethod(vfCtor, "isElementValid", isElementValid);
+defAccessor(vfCtor, "defaultInstancingFormat", () => {
+  debugRemoved("VertexFormat.defaultInstancingFormat was removed. Use VertexFormat.getDefaultInstancingFormat(graphicsDevice).");
+  return null;
+});
