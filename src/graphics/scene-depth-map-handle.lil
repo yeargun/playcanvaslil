@@ -1,0 +1,28 @@
+// Port of src/platform/graphics/scene-depth-map-handle.js (playcanvas v2.24.3).
+import { defAccessor, defMethod } from "../host.lil";
+import { Texture } from "./texture.lil";
+import { Mat4 } from "../core/math/mat4.lil";
+
+export class SceneDepthMapHandle {
+  // written by the still-upstream scene code
+  Texture? texture = null;
+  int renderVersion = -1;
+  bool linear = false;
+  bool packed = false;
+  bool reciprocal = false;
+  Float32Array cameraParams = new Float32Array(4);
+  Mat4 viewProjectionInverse = new Mat4();
+  Uint32Array viewport = new Uint32Array(4);
+  bool destroyed = false;
+}
+export constructor SceneDepthMapHandle;
+
+JsValue depthHandleCtor = SceneDepthMapHandle as JsValue;
+depthHandleCtor.uniformName = "uSceneDepthMap";
+defMethod(depthHandleCtor, "setUniform", (JsValue device, JsValue texture) => {
+  device.scope.resolve(depthHandleCtor.uniformName).setValue(texture);
+});
+
+JsValue depthHandleProto = depthHandleCtor.prototype;
+defAccessor(depthHandleProto, "width", (this SceneDepthMapHandle self) => self.texture?._width ?? 0);
+defAccessor(depthHandleProto, "height", (this SceneDepthMapHandle self) => self.texture?._height ?? 0);

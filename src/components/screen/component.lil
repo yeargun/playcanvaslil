@@ -1,0 +1,278 @@
+// Port of src/framework/components/screen/component.js (playcanvas v2.24.3).
+//
+// The scale mode is a ScaleMode enum internally; the public `scaleMode` stays upstream's SCALEMODE_* string.
+
+import { Math, defAccessor } from "../../host.lil";
+import { emit } from "../../core/event-handler.lil";
+import { debugAssert } from "../../core/debug.lil";
+import { clamp } from "../../core/math/math.lil";
+import { Mat4 } from "../../core/math/mat4.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { ScaleMode, scaleModeAbi, scaleModeFrom } from "../../constants/components/screen.lil";
+import { Component } from "../component.lil";
+import { upstreamEntity } from "./upstream-ui.lil";
+
+Mat4 _transform = new Mat4();
+
+// Upstream's `(v || 1)` on a resolution component: 0, -0 and NaN become 1.
+float orOne(float v) {
+  if (v == 0.0 || v != v) return 1.0;
+  return v;
+}
+
+export class ScreenComponent extends Component {
+  Vec2 _resolution = new Vec2(640.0, 320.0);
+  Vec2 _referenceResolution = new Vec2(640.0, 320.0);
+  ScaleMode _scaleMode = ScaleMode.None;
+  float scale = 1.0;
+  float _scaleBlend = 0.5;
+  float _priority = 0.0;
+  bool _screenSpace = false;
+  // If true, then elements inside this screen will not be rendered when outside of the screen (only valid when
+  // screenSpace is true).
+  bool cull = false;
+  Mat4 _screenMatrix = new Mat4();
+  // The bound ElementComponents (other lanes' objects).
+  Set<JsValue> _elements = new Set();
+
+  init(JsValue system, JsValue entity) {
+    super(system, entity);
+    system.app.graphicsDevice.on("resizecanvas", (this as JsValue)._onResize, this as JsValue);
+  }
+
+  // Set the drawOrder of each child ElementComponent so that ElementComponents which are last in the hierarchy are
+  // rendered on top. Draw Order sync is queued and will be updated by the next update loop.
+  void syncDrawOrder() {
+    // `_processDrawOrderSync` is read from the instance: it is public and may be replaced.
+    this.system.queueDrawOrderSync(this.entity.guid, (this as JsValue)._processDrawOrderSync, this as JsValue);
+  }
+
+  int _recurseDrawOrderSync(JsValue e, int i) {
+    JsValue Entity = upstreamEntity();
+    if (!(e instanceof Entity)) {
+      return i;
+    }
+
+    int next = i;
+    JsValue element = e.element;
+    if (element.truthy()) {
+      JsValue prevDrawOrder = element.drawOrder;
+      element.drawOrder = next;
+      next++;
+
+      JsValue batchGroupId = element._batchGroupId;
+      if (batchGroupId >= 0 && prevDrawOrder !== element.drawOrder) {
+        JsValue batcher = this.system.app.batcher;
+        if (batcher !== undefined && batcher !== null) batcher.markGroupDirty(batchGroupId);
+      }
+    }
+
+    // child particle system inside 2D screen sub-hierarchy gets sorted along other 2D elements
+    JsValue particlesystem = e.particlesystem;
+    if (particlesystem.truthy()) {
+      particlesystem.drawOrder = next;
+      next++;
+    }
+
+    JsValue children = e.children;
+    for (int j = 0; j < float(children.length).toInt(); j++) {
+      next = this._recurseDrawOrderSync(children[j], next);
+    }
+
+    return next;
+  }
+
+  void _processDrawOrderSync() {
+    this._recurseDrawOrderSync(this.entity, 1);
+
+    // fire internal event after all screen hierarchy is synced
+    emit(this, "syncdraworder");
+  }
+
+  void _calcProjectionMatrix() {
+    float w = this._resolution.x / this.scale;
+    float h = this._resolution.y / this.scale;
+
+    float left = 0.0;
+    float right = w;
+    float bottom = -h;
+    float top = 0.0;
+    float near = 1.0;
+    float far = -1.0;
+
+    this._screenMatrix.setOrtho(left, right, bottom, top, near, far);
+
+    if (!this._screenSpace) {
+      _transform.setScale(0.5 * w, 0.5 * h, 1.0);
+      this._screenMatrix.mul2(_transform, this._screenMatrix);
+    }
+  }
+
+  Vec2 referenceResolutionValue() {
+    if (this._scaleMode == ScaleMode.None) {
+      return this._resolution;
+    }
+    return this._referenceResolution;
+  }
+
+  void _updateScale() {
+    this.scale = this._calcScale(this._resolution, this.referenceResolutionValue());
+  }
+
+  // Using log of scale values. This produces a nicer outcome where if you have a xscale = 2 and yscale = 0.5 the
+  // combined scale is 1 for an even blend.
+  float _calcScale(Vec2 resolution, Vec2 referenceResolution) {
+    float lx = Math.log2(orOne(resolution.x) / referenceResolution.x);
+    float ly = Math.log2(orOne(resolution.y) / referenceResolution.y);
+    return Math.pow(2.0, (lx * (1.0 - this._scaleBlend) + ly * this._scaleBlend));
+  }
+
+  void _onResize(float width, float height) {
+    if (this._screenSpace) {
+      this._resolution.set(width, height);
+      this.setResolution(this._resolution.x, this._resolution.y); // force update
+    }
+  }
+
+  void _bindElement(JsValue element) {
+    this._elements.add(element);
+  }
+
+  void _unbindElement(JsValue element) {
+    this._elements.delete(element);
+  }
+
+  void onBeforeRemove() {
+    this.system.app.graphicsDevice.off("resizecanvas", (this as JsValue)._onResize, this as JsValue);
+    emit(this, "remove");
+
+    for (JsValue element of this._elements) {
+      element._onScreenRemove();
+    }
+    this._elements.clear();
+
+    // remove all events
+    this.off(undefined, undefined, undefined);
+  }
+
+  void dirtifyEntity() {
+    JsValue entity = this.entity;
+    if (!entity._dirtyLocal.truthy()) {
+      entity._dirtifyLocal();
+    }
+  }
+
+  void notifyResize() {
+    JsValue resolution = this._resolution as JsValue;
+    for (JsValue element of this._elements) {
+      element._onScreenResize(resolution);
+    }
+  }
+
+  void setResolution(float x, float y) {
+    if (!this._screenSpace) {
+      this._resolution.set(x, y);
+    } else {
+      // ignore input when using screen space.
+      JsValue device = this.system.app.graphicsDevice;
+      this._resolution.set(device.width as float, device.height as float);
+    }
+
+    this._updateScale();
+
+    this._calcProjectionMatrix();
+
+    this.dirtifyEntity();
+
+    emit(this, "set:resolution", this._resolution as JsValue);
+    this.notifyResize();
+  }
+
+  void setReferenceResolution(float x, float y) {
+    this._referenceResolution.set(x, y);
+    this._updateScale();
+    this._calcProjectionMatrix();
+
+    this.dirtifyEntity();
+
+    emit(this, "set:referenceresolution", this._referenceResolution as JsValue);
+    this.notifyResize();
+  }
+
+  void setScreenSpace(bool value) {
+    this._screenSpace = value;
+    if (this._screenSpace) {
+      JsValue device = this.system.app.graphicsDevice;
+      this._resolution.set(device.width as float, device.height as float);
+    }
+    this.setResolution(this._resolution.x, this._resolution.y); // force update either way
+
+    this.dirtifyEntity();
+
+    emit(this, "set:screenspace", this._screenSpace);
+
+    for (JsValue element of this._elements) {
+      element._onScreenSpaceChange();
+    }
+  }
+
+  void setScaleMode(JsValue value) {
+    ScaleMode mode = ScaleMode.None;
+    if (typeof value === "string") {
+      mode = scaleModeFrom(value as string) ?? ScaleMode.None;
+    }
+
+    // world space screens do not support scale modes
+    if (!this._screenSpace && mode != ScaleMode.None) {
+      mode = ScaleMode.None;
+    }
+
+    this._scaleMode = mode;
+    this.setResolution(this._resolution.x, this._resolution.y); // force update
+    emit(this, "set:scalemode", scaleModeAbi(this._scaleMode));
+  }
+
+  void setScaleBlend(float value) {
+    this._scaleBlend = value;
+    this._updateScale();
+    this._calcProjectionMatrix();
+
+    this.dirtifyEntity();
+
+    emit(this, "set:scaleblend", this._scaleBlend);
+
+    this.notifyResize();
+  }
+
+  void setPriority(float requested) {
+    debugAssert(requested >= 0.0 && requested <= 127.0, `Screen priority must be between 0 and 127, got ${requested}`);
+    float value = clamp(requested, 0.0, 127.0);
+    if (this._priority == value) {
+      return;
+    }
+
+    this._priority = value;
+    this.syncDrawOrder();
+  }
+}
+export constructor ScreenComponent;
+
+JsValue proto = (ScreenComponent as JsValue).prototype;
+defAccessor(proto, "resolution",
+  (this ScreenComponent self) => self._resolution,
+  (this ScreenComponent self, JsValue value) => { self.setResolution(value.x as float, value.y as float); });
+defAccessor(proto, "referenceResolution",
+  (this ScreenComponent self) => self.referenceResolutionValue(),
+  (this ScreenComponent self, JsValue value) => { self.setReferenceResolution(value.x as float, value.y as float); });
+defAccessor(proto, "screenSpace",
+  (this ScreenComponent self) => self._screenSpace,
+  (this ScreenComponent self, bool value) => { self.setScreenSpace(value); });
+defAccessor(proto, "scaleMode",
+  (this ScreenComponent self) => scaleModeAbi(self._scaleMode),
+  (this ScreenComponent self, JsValue value) => { self.setScaleMode(value); });
+defAccessor(proto, "scaleBlend",
+  (this ScreenComponent self) => self._scaleBlend,
+  (this ScreenComponent self, float value) => { self.setScaleBlend(value); });
+defAccessor(proto, "priority",
+  (this ScreenComponent self) => self._priority,
+  (this ScreenComponent self, float value) => { self.setPriority(value); });

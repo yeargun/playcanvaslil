@@ -1,0 +1,713 @@
+// Gamepad API input handler: flat Float32Array axes (capacity + count) and compiled int-table mappings so
+// `getAxis` and `getButton` read directly without per-frame array or closure allocations.
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { clamp } from "../../core/math/math.lil";
+import { platform } from "../../core/platform.lil";
+import {
+  PAD_FACE_1, PAD_FACE_2, PAD_FACE_3, PAD_FACE_4,
+  PAD_L_SHOULDER_1, PAD_R_SHOULDER_1, PAD_L_SHOULDER_2, PAD_R_SHOULDER_2,
+  PAD_SELECT, PAD_START, PAD_L_STICK_BUTTON, PAD_R_STICK_BUTTON,
+  PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_VENDOR,
+  XRPAD_TRIGGER, XRPAD_SQUEEZE, XRPAD_TOUCHPAD_BUTTON, XRPAD_STICK_BUTTON, XRPAD_A, XRPAD_B,
+  PAD_L_STICK_X, PAD_L_STICK_Y, PAD_R_STICK_X, PAD_R_STICK_Y,
+  XRPAD_TOUCHPAD_X, XRPAD_TOUCHPAD_Y, XRPAD_STICK_X, XRPAD_STICK_Y
+} from "../../constants/input.lil";
+import { Object, globalThis, freeze, defAccessor } from "../../host.lil";
+import { window, Promise, setTimeout } from "../host/dom.lil";
+
+JsValue dummyArray = freeze([] as JsValue);
+
+// Looked up dynamically on every call: tests install or swap navigator.getGamepads between runs.
+JsValue getGamepads() {
+  JsValue nav = globalThis.navigator;
+  if (nav === undefined) {
+    return dummyArray;
+  }
+  JsValue api = nav.getGamepads || nav.webkitGetGamepads;
+  return if (bool(api)) { api.call(nav) } else { dummyArray };
+}
+
+int parseButtonName(string name) {
+  return match (name) {
+    "PAD_FACE_1" => PAD_FACE_1,
+    "PAD_FACE_2" => PAD_FACE_2,
+    "PAD_FACE_3" => PAD_FACE_3,
+    "PAD_FACE_4" => PAD_FACE_4,
+    "PAD_L_SHOULDER_1" => PAD_L_SHOULDER_1,
+    "PAD_R_SHOULDER_1" => PAD_R_SHOULDER_1,
+    "PAD_L_SHOULDER_2" => PAD_L_SHOULDER_2,
+    "PAD_R_SHOULDER_2" => PAD_R_SHOULDER_2,
+    "PAD_SELECT" => PAD_SELECT,
+    "PAD_START" => PAD_START,
+    "PAD_L_STICK_BUTTON" => PAD_L_STICK_BUTTON,
+    "PAD_R_STICK_BUTTON" => PAD_R_STICK_BUTTON,
+    "PAD_UP" => PAD_UP,
+    "PAD_DOWN" => PAD_DOWN,
+    "PAD_LEFT" => PAD_LEFT,
+    "PAD_RIGHT" => PAD_RIGHT,
+    "PAD_VENDOR" => PAD_VENDOR,
+    "XRPAD_TRIGGER" => XRPAD_TRIGGER,
+    "XRPAD_SQUEEZE" => XRPAD_SQUEEZE,
+    "XRPAD_TOUCHPAD_BUTTON" => XRPAD_TOUCHPAD_BUTTON,
+    "XRPAD_STICK_BUTTON" => XRPAD_STICK_BUTTON,
+    "XRPAD_A" => XRPAD_A,
+    "XRPAD_B" => XRPAD_B,
+    _ => -1
+  };
+}
+
+int parseAxisName(string name) {
+  return match (name) {
+    "PAD_L_STICK_X" => PAD_L_STICK_X,
+    "PAD_L_STICK_Y" => PAD_L_STICK_Y,
+    "PAD_R_STICK_X" => PAD_R_STICK_X,
+    "PAD_R_STICK_Y" => PAD_R_STICK_Y,
+    "XRPAD_TOUCHPAD_X" => XRPAD_TOUCHPAD_X,
+    "XRPAD_TOUCHPAD_Y" => XRPAD_TOUCHPAD_Y,
+    "XRPAD_STICK_X" => XRPAD_STICK_X,
+    "XRPAD_STICK_Y" => XRPAD_STICK_Y,
+    _ => -1
+  };
+}
+
+JsValue mapDefault = object {
+  buttons: [
+    "PAD_FACE_1", "PAD_FACE_2", "PAD_FACE_3", "PAD_FACE_4",
+    "PAD_L_SHOULDER_1", "PAD_R_SHOULDER_1", "PAD_L_SHOULDER_2", "PAD_R_SHOULDER_2",
+    "PAD_SELECT", "PAD_START", "PAD_L_STICK_BUTTON", "PAD_R_STICK_BUTTON",
+    "PAD_UP", "PAD_DOWN", "PAD_LEFT", "PAD_RIGHT", "PAD_VENDOR"
+  ],
+  axes: ["PAD_L_STICK_X", "PAD_L_STICK_Y", "PAD_R_STICK_X", "PAD_R_STICK_Y"]
+};
+
+JsValue mapDefaultDual = object {
+  buttons: [
+    "PAD_FACE_1", "PAD_FACE_2", "PAD_FACE_3", "PAD_FACE_4",
+    "PAD_L_SHOULDER_1", "PAD_R_SHOULDER_1", "PAD_L_SHOULDER_2", "PAD_R_SHOULDER_2",
+    "PAD_SELECT", "PAD_START", "PAD_L_STICK_BUTTON", "PAD_R_STICK_BUTTON",
+    "PAD_VENDOR"
+  ],
+  axes: ["PAD_L_STICK_X", "PAD_L_STICK_Y", "PAD_R_STICK_X", "PAD_R_STICK_Y"],
+  synthesizedButtons: object {
+    PAD_UP: object { axis: 0, min: 0, max: 1 },
+    PAD_DOWN: object { axis: 0, min: -1, max: 0 },
+    PAD_LEFT: object { axis: 0, min: -1, max: 0 },
+    PAD_RIGHT: object { axis: 0, min: 0, max: 1 }
+  }
+};
+
+JsValue mapPs3 = object {
+  buttons: [
+    "PAD_FACE_1", "PAD_FACE_2", "PAD_FACE_4", "PAD_FACE_3",
+    "PAD_L_SHOULDER_1", "PAD_R_SHOULDER_1", "PAD_L_SHOULDER_2", "PAD_R_SHOULDER_2",
+    "PAD_SELECT", "PAD_START", "PAD_L_STICK_BUTTON", "PAD_R_STICK_BUTTON",
+    "PAD_UP", "PAD_DOWN", "PAD_LEFT", "PAD_RIGHT", "PAD_VENDOR"
+  ],
+  axes: ["PAD_L_STICK_X", "PAD_L_STICK_Y", "PAD_R_STICK_X", "PAD_R_STICK_Y"],
+  mapping: "standard"
+};
+
+JsValue mapDefaultXr = object {
+  buttons: [
+    "XRPAD_TRIGGER", "XRPAD_SQUEEZE",
+    "XRPAD_TOUCHPAD_BUTTON", "XRPAD_STICK_BUTTON",
+    "XRPAD_A", "XRPAD_B"
+  ],
+  axes: ["XRPAD_TOUCHPAD_X", "XRPAD_TOUCHPAD_Y", "XRPAD_STICK_X", "XRPAD_STICK_Y"],
+  mapping: "xr-standard"
+};
+
+Map<string, JsValue> customMaps = new Map<string, JsValue>();
+
+JsValue resolveMap(JsValue pad) {
+  string id = pad.id as string;
+  JsValue? custom = customMaps.get(id);
+  if (custom != null) {
+    return custom;
+  }
+  if (id.indexOf("Product: 0268") != -1) {
+    return mapPs3;
+  }
+  if (pad.mapping === "xr-standard") {
+    return mapDefaultXr;
+  }
+  JsValue map = if ((pad.buttons.length as JsValue as int) < (mapDefault.buttons.length as JsValue as int)) { mapDefaultDual } else { mapDefault };
+  map.mapping = pad.mapping;
+  return map;
+}
+
+float deadZone = 0.25;
+
+JsValue sleepMs(float ms) {
+  return new Promise((JsValue resolve) => {
+    setTimeout(() => { resolve(); }, ms);
+  });
+}
+
+export class GamePadButton {
+  float value;
+  bool pressed;
+  bool touched;
+  bool wasPressed;
+  bool wasReleased;
+  bool wasTouched;
+
+  init(JsValue current, JsValue previous) {
+    this.value = 0.0;
+    this.pressed = false;
+    this.touched = false;
+    this.wasPressed = false;
+    this.wasReleased = false;
+    this.wasTouched = false;
+
+    if (typeof current === "number") {
+      float curVal = current as float;
+      this.value = curVal;
+      this.pressed = curVal == 1.0;
+      this.touched = curVal > 0.0;
+    } else {
+      float curVal = current.value as float;
+      this.value = curVal;
+      this.pressed = bool(current.pressed);
+      this.touched = if (current.touched != null) { bool(current.touched) } else { curVal > 0.0 };
+    }
+
+    if (previous !== undefined) {
+      if (typeof previous === "number") {
+        float prevVal = previous as float;
+        this.wasPressed = prevVal != 1.0 && this.pressed;
+        this.wasReleased = prevVal == 1.0 && !this.pressed;
+        this.wasTouched = prevVal == 0.0 && this.touched;
+      } else {
+        bool prevPressed = bool(previous.pressed);
+        bool prevTouched = if (previous.touched != null) { bool(previous.touched) } else { (previous.value as float) > 0.0 };
+        this.wasPressed = !prevPressed && this.pressed;
+        this.wasReleased = prevPressed && !this.pressed;
+        this.wasTouched = !prevTouched && this.touched;
+      }
+    }
+  }
+
+  void update(JsValue button) {
+    float val = button.value as float;
+    bool prs = bool(button.pressed);
+    bool tch = if (button.touched != null) { bool(button.touched) } else { val > 0.0 };
+
+    this.wasPressed = !this.pressed && prs;
+    this.wasReleased = this.pressed && !prs;
+    this.wasTouched = !this.touched && tch;
+
+    this.value = val;
+    this.pressed = prs;
+    this.touched = tch;
+  }
+}
+export constructor GamePadButton;
+
+GamePadButton dummyButton = freeze(new GamePadButton(0, undefined) as JsValue) as GamePadButton;
+
+// Compiled synthesized button definition (derived from an analog axis).
+class SynthButton {
+  int axis;
+  float min;
+  float max;
+  init(int axis, float min, float max) {
+    this.axis = axis;
+    this.min = min;
+    this.max = max;
+  }
+}
+
+void ensureAxisCapacity(GamePad pad, int needed) {
+  if (needed <= pad._axes.length) {
+    return;
+  }
+  int cap = pad._axes.length;
+  if (cap < 4) {
+    cap = 4;
+  }
+  while (cap < needed) {
+    cap = cap * 2;
+  }
+  Float32Array nextAxes = new Float32Array(cap);
+  nextAxes.set(pad._axes);
+  pad._axes = nextAxes;
+  Float32Array nextPrev = new Float32Array(cap);
+  nextPrev.set(pad._previousAxes);
+  pad._previousAxes = nextPrev;
+}
+
+float readAxisSlot(Float32Array arr, int count, int index) {
+  return if (index >= 0 && index < count) { arr[index] } else { 0.0 };
+}
+
+export class GamePad {
+  string id;
+  int index;
+  GamePadButton[] _buttons;
+  Float32Array _axes;
+  int _axesCount;
+  Float32Array _previousAxes;
+  int _previousAxesCount;
+  JsValue mapping;
+  JsValue map;
+  JsValue hand;
+  JsValue pad;
+  // Compiled lookup tables:
+  // _axisMap[logicalAxis] = raw axis index in pad.axes, or -1 if unmapped.
+  Int32Array _axisMap;
+  int _axisMapLen;
+  // _buttonMap[logicalButton] = raw button index (>= 0), -1 if unmapped, or -(synthIndex + 2) if synthesized.
+  Int32Array _buttonMap;
+  int _buttonMapLen;
+  SynthButton[] _synthButtons;
+
+  init(JsValue gamepad, JsValue map) {
+    this.id = gamepad.id as string;
+    this.index = gamepad.index as int;
+
+    JsValue rawButtons = gamepad.buttons;
+    int btnCount = rawButtons.length as JsValue as int;
+    GamePadButton[] buttons = [];
+    for (int i = 0; i < btnCount; i++) {
+      buttons.push(new GamePadButton(rawButtons[i], undefined));
+    }
+    this._buttons = buttons;
+
+    JsValue rawAxes = gamepad.axes;
+    int axCount = rawAxes.length as JsValue as int;
+    int cap = if (axCount > 4) { axCount } else { 4 };
+    Float32Array axes = new Float32Array(cap);
+    Float32Array prevAxes = new Float32Array(cap);
+    for (int i = 0; i < axCount; i++) {
+      float v = rawAxes[i] as float;
+      axes[i] = v;
+      prevAxes[i] = v;
+    }
+    this._axes = axes;
+    this._axesCount = axCount;
+    this._previousAxes = prevAxes;
+    this._previousAxesCount = axCount;
+
+    this.mapping = map.mapping;
+    this.map = map;
+    this.hand = gamepad.hand || "none";
+    this.pad = gamepad;
+
+    this._axisMap = new Int32Array(0);
+    this._axisMapLen = 0;
+    this._buttonMap = new Int32Array(0);
+    this._buttonMapLen = 0;
+    this._synthButtons = [];
+
+    this._compileMapping();
+  }
+
+  void _compileMapping() {
+    // Axes mapping
+    JsValue axesMap = this.map.axes;
+    int maxAxis = -1;
+    if (bool(axesMap)) {
+      int len = axesMap.length as JsValue as int;
+      for (int i = 0; i < len; i++) {
+        int id = parseAxisName(axesMap[i] as string);
+        if (id > maxAxis) {
+          maxAxis = id;
+        }
+      }
+    }
+    int axisTableLen = maxAxis + 1;
+    Int32Array axisTable = new Int32Array(axisTableLen);
+    axisTable.fill(-1);
+    if (bool(axesMap)) {
+      int len = axesMap.length as JsValue as int;
+      for (int i = 0; i < len; i++) {
+        int id = parseAxisName(axesMap[i] as string);
+        if (id >= 0) {
+          axisTable[id] = i;
+        }
+      }
+    }
+    this._axisMap = axisTable;
+    this._axisMapLen = axisTableLen;
+
+    // Buttons + synthesized buttons mapping
+    JsValue buttonsMap = this.map.buttons;
+    JsValue synthMap = this.map.synthesizedButtons;
+    int maxBtn = -1;
+    if (bool(buttonsMap)) {
+      int len = buttonsMap.length as JsValue as int;
+      for (int i = 0; i < len; i++) {
+        int id = parseButtonName(buttonsMap[i] as string);
+        if (id > maxBtn) {
+          maxBtn = id;
+        }
+      }
+    }
+    if (bool(synthMap)) {
+      for (string k in synthMap) {
+        if (bool(Object.prototype.hasOwnProperty.call(synthMap, k))) {
+          int id = parseButtonName(k);
+          if (id > maxBtn) {
+            maxBtn = id;
+          }
+        }
+      }
+    }
+    int btnTableLen = maxBtn + 1;
+    Int32Array btnTable = new Int32Array(btnTableLen);
+    btnTable.fill(-1);
+    if (bool(buttonsMap)) {
+      int len = buttonsMap.length as JsValue as int;
+      for (int i = 0; i < len; i++) {
+        int id = parseButtonName(buttonsMap[i] as string);
+        if (id >= 0) {
+          btnTable[id] = i;
+        }
+      }
+    }
+    SynthButton[] synths = [];
+    if (bool(synthMap)) {
+      for (string k in synthMap) {
+        if (bool(Object.prototype.hasOwnProperty.call(synthMap, k))) {
+          int id = parseButtonName(k);
+          if (id >= 0) {
+            JsValue spec = synthMap[k];
+            int synthIdx = synths.length;
+            synths.push(new SynthButton(spec.axis as int, spec.min as float, spec.max as float));
+            btnTable[id] = -(synthIdx + 2);
+          }
+        }
+      }
+    }
+    this._buttonMap = btnTable;
+    this._buttonMapLen = btnTableLen;
+    this._synthButtons = synths;
+  }
+
+  GamePad update(JsValue gamepad) {
+    this.pad = gamepad;
+
+    // Snapshot previous axes before adopting the new axes array (supports growing/shrinking counts).
+    int oldCount = this._axesCount;
+    for (int i = 0; i < oldCount; i++) {
+      this._previousAxes[i] = this._axes[i];
+    }
+    this._previousAxesCount = oldCount;
+
+    JsValue newAxes = gamepad.axes;
+    int newCount = newAxes.length as JsValue as int;
+    ensureAxisCapacity(this, newCount);
+    for (int i = 0; i < newCount; i++) {
+      this._axes[i] = newAxes[i] as float;
+    }
+    this._axesCount = newCount;
+
+    GamePadButton[] buttons = this._buttons;
+    JsValue rawButtons = gamepad.buttons;
+    for (int i = 0; i < buttons.length; i++) {
+      buttons[i].update(rawButtons[i]);
+    }
+
+    return this;
+  }
+
+  void updateMap(JsValue map) {
+    map.mapping = "custom";
+    customMaps.set(this.id, map);
+    this.map = map;
+    this.mapping = "custom";
+    this._compileMapping();
+  }
+
+  void resetMap() {
+    if (customMaps.has(this.id)) {
+      customMaps.delete(this.id);
+      JsValue map = resolveMap(this.pad);
+      this.map = map;
+      this.mapping = map.mapping;
+      this._compileMapping();
+    }
+  }
+
+  JsValue pulse(float intensity, float duration, JsValue options) {
+    JsValue actuators = if (bool(this.pad.vibrationActuator)) {
+      [this.pad.vibrationActuator] as JsValue
+    } else {
+      this.pad.hapticActuators || dummyArray
+    };
+    int len = actuators.length as JsValue as int;
+    if (len == 0) {
+      return Promise.resolve(false);
+    }
+
+    float startDelay = if (options != null && options.startDelay != null) { options.startDelay as float } else { 0.0 };
+    float strongMagnitude = if (options != null && options.strongMagnitude != null) { options.strongMagnitude as float } else { intensity };
+    float weakMagnitude = if (options != null && options.weakMagnitude != null) { options.weakMagnitude as float } else { intensity };
+
+    JsValue[] tasks = [];
+    for (int i = 0; i < len; i++) {
+      JsValue actuator = actuators[i];
+      if (!bool(actuator)) {
+        tasks.push(Promise.resolve(true));
+      } else if (bool(actuator.playEffect)) {
+        tasks.push(actuator.playEffect(actuator.type, object {
+          duration: duration,
+          startDelay: startDelay,
+          strongMagnitude: strongMagnitude,
+          weakMagnitude: weakMagnitude
+        }));
+      } else if (bool(actuator.pulse)) {
+        tasks.push(sleepMs(startDelay).then(() => actuator.pulse(intensity, duration)));
+      } else {
+        tasks.push(Promise.resolve(false));
+      }
+    }
+    return Promise.all(tasks as JsValue).then((JsValue results) => {
+      int rlen = results.length as JsValue as int;
+      for (int i = 0; i < rlen; i++) {
+        JsValue r = results[i];
+        if (r === true || r === "complete") {
+          return true;
+        }
+      }
+      return false;
+    });
+  }
+
+  GamePadButton getButton(int index) {
+    if (index < 0 || index >= this._buttonMapLen) {
+      return dummyButton;
+    }
+    int slot = this._buttonMap[index];
+    if (slot == -1) {
+      return dummyButton;
+    }
+    if (slot >= 0) {
+      return if (slot < this._buttons.length) { this._buttons[slot] } else { dummyButton };
+    }
+    SynthButton s = this._synthButtons[-(slot + 2)];
+    float cur = clamp(readAxisSlot(this._axes, this._axesCount, s.axis), s.min, s.max).abs();
+    float prev = clamp(readAxisSlot(this._previousAxes, this._previousAxesCount, s.axis), s.min, s.max).abs();
+    return new GamePadButton(cur as JsValue, prev as JsValue);
+  }
+
+  bool isPressed(int button) {
+    return this.getButton(button).pressed;
+  }
+
+  bool wasPressed(int button) {
+    return this.getButton(button).wasPressed;
+  }
+
+  bool wasReleased(int button) {
+    return this.getButton(button).wasReleased;
+  }
+
+  bool isTouched(int button) {
+    return this.getButton(button).touched;
+  }
+
+  bool wasTouched(int button) {
+    return this.getButton(button).wasTouched;
+  }
+
+  float getValue(int button) {
+    return this.getButton(button).value;
+  }
+
+  // Reads directly from the compiled axis table without allocating the `axes` array.
+  float getAxis(int axis) {
+    if (axis < 0 || axis >= this._axisMapLen) {
+      return 0.0;
+    }
+    int rawIdx = this._axisMap[axis];
+    if (rawIdx < 0) {
+      return 0.0;
+    }
+    float a = (this.pad.axes[rawIdx] || 0) as float;
+    return if (a != 0.0 && a.abs() > deadZone) { a } else { 0.0 };
+  }
+}
+export constructor GamePad;
+
+JsValue padProto = (GamePad as JsValue).prototype;
+defAccessor(padProto, "connected", (this GamePad self) => bool(self.pad.connected));
+defAccessor(padProto, "axes", (this GamePad self) => {
+  float[] out = [];
+  JsValue rawAxes = self.pad.axes;
+  for (int i = 0; i < self._axisMapLen; i++) {
+    int rawIdx = self._axisMap[i];
+    if (rawIdx >= 0) {
+      out.push((rawAxes[rawIdx] || 0) as float);
+    } else {
+      out.push(0.0);
+    }
+  }
+  return out;
+});
+defAccessor(padProto, "buttons", (this GamePad self) => {
+  GamePadButton[] out = [];
+  for (int i = 0; i < self._buttonMapLen; i++) {
+    out.push(self.getButton(i));
+  }
+  return out;
+});
+
+void ignoreEvent(JsValue event) {}
+
+export class GamePads extends EventHandler {
+  bool gamepadsSupported;
+  GamePad[] current;
+  func(JsValue)->void _ongamepadconnectedHandler = ignoreEvent;
+  func(JsValue)->void _ongamepaddisconnectedHandler = ignoreEvent;
+
+  init() {
+    super();
+    this.gamepadsSupported = bool(platform.gamepads);
+    this.current = [];
+    this._ongamepadconnectedHandler = (JsValue e) => this._ongamepadconnected(e);
+    this._ongamepaddisconnectedHandler = (JsValue e) => this._ongamepaddisconnected(e);
+
+    window.addEventListener("gamepadconnected", this._ongamepadconnectedHandler, false);
+    window.addEventListener("gamepaddisconnected", this._ongamepaddisconnectedHandler, false);
+
+    this.poll();
+  }
+
+  void _ongamepadconnected(JsValue event) {
+    JsValue gp = event.gamepad;
+    GamePad pad = new GamePad(gp, this.getMap(gp));
+    GamePad[] current = this.current;
+    for (int i = current.length - 1; i >= 0; i--) {
+      if (current[i].index == pad.index) {
+        current.splice(i, 1);
+      }
+    }
+    current.push(pad);
+    emit(this, "gamepadconnected", pad as JsValue);
+  }
+
+  void _ongamepaddisconnected(JsValue event) {
+    int idx = event.gamepad.index as int;
+    GamePad[] current = this.current;
+    for (int i = 0; i < current.length; i++) {
+      if (current[i].index == idx) {
+        GamePad removed = current[i];
+        emit(this, "gamepaddisconnected", removed as JsValue);
+        current.splice(i, 1);
+        return;
+      }
+    }
+  }
+
+  void update() {
+    this._poll(null);
+  }
+
+  JsValue poll(JsValue pads = undefined) {
+    JsValue target = if (pads !== undefined) { pads } else { [] as JsValue };
+    target.length = 0;
+    this._poll(target);
+    return target;
+  }
+
+  void _poll(JsValue pads) {
+    JsValue padDevices = getGamepads();
+    int len = padDevices.length as JsValue as int;
+    for (int i = 0; i < len; i++) {
+      JsValue device = padDevices[i];
+      if (bool(device)) {
+        GamePad? found = this.findByIndex(device.index as int);
+        GamePad pad = if (found != null) { found.update(device) } else { addPad(this, device) };
+        if (pads != null) {
+          pads.push(pad as JsValue);
+        }
+      }
+    }
+  }
+
+  void destroy() {
+    window.removeEventListener("gamepadconnected", this._ongamepadconnectedHandler, false);
+    window.removeEventListener("gamepaddisconnected", this._ongamepaddisconnectedHandler, false);
+  }
+
+  JsValue getMap(JsValue pad) {
+    return resolveMap(pad);
+  }
+
+  bool isPressed(int orderIndex, int button) {
+    if (orderIndex < 0 || orderIndex >= this.current.length) {
+      return false;
+    }
+    return this.current[orderIndex].isPressed(button);
+  }
+
+  bool wasPressed(int orderIndex, int button) {
+    if (orderIndex < 0 || orderIndex >= this.current.length) {
+      return false;
+    }
+    return this.current[orderIndex].wasPressed(button);
+  }
+
+  bool wasReleased(int orderIndex, int button) {
+    if (orderIndex < 0 || orderIndex >= this.current.length) {
+      return false;
+    }
+    return this.current[orderIndex].wasReleased(button);
+  }
+
+  float getAxis(int orderIndex, int axis) {
+    if (orderIndex < 0 || orderIndex >= this.current.length) {
+      return 0.0;
+    }
+    return this.current[orderIndex].getAxis(axis);
+  }
+
+  JsValue pulse(int orderIndex, float intensity, float duration, JsValue options) {
+    if (orderIndex >= 0 && orderIndex < this.current.length) {
+      return this.current[orderIndex].pulse(intensity, duration, options);
+    }
+    return Promise.resolve(false);
+  }
+
+  JsValue pulseAll(float intensity, float duration, JsValue options) {
+    JsValue[] promises = [];
+    for (int i = 0; i < this.current.length; i++) {
+      promises.push(this.current[i].pulse(intensity, duration, options));
+    }
+    return Promise.all(promises as JsValue);
+  }
+
+  GamePad? findById(string id) {
+    for (int i = 0; i < this.current.length; i++) {
+      if (this.current[i].id == id) {
+        return this.current[i];
+      }
+    }
+    return null;
+  }
+
+  GamePad? findByIndex(int index) {
+    for (int i = 0; i < this.current.length; i++) {
+      if (this.current[i].index == index) {
+        return this.current[i];
+      }
+    }
+    return null;
+  }
+}
+export constructor GamePads;
+
+GamePad addPad(GamePads pads, JsValue device) {
+  GamePad pad = new GamePad(device, pads.getMap(device));
+  pads.current.push(pad);
+  return pad;
+}
+
+(GamePads as JsValue).EVENT_GAMEPADCONNECTED = "gamepadconnected";
+(GamePads as JsValue).EVENT_GAMEPADDISCONNECTED = "gamepaddisconnected";
+
+defAccessor((GamePads as JsValue).prototype, "deadZone",
+  (this GamePads self) => deadZone,
+  (this GamePads self, float value) => { deadZone = value; });

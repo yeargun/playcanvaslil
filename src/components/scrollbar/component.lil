@@ -1,0 +1,311 @@
+// The public ScrollbarComponent (upstream framework/components/scrollbar/component.js).
+//
+// The orientation is kept as the value the setter received (upstream compares it with `===` and treats anything
+// but ORIENTATION_HORIZONTAL as vertical) plus a bool that selects the axis, so axis, dimension and sign are a
+// branch on the bool instead of the 'x' / 'width' strings upstream indexes with. Value and handle size are float
+// fields. Entities, elements and the drag helper belong to other lanes (or are still upstream) and are reached
+// through extern views. Listeners are module-level functions with the scrollbar as receiver, so each has one
+// identity and `off(name, fn, scrollbar)` finds what `on` registered.
+
+import { defAccessor } from "../../host.lil";
+import { emit } from "../../core/event-handler.lil";
+import { clamp } from "../../core/math/math.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { ORIENTATION_HORIZONTAL } from "../../constants/scene.lil";
+import { Component } from "../component.lil";
+import { upstreamGraphNode, upstreamElementDragHelper } from "./upstream-scroll.lil";
+
+extern class ScrollbarEventHandle { void off(); }
+
+extern class ScrollbarElement {
+  float calculatedWidth;
+  float calculatedHeight;
+  float width;
+  float height;
+  ScrollbarEventHandle on(string name, JsValue callback, JsValue scope);
+  ScrollbarEventHandle once(string name, JsValue callback, JsValue scope);
+}
+
+extern class ScrollbarEntity {
+  ScrollbarElement? element;
+  JsValue enabled;
+  JsValue guid;
+  ScrollbarEventHandle on(string name, JsValue callback, JsValue scope);
+  Vec3 getLocalPosition();
+  void setLocalPosition(Vec3 position);
+}
+
+// Upstream ElementDragHelper.
+extern class ScrollbarDragHelper {
+  JsValue enabled;
+  void destroy();
+  ScrollbarEventHandle on(string name, JsValue callback, JsValue scope);
+}
+
+// Listeners, invoked by the host EventHandlers with the scrollbar as `this`.
+JsValue onElementGain = (this ScrollbarComponent self) => {
+  self._elementSubscribe();
+  self._updateHandlePositionAndSize();
+};
+JsValue onElementLose = (this ScrollbarComponent self) => { self._elementUnsubscribe(); };
+JsValue onLayoutChange = (this ScrollbarComponent self) => { self._updateHandlePositionAndSize(); };
+JsValue onHandleElementGain = (this ScrollbarComponent self) => { self._onHandleElementGain(); };
+JsValue onHandleElementLose = (this ScrollbarComponent self) => { self._onHandleElementLose(); };
+
+JsValue onHandleDrag = (this ScrollbarComponent self, Vec3 position) => {
+  if (self._handleEntity != null && self._enabled && self.entity.enabled.truthy()) {
+    float handlePosition = if (self._horizontal) { position.x } else { position.y };
+    setScrollbarValue(self, self._handlePositionToScrollValue(handlePosition));
+  }
+};
+
+export class ScrollbarComponent extends Component {
+  // The orientation as set, and whether it is ORIENTATION_HORIZONTAL.
+  JsValue _orientation = ORIENTATION_HORIZONTAL;
+  bool _horizontal = true;
+  float _value = 0.0;
+  float _handleSize = 0.0;
+  ScrollbarEventHandle? _evtElementAdd = null;
+  ScrollbarEventHandle[] _evtElementChanges = [];
+  ScrollbarEntity? _handleEntity = null;
+  ScrollbarEventHandle? _evtHandleEntityElementAdd = null;
+  ScrollbarEventHandle[] _evtHandleEntityChanges = [];
+  ScrollbarDragHelper? _handleDragHelper = null;
+
+  init(JsValue system, JsValue entity) {
+    super(system, entity);
+    ScrollbarEntity owner = entity as ScrollbarEntity;
+    this._evtElementAdd = owner.on("element:add", onElementGain, this as JsValue);
+    if (owner.element != null) this._elementSubscribe();
+  }
+
+  ScrollbarElement? _trackElement() {
+    return (this.entity as ScrollbarEntity).element;
+  }
+
+  void _elementSubscribe() {
+    ScrollbarElement? element = this._trackElement();
+    if (element == null) return;
+    JsValue self = this as JsValue;
+    ScrollbarEventHandle[] handles = this._evtElementChanges;
+    handles.push(element.once("beforeremove", onElementLose, self));
+    handles.push(element.on("resize", onLayoutChange, self));
+  }
+
+  void _elementUnsubscribe() {
+    ScrollbarEventHandle[] handles = this._evtElementChanges;
+    for (int i = 0; i < handles.length; i++) handles[i].off();
+    (handles as JsValue).length = 0;
+  }
+
+  void _handleEntitySubscribe(ScrollbarEntity handle) {
+    this._evtHandleEntityElementAdd = handle.on("element:add", onHandleElementGain, this as JsValue);
+    if (handle.element != null) this._onHandleElementGain();
+  }
+
+  void _handleEntityUnsubscribe() {
+    ScrollbarEventHandle? add = this._evtHandleEntityElementAdd;
+    if (add != null) add.off();
+    this._evtHandleEntityElementAdd = null;
+    ScrollbarEntity? handle = this._handleEntity;
+    if (handle != null && handle.element != null) this._onHandleElementLose();
+  }
+
+  void _handleEntityElementSubscribe(ScrollbarElement element) {
+    JsValue self = this as JsValue;
+    ScrollbarEventHandle[] handles = this._evtHandleEntityChanges;
+    handles.push(element.once("beforeremove", onHandleElementLose, self));
+    handles.push(element.on("set:anchor", onLayoutChange, self));
+    handles.push(element.on("set:margin", onLayoutChange, self));
+    handles.push(element.on("set:pivot", onLayoutChange, self));
+  }
+
+  void _handleEntityElementUnsubscribe() {
+    ScrollbarEventHandle[] handles = this._evtHandleEntityChanges;
+    for (int i = 0; i < handles.length; i++) handles[i].off();
+    (handles as JsValue).length = 0;
+  }
+
+  void _onHandleElementGain() {
+    ScrollbarEntity? handle = this._handleEntity;
+    if (handle != null) {
+      ScrollbarElement? element = handle.element;
+      if (element != null) this._handleEntityElementSubscribe(element);
+    }
+    this._rebuildDragHelper();
+    this._updateHandlePositionAndSize();
+  }
+
+  void _rebuildDragHelper() {
+    this._destroyDragHelper();
+    ScrollbarEntity? handle = this._handleEntity;
+    JsValue element = if (handle != null) { handle.element as JsValue } else { undefined };
+    JsValue DragHelper = upstreamElementDragHelper();
+    string axis = if (this._horizontal) { "x" } else { "y" };
+    ScrollbarDragHelper helper = new DragHelper(element, axis) as ScrollbarDragHelper;
+    this._handleDragHelper = helper;
+    // ElementDragHelper defaults to enabled; mirror the component's current state so a helper built while the
+    // scrollbar is disabled does not start out draggable
+    helper.enabled = if (this._enabled) { this.entity.enabled } else { false as JsValue };
+    helper.on("drag:move", onHandleDrag, this as JsValue);
+  }
+
+  void _onHandleElementLose() {
+    this._handleEntityElementUnsubscribe();
+    this._destroyDragHelper();
+  }
+
+  void _updateHandlePositionAndSize() {
+    ScrollbarEntity? handleEntity = this._handleEntity;
+    if (handleEntity == null) return;
+
+    Vec3 position = handleEntity.getLocalPosition();
+    if (this._horizontal) position.x = this._getHandlePosition();
+    else position.y = this._getHandlePosition();
+    handleEntity.setLocalPosition(position);
+
+    ScrollbarElement? element = handleEntity.element;
+    if (element != null) {
+      if (this._horizontal) element.width = this._getHandleLength();
+      else element.height = this._getHandleLength();
+    }
+  }
+
+  float _getSign() {
+    if (this._horizontal) return 1.0;
+    return -1.0;
+  }
+
+  float _handlePositionToScrollValue(float handlePosition) {
+    return handlePosition * this._getSign() / this._getUsableTrackLength();
+  }
+
+  float _scrollValueToHandlePosition(float value) {
+    return value * this._getSign() * this._getUsableTrackLength();
+  }
+
+  float _getUsableTrackLength() {
+    return (this._getTrackLength() - this._getHandleLength()).max(0.001);
+  }
+
+  float _getTrackLength() {
+    ScrollbarElement? element = this._trackElement();
+    if (element != null) {
+      if (this._horizontal) return element.calculatedWidth;
+      return element.calculatedHeight;
+    }
+    return 0.0;
+  }
+
+  float _getHandleLength() {
+    return this._getTrackLength() * this._handleSize;
+  }
+
+  float _getHandlePosition() {
+    return this._scrollValueToHandlePosition(this._value);
+  }
+
+  void _destroyDragHelper() {
+    ScrollbarDragHelper? helper = this._handleDragHelper;
+    if (helper != null) helper.destroy();
+    this._handleDragHelper = null;
+  }
+
+  override void onEnable() {
+    ScrollbarDragHelper? helper = this._handleDragHelper;
+    if (helper != null) helper.enabled = true;
+  }
+
+  override void onDisable() {
+    ScrollbarDragHelper? helper = this._handleDragHelper;
+    if (helper != null) helper.enabled = false;
+  }
+
+  void onBeforeRemove() {
+    ScrollbarEventHandle? add = this._evtElementAdd;
+    if (add != null) add.off();
+    this._evtElementAdd = null;
+    this._elementUnsubscribe();
+
+    // unsubscribing from the handle also destroys its drag helper
+    this._handleEntityUnsubscribe();
+  }
+
+  void resolveDuplicatedEntityReferenceProperties(ScrollbarComponent oldScrollbar, JsValue duplicatedIdsMap) {
+    ScrollbarEntity? handle = oldScrollbar._handleEntity;
+    if (handle != null) setScrollbarHandleEntity(this, duplicatedIdsMap[handle.guid]);
+  }
+}
+export constructor ScrollbarComponent;
+
+export void setScrollbarOrientation(ScrollbarComponent scrollbar, JsValue arg) {
+  if (scrollbar._orientation === arg) return;
+  scrollbar._orientation = arg;
+  scrollbar._horizontal = arg === ORIENTATION_HORIZONTAL;
+
+  // ElementDragHelper captures its axis at construction, so an existing helper must be rebuilt to keep dragging in
+  // sync with the new orientation
+  ScrollbarEntity? handle = scrollbar._handleEntity;
+  if (handle == null) return;
+  ScrollbarElement? element = handle.element;
+  if (element != null) {
+    if (scrollbar._horizontal) element.height = 0.0;
+    else element.width = 0.0;
+    scrollbar._rebuildDragHelper();
+    scrollbar._updateHandlePositionAndSize();
+  }
+}
+
+export void setScrollbarValue(ScrollbarComponent scrollbar, float arg) {
+  if ((arg - scrollbar._value).abs() > 1e-5) {
+    scrollbar._value = clamp(arg, 0.0, 1.0);
+    scrollbar._updateHandlePositionAndSize();
+    emit(scrollbar, "set:value", scrollbar._value);
+  }
+}
+
+export void setScrollbarHandleSize(ScrollbarComponent scrollbar, float arg) {
+  if ((arg - scrollbar._handleSize).abs() > 1e-5) {
+    scrollbar._handleSize = clamp(arg, 0.0, 1.0);
+    scrollbar._updateHandlePositionAndSize();
+  }
+}
+
+export void setScrollbarHandleEntity(ScrollbarComponent scrollbar, JsValue arg) {
+  ScrollbarEntity? newEntity = null;
+  JsValue GraphNode = upstreamGraphNode();
+  if (arg instanceof GraphNode) {
+    newEntity = arg as ScrollbarEntity;
+  } else if (typeof arg === "string") {
+    JsValue found = scrollbar.system.app.getEntityFromIndex(arg);
+    if (found !== undefined && found !== null) newEntity = found as ScrollbarEntity;
+  }
+
+  if (scrollbar._handleEntity == newEntity) return;
+  if (scrollbar._handleEntity != null) scrollbar._handleEntityUnsubscribe();
+  scrollbar._handleEntity = newEntity;
+  if (newEntity != null) scrollbar._handleEntitySubscribe(newEntity);
+}
+
+export JsValue getScrollbarHandleEntity(ScrollbarComponent scrollbar) {
+  ScrollbarEntity? handle = scrollbar._handleEntity;
+  if (handle != null) return handle as JsValue;
+  return null;
+}
+
+JsValue scrollbarCtor = ScrollbarComponent as JsValue;
+scrollbarCtor.EVENT_SETVALUE = "set:value";
+
+JsValue scrollbarProto = scrollbarCtor.prototype;
+defAccessor(scrollbarProto, "orientation",
+  (this ScrollbarComponent self) => self._orientation,
+  (this ScrollbarComponent self, JsValue value) => { setScrollbarOrientation(self, value); });
+defAccessor(scrollbarProto, "value",
+  (this ScrollbarComponent self) => self._value,
+  (this ScrollbarComponent self, float value) => { setScrollbarValue(self, value); });
+defAccessor(scrollbarProto, "handleSize",
+  (this ScrollbarComponent self) => self._handleSize,
+  (this ScrollbarComponent self, float value) => { setScrollbarHandleSize(self, value); });
+defAccessor(scrollbarProto, "handleEntity",
+  (this ScrollbarComponent self) => getScrollbarHandleEntity(self),
+  (this ScrollbarComponent self, JsValue value) => { setScrollbarHandleEntity(self, value); });

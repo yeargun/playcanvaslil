@@ -1,0 +1,49 @@
+# Lane `graphics` test build: the lane barrel src/graphics/index.lil (every lane name, internals included) as one
+# ESM module for the redirected upstream tests. The package settings with the lane entry, at effort 4.
+[language]
+field_initialization = "explicit"
+enum_abi = "explicit"
+char_code_at = "number"
+
+
+[policy]
+version = 3
+[policy.tactics]
+startup-reconstruction = "on"
+recurring-reconstruction = "off"
+[javascript]
+# Debug declarations identify optional port instrumentation; arguments keep their effects.
+strip_debug = true
+priority = "size-first"
+# Assumes unpatched platform builtins; disable when consumers replace them.
+assume_pristine_builtins = true
+# User code may pass objects with getters (e.g. Vec3-likes); reads stay as written.
+assume_pure_property_reads = false
+# Callbacks handed to the host are only called, never constructed.
+assume_unconstructed_callbacks = true
+
+[effort]
+level = 4
+
+[objective]
+codecs = "brotli"
+[mangle]
+identifiers = true
+properties = true
+pool_strings = true
+
+[delivery]
+mode = "single"
+directory = "."
+# Upstream modules no lane has converted stay external (one copy of every class; brief: never an embedded copy).
+host_modules = "external"
+select = ["public"]
+entry_names = "playcanvaslil.mjs"
+[delivery.entries]
+public = "../../../src/graphics/index.lil"
+
+[policy.resources]
+logical_work = 2000000000
+
+[execution]
+jobs = 1

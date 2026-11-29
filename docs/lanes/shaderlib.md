@@ -441,6 +441,15 @@ Workarounds for C3–C5 are in the converted leaves; each goes away when the lan
 
 ## Integrator notes
 
+- **Round 5 (integrator), merged `7d5bb78`.** (1) `src/shaderlib/index.lil` now also exports the lane's internals
+  (the names `test/lanes/shaderlib/leaves.entry.lil` exported): the test entry `src/playcanvaslil-internal.lil` publishes
+  them and `scripts/lane-entry.mjs` keeps them out of the package. Without them `get-program-library.js`,
+  `camera-shader-params.js`, `ShaderPassInfo`... stayed upstream in the redirect, a second program-library and
+  shader-pass registry: 451 failures (`b is not a function` in `DeviceCache.get`). Keep new internals in that block.
+  (2) The test build now keeps `debug` declarations (`strip_debug = false` for the internal entry only): upstream's
+  tests read the `Material#setParameter` / unapplied-property warnings your `debug void` helpers emit.
+  (3) `src/scene/upstream.lil` takes your native `ShaderUtils`; `test/redirect-loader.mjs` shares
+  `shader-lib/shader-utils.js` with upstream externals' closures (one shader-pass registry).
 - **29 Nov, round 3: merged `8eedfac`.** Two integration fixes on `main`: `lilscript.toml` now has
   `[host.javascript] HostMap = "Map"` (C6 workaround), and the entry imports `./shaderlib/upstream.lil` first,
   because single-file delivery hoists foreign imports and refused them after source initializers. The test loader
@@ -468,3 +477,6 @@ Workarounds for C3–C5 are in the converted leaves; each goes away when the lan
   barrel, 4 public names over core/math). Per the never-worse rule this lane fixes the loss before converting
   more: rebuild the row with `node scripts/size-groups.mjs lane-shaderlib` and attribute the bytes (externals
   pulled in, accessor installs, chunk tables).
+- Round 6 (30 Nov): `src/shaderlib/upstream.lil` now binds `UniformBufferFormat`, `UniformFormat`, `BindGroup`,
+  `UniformBuffer`, `Texture` to the native graphics classes. Still upstream: `Shader`, `ShaderProcessorOptions`,
+  `BindGroupFormat` (+ texture/uniform-buffer formats), `view-textures.js`. Merge `main`.

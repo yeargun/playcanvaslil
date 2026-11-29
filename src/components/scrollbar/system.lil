@@ -1,0 +1,47 @@
+// The public ScrollbarComponentSystem (upstream framework/components/scrollbar/system.js).
+import { ComponentSystem, baseInitComponentData } from "../system.lil";
+import {
+  ScrollbarComponent, setScrollbarOrientation, setScrollbarValue, setScrollbarHandleSize, setScrollbarHandleEntity,
+  getScrollbarHandleEntity
+} from "./component.lil";
+
+JsValue onAddComponent = (this ScrollbarComponentSystem self, JsValue entity) => { entity.fire("scrollbar:add"); };
+
+export class ScrollbarComponentSystem extends ComponentSystem {
+  init(JsValue app) {
+    super(app);
+    this.id = "scrollbar";
+    this.ComponentType = ScrollbarComponent as JsValue;
+    JsValue self = this as JsValue;
+    this.on("add", onAddComponent, self);
+    this.on("beforeremove", self.onBeforeRemove, self);
+  }
+
+  // Each option in upstream's property order; an own key is applied even when its value is `undefined`.
+  override void initializeComponentData(JsValue component, JsValue data = undefined, JsValue properties = undefined) {
+    if (data === undefined) data = object {};
+    ScrollbarComponent scrollbar = component as ScrollbarComponent;
+    if (data.hasOwnProperty("orientation").truthy()) setScrollbarOrientation(scrollbar, data.orientation);
+    if (data.hasOwnProperty("value").truthy()) setScrollbarValue(scrollbar, data.value as float);
+    if (data.hasOwnProperty("handleSize").truthy()) setScrollbarHandleSize(scrollbar, data.handleSize as float);
+    if (data.hasOwnProperty("handleEntity").truthy()) setScrollbarHandleEntity(scrollbar, data.handleEntity);
+
+    baseInitComponentData(this, component, data);
+  }
+
+  override JsValue cloneComponent(JsValue entity, JsValue clone) {
+    ScrollbarComponent c = entity.scrollbar as ScrollbarComponent;
+    return this.addComponent(clone, object {
+      enabled: c._enabled,
+      orientation: c._orientation,
+      value: c._value,
+      handleSize: c._handleSize,
+      handleEntity: getScrollbarHandleEntity(c)
+    });
+  }
+
+  void onBeforeRemove(JsValue entity, JsValue component) {
+    (component as ScrollbarComponent).onBeforeRemove();
+  }
+}
+export constructor ScrollbarComponentSystem;

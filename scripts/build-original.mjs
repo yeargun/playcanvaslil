@@ -6,8 +6,11 @@
 // doc-comment stripping). Console calls are kept (behaviour-preserving); the shipped min.mjs drops them.
 //   node scripts/build-original.mjs     -> comparison/original/*.mjs + reports/original-lanes.json
 //   node scripts/build-original.mjs --subset <build.mjs> [--name converted]
+//        --externals-of <build.mjs>: the upstream modules that build imports (`../upstream/engine/src/...`) stay
+//        external in every lane too, so both sides count the same code (the fair row while lanes keep externals)
 //        same lanes for an entry re-exporting only the names <build.mjs> exports (tree-shaken from src/index.js)
 //        -> comparison/original-<name>/*.mjs + reports/original-lanes-<name>.json (no shipped lane)
+import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync, rmSync, copyFileSync } from 'node:fs';
 import { resolve, dirname, join, relative } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -20,7 +23,8 @@ const root = resolve(new URL('..', import.meta.url).pathname);
 const engine = join(root, 'upstream/engine');
 const pkg = (p) => JSON.parse(readFileSync(join(root, 'node_modules', p, 'package.json'), 'utf8')).version;
 const upstreamVersion = JSON.parse(readFileSync(join(engine, 'package.json'), 'utf8')).version;
-process.env.ENGINE_BUILD_REVISION ??= 'c46a3cf73';
+// The embedded SDK revision is the submodule's commit (upstream's helper would read this repo's HEAD).
+process.env.ENGINE_BUILD_REVISION ??= execFileSync('git', ['-C', engine, 'rev-parse', '--short=9', 'HEAD'], { encoding: 'utf8' }).trim();
 process.chdir(engine); // upstream's version helper reads the submodule's package.json via git
 const { applyTransforms, createStripTransform } = await import(pathToFileURL(join(engine, 'utils/plugins/esbuild-transform-pipeline.mjs')).href);
 const { version, revision } = await import(pathToFileURL(join(engine, 'utils/rollup-version-revision.mjs')).href);
@@ -68,11 +72,22 @@ if (subsetNames) {
 
 // 2. Lanes.
 const outDir = join(root, subsetNames ? `comparison/original-${subsetName}` : 'comparison/original');
+const extIdx = process.argv.indexOf('--externals-of');
+const extFiles = new Set(extIdx < 0 ? [] : [...readFileSync(resolve(root, process.argv[extIdx + 1]), 'utf8')
+  .matchAll(/["'](?:\.\.\/)+upstream\/engine\/(src\/[^"']+\.js)["']/g)].map((m) => join(tree, m[1])));
+// The external is spelled relative to the lane's output, pointing at the upstream module (so the artifact imports).
+const extSpec = (p) => relative(outDir, join(engine, relative(tree, p)));
+const extOf = (source, importer) => importer && source.startsWith('.') && extFiles.has(resolve(dirname(importer), source))
+  ? extSpec(resolve(dirname(importer), source)) : null;
+const esbuildPlugins = [{ name: 'externals-of', setup(b) { b.onResolve({ filter: /^\./ }, (a) => {
+  const spec = extOf(a.path, a.importer); return spec ? { path: spec, external: true } : undefined; }); } }];
+const rollPlugins = [{ name: 'externals-of', resolveId(source, importer) {
+  const spec = extOf(source, importer); return spec ? { id: spec, external: 'relative' } : null; } }];
 rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
 const esbuild = await import('esbuild');
 const link = async () => (await esbuild.build({ entryPoints: [entry], bundle: true, write: false, format: 'esm', target: TARGET,
-  external: EXTERNAL, legalComments: 'none', logLevel: 'silent' })).outputFiles[0].text;
+  external: EXTERNAL, plugins: esbuildPlugins, legalComments: 'none', logLevel: 'silent' })).outputFiles[0].text;
 
 const lanes = {
   async vite(file) {
@@ -80,19 +95,19 @@ const lanes = {
     const dir = join(root, '.tmp/original-vite');
     await build({ configFile: false, logLevel: 'silent', root: tree, publicDir: false,
       build: { outDir: dir, emptyOutDir: true, target: TARGET, minify: 'oxc', modulePreload: false, reportCompressedSize: false,
-        rolldownOptions: { input: entry, preserveEntrySignatures: 'strict', external: EXTERNAL,
+        rolldownOptions: { input: entry, preserveEntrySignatures: 'strict', external: EXTERNAL, plugins: rollPlugins,
           output: { format: 'es', entryFileNames: 'vite.mjs', codeSplitting: false } } } });
     copyFileSync(join(dir, 'vite.mjs'), file);
   },
   async rolldown(file) {
     const { rolldown } = await import('rolldown');
-    const b = await rolldown({ input: entry, external: EXTERNAL, logLevel: 'silent' });
+    const b = await rolldown({ input: entry, external: EXTERNAL, plugins: rollPlugins, logLevel: 'silent' });
     const { output } = await b.generate({ format: 'es', minify: true, codeSplitting: false });
     writeFileSync(file, output[0].code);
   },
   async esbuild(file) {
     const r = await esbuild.build({ entryPoints: [entry], bundle: true, write: false, format: 'esm', target: TARGET,
-      external: EXTERNAL, legalComments: 'none', minify: true, logLevel: 'silent' });
+      external: EXTERNAL, plugins: esbuildPlugins, legalComments: 'none', minify: true, logLevel: 'silent' });
     writeFileSync(file, r.outputFiles[0].text);
   },
   async terser(file) {
@@ -142,6 +157,7 @@ mkdirSync(join(root, 'reports'), { recursive: true });
 writeFileSync(join(root, subsetNames ? `reports/original-lanes-${subsetName}.json` : 'reports/original-lanes.json'), JSON.stringify({ measuredAt: new Date().toISOString(),
   upstream: `playcanvas@${upstreamVersion}`, revision, entry: subsetNames ? `export { ${subsetNames.length} names of ${subsetBuild ? relative(root, subsetBuild) : process.argv[namesIdx + 1]} } from src/index.js` : 'src/index.js', target: TARGET,
   ...(subsetNames ? { names: subsetNames } : {}),
+  ...(extFiles.size ? { externalsOf: relative(root, resolve(root, process.argv[extIdx + 1])), externals: [...extFiles].map((f) => relative(tree, f)).sort() } : {}),
   transforms: 'upstream release pipeline (jscc rel, strip ' + STRIP.length + ' Debug functions, shader chunk compaction, doc-comment strip)',
   sourceFiles: seen.size, lanes: results, best }, null, 1) + '\n');
 console.log('best', JSON.stringify(best));

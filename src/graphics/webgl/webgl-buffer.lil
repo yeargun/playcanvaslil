@@ -2,13 +2,13 @@
 import { defAccessor, defMethod, globalThis } from "../../host.lil";
 import { BUFFER_DYNAMIC, BUFFER_GPUDYNAMIC, BUFFER_STATIC, BUFFER_STREAM } from "../../constants/graphics.lil";
 
-export class WebglBuffer {
+export sealed class WebglBuffer {
   JsValue bufferId = null;
   JsValue uploadView = null;
 
   init() {}
 
-  void destroy(JsValue device) {
+  virtual void destroy(JsValue device) {
     this.uploadView = null;
     if (this.bufferId.truthy()) {
       device.gl.deleteBuffer(this.bufferId);
@@ -16,7 +16,7 @@ export class WebglBuffer {
     }
   }
 
-  void loseContext() {
+  virtual void loseContext() {
     this.bufferId = null;
   }
 

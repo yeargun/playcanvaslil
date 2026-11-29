@@ -1,0 +1,74 @@
+// Port of src/scene/batching/batch.js (playcanvas v2.24.3).
+// The mesh instances of one batch and the combined mesh instance BatchManager builds from them.
+//
+// MeshInstance and Layer are still upstream (mesh-instance is being converted in parallel), so the batch reads
+// them through extern views; switch to the native MeshInstance once it lands.
+import { defAccessor } from "../../host.lil";
+import { debugRemoved } from "../../core/debug.lil";
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+
+// The members of a MeshInstance the batch uses.
+export extern class BatchMeshInstance {
+  BoundingBox aabb;
+  int _aabbVer;
+  void destroy();
+}
+
+export class Batch {
+  BoundingBox _aabb = new BoundingBox();
+  // the mesh instances this batch was generated from
+  BatchMeshInstance[] origMeshInstances;
+  // the combined mesh instance, the result of batching
+  BatchMeshInstance? meshInstance = null;
+  // whether mesh instances can be transformed at runtime
+  bool dynamic;
+  // the batch group this batch belongs to
+  int batchGroupId;
+
+  init(BatchMeshInstance[] meshInstances, bool dynamic, int batchGroupId) {
+    this.origMeshInstances = meshInstances;
+    this.dynamic = dynamic;
+    this.batchGroupId = batchGroupId;
+  }
+
+  // Removes the batch from the layers (ids) of the scene and destroys it.
+  void destroy(JsValue scene, int[] layers) {
+    BatchMeshInstance? meshInstance = this.meshInstance;
+    if (meshInstance != null) {
+      this.removeFromLayers(scene, layers);
+      meshInstance.destroy();
+      this.meshInstance = null;
+    }
+  }
+
+  void addToLayers(JsValue scene, int[] layers) {
+    for (int i = 0; i < layers.length; i++) {
+      JsValue layer = scene.layers.getLayerById(layers[i]);
+      if (layer.truthy()) layer.addMeshInstances([this.meshInstance]);
+    }
+  }
+
+  void removeFromLayers(JsValue scene, int[] layers) {
+    for (int i = 0; i < layers.length; i++) {
+      JsValue layer = scene.layers.getLayerById(layers[i]);
+      if (layer.truthy()) layer.removeMeshInstances([this.meshInstance]);
+    }
+  }
+
+  // The union of the original mesh instances' bounds, given to the batched mesh instance.
+  void updateBoundingBox() {
+    BatchMeshInstance[] instances = this.origMeshInstances;
+    BoundingBox aabb = this._aabb;
+    aabb.copy(instances[0].aabb);
+    for (int i = 1; i < instances.length; i++) aabb.add(instances[i].aabb);
+    BatchMeshInstance meshInstance = this.meshInstance as JsValue as BatchMeshInstance;
+    meshInstance.aabb = aabb;
+    meshInstance._aabbVer = 0;
+  }
+}
+export constructor Batch;
+
+defAccessor((Batch as JsValue).prototype, "model", (this Batch self) => {
+  debugRemoved("Batch#model was removed. Use Batch#meshInstance to access batched mesh instead.");
+  return undefined;
+});

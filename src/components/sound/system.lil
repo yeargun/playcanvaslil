@@ -1,0 +1,143 @@
+// The public SoundComponentSystem (upstream framework/components/sound/system.js).
+//
+// Options are applied in upstream's `_properties` order through the typed setters, and the per-frame position
+// update walks the dense component list (insertion order, as upstream's `for…in` over the store). The sound manager
+// belongs to the platform lane and is reached through an extern view.
+
+import { defAccessor } from "../../host.lil";
+import { debugAssert } from "../../core/debug.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Component } from "../component.lil";
+import { ComponentSystem, baseInitComponentData, baseDestroySystem } from "../system.lil";
+import { SoundSlot } from "./slot.lil";
+import {
+  SoundComponent, getDistanceModel, setDistanceModel, setMaxDistance, setPitch, setPositional, setRefDistance,
+  setRollOffFactor, setSlots, setVolume
+} from "./component.lil";
+
+extern class SoundManagerHost {
+  JsValue volume;
+  JsValue context;
+}
+
+extern class SoundSystemEntityHost {
+  bool enabled;
+  Vec3 getPosition();
+}
+
+bool hasOwn(JsValue data, string name) {
+  return data.hasOwnProperty(name) as bool;
+}
+
+// Moves the slots of an enabled positional component to its entity's position.
+void updateSlotPositions(SoundComponent component) {
+  SoundSystemEntityHost entity = component.entity as SoundSystemEntityHost;
+  if (entity.enabled && component._enabled && component._positional) {
+    Vec3 position = entity.getPosition();
+    JsValue slots = component._slots;
+    for (string key in slots) (slots[key] as SoundSlot).updatePosition(position as JsValue);
+  }
+}
+
+export class SoundComponentSystem extends ComponentSystem {
+  SoundManagerHost manager;
+
+  init(JsValue app) {
+    super(app);
+    this.id = "sound";
+    this.ComponentType = SoundComponent as JsValue;
+    this.manager = app.soundManager as SoundManagerHost;
+    debugAssert(this.manager as JsValue, "SoundComponentSystem cannot be created without sound manager");
+
+    JsValue self = this as JsValue;
+    this.app.systems.on("update", self.onUpdate, self);
+    this.on("beforeremove", self.onBeforeRemove, self);
+  }
+
+  // Each option in upstream's `_properties` order, when the data has it as an own key.
+  override void initializeComponentData(JsValue component, JsValue data = undefined, JsValue properties = undefined) {
+    SoundComponent sound = component as SoundComponent;
+    if (hasOwn(data, "volume")) setVolume(sound, data.volume as float);
+    if (hasOwn(data, "pitch")) setPitch(sound, data.pitch as float);
+    if (hasOwn(data, "positional")) setPositional(sound, data.positional as bool);
+    if (hasOwn(data, "refDistance")) setRefDistance(sound, data.refDistance as float);
+    if (hasOwn(data, "maxDistance")) setMaxDistance(sound, data.maxDistance as float);
+    if (hasOwn(data, "rollOffFactor")) setRollOffFactor(sound, data.rollOffFactor as float);
+    if (hasOwn(data, "distanceModel")) setDistanceModel(sound, data.distanceModel);
+    if (hasOwn(data, "slots")) setSlots(sound, data.slots);
+
+    baseInitComponentData(this, component, data);
+  }
+
+  override JsValue cloneComponent(JsValue entity, JsValue clone) {
+    SoundComponent c = entity.sound as SoundComponent;
+
+    // convert 'slots' back to simple option objects
+    JsValue slots = object {};
+    JsValue srcSlots = c._slots;
+    for (string key in srcSlots) {
+      JsValue srcSlot = srcSlots[key];
+      slots[key] = object {
+        name: srcSlot.name,
+        volume: srcSlot.volume,
+        pitch: srcSlot.pitch,
+        loop: srcSlot.loop,
+        duration: srcSlot.duration,
+        startTime: srcSlot.startTime,
+        overlap: srcSlot.overlap,
+        autoPlay: srcSlot.autoPlay,
+        asset: srcSlot.asset
+      };
+    }
+
+    return this.addComponent(clone, object {
+      enabled: c._enabled,
+      volume: c._volume,
+      pitch: c._pitch,
+      positional: c._positional,
+      refDistance: c._refDistance,
+      maxDistance: c._maxDistance,
+      rollOffFactor: c._rollOffFactor,
+      distanceModel: getDistanceModel(c),
+      slots: slots
+    });
+  }
+
+  // Moves the instances of positional sounds to their entity, for every enabled component on an enabled entity.
+  void onUpdate(JsValue dt) {
+    this._beginIteration();
+    try {
+      int count = this.componentCount();
+      for (int i = 0; i < count; i++) {
+        SoundComponent? component = this.componentAt(i) as? SoundComponent;
+        if (component != null) updateSlotPositions(component);
+      }
+    } finally {
+      this._endIteration();
+    }
+  }
+
+  void onBeforeRemove(JsValue entity, JsValue component) {
+    SoundComponent sound = component as SoundComponent;
+    // stop non overlapping sounds
+    JsValue slots = sound._slots;
+    for (string key in slots) {
+      SoundSlot slot = slots[key] as SoundSlot;
+      if (!slot._overlap) slot.stop();
+    }
+    sound.onBeforeRemove();
+  }
+
+  override void destroy() {
+    baseDestroySystem(this);
+    JsValue self = this as JsValue;
+    this.app.systems.off("update", self.onUpdate, self);
+  }
+}
+export constructor SoundComponentSystem;
+
+JsValue soundSystemProto = (SoundComponentSystem as JsValue).prototype;
+defAccessor(soundSystemProto, "volume",
+  (this SoundComponentSystem self) => self.manager.volume,
+  (this SoundComponentSystem self, JsValue volume) => { self.manager.volume = volume; });
+defAccessor(soundSystemProto, "context", (this SoundComponentSystem self) => self.manager.context);

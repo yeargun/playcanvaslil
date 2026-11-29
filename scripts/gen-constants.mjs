@@ -52,7 +52,7 @@ const MODULES = {
 // Prefix (without the trailing _) -> enum name. Prefixes not listed get PascalCase of their tokens.
 const NAMES = {
   TRACEID: 'TraceId', FILLMODE: 'FillMode', XRTYPE: 'XrType', XRSPACE: 'XrSpace', XRTARGETRAY: 'XrTargetRay',
-  XREYE: 'XrEye', XRHAND: 'XrHand', XRTRACKABLE: 'XrTrackable', XRDEPTHSENSINGUSAGE: 'XrDepthSensingUsage',
+  XREYE: 'XrEye', XRHAND: 'XrHandedness', XRTRACKABLE: 'XrTrackable', XRDEPTHSENSINGUSAGE: 'XrDepthSensingUsage',
   XRDEPTHSENSINGFORMAT: 'XrDepthSensingFormat', SCROLLBAR: 'ScrollbarVisibility', SCROLL: 'ScrollMode',
   ELEMENTTYPE: 'ElementType', FITMODE: 'FitMode', BUTTON: 'ButtonTransition', BODYTYPE: 'BodyType',
   BODYGROUP: 'BodyGroup', BODYMASK: 'BodyMask', SCALEMODE: 'ScaleMode', JOINTTYPE: 'JointType', MOTION: 'JointMotion',

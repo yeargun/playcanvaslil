@@ -1,0 +1,47 @@
+// Port of src/framework/xr/xr-dom-overlay.js (playcanvas v2.24.3).
+// The root is a DOM element and the overlay state a WebXR object: both stay host values.
+import { platform } from "../../core/platform.lil";
+import { globalThis, defAccessor } from "../../host.lil";
+
+// XRSession, as far as the DOM overlay reads it.
+extern class XrOverlaySession {
+  JsValue domOverlayState;
+}
+
+// Upstream's XrManager, as far as the DOM overlay reads it.
+extern class XrOverlayManager {
+  bool active;
+  XrOverlaySession _session;
+}
+
+export class XrDomOverlay {
+  XrOverlayManager _manager;
+  bool _supported;
+  JsValue _root = null;
+
+  init(XrOverlayManager manager) {
+    this._supported = platform.browser.truthy() && globalThis.window.XRDOMOverlayState.truthy();
+    this._manager = manager;
+  }
+}
+export constructor XrDomOverlay;
+
+bool overlayAvailable(XrDomOverlay overlay) {
+  return overlay._supported && overlay._manager.active && overlay._manager._session.domOverlayState !== null;
+}
+
+JsValue overlayState(XrDomOverlay overlay) {
+  if (!overlay._supported || !overlay._manager.active) return null;
+  JsValue state = overlay._manager._session.domOverlayState;
+  if (!state.truthy()) return null;
+  return state.type;
+}
+
+JsValue domOverlayProto = (XrDomOverlay as JsValue).prototype;
+defAccessor(domOverlayProto, "supported", (this XrDomOverlay self) => self._supported);
+defAccessor(domOverlayProto, "available", (this XrDomOverlay self) => overlayAvailable(self));
+defAccessor(domOverlayProto, "state", (this XrDomOverlay self) => overlayState(self));
+defAccessor(domOverlayProto, "root", (this XrDomOverlay self) => self._root, (this XrDomOverlay self, JsValue value) => {
+  if (!self._supported || self._manager.active) return;
+  self._root = value;
+});

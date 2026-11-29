@@ -1,0 +1,91 @@
+// Port of src/framework/anim/controller/anim-transition.js: a transition between two states of a
+// controller layer, with its priority, blend time, exit time and parameter conditions.
+import { getter, accessor } from "../../host.lil";
+import {
+    AnimCondition, AnimInterruption, animConditionAbi, animConditionFrom, animInterruptionAbi, animInterruptionFrom
+} from "../../../constants/anim-controller.lil";
+
+// One condition: the named parameter compared with `value` by the predicate.
+export class AnimTransitionCondition {
+    string parameterName;
+    AnimCondition? _predicate;  // absent for an unknown predicate, which always holds
+    float value;                // a number, or a boolean for BOOLEAN and TRIGGER parameters
+
+    init(JsValue data) {
+        this.parameterName = data.parameterName as string;
+        this._predicate = animConditionFrom(string(data.predicate));
+        this.value = data.value as float;
+    }
+}
+export constructor AnimTransitionCondition;
+
+getter(AnimTransitionCondition as JsValue, "predicate", (this AnimTransitionCondition self) => predicateName(self));
+
+export class AnimTransition {
+    string? _from;
+    string _to;
+    float _time;
+    float _priority;
+    AnimTransitionCondition[] _conditions;
+    float? _exitTime;
+    float? _transitionOffset;
+    AnimInterruption _interruption;
+
+    // `options` holds { from, to, time, priority, conditions, exitTime, transitionOffset, interruptionSource }.
+    init(JsValue options) {
+        AnimTransitionCondition[] conditions = [];
+        JsValue data = options.conditions;
+        if (data !== undefined) {
+            for (JsValue condition of data) {
+                conditions.push(new AnimTransitionCondition(condition));
+            }
+        }
+        this._from = options.from as string?;
+        this._to = options.to as string;
+        this._time = numberOr(options.time, 0.0);
+        this._priority = numberOr(options.priority, 0.0);
+        this._conditions = conditions;
+        this._exitTime = optionalNumber(options.exitTime);
+        this._transitionOffset = optionalNumber(options.transitionOffset);
+        JsValue source = options.interruptionSource;
+        this._interruption = if (source === undefined) {
+            AnimInterruption.None
+        } else {
+            animInterruptionFrom(string(source)) ?? AnimInterruption.None
+        };
+    }
+}
+export constructor AnimTransition;
+
+// `!!exitTime`: an exit time of 0 (or NaN) counts as none.
+export bool hasExitTime(AnimTransition transition) {
+    float? exitTime = transition._exitTime;
+    return exitTime != null && exitTime != 0.0 && exitTime == exitTime;
+}
+
+getter(AnimTransition as JsValue, "from", (this AnimTransition self) => self._from);
+accessor(AnimTransition as JsValue, "to",
+    (this AnimTransition self) => self._to,
+    (this AnimTransition self, string to) => { self._to = to; });
+getter(AnimTransition as JsValue, "time", (this AnimTransition self) => self._time);
+getter(AnimTransition as JsValue, "priority", (this AnimTransition self) => self._priority);
+getter(AnimTransition as JsValue, "conditions", (this AnimTransition self) => self._conditions);
+getter(AnimTransition as JsValue, "exitTime", (this AnimTransition self) => self._exitTime);
+getter(AnimTransition as JsValue, "transitionOffset", (this AnimTransition self) => self._transitionOffset);
+getter(AnimTransition as JsValue, "interruptionSource",
+    (this AnimTransition self) => animInterruptionAbi(self._interruption));
+getter(AnimTransition as JsValue, "hasExitTime", (this AnimTransition self) => hasExitTime(self));
+
+JsValue predicateName(AnimTransitionCondition condition) {
+    AnimCondition? predicate = condition._predicate;
+    return if (predicate != null) { animConditionAbi(predicate) as JsValue } else { undefined };
+}
+
+// A destructuring default: `undefined` takes the default, any other value is kept.
+float numberOr(JsValue value, float fallback) {
+    return if (value === undefined) { fallback } else { value as float };
+}
+
+float? optionalNumber(JsValue value) {
+    return if (value === undefined || value === null) { null } else { value as float };
+}

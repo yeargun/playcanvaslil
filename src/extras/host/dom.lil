@@ -1,17 +1,33 @@
-// The DOM surface this lane touches, typed as narrowly as upstream uses it. Globals are read at each use:
-// test fixtures replace `window` and `document` between runs.
+// The DOM and browser/JS host surface this lane touches beyond src/host.lil.
+// Centralized here so no extern global is duplicated across src/extras modules.
+// Globals like `window` and `document` are read at each use: test fixtures replace them between runs.
+import { Math, globalThis } from "../../host.lil";
+export { Math };
+
 export extern class DomEventTarget {
   void addEventListener(string type, func(JsValue)->void callback, bool capture);
   void removeEventListener(string type, func(JsValue)->void callback, bool capture);
 }
+
 export extern class DomDocument {
   string visibilityState;
   void addEventListener(string type, func(JsValue)->void callback, bool capture);
   void removeEventListener(string type, func(JsValue)->void callback, bool capture);
 }
+
 export extern DomEventTarget window;
 export extern DomDocument document;
 
-// `Math` is the package-wide contract in src/host.lil (one extern declaration per global).
-import { Math } from "../../host.lil";
-export { Math };
+export extern JsValue HTMLElement;
+export extern JsValue XMLHttpRequest;
+export extern JsValue Document;
+export extern JsValue FormData;
+export extern JsValue JSON;
+export extern JsValue Promise;
+
+export extern void setTimeout(func()->void callback, float delay);
+export extern bool isFinite(float value);
+export extern bool isNaN(float value);
+
+// `Number(value)`, the JS coercion (the `Number` global itself is declared once, in src/framework/host.lil).
+export JsValue jsNumber(JsValue value) { return globalThis.Number(value); }

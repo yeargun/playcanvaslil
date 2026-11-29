@@ -1,0 +1,216 @@
+// The public AnimComponentLayer (upstream framework/components/anim/component-layer.js).
+//
+// A layer is a thin front of one AnimController plus a weight blend: the weight and the blend timing are floats, and
+// the blend type an `Anim` family member (the value stays as given only when it is outside the family). The
+// controller and the anim component are other lanes' upstream objects, reached through the extern views below; the
+// controller's values the layer only forwards stay JsValue.
+
+import { upstreamAnimTrack, upstreamAnimTransition } from "./upstream-anim.lil";
+import { defAccessor } from "../../host.lil";
+import { debugError } from "../../core/debug.lil";
+import { lerp } from "../../core/math/math.lil";
+import { Anim, ANIM_LAYER_OVERWRITE, animAbi, animFrom } from "../../constants/anim-controller.lil";
+
+export extern class AnimControllerHost {
+  JsValue playing;
+  JsValue playable;
+  JsValue activeStateName;
+  JsValue previousStateName;
+  JsValue activeStateProgress;
+  JsValue activeStateDuration;
+  JsValue activeStateCurrentTime;
+  JsValue transitioning;
+  JsValue transitionProgress;
+  JsValue states;
+  JsValue normalizeWeights;
+  JsValue[] _transitions;
+  JsValue assignMask(JsValue mask);
+  void play(JsValue name);
+  void pause();
+  void reset();
+  void rebind();
+  void update(float dt);
+  void assignAnimation(JsValue nodePath, JsValue animTrack, JsValue speed, JsValue loop);
+  JsValue removeNodeAnimations(JsValue nodeName);
+  void updateStateFromTransition(JsValue transition);
+}
+
+export extern class AnimComponentHost {
+  JsValue activate;
+  JsValue playable;
+  JsValue playing;
+  JsValue animationAssets;
+  void dirtifyTargets();
+  void rebind();
+}
+
+// A blend type value as a family member; absent for any other value.
+Anim? blendOf(JsValue value) {
+  if (typeof value === "string") return animFrom(value as string);
+  return null;
+}
+
+export class AnimComponentLayer {
+  JsValue _name;
+  AnimControllerHost _controller;
+  AnimComponentHost _component;
+  float _weight;
+  Anim? _blend = null;
+  // The blend type when it is outside the Anim family (upstream keeps any value).
+  JsValue _blendOther = undefined;
+  JsValue _mask = null;
+  float _blendTime = 0.0;
+  float _blendTimeElapsed = 0.0;
+  float _startingWeight = 0.0;
+  float _targetWeight = 0.0;
+
+  init(JsValue name, AnimControllerHost controller, AnimComponentHost component, float weight = 1.0,
+       JsValue blendType = ANIM_LAYER_OVERWRITE) {
+    this._name = name;
+    this._controller = controller;
+    this._component = component;
+    this._weight = weight;
+    storeBlend(this, blendType);
+  }
+
+  void play(JsValue name) {
+    this._controller.play(name);
+  }
+
+  void pause() {
+    this._controller.pause();
+  }
+
+  void reset() {
+    this._controller.reset();
+  }
+
+  void rebind() {
+    this._controller.rebind();
+  }
+
+  void update(float dt) {
+    if (this._blendTime != 0.0 && this._blendTime == this._blendTime) {
+      if (this._blendTimeElapsed < this._blendTime) {
+        setWeight(this, lerp(this._startingWeight, this._targetWeight, this._blendTimeElapsed / this._blendTime));
+        this._blendTimeElapsed += dt;
+      } else {
+        setWeight(this, this._targetWeight);
+        this._blendTime = 0.0;
+        this._blendTimeElapsed = 0.0;
+        this._startingWeight = 0.0;
+        this._targetWeight = 0.0;
+      }
+    }
+    this._controller.update(dt);
+  }
+
+  void blendToWeight(float weight, float time) {
+    this._startingWeight = this._weight;
+    this._targetWeight = weight;
+    this._blendTime = time.max(0.0);
+    this._blendTimeElapsed = 0.0;
+  }
+
+  void assignAnimation(JsValue nodePath, JsValue animTrack, JsValue speed, JsValue loop) {
+    JsValue AnimTrack = upstreamAnimTrack();
+    if (!(animTrack instanceof AnimTrack)) {
+      debugError("assignAnimation: animTrack supplied to function was not of type AnimTrack");
+      return;
+    }
+    AnimControllerHost controller = this._controller;
+    controller.assignAnimation(nodePath, animTrack, speed, loop);
+    if (controller._transitions.length == 0) {
+      JsValue AnimTransition = upstreamAnimTransition();
+      controller._transitions.push(new AnimTransition(object { from: "START", to: nodePath }));
+    }
+    if (this._component.activate.truthy() && this._component.playable.truthy()) this._component.playing = true;
+  }
+
+  void removeNodeAnimations(JsValue nodeName) {
+    if (this._controller.removeNodeAnimations(nodeName).truthy()) this._component.playing = false;
+  }
+
+  JsValue getAnimationAsset(JsValue stateName) {
+    return this._component.animationAssets[`${this._name}:${stateName}`];
+  }
+
+  void transition(JsValue to, JsValue time = 0, JsValue transitionOffset = null) {
+    JsValue AnimTransition = upstreamAnimTransition();
+    this._controller.updateStateFromTransition(new AnimTransition(object {
+      from: this._controller.activeStateName,
+      to: to,
+      time: time,
+      transitionOffset: transitionOffset
+    }));
+  }
+}
+export constructor AnimComponentLayer;
+
+void storeBlend(AnimComponentLayer layer, JsValue value) {
+  layer._blend = blendOf(value);
+  layer._blendOther = if (layer._blend == null) { value } else { undefined };
+}
+
+JsValue blendType(AnimComponentLayer layer) {
+  Anim? blend = layer._blend;
+  if (blend != null) return animAbi(blend);
+  return layer._blendOther;
+}
+
+// Upstream's `value !== this._blendType`.
+bool sameBlend(AnimComponentLayer layer, JsValue value) {
+  Anim? blend = blendOf(value);
+  if (blend != null) return layer._blend == blend;
+  return layer._blend == null && layer._blendOther === value;
+}
+
+void setWeight(AnimComponentLayer layer, float value) {
+  layer._weight = value;
+  layer._component.dirtifyTargets();
+}
+
+void setActiveStateCurrentTime(AnimComponentLayer layer, JsValue time) {
+  AnimControllerHost controller = layer._controller;
+  JsValue layerPlaying = controller.playing;
+  controller.playing = true;
+  controller.activeStateCurrentTime = time;
+  if (!layerPlaying.truthy()) controller.update(0.0);
+  controller.playing = layerPlaying;
+}
+
+JsValue layerProto = (AnimComponentLayer as JsValue).prototype;
+defAccessor(layerProto, "name", (this AnimComponentLayer self) => self._name);
+defAccessor(layerProto, "playing",
+  (this AnimComponentLayer self) => self._controller.playing,
+  (this AnimComponentLayer self, JsValue value) => { self._controller.playing = value; });
+defAccessor(layerProto, "playable", (this AnimComponentLayer self) => self._controller.playable);
+defAccessor(layerProto, "activeState", (this AnimComponentLayer self) => self._controller.activeStateName);
+defAccessor(layerProto, "previousState", (this AnimComponentLayer self) => self._controller.previousStateName);
+defAccessor(layerProto, "activeStateProgress", (this AnimComponentLayer self) => self._controller.activeStateProgress);
+defAccessor(layerProto, "activeStateDuration", (this AnimComponentLayer self) => self._controller.activeStateDuration);
+defAccessor(layerProto, "activeStateCurrentTime",
+  (this AnimComponentLayer self) => self._controller.activeStateCurrentTime,
+  (this AnimComponentLayer self, JsValue time) => { setActiveStateCurrentTime(self, time); });
+defAccessor(layerProto, "transitioning", (this AnimComponentLayer self) => self._controller.transitioning);
+defAccessor(layerProto, "transitionProgress", (this AnimComponentLayer self) => {
+  if (self._controller.transitioning.truthy()) return self._controller.transitionProgress;
+  return null;
+});
+defAccessor(layerProto, "states", (this AnimComponentLayer self) => self._controller.states);
+defAccessor(layerProto, "weight",
+  (this AnimComponentLayer self) => self._weight,
+  (this AnimComponentLayer self, float value) => { setWeight(self, value); });
+defAccessor(layerProto, "blendType",
+  (this AnimComponentLayer self) => blendType(self),
+  (this AnimComponentLayer self, JsValue value) => {
+    if (sameBlend(self, value)) return;
+    storeBlend(self, value);
+    if (self._controller.normalizeWeights.truthy()) self._component.rebind();
+  });
+defAccessor(layerProto, "mask",
+  (this AnimComponentLayer self) => self._mask,
+  (this AnimComponentLayer self, JsValue value) => {
+    if (self._controller.assignMask(value).truthy()) self._component.rebind();
+    self._mask = value;
+  });

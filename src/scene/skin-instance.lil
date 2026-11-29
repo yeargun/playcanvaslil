@@ -1,0 +1,151 @@
+// Port of src/scene/skin-instance.js (playcanvas v2.24.3).
+//
+// The upstream renderer drives skinning: it calls `updateMatrices`/`updateMatrixPalette` (SkinBatchInstance
+// overrides both, so they are virtual), toggles `_dirty`, and binds `boneTexture`; MeshInstance writes
+// `_updateBeforeCull` and reads `matrices[i]` for the bone bounds. Those keep upstream's names.
+// The palette is the bone texture's Float32Array, 12 floats (a transposed 4x3 matrix) per bone.
+import { defAccessor, defMethod } from "../host.lil";
+import { debugError } from "../core/debug.lil";
+import { roundUp } from "../core/math/math.lil";
+import { Mat4 } from "../core/math/mat4.lil";
+import { FILTER_NEAREST, PIXELFORMAT_RGBA32F, TEXTURELOCK_READ } from "../constants/graphics.lil";
+import { GraphNode } from "./graph-node.lil";
+import { Skin } from "./skin.lil";
+import { Texture } from "./upstream.lil";
+
+Mat4 invMatrix = new Mat4();
+
+export sealed class SkinInstance {
+  GraphNode[] bones = [];
+  bool _dirty = true;
+  // optional root bone, used for the cache lookup, not for skinning
+  GraphNode? _rootBone = null;
+  // the renderer's update index of the last bone update
+  int _skinUpdateIndex = -1;
+  // whether the bones are updated before frustum culling (the mesh instance bounds need them)
+  bool _updateBeforeCull = true;
+  Skin? skin = null;
+  JsValue boneTexture = undefined;
+  Float32Array matrixPalette = new Float32Array(0);
+  Mat4[] matrices = [];
+
+  init(Skin? skin = null) {
+    if (skin != null) this.initSkin(skin);
+  }
+
+  void destroy() {
+    if (this.boneTexture.truthy()) {
+      this.boneTexture.destroy();
+      this.boneTexture = null;
+    }
+  }
+
+  // Resolves the skin's bone names to nodes of the hierarchy under `rootBone`; a missing bone falls back to
+  // `entity` (usually the entity of the render component).
+  void resolve(GraphNode rootBone, GraphNode entity) {
+    this._rootBone = rootBone;
+    Skin skin = this.skin as JsValue as Skin;
+    GraphNode[] bones = [];
+    string[] boneNames = skin.boneNames;
+    for (int j = 0; j < boneNames.length; j++) {
+      string boneName = boneNames[j];
+      GraphNode? found = rootBone.findByName(boneName);
+      GraphNode bone = entity;
+      if (found != null) {
+        bone = found;
+      } else {
+        debugError(`Failed to find bone [${boneName}] in the entity hierarchy, RenderComponent on ${entity.name}, rootBone: ${rootBone.name}`);
+      }
+      bones.push(bone);
+    }
+    this.bones = bones;
+  }
+
+  void initSkin(Skin skin) {
+    this.skin = skin;
+    // unique per clone
+    this.bones = [];
+    int numBones = skin.inverseBindPose.length;
+    initBoneTexture(this, skin.device, numBones);
+    Mat4[] matrices = [];
+    for (int i = 0; i < numBones; i++) matrices.push(new Mat4());
+    this.matrices = matrices;
+  }
+
+  void uploadBones(JsValue device) {
+    this.boneTexture.upload();
+  }
+
+  void _updateMatrices(GraphNode rootNode, int skinUpdateIndex) {
+    if (this._skinUpdateIndex == skinUpdateIndex) return;
+    this._skinUpdateIndex = skinUpdateIndex;
+
+    invMatrix.copy(rootNode.getWorldTransform()).invert();
+    Mat4[] matrices = this.matrices;
+    GraphNode[] bones = this.bones;
+    Mat4[] inverseBindPose = (this.skin as JsValue as Skin).inverseBindPose;
+    for (int i = bones.length - 1; i >= 0; i--) {
+      Mat4 m = matrices[i];
+      m.mulAffine2(invMatrix, bones[i].getWorldTransform()); // world space -> rootNode space
+      m.mulAffine2(m, inverseBindPose[i]); // rootNode space -> bind space
+    }
+  }
+
+  virtual void updateMatrices(GraphNode rootNode, int skinUpdateIndex) {
+    if (this._updateBeforeCull) this._updateMatrices(rootNode, skinUpdateIndex);
+  }
+
+  virtual void updateMatrixPalette(GraphNode rootNode, int skinUpdateIndex) {
+    this._updateMatrices(rootNode, skinUpdateIndex);
+    Float32Array palette = this.matrixPalette;
+    Mat4[] matrices = this.matrices;
+    int count = this.bones.length;
+    for (int i = 0; i < count; i++) writePaletteEntry(palette, i * 12, matrices[i].data);
+    this.uploadBones((this.skin as JsValue as Skin).device);
+  }
+}
+export constructor SkinInstance;
+
+// Upstream `init(device, numBones)`: a roughly square RGBA32F texture of 3 pixels per bone (the width a multiple
+// of 3 for the shader), its data the matrix palette.
+export void initBoneTexture(SkinInstance instance, JsValue device, int numBones) {
+  float numPixels = float(numBones * 3);
+  float width = roundUp(numPixels.sqrt().ceil(), 3.0);
+  float height = (numPixels / width).ceil();
+  JsValue texture = new Texture(device, object {
+    width: width,
+    height: height,
+    format: PIXELFORMAT_RGBA32F,
+    mipmaps: false,
+    minFilter: FILTER_NEAREST,
+    magFilter: FILTER_NEAREST,
+    name: "skin"
+  });
+  instance.boneTexture = texture;
+  instance.matrixPalette = texture.lock(object { mode: TEXTURELOCK_READ }) as Float32Array;
+  texture.unlock();
+}
+
+// Copies a 4x4 column-major matrix into the palette as the transposed 4x3 the vertex shader reads.
+export void writePaletteEntry(Float32Array palette, int base, Float32Array m) {
+  palette[base] = m[0];
+  palette[base + 1] = m[4];
+  palette[base + 2] = m[8];
+  palette[base + 3] = m[12];
+  palette[base + 4] = m[1];
+  palette[base + 5] = m[5];
+  palette[base + 6] = m[9];
+  palette[base + 7] = m[13];
+  palette[base + 8] = m[2];
+  palette[base + 9] = m[6];
+  palette[base + 10] = m[10];
+  palette[base + 11] = m[14];
+}
+
+JsValue skinInstanceProto = (SkinInstance as JsValue).prototype;
+defMethod(skinInstanceProto, "init", (this SkinInstance self, JsValue device, int numBones) => {
+  initBoneTexture(self, device, numBones);
+});
+defAccessor(skinInstanceProto, "rootBone",
+  (this SkinInstance self) => self._rootBone,
+  (this SkinInstance self, GraphNode? rootBone) => { self._rootBone = rootBone; });

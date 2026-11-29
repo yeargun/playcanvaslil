@@ -1,0 +1,285 @@
+// Port of src/platform/graphics/uniform-buffer.js (playcanvas v2.24.3).
+// Upstream's table of per-type update closures becomes one layout per UniformType (storage view,
+// rows, components per row; rows are 4 elements apart), resolved by a match into a flat table, and
+// three copy loops over the typed storage views.
+import { defAccessor } from "../host.lil";
+import { Debug, debugAssert } from "../core/debug.lil";
+import { UniformType, uniformTypeToName } from "../constants/graphics.lil";
+import { debugGraphicsToString } from "./debug-graphics.lil";
+import { DynamicBufferAllocation } from "./dynamic-buffers.lil";
+import { ScopeId } from "./scope-id.lil";
+import { UniformBufferFormat, UniformFormat } from "./uniform-buffer-format.lil";
+
+enum StorageView: int { Float = 0, Int = 1, Uint = 2 }
+
+// How a value of an update type is copied into the storage.
+enum UpdateMode: int {
+  // a view `set` of the whole value (types with no specific update)
+  Copy = 0,
+  // the value itself is the single component
+  Scalar = 1,
+  // `rows` rows of `components` taken contiguously from the value, each row starting 4 elements on
+  Rows = 2,
+  // as Rows, with the array count of the uniform as the number of rows
+  ArrayRows = 3
+}
+
+// layout bits: view (2) | components (3) << 2 | rows (2) << 5 | mode (2) << 7
+int layout(StorageView view, int components, int rows, UpdateMode mode) {
+  return view.abi | (components << 2) | (rows << 5) | (mode.abi << 7);
+}
+
+int updateLayoutOf(UniformType type) {
+  return match (type) {
+    UniformType.Float => layout(StorageView.Float, 1, 1, UpdateMode.Scalar),
+    UniformType.Vec2 => layout(StorageView.Float, 2, 1, UpdateMode.Rows),
+    UniformType.Vec3 => layout(StorageView.Float, 3, 1, UpdateMode.Rows),
+    UniformType.Vec4 => layout(StorageView.Float, 4, 1, UpdateMode.Rows),
+    UniformType.Int => layout(StorageView.Int, 1, 1, UpdateMode.Scalar),
+    UniformType.Ivec2 => layout(StorageView.Int, 2, 1, UpdateMode.Rows),
+    UniformType.Ivec3 => layout(StorageView.Int, 3, 1, UpdateMode.Rows),
+    UniformType.Ivec4 => layout(StorageView.Int, 4, 1, UpdateMode.Rows),
+    // continuous vec2[3] / vec3[3] padded to vec4 rows
+    UniformType.Mat2 => layout(StorageView.Float, 2, 3, UpdateMode.Rows),
+    UniformType.Mat3 => layout(StorageView.Float, 3, 3, UpdateMode.Rows),
+    UniformType.Floatarray => layout(StorageView.Float, 1, 0, UpdateMode.ArrayRows),
+    UniformType.Vec2array => layout(StorageView.Float, 2, 0, UpdateMode.ArrayRows),
+    UniformType.Vec3array => layout(StorageView.Float, 3, 0, UpdateMode.ArrayRows),
+    UniformType.Uint => layout(StorageView.Uint, 1, 1, UpdateMode.Scalar),
+    UniformType.Uvec2 => layout(StorageView.Uint, 2, 1, UpdateMode.Rows),
+    UniformType.Uvec3 => layout(StorageView.Uint, 3, 1, UpdateMode.Rows),
+    UniformType.Uvec4 => layout(StorageView.Uint, 4, 1, UpdateMode.Rows),
+    UniformType.Intarray => layout(StorageView.Int, 1, 0, UpdateMode.ArrayRows),
+    UniformType.Boolarray => layout(StorageView.Int, 1, 0, UpdateMode.ArrayRows),
+    UniformType.Uintarray => layout(StorageView.Uint, 1, 0, UpdateMode.ArrayRows),
+    UniformType.Ivec2array => layout(StorageView.Int, 2, 0, UpdateMode.ArrayRows),
+    UniformType.Bvec2array => layout(StorageView.Int, 2, 0, UpdateMode.ArrayRows),
+    UniformType.Uvec2array => layout(StorageView.Uint, 2, 0, UpdateMode.ArrayRows),
+    UniformType.Ivec3array => layout(StorageView.Int, 3, 0, UpdateMode.ArrayRows),
+    UniformType.Bvec3array => layout(StorageView.Int, 3, 0, UpdateMode.ArrayRows),
+    UniformType.Uvec3array => layout(StorageView.Uint, 3, 0, UpdateMode.ArrayRows),
+    _ => layout(StorageView.Float, 0, 0, UpdateMode.Copy)
+  };
+}
+
+const int UNIFORM_TYPE_COUNT = 50;
+Int32Array updateLayouts = new Int32Array(UNIFORM_TYPE_COUNT);
+for (int i = 0; i < UNIFORM_TYPE_COUNT; i++) {
+  UniformType? type = UniformType.from(i);
+  if (type != null) updateLayouts[i] = updateLayoutOf(type);
+}
+
+export class UniformBuffer {
+  JsValue device = null;
+  bool persistent = false;
+  // where the dynamic buffers placed this frame's data (non-persistent buffers only)
+  DynamicBufferAllocation? allocation = null;
+  Float32Array? storageFloat32 = null;
+  Int32Array? storageInt32 = null;
+  Uint32Array? storageUint32 = null;
+  // Where this buffer's data starts in the storage views, in 4-byte elements: zero for a persistent
+  // buffer, which owns its storage, the allocation's offset for a non-persistent one, which borrows
+  // the storage of a dynamic buffer.
+  int storageOffset = 0;
+  UniformBufferFormat format;
+  JsValue impl = undefined;
+
+  init(JsValue graphicsDevice, UniformBufferFormat format, bool persistent = true) {
+    this.device = graphicsDevice;
+    this.format = format;
+    this.persistent = persistent;
+    debugAssert(format);
+
+    if (persistent) {
+      this.impl = graphicsDevice.createUniformBufferImpl(this);
+      this.assignStorage(new Int32Array(new ArrayBuffer(format.byteSize)));
+      graphicsDevice._vram.ub = (graphicsDevice._vram.ub as float) + float(this.format.byteSize);
+
+      // registered so the GPU buffer is recreated and re-uploaded on a lost context (non-persistent
+      // buffers re-allocate from the dynamic buffers on their next update)
+      this.device.buffers.add(this);
+    } else {
+      this.allocation = new DynamicBufferAllocation();
+    }
+  }
+
+  void destroy() {
+    if (this.persistent) {
+      JsValue device = this.device;
+      device.buffers.delete(this);
+      this.impl.destroy(device);
+      device._vram.ub = (device._vram.ub as float) - float(this.format.byteSize);
+    }
+  }
+
+  // The storage a persistent buffer owns; assigned once, unlike assignDynamicStorage.
+  void assignStorage(Int32Array storage) {
+    int start = storage.byteOffset / 4;
+    int end = start + storage.length;
+    this.storageInt32 = storage;
+    // views of either buffer kind, which the constructor does not take as a union
+    JsValue buffer = storage.buffer as JsValue;
+    this.storageUint32 = new Uint32Array(buffer as ArrayBuffer).subarray(start, end);
+    this.storageFloat32 = new Float32Array(buffer as ArrayBuffer).subarray(start, end);
+    this.storageOffset = 0;
+  }
+
+  // Borrows the views of the dynamic buffer the allocation came from (they span all of it, so none
+  // are created per draw) and remembers where this buffer's data starts in them.
+  void assignDynamicStorage(JsValue dynamicBuffer, int storageOffset) {
+    this.storageInt32 = dynamicBuffer.storageInt32 as Int32Array;
+    this.storageUint32 = dynamicBuffer.storageUint32 as Uint32Array;
+    this.storageFloat32 = dynamicBuffer.storageFloat32 as Float32Array;
+    this.storageOffset = storageOffset;
+  }
+
+  void loseContext() {
+    if (this.impl !== undefined && this.impl !== null) this.impl.loseContext();
+  }
+
+  // Recreates the GPU buffer and re-uploads the persistent CPU storage. Only persistent buffers are
+  // tracked for context loss.
+  void restoreContext() {
+    if (this.impl !== undefined && this.impl !== null) this.impl.unlock(this);
+  }
+
+  // Assigns a value to the uniform of the given format, without lookups.
+  void setUniform(UniformFormat uniformFormat, JsValue value) {
+    debugAssert(uniformFormat);
+    int offset = uniformFormat.offset + this.storageOffset;
+
+    if (value === null || value === undefined) {
+      // through the public Debug, which tests spy on
+      (Debug as JsValue).warnOnce("Value was not set when assigning to uniform [" + uniformFormat.name + "]" +
+        ", expected type " + uniformTypeToName[uniformFormat.type] + " while rendering " + debugGraphicsToString());
+      return;
+    }
+
+    int updateType = uniformFormat.updateType;
+    int code = if (updateType >= 0 && updateType < UNIFORM_TYPE_COUNT) { updateLayouts[updateType] } else { 0 };
+    int mode = code >> 7;
+    if (mode == UpdateMode.Copy.abi) {
+      // the storage spans more than this uniform buffer, so a value longer than the uniform would
+      // overwrite what follows it instead of being rejected
+      debugAssert((value["length"] as int) <= uniformFormat.byteSize / 4,
+        "Value assigned to uniform [" + uniformFormat.name + "] is longer than the uniform while rendering " + debugGraphicsToString());
+      Float32Array? dst = this.storageFloat32;
+      if (dst != null) dst.set(value as Float32Array, offset);
+      return;
+    }
+
+    int view = code & 3;
+    if (mode == UpdateMode.Scalar.abi) {
+      this.writeScalar(view, value, offset);
+      return;
+    }
+    int components = (code >> 2) & 7;
+    int rows = if (mode == UpdateMode.ArrayRows.abi) { uniformFormat.count } else { (code >> 5) & 3 };
+    this.writeRows(view, value, offset, rows, components);
+  }
+
+  void writeScalar(int view, JsValue value, int offset) {
+    if (view == StorageView.Float.abi) {
+      Float32Array? dst = this.storageFloat32;
+      if (dst != null) dst[offset] = value as float;
+    } else if (view == StorageView.Int.abi) {
+      Int32Array? dst = this.storageInt32;
+      if (dst != null) dst[offset] = value as int;
+    } else {
+      Uint32Array? dst = this.storageUint32;
+      if (dst != null) dst[offset] = value as int;
+    }
+  }
+
+  // Row r takes value[r * components + c] into element offset + r * 4 + c.
+  void writeRows(int view, JsValue value, int offset, int rows, int components) {
+    if (view == StorageView.Float.abi) {
+      Float32Array? dst = this.storageFloat32;
+      if (dst == null) return;
+      for (int r = 0; r < rows; r++) {
+        for (int c = 0; c < components; c++) dst[offset + r * 4 + c] = value[r * components + c] as float;
+      }
+    } else if (view == StorageView.Int.abi) {
+      Int32Array? dst = this.storageInt32;
+      if (dst == null) return;
+      for (int r = 0; r < rows; r++) {
+        for (int c = 0; c < components; c++) dst[offset + r * 4 + c] = value[r * components + c] as int;
+      }
+    } else {
+      Uint32Array? dst = this.storageUint32;
+      if (dst == null) return;
+      for (int r = 0; r < rows; r++) {
+        for (int c = 0; c < components; c++) dst[offset + r * 4 + c] = value[r * components + c] as int;
+      }
+    }
+  }
+
+  void set(string name, JsValue value) {
+    UniformFormat? uniformFormat = this.format.map.get(name);
+    debugAssert(uniformFormat, "Uniform name [" + name + "] is not part of the Uniform buffer.");
+    if (uniformFormat != null) {
+      this.setUniform(uniformFormat, value);
+    }
+  }
+
+  void startUpdate(JsValue dynamicBindGroup = undefined) {
+    if (!this.persistent) {
+      // allocate memory from the dynamic buffers for this frame
+      DynamicBufferAllocation allocation = this.allocation as JsValue as DynamicBufferAllocation;
+      this.device.dynamicBuffers.alloc(allocation, this.format.byteSize);
+      this.assignDynamicStorage(allocation.storageBuffer, allocation.storageOffset);
+
+      // the bind group this non-persistent buffer can use for this frame
+      if (dynamicBindGroup.truthy()) {
+        dynamicBindGroup.bindGroup = allocation.gpuBuffer.getBindGroup(this);
+        dynamicBindGroup.offsets[0] = allocation.offset;
+      }
+    }
+  }
+
+  void endUpdate() {
+    if (this.persistent) {
+      this.impl.unlock(this);
+    } else {
+      // a no-op on backends that copy the data separately (WebGPU); WebGL uploads eagerly here
+      (this.allocation as JsValue as DynamicBufferAllocation).gpuBuffer.upload();
+
+      // the storage belongs to the dynamic buffer, and writing to it outside of an update would
+      // write to whatever it hands out next
+      this.storageInt32 = null;
+      this.storageUint32 = null;
+      this.storageFloat32 = null;
+      this.storageOffset = 0;
+    }
+  }
+
+  // Uploads the storage of a persistent buffer after it was written directly.
+  void upload() {
+    debugAssert(this.persistent, "UniformBuffer#upload is only valid for a persistent uniform buffer.");
+    this.impl.unlock(this);
+  }
+
+  // Fills in `dynamicBindGroup` (non-persistent buffers only) with the bind group and offset of
+  // this frame, so the buffer can be used without a bind group of its own.
+  void update(JsValue dynamicBindGroup = undefined) {
+    this.startUpdate(dynamicBindGroup);
+
+    UniformFormat[] uniforms = this.format.uniforms;
+    for (int i = 0; i < uniforms.length; i++) {
+      UniformFormat uniform = uniforms[i];
+      ScopeId? scopeId = uniform.scopeId;
+      this.setUniform(uniform, if (scopeId != null) { scopeId.value } else { undefined });
+    }
+
+    this.endUpdate();
+  }
+}
+export constructor UniformBuffer;
+
+JsValue ubProto = (UniformBuffer as JsValue).prototype;
+defAccessor(ubProto, "offset", (this UniformBuffer self) => offsetOf(self));
+
+int offsetOf(UniformBuffer buffer) {
+  DynamicBufferAllocation? allocation = buffer.allocation;
+  return if (buffer.persistent || allocation == null) { 0 } else { allocation.offset };
+}

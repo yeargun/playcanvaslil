@@ -1,0 +1,753 @@
+// Port of src/scene/mesh.js (playcanvas v2.24.3).
+//
+// Other upstream code reads and writes `vertexBuffer`, `indexBuffer` (an array: [solid, wireframe]), `primitive`
+// (plain objects per render style), `skin`, `boneAabb`, `boneUsed`, `_aabb`, `_aabbVer`, `id` and calls
+// `_initBoneAabbs` / `prepareRenderState`; those keep upstream's names and shapes.
+// The staged vertex streams (upstream's `vertexStreamDictionary` keyed by semantic string) are a fixed array
+// indexed by `Semantic`, with the first-set order recorded so the vertex format keeps upstream's element order.
+import { globalThis, defAccessor, defMethod } from "../host.lil";
+import { debugAssert } from "../core/debug.lil";
+import { RefCountedObject } from "../core/ref-counted-object.lil";
+import { Vec3 } from "../core/math/vec3.lil";
+import { BoundingBox } from "../core/shape/bounding-box.lil";
+import {
+  BUFFER_DYNAMIC, BUFFER_STATIC, INDEXFORMAT_UINT16, INDEXFORMAT_UINT32, PRIMITIVE_LINES, PRIMITIVE_POINTS,
+  PRIMITIVE_TRIANGLES, SEMANTIC_BLENDINDICES, SEMANTIC_BLENDWEIGHT, SEMANTIC_COLOR, SEMANTIC_NORMAL,
+  SEMANTIC_POSITION, SEMANTIC_TANGENT, TYPE_FLOAT32, TYPE_UINT8, Semantic, VertexType, semanticAbi, semanticFrom,
+  typedArrayIndexFormats
+} from "../constants/graphics.lil";
+import { RENDERSTYLE_POINTS, RENDERSTYLE_SOLID, RENDERSTYLE_WIREFRAME } from "../constants/scene.lil";
+import { Morph } from "./morph.lil";
+import { MorphTarget } from "./morph-target.lil";
+import { Skin } from "./skin.lil";
+import { IndexBuffer, VertexBuffer, VertexFormat, VertexIterator } from "./upstream.lil";
+
+const int DEFAULT_COMPONENTS_POSITION = 3;
+const int DEFAULT_COMPONENTS_NORMAL = 3;
+const int DEFAULT_COMPONENTS_UV = 2;
+const int DEFAULT_COMPONENTS_COLORS = 4;
+const int SEMANTIC_COUNT = 31;
+const float FLOAT_MAX = 1.7976931348623157e308;
+
+int nextId = 0;
+
+// One draw primitive of a render style; the device, MeshInstance and parsers read and write these keys.
+export shape MeshPrimitive {
+  data int type;
+  data int base;
+  data int baseVertex;
+  data int count;
+  data bool? indexed;
+}
+
+bool isView(JsValue value) {
+  return globalThis.ArrayBuffer.isView(value).truthy();
+}
+
+// Copies numValues values from an array or a typed array into a typed array (TypedArray#set for typed sources).
+void copyToTypedArray(JsValue dst, JsValue src, int numValues) {
+  if (isView(src)) {
+    dst.set(if (numValues == (src["length"] as int)) { src } else { src.subarray(0, numValues) });
+  } else {
+    for (int i = 0; i < numValues; i++) {
+      dst[i] = src[i];
+    }
+  }
+}
+
+// A vertex data stream staged by the mesh API until `update()`.
+class GeometryVertexStream {
+  JsValue data;
+  int componentCount;
+  int dataType;
+  bool dataTypeNormalize;
+  bool asInt;
+
+  init(JsValue data, int componentCount, int dataType, bool dataTypeNormalize, bool asInt) {
+    this.data = data;
+    this.componentCount = componentCount;
+    this.dataType = dataType;
+    this.dataTypeNormalize = dataTypeNormalize;
+    this.asInt = asInt;
+  }
+}
+
+GeometryVertexStream?[] emptyStreams() {
+  GeometryVertexStream?[] streams = [];
+  for (int i = 0; i < SEMANTIC_COUNT; i++) streams.push(null);
+  return streams;
+}
+
+// Vertex / index data and buffer sizes while the mesh is modified programmatically.
+class GeometryData {
+  // by default an existing mesh is updated, not recreated, until `clear` is called
+  bool recreate = false;
+  int verticesUsage = BUFFER_STATIC;
+  int indicesUsage = BUFFER_STATIC;
+  // allocated buffer sizes
+  int maxVertices = 0;
+  int maxIndices = 0;
+  // counts in use
+  int vertexCount = 0;
+  int indexCount = 0;
+  bool vertexStreamsUpdated = false;
+  bool indexStreamUpdated = false;
+  // staged streams by semantic, and the order their semantics were first set in
+  GeometryVertexStream?[] streams = emptyStreams();
+  Semantic[] streamOrder = [];
+  JsValue indices = null;
+
+  init() {}
+
+  void initDefaults() {
+    this.recreate = false;
+    this.verticesUsage = BUFFER_STATIC;
+    this.indicesUsage = BUFFER_STATIC;
+    this.maxVertices = 0;
+    this.maxIndices = 0;
+    this.vertexCount = 0;
+    this.indexCount = 0;
+    this.vertexStreamsUpdated = false;
+    this.indexStreamUpdated = false;
+    this.streams = emptyStreams();
+    this.streamOrder = [];
+    this.indices = null;
+  }
+
+  void _changeVertexCount(int count, string semantic) {
+    if (this.vertexCount == 0) {
+      this.vertexCount = count;
+    } else {
+      debugAssert(this.vertexCount == count, "Vertex stream " + semantic + " has " + count +
+        " vertices, which does not match already set streams with " + this.vertexCount + " vertices.");
+    }
+  }
+}
+
+export class Mesh extends RefCountedObject {
+  JsValue[] indexBuffer = [null];
+  JsValue vertexBuffer = null;
+  MeshPrimitive?[] primitive = [MeshPrimitive{type: 0, base: 0, baseVertex: 0, count: 0}];
+  Skin? skin = null;
+  BoundingBox[]? boneAabb = null;
+  bool[]? boneUsed = null;
+  int _aabbVer = 0;
+  BoundingBox _aabb = new BoundingBox();
+  GeometryData? _geometryData = null;
+  Morph? _morph = null;
+  bool _storageIndex = false;
+  bool _storageVertex = false;
+  int id;
+  JsValue device;
+
+  init(JsValue graphicsDevice, JsValue options = undefined) {
+    super();
+    this.id = nextId;
+    nextId++;
+    debugAssert(graphicsDevice, "Mesh constructor takes a GraphicsDevice as a parameter, and it was not provided.");
+    this.device = graphicsDevice;
+    bool hasOptions = options !== undefined && options !== null;
+    this._storageIndex = hasOptions && options.storageIndex.truthy();
+    this._storageVertex = hasOptions && options.storageVertex.truthy();
+  }
+
+  void destroy() {
+    Morph? morph = this._morph;
+    if (morph != null) {
+      // this decreases the ref count on the morph
+      setMorph(this, null);
+      if (morph._refCount < 1) morph.destroy();
+    }
+
+    if (this.vertexBuffer.truthy()) {
+      this.vertexBuffer.destroy();
+      this.vertexBuffer = null;
+    }
+
+    for (int j = 0; j < this.indexBuffer.length; j++) {
+      destroyIndexBuffer(this, j);
+    }
+    this.indexBuffer.length = 0;
+    this._geometryData = null;
+  }
+
+  // Local bounds of every bone from the vertices it affects, widened by the maximum morph displacement.
+  void _initBoneAabbs(MorphTarget[]? morphTargets = null) {
+    BoundingBox[] boneAabb = [];
+    bool[] boneUsed = [];
+    this.boneAabb = boneAabb;
+    this.boneUsed = boneUsed;
+    Skin skin = this.skin as JsValue as Skin;
+    int numBones = skin.boneNames.length;
+
+    // start with empty bone bounds
+    Vec3[] boneMin = [];
+    Vec3[] boneMax = [];
+    for (int i = 0; i < numBones; i++) {
+      boneMin.push(new Vec3(FLOAT_MAX, FLOAT_MAX, FLOAT_MAX));
+      boneMax.push(new Vec3(-FLOAT_MAX, -FLOAT_MAX, -FLOAT_MAX));
+      boneUsed.push(false);
+    }
+
+    JsValue vertexBuffer = this.vertexBuffer;
+    JsValue iterator = new VertexIterator(vertexBuffer);
+    JsValue posElement = iterator.element[SEMANTIC_POSITION];
+    JsValue weightsElement = iterator.element[SEMANTIC_BLENDWEIGHT];
+    JsValue indicesElement = iterator.element[SEMANTIC_BLENDINDICES];
+    JsValue posArray = posElement.array;
+    JsValue weightsArray = weightsElement.array;
+    JsValue indicesArray = indicesElement.array;
+
+    // bone bounds of the attached vertices
+    int numVerts = vertexBuffer.numVertices as int;
+    for (int j = 0; j < numVerts; j++) {
+      int weightsIndex = weightsElement.index as int;
+      for (int k = 0; k < 4; k++) {
+        float boneWeight = weightsArray[weightsIndex + k] as float;
+        if (boneWeight > 0.0) {
+          int boneIndex = indicesArray[(indicesElement.index as int) + k] as int;
+          boneUsed[boneIndex] = true;
+
+          int posIndex = posElement.index as int;
+          float x = posArray[posIndex] as float;
+          float y = posArray[posIndex + 1] as float;
+          float z = posArray[posIndex + 2] as float;
+
+          Vec3 bMax = boneMax[boneIndex];
+          Vec3 bMin = boneMin[boneIndex];
+          if (bMin.x > x) bMin.x = x;
+          if (bMin.y > y) bMin.y = y;
+          if (bMin.z > z) bMin.z = z;
+          if (bMax.x < x) bMax.x = x;
+          if (bMax.y < y) bMax.y = y;
+          if (bMax.z < z) bMax.z = z;
+
+          if (morphTargets != null) {
+            // maximum displacement of the vertex by all targets
+            float minMorphX = x;
+            float maxMorphX = x;
+            float minMorphY = y;
+            float maxMorphY = y;
+            float minMorphZ = z;
+            float maxMorphZ = z;
+            for (int l = 0; l < morphTargets.length; l++) {
+              JsValue deltas = morphTargets[l].deltaPositions;
+              float dx = deltas[j * 3] as float;
+              float dy = deltas[j * 3 + 1] as float;
+              float dz = deltas[j * 3 + 2] as float;
+              if (dx < 0.0) minMorphX += dx; else maxMorphX += dx;
+              if (dy < 0.0) minMorphY += dy; else maxMorphY += dy;
+              if (dz < 0.0) minMorphZ += dz; else maxMorphZ += dz;
+            }
+            if (bMin.x > minMorphX) bMin.x = minMorphX;
+            if (bMin.y > minMorphY) bMin.y = minMorphY;
+            if (bMin.z > minMorphZ) bMin.z = minMorphZ;
+            if (bMax.x < maxMorphX) bMax.x = maxMorphX;
+            if (bMax.y < maxMorphY) bMax.y = maxMorphY;
+            if (bMax.z < maxMorphZ) bMax.z = maxMorphZ;
+          }
+        }
+      }
+      iterator.next();
+    }
+
+    // account for normalized positional data
+    JsValue elements = vertexBuffer.getFormat().elements;
+    int numElements = elements["length"] as int;
+    JsValue positionElement = undefined;
+    for (int e = 0; e < numElements; e++) {
+      if (elements[e].name === SEMANTIC_POSITION) {
+        positionElement = elements[e];
+        break;
+      }
+    }
+    if (positionElement.truthy() && positionElement.normalize.truthy()) {
+      VertexType? dataType = VertexType.from(positionElement.dataType as int);
+      for (int i = 0; i < numBones; i++) {
+        if (boneUsed[i]) {
+          Vec3 min = boneMin[i];
+          Vec3 max = boneMax[i];
+          min.set(denormalize(dataType, min.x), denormalize(dataType, min.y), denormalize(dataType, min.z));
+          max.set(denormalize(dataType, max.x), denormalize(dataType, max.y), denormalize(dataType, max.z));
+        }
+      }
+    }
+
+    for (int i = 0; i < numBones; i++) {
+      BoundingBox aabb = new BoundingBox();
+      aabb.setMinMax(boneMin[i], boneMax[i]);
+      boneAabb.push(aabb);
+    }
+  }
+
+  void clear(bool verticesDynamic = false, bool indicesDynamic = false, int maxVertices = 0, int maxIndices = 0) {
+    GeometryData gd = initGeometryData(this);
+    gd.initDefaults();
+    gd.recreate = true;
+    gd.maxVertices = maxVertices;
+    gd.maxIndices = maxIndices;
+    gd.verticesUsage = if (verticesDynamic) { BUFFER_DYNAMIC } else { BUFFER_STATIC };
+    gd.indicesUsage = if (indicesDynamic) { BUFFER_DYNAMIC } else { BUFFER_STATIC };
+  }
+
+  void setVertexStream(string semantic, JsValue data, int componentCount, int numVertices = 0,
+    int dataType = TYPE_FLOAT32, bool dataTypeNormalize = false, bool asInt = false) {
+    GeometryData gd = initGeometryData(this);
+    int vertexCount = if (numVertices != 0) { numVertices } else { (data["length"] as int) / componentCount };
+    gd._changeVertexCount(vertexCount, semantic);
+    gd.vertexStreamsUpdated = true;
+
+    Semantic? id = semanticFrom(semantic);
+    debugAssert(id != null, "Unsupported vertex stream semantic " + semantic);
+    if (id != null) {
+      int slot = id.ordinal;
+      if (gd.streams[slot] == null) gd.streamOrder.push(id);
+      gd.streams[slot] = new GeometryVertexStream(data, componentCount, dataType, dataTypeNormalize, asInt);
+    }
+  }
+
+  int getVertexStream(string semantic, JsValue data) {
+    int count = 0;
+    bool done = false;
+
+    // an un-applied stream first
+    GeometryData? gd = this._geometryData;
+    Semantic? id = semanticFrom(semantic);
+    if (gd != null && id != null) {
+      GeometryVertexStream? stream = gd.streams[id.ordinal];
+      if (stream != null) {
+        done = true;
+        count = gd.vertexCount;
+        int copyCount = count * stream.componentCount;
+        if (isView(data)) {
+          // a typed destination receives as much of the data as it can hold
+          int dataLength = data["length"] as int;
+          debugAssert(dataLength >= copyCount, "Destination array is too small to receive all " + semantic + " data.");
+          copyToTypedArray(data, stream.data, if (dataLength < copyCount) { dataLength } else { copyCount });
+        } else {
+          data.length = 0;
+          JsValue src = stream.data;
+          for (int i = 0; i < copyCount; i++) {
+            data[i] = src[i];
+          }
+        }
+      }
+    }
+
+    // otherwise the vertex buffer (the iterator is only read, it needs no `end`)
+    if (!done && this.vertexBuffer.truthy()) {
+      JsValue iterator = new VertexIterator(this.vertexBuffer);
+      count = iterator.readData(semantic, data) as int;
+    }
+    return count;
+  }
+
+  void setPositions(JsValue positions, int componentCount = DEFAULT_COMPONENTS_POSITION, int numVertices = 0) {
+    this.setVertexStream(SEMANTIC_POSITION, positions, componentCount, numVertices, TYPE_FLOAT32, false, false);
+  }
+
+  void setNormals(JsValue normals, int componentCount = DEFAULT_COMPONENTS_NORMAL, int numVertices = 0) {
+    this.setVertexStream(SEMANTIC_NORMAL, normals, componentCount, numVertices, TYPE_FLOAT32, false, false);
+  }
+
+  void setUvs(int channel, JsValue uvs, int componentCount = DEFAULT_COMPONENTS_UV, int numVertices = 0) {
+    this.setVertexStream(texcoordSemantic(channel), uvs, componentCount, numVertices, TYPE_FLOAT32, false, false);
+  }
+
+  void setColors(JsValue colors, int componentCount = DEFAULT_COMPONENTS_COLORS, int numVertices = 0) {
+    this.setVertexStream(SEMANTIC_COLOR, colors, componentCount, numVertices, TYPE_FLOAT32, false, false);
+  }
+
+  void setColors32(JsValue colors, int numVertices = 0) {
+    this.setVertexStream(SEMANTIC_COLOR, colors, DEFAULT_COMPONENTS_COLORS, numVertices, TYPE_UINT8, true, false);
+  }
+
+  void setIndices(JsValue indices, int numIndices = 0) {
+    GeometryData gd = initGeometryData(this);
+    gd.indexStreamUpdated = true;
+    gd.indices = indices;
+    gd.indexCount = if (numIndices != 0) { numIndices } else { indices["length"] as int };
+  }
+
+  int getPositions(JsValue positions) {
+    return this.getVertexStream(SEMANTIC_POSITION, positions);
+  }
+
+  int getNormals(JsValue normals) {
+    return this.getVertexStream(SEMANTIC_NORMAL, normals);
+  }
+
+  int getUvs(int channel, JsValue uvs) {
+    return this.getVertexStream(texcoordSemantic(channel), uvs);
+  }
+
+  int getColors(JsValue colors) {
+    return this.getVertexStream(SEMANTIC_COLOR, colors);
+  }
+
+  int getIndices(JsValue indices) {
+    int count = 0;
+    GeometryData? gd = this._geometryData;
+    if (gd != null && gd.indices.truthy()) {
+      // un-applied indices
+      JsValue streamIndices = gd.indices;
+      count = gd.indexCount;
+      if (isView(indices)) {
+        int length = indices["length"] as int;
+        debugAssert(length >= count, "Destination array is too small to receive all index data.");
+        copyToTypedArray(indices, streamIndices, if (length < count) { length } else { count });
+      } else {
+        indices.length = 0;
+        for (int i = 0; i < count; i++) {
+          indices[i] = streamIndices[i];
+        }
+      }
+    } else if (hasSolidIndexBuffer(this)) {
+      count = this.indexBuffer[0].readData(indices) as int;
+    }
+    return count;
+  }
+
+  void update(int primitiveType = PRIMITIVE_TRIANGLES, bool updateBoundingBox = true) {
+    GeometryData? gdo = this._geometryData;
+    if (gdo == null) return;
+    GeometryData gd = gdo;
+
+    if (updateBoundingBox) {
+      GeometryVertexStream? stream = gd.streams[Semantic.Position.ordinal];
+      if (stream != null && stream.componentCount == 3) {
+        this._aabb.compute(stream.data, gd.vertexCount);
+        this._aabbVer++;
+      }
+    }
+
+    // destroy the vertex buffer if recreate was requested or the vertices don't fit
+    bool destroyVB = gd.recreate;
+    if (gd.vertexCount > gd.maxVertices) {
+      destroyVB = true;
+      gd.maxVertices = gd.vertexCount;
+    }
+    if (destroyVB && this.vertexBuffer.truthy()) {
+      this.vertexBuffer.destroy();
+      this.vertexBuffer = null;
+    }
+
+    // destroy the index buffer if recreate was requested or the indices don't fit
+    bool destroyIB = gd.recreate;
+    if (gd.indexCount > gd.maxIndices) {
+      destroyIB = true;
+      gd.maxIndices = gd.indexCount;
+    }
+    if (destroyIB && hasSolidIndexBuffer(this)) {
+      this.indexBuffer[0].destroy();
+      this.indexBuffer[0] = null;
+    }
+
+    if (gd.vertexStreamsUpdated) updateVertexBuffer(this, gd);
+    if (gd.indexStreamUpdated) updateIndexBuffer(this, gd);
+
+    // primitive parameters
+    MeshPrimitive solid = this.primitive[RENDERSTYLE_SOLID] as JsValue as MeshPrimitive;
+    solid.type = primitiveType;
+    if (hasSolidIndexBuffer(this)) {
+      if (gd.indexStreamUpdated) {
+        solid.count = gd.indexCount;
+        solid.indexed = true;
+      }
+    } else if (gd.vertexStreamsUpdated) {
+      solid.count = gd.vertexCount;
+      solid.indexed = false;
+    }
+
+    // counts can change on the next frame
+    gd.vertexCount = 0;
+    gd.indexCount = 0;
+    gd.vertexStreamsUpdated = false;
+    gd.indexStreamUpdated = false;
+    gd.recreate = false;
+
+    this.updateRenderStates();
+  }
+
+  // Prepares the mesh to be rendered with a render style.
+  void prepareRenderState(int renderStyle) {
+    if (renderStyle == RENDERSTYLE_WIREFRAME) {
+      this.generateWireframe();
+    } else if (renderStyle == RENDERSTYLE_POINTS) {
+      int count = if (this.vertexBuffer.truthy()) { this.vertexBuffer.numVertices as int } else { 0 };
+      setPrimitive(this, RENDERSTYLE_POINTS,
+        MeshPrimitive{type: PRIMITIVE_POINTS, base: 0, baseVertex: 0, count: count, indexed: false});
+    }
+  }
+
+  // Updates the existing render states after a change of the solid render state.
+  void updateRenderStates() {
+    if (primitiveAt(this, RENDERSTYLE_POINTS) != null) this.prepareRenderState(RENDERSTYLE_POINTS);
+    if (primitiveAt(this, RENDERSTYLE_WIREFRAME) != null) this.prepareRenderState(RENDERSTYLE_WIREFRAME);
+  }
+
+  void generateWireframe() {
+    // release the existing wireframe index buffer
+    destroyIndexBuffer(this, RENDERSTYLE_WIREFRAME);
+
+    int numVertices = this.vertexBuffer.numVertices as int;
+    JsValue lines = null;
+    int linesLength = 0;
+    int format = 0;
+
+    if (hasSolidIndexBuffer(this)) {
+      MeshPrimitive solid = this.primitive[RENDERSTYLE_SOLID] as JsValue as MeshPrimitive;
+      int base = solid.base;
+      int count = solid.count;
+      int baseVertex = solid.baseVertex;
+      JsValue indexBuffer = this.indexBuffer[RENDERSTYLE_SOLID];
+      format = indexBuffer.format as int;
+      JsValue indicesArrayType = typedArrayIndexFormats[format];
+
+      // the triangles' indices (whole triangles; zero past the end of the storage)
+      int triangleCount = count + (3 - count % 3) % 3;
+      JsValue storageIndices = new indicesArrayType(indexBuffer.storage);
+      Uint32Array srcIndices = new Uint32Array(triangleCount);
+      (srcIndices as JsValue).set(storageIndices.subarray(base, base + triangleCount));
+
+      // unique edges; the hash can exceed int32, so it is a float
+      Uint32Array tmpIndices = new Uint32Array(triangleCount * 2);
+      Set<float> seen = new Set<float>();
+      int len = 0;
+      for (int j = 0; j < count; j += 3) {
+        for (int k = 0; k < 3; k++) {
+          int i1 = srcIndices[j + k] + baseVertex;
+          int i2 = srcIndices[j + (k + 1) % 3] + baseVertex;
+          float hash = if (i1 > i2) { float(i2) * float(numVertices) + float(i1) } else {
+            float(i1) * float(numVertices) + float(i2) };
+          if (!seen.has(hash)) {
+            seen.add(hash);
+            tmpIndices[len] = i1;
+            tmpIndices[len + 1] = i2;
+            len += 2;
+          }
+        }
+      }
+
+      // upstream's scratch holds count * 2 indices of the index format
+      linesLength = if (len < count * 2) { len } else { count * 2 };
+      lines = new indicesArrayType(linesLength);
+      lines.set(tmpIndices.subarray(0, linesLength));
+    } else {
+      int safeNumVertices = numVertices - numVertices % 3;
+      int count = (safeNumVertices / 3) * 6;
+      Uint32Array lines32 = new Uint32Array(count);
+      int idx = 0;
+      for (int i = 0; i < safeNumVertices; i += 3) {
+        lines32[idx] = i;
+        lines32[idx + 1] = i + 1;
+        lines32[idx + 2] = i + 1;
+        lines32[idx + 3] = i + 2;
+        lines32[idx + 4] = i + 2;
+        lines32[idx + 5] = i;
+        idx += 6;
+      }
+      linesLength = count;
+      if (count > 65535) {
+        format = INDEXFORMAT_UINT32;
+        lines = lines32;
+      } else {
+        format = INDEXFORMAT_UINT16;
+        Uint16Array lines16 = new Uint16Array(count);
+        for (int i = 0; i < count; i++) lines16[i] = lines32[i];
+        lines = lines16;
+      }
+    }
+
+    JsValue wireBuffer = new IndexBuffer(this.vertexBuffer.device, format, linesLength, BUFFER_STATIC, lines.buffer);
+    setPrimitive(this, RENDERSTYLE_WIREFRAME,
+      MeshPrimitive{type: PRIMITIVE_LINES, base: 0, baseVertex: 0, count: linesLength, indexed: true});
+    setIndexBuffer(this, RENDERSTYLE_WIREFRAME, wireBuffer);
+  }
+}
+export constructor Mesh;
+
+// Upstream `static fromGeometry`: a mesh with the geometry's streams, updated.
+export Mesh meshFromGeometry(JsValue graphicsDevice, JsValue geometry, JsValue options = undefined) {
+  Mesh mesh = new Mesh(graphicsDevice, options);
+
+  JsValue positions = geometry.positions;
+  JsValue normals = geometry.normals;
+  JsValue tangents = geometry.tangents;
+  JsValue colors = geometry.colors;
+  JsValue uvs = geometry.uvs;
+  JsValue uvs1 = geometry.uvs1;
+  JsValue blendIndices = geometry.blendIndices;
+  JsValue blendWeights = geometry.blendWeights;
+  JsValue indices = geometry.indices;
+
+  if (positions.truthy()) mesh.setPositions(positions, DEFAULT_COMPONENTS_POSITION, 0);
+  if (normals.truthy()) mesh.setNormals(normals, DEFAULT_COMPONENTS_NORMAL, 0);
+  if (tangents.truthy()) mesh.setVertexStream(SEMANTIC_TANGENT, tangents, 4, 0, TYPE_FLOAT32, false, false);
+  if (colors.truthy()) mesh.setColors32(colors, 0);
+  if (uvs.truthy()) mesh.setUvs(0, uvs, DEFAULT_COMPONENTS_UV, 0);
+  if (uvs1.truthy()) mesh.setUvs(1, uvs1, DEFAULT_COMPONENTS_UV, 0);
+  if (blendIndices.truthy()) {
+    mesh.setVertexStream(SEMANTIC_BLENDINDICES, blendIndices, 4, (blendIndices["length"] as int) / 4, TYPE_UINT8,
+      false, false);
+  }
+  if (blendWeights.truthy()) mesh.setVertexStream(SEMANTIC_BLENDWEIGHT, blendWeights, 4, 0, TYPE_FLOAT32, false, false);
+  if (indices.truthy()) mesh.setIndices(indices, 0);
+
+  mesh.update(PRIMITIVE_TRIANGLES, true);
+  return mesh;
+}
+
+string texcoordSemantic(int channel) {
+  Semantic? id = Semantic.from(Semantic.Texcoord0.abi + channel);
+  return if (id != null) { semanticAbi(id) } else { "TEXCOORD" + channel };
+}
+
+// Upstream's normalization of positional data, per element type.
+float denormalize(VertexType? type, float x) {
+  if (type == null) return x;
+  return match (type) {
+    VertexType.Int8 => signedUnit(x / 127.0),
+    VertexType.Uint8 => x / 255.0,
+    VertexType.Int16 => signedUnit(x / 32767.0),
+    VertexType.Uint16 => x / 65535.0,
+    VertexType.Int32 => x,
+    VertexType.Uint32 => x,
+    VertexType.Float32 => x,
+    VertexType.Float16 => x
+  };
+}
+
+// Math.max(v, -1)
+float signedUnit(float v) {
+  return if (v < -1.0) { -1.0 } else { v };
+}
+
+void setMorph(Mesh mesh, Morph? morph) {
+  if (morph != mesh._morph) {
+    Morph? old = mesh._morph;
+    if (old != null) old.decRefCount();
+    mesh._morph = morph;
+    if (morph != null) morph.incRefCount();
+  }
+}
+
+bool hasSolidIndexBuffer(Mesh mesh) {
+  return mesh.indexBuffer.length > 0 && mesh.indexBuffer[0].truthy();
+}
+
+void destroyIndexBuffer(Mesh mesh, int index) {
+  if (index < mesh.indexBuffer.length && mesh.indexBuffer[index].truthy()) {
+    mesh.indexBuffer[index].destroy();
+    mesh.indexBuffer[index] = null;
+  }
+}
+
+// Render style slots past the end read as absent; writes fill the gap with absent slots.
+MeshPrimitive? primitiveAt(Mesh mesh, int style) {
+  if (style >= mesh.primitive.length) return null;
+  return mesh.primitive[style];
+}
+
+void setPrimitive(Mesh mesh, int style, MeshPrimitive primitive) {
+  while (mesh.primitive.length < style) mesh.primitive.push(null);
+  if (style == mesh.primitive.length) mesh.primitive.push(primitive);
+  else mesh.primitive[style] = primitive;
+}
+
+void setIndexBuffer(Mesh mesh, int style, JsValue buffer) {
+  while (mesh.indexBuffer.length < style) mesh.indexBuffer.push(null);
+  if (style == mesh.indexBuffer.length) mesh.indexBuffer.push(buffer);
+  else mesh.indexBuffer[style] = buffer;
+}
+
+// Allocates the staging data when the mesh API first modifies vertex / index data.
+GeometryData initGeometryData(Mesh mesh) {
+  GeometryData? existing = mesh._geometryData;
+  if (existing != null) return existing;
+  GeometryData gd = new GeometryData();
+  mesh._geometryData = gd;
+  // sizes of existing buffers
+  if (mesh.vertexBuffer.truthy()) {
+    int numVertices = mesh.vertexBuffer.numVertices as int;
+    gd.vertexCount = numVertices;
+    gd.maxVertices = numVertices;
+  }
+  if (hasSolidIndexBuffer(mesh)) {
+    int numIndices = mesh.indexBuffer[0].numIndices as int;
+    gd.indexCount = numIndices;
+    gd.maxIndices = numIndices;
+  }
+  return gd;
+}
+
+// The vertex format of the staged streams, in the order their semantics were first set.
+JsValue buildVertexFormat(Mesh mesh, GeometryData gd, int vertexCount) {
+  JsValue[] vertexDesc = [];
+  for (int i = 0; i < gd.streamOrder.length; i++) {
+    Semantic id = gd.streamOrder[i];
+    GeometryVertexStream stream = gd.streams[id.ordinal] as JsValue as GeometryVertexStream;
+    vertexDesc.push(object {
+      semantic: semanticAbi(id),
+      components: stream.componentCount,
+      type: stream.dataType,
+      normalize: stream.dataTypeNormalize,
+      asInt: stream.asInt
+    });
+  }
+  return new VertexFormat(mesh.device, vertexDesc, vertexCount);
+}
+
+// Copies the staged streams into the vertex buffer, creating it when there is none.
+void updateVertexBuffer(Mesh mesh, GeometryData gd) {
+  if (!mesh.vertexBuffer.truthy()) {
+    int allocateVertexCount = gd.maxVertices;
+    JsValue format = buildVertexFormat(mesh, gd, allocateVertexCount);
+    mesh.vertexBuffer = new VertexBuffer(mesh.device, format, allocateVertexCount, object {
+      usage: gd.verticesUsage,
+      storage: mesh._storageVertex
+    });
+  }
+
+  JsValue iterator = new VertexIterator(mesh.vertexBuffer);
+  int numVertices = gd.vertexCount;
+  for (int i = 0; i < gd.streamOrder.length; i++) {
+    Semantic id = gd.streamOrder[i];
+    GeometryVertexStream stream = gd.streams[id.ordinal] as JsValue as GeometryVertexStream;
+    iterator.writeData(semanticAbi(id), stream.data, numVertices);
+    gd.streams[id.ordinal] = null;
+  }
+  gd.streamOrder = [];
+  iterator.end();
+}
+
+// Copies the staged indices into the index buffer, creating it when there is none.
+void updateIndexBuffer(Mesh mesh, GeometryData gd) {
+  if (!hasSolidIndexBuffer(mesh)) {
+    int maxVertices = gd.maxVertices;
+    int createFormat = if (maxVertices > 0xffff || maxVertices == 0) { INDEXFORMAT_UINT32 } else { INDEXFORMAT_UINT16 };
+    JsValue options = if (mesh._storageIndex) { object { storage: true } } else { undefined };
+    setIndexBuffer(mesh, 0,
+      new IndexBuffer(mesh.device, createFormat, gd.maxIndices, gd.indicesUsage, undefined, options));
+  }
+
+  JsValue srcIndices = gd.indices;
+  if (srcIndices.truthy()) {
+    mesh.indexBuffer[0].writeData(srcIndices, gd.indexCount);
+    gd.indices = null;
+  }
+}
+
+JsValue meshCtor = Mesh as JsValue;
+defMethod(meshCtor, "fromGeometry", meshFromGeometry);
+
+JsValue meshProto = meshCtor.prototype;
+defAccessor(meshProto, "morph",
+  (this Mesh self) => self._morph,
+  (this Mesh self, Morph? morph) => setMorph(self, morph));
+defAccessor(meshProto, "aabb",
+  (this Mesh self) => self._aabb,
+  (this Mesh self, BoundingBox aabb) => {
+    self._aabb = aabb;
+    self._aabbVer++;
+  });

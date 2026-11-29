@@ -1,0 +1,252 @@
+// Mouse button state, one byte per DOM button index and frame. Upstream grows a boolean array for any index an event
+// reports; the five indices DOM mice report are tracked here, and `update` copies only the first three, as upstream.
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { window, document } from "../host/dom.lil";
+import { MouseEvent, isMousePointerLocked } from "./mouse-event.lil";
+import { defMethod } from "../../host.lil";
+
+
+// The window listeners take an options bag (`passive: false`, so wheel handlers may prevent scrolling).
+extern class ListenerTarget {
+  void addEventListener(string type, func(JsValue)->void callback, JsValue options);
+  void removeEventListener(string type, func(JsValue)->void callback, JsValue options);
+}
+
+const int BUTTON_TABLE_SIZE = 5;
+// The buttons `update` carries into the previous frame: left, middle and right.
+const int FRAME_BUTTONS = 3;
+
+void ignoreEvent(JsValue event) {}
+
+export class Mouse extends EventHandler {
+  float _lastX;
+  float _lastY;
+  bool _lastPositionValid;
+  Uint8Array _buttons;
+  Uint8Array _lastbuttons;
+  JsValue _target;
+  bool _attached;
+  func(JsValue)->void _upHandler = ignoreEvent;
+  func(JsValue)->void _downHandler = ignoreEvent;
+  func(JsValue)->void _moveHandler = ignoreEvent;
+  func(JsValue)->void _wheelHandler = ignoreEvent;
+  func(JsValue)->void _contextMenuHandler = ignoreEvent;
+  func(JsValue)->void _visibilityChangeHandler = ignoreEvent;
+  func(JsValue)->void _windowBlurHandler = ignoreEvent;
+
+  init(JsValue element) {
+    super();
+    this._lastX = 0;
+    this._lastY = 0;
+    this._lastPositionValid = false;
+    this._buttons = new Uint8Array(BUTTON_TABLE_SIZE);
+    this._lastbuttons = new Uint8Array(BUTTON_TABLE_SIZE);
+    this._target = null;
+    this._attached = false;
+    this._upHandler = (JsValue e) => handleUp(this, e);
+    this._downHandler = (JsValue e) => handleDown(this, e);
+    this._moveHandler = (JsValue e) => handleMove(this, e);
+    this._wheelHandler = (JsValue e) => handleWheel(this, e);
+    this._visibilityChangeHandler = (JsValue e) => {
+      if (document.visibilityState === "hidden") {
+        clearState(this);
+      }
+    };
+    this._windowBlurHandler = (JsValue e) => clearState(this);
+    this._contextMenuHandler = (JsValue e) => {
+      e.preventDefault();
+    };
+    this.attach(element);
+  }
+
+  // Retargets without touching button state; listeners are on the window, so they are added once.
+  void attach(JsValue element) {
+    this._target = element;
+    if (this._attached) {
+      return;
+    }
+    this._attached = true;
+    ListenerTarget target = (window as JsValue) as ListenerTarget;
+    target.addEventListener("mouseup", this._upHandler, object { passive: false });
+    target.addEventListener("mousedown", this._downHandler, object { passive: false });
+    target.addEventListener("mousemove", this._moveHandler, object { passive: false });
+    target.addEventListener("wheel", this._wheelHandler, object { passive: false });
+    document.addEventListener("visibilitychange", this._visibilityChangeHandler, false);
+    window.addEventListener("blur", this._windowBlurHandler, false);
+  }
+
+  void detach() {
+    if (!this._attached) {
+      return;
+    }
+    this._attached = false;
+    this._target = null;
+    ListenerTarget target = (window as JsValue) as ListenerTarget;
+    target.removeEventListener("mouseup", this._upHandler, object { passive: false });
+    target.removeEventListener("mousedown", this._downHandler, object { passive: false });
+    target.removeEventListener("mousemove", this._moveHandler, object { passive: false });
+    target.removeEventListener("wheel", this._wheelHandler, object { passive: false });
+    document.removeEventListener("visibilitychange", this._visibilityChangeHandler, false);
+    window.removeEventListener("blur", this._windowBlurHandler, false);
+    clearState(this);
+  }
+
+  void disableContextMenu() {
+    if (!bool(this._target)) {
+      return;
+    }
+    (this._target as ListenerTarget).addEventListener("contextmenu", this._contextMenuHandler, undefined);
+  }
+
+  void enableContextMenu() {
+    if (!bool(this._target)) {
+      return;
+    }
+    (this._target as ListenerTarget).removeEventListener("contextmenu", this._contextMenuHandler, undefined);
+  }
+
+  void enablePointerLock(JsValue success, JsValue error) {
+    JsValue doc = document as JsValue;
+    if (!bool(doc.body.requestPointerLock)) {
+      if (bool(error)) {
+        error();
+      }
+      return;
+    }
+    JsValue onChange = undefined;
+    onChange = (() => {
+      success();
+      (document as JsValue).removeEventListener("pointerlockchange", onChange);
+    }) as JsValue;
+    JsValue onError = undefined;
+    onError = (() => {
+      error();
+      (document as JsValue).removeEventListener("pointerlockerror", onError);
+    }) as JsValue;
+    if (bool(success)) {
+      doc.addEventListener("pointerlockchange", onChange, false);
+    }
+    if (bool(error)) {
+      doc.addEventListener("pointerlockerror", onError, false);
+    }
+    doc.body.requestPointerLock();
+  }
+
+  void disablePointerLock(JsValue success) {
+    JsValue doc = document as JsValue;
+    if (!bool(doc.exitPointerLock)) {
+      return;
+    }
+    JsValue onChange = undefined;
+    onChange = (() => {
+      success();
+      (document as JsValue).removeEventListener("pointerlockchange", onChange);
+    }) as JsValue;
+    if (bool(success)) {
+      doc.addEventListener("pointerlockchange", onChange, false);
+    }
+    doc.exitPointerLock();
+  }
+
+  void update() {
+    for (int i = 0; i < FRAME_BUTTONS; i++) {
+      this._lastbuttons[i] = this._buttons[i];
+    }
+  }
+
+  bool isPressed(int button) {
+    return buttonPressed(this, button);
+  }
+
+  bool wasPressed(int button) {
+    return buttonPressed(this, button) && this._lastbuttons[button] == 0;
+  }
+
+  bool wasReleased(int button) {
+    return inTable(button) && this._buttons[button] == 0 && this._lastbuttons[button] != 0;
+  }
+
+  // The event position relative to the target, or null outside it. Kept on the prototype: tests stub it.
+  JsValue _getTargetCoords(JsValue event) {
+    JsValue target = this._target;
+    JsValue rect = target.getBoundingClientRect();
+    float left = (rect.left as float).floor();
+    float top = (rect.top as float).floor();
+    float clientX = event.clientX as float;
+    float clientY = event.clientY as float;
+    if (clientX < left || clientX >= left + (target.clientWidth as float) || clientY < top ||
+        clientY >= top + (target.clientHeight as float)) {
+      return null;
+    }
+    return object { x: clientX - left, y: clientY - top };
+  }
+}
+export constructor Mouse;
+
+(Mouse as JsValue).EVENT_MOUSEMOVE = "mousemove";
+(Mouse as JsValue).EVENT_MOUSEDOWN = "mousedown";
+(Mouse as JsValue).EVENT_MOUSEUP = "mouseup";
+(Mouse as JsValue).EVENT_MOUSEWHEEL = "mousewheel";
+defMethod(Mouse as JsValue, "isPointerLocked", () => isMousePointerLocked());
+
+bool inTable(int button) {
+  return button >= 0 && button < BUTTON_TABLE_SIZE;
+}
+
+export bool buttonPressed(Mouse mouse, int button) {
+  return inTable(button) && mouse._buttons[button] != 0;
+}
+
+void setButton(Mouse mouse, JsValue event, int state) {
+  int button = event.button as int;
+  if (inTable(button)) {
+    mouse._buttons[button] = state;
+  }
+}
+
+// Focus loss forgets the buttons without firing `mouseup`, and the next unlocked move starts a new baseline.
+void clearState(Mouse mouse) {
+  mouse._buttons.fill(0);
+  mouse._lastbuttons.fill(0);
+  mouse._lastPositionValid = false;
+}
+
+void handleUp(Mouse mouse, JsValue event) {
+  setButton(mouse, event, 0);
+  MouseEvent e = new MouseEvent(mouse, event);
+  if (!bool(e.event)) {
+    return;
+  }
+  emit(mouse, "mouseup", e as JsValue);
+}
+
+void handleDown(Mouse mouse, JsValue event) {
+  setButton(mouse, event, 1);
+  MouseEvent e = new MouseEvent(mouse, event);
+  if (!bool(e.event)) {
+    return;
+  }
+  emit(mouse, "mousedown", e as JsValue);
+}
+
+void handleMove(Mouse mouse, JsValue event) {
+  MouseEvent e = new MouseEvent(mouse, event);
+  if (!bool(e.event)) {
+    // Movement outside the target must not leave a stale baseline for re-entry.
+    mouse._lastPositionValid = false;
+    return;
+  }
+  // Updated before firing, so a listener that loses focus or detaches can still invalidate the baseline.
+  mouse._lastX = e.x;
+  mouse._lastY = e.y;
+  mouse._lastPositionValid = !isMousePointerLocked();
+  emit(mouse, "mousemove", e as JsValue);
+}
+
+void handleWheel(Mouse mouse, JsValue event) {
+  MouseEvent e = new MouseEvent(mouse, event);
+  if (!bool(e.event)) {
+    return;
+  }
+  emit(mouse, "mousewheel", e as JsValue);
+}

@@ -1,0 +1,929 @@
+// Port of src/platform/graphics/texture.js (playcanvas v2.24.3).
+// Sampler state, type, projection, mipmap filter and lock mode are int enums inside; the public accessors
+// convert at the edge. The upload state (`_needsUpload`, `_needsMipmapsUpload`, `_mipmapsUploaded`,
+// `_levels`, `_levelsUpdated`) keeps upstream's names: the still-upstream WebGL device and tests read them.
+import { defAccessor, defMethod, globalThis } from "../host.lil";
+import { debugAssert, debugDeprecated, debugError, debugTrace, debugWarn, debugWarnOnce } from "../core/debug.lil";
+import { TRACEID_TEXTURE_ALLOC, TRACEID_VRAM_TEXTURE } from "../constants/core.lil";
+import { isPowerOfTwo } from "../core/math/math.lil";
+import {
+  AddressMode, CompareFunc, Filter, MipmapFilter, TextureLock, TextureProjection, TextureType,
+  ADDRESS_CLAMP_TO_EDGE, FILTER_NEAREST, PIXELFORMAT_RGBA8,
+  TEXHINT_ASSET, TEXHINT_LIGHTMAP, TEXHINT_SHADOWMAP,
+  TEXPROPERTY_ADDRESS_U, TEXPROPERTY_ADDRESS_V, TEXPROPERTY_ADDRESS_W, TEXPROPERTY_ALL, TEXPROPERTY_ANISOTROPY,
+  TEXPROPERTY_COMPARE_FUNC, TEXPROPERTY_COMPARE_ON_READ, TEXPROPERTY_MAG_FILTER, TEXPROPERTY_MIN_FILTER,
+  getPixelFormatArrayType, isCompressedPixelFormat, isIntegerPixelFormat, isMultisampleCapablePixelFormat,
+  isSrgbPixelFormat, mipmapFilterAbi, mipmapFilterFrom, pixelFormatGammaToLinear, pixelFormatInfo,
+  pixelFormatLinearToGamma, requiresManualGamma, textureProjectionAbi, textureProjectionFrom, textureTypeAbi,
+  textureTypeFrom
+} from "../constants/graphics.lil";
+import { calcGpuSize, calcLevelDimension, calcLevelGpuSize, calcMipLevelsCount } from "./texture-utils.lil";
+import { TextureView } from "./texture-view.lil";
+
+int nextId = 0;
+
+// Reads of user option bags: upstream's `options.x ?? fallback`.
+bool absent(JsValue v) { return v === undefined || v === null; }
+int optInt(JsValue v, int fallback) { return if (absent(v)) { fallback } else { v as int }; }
+int optFloor(JsValue v, int fallback) { return if (absent(v)) { fallback } else { (v as float).floor().toInt() }; }
+float optFloat(JsValue v, float fallback) { return if (absent(v)) { fallback } else { v as float }; }
+bool optBool(JsValue v, bool fallback) { return if (absent(v)) { fallback } else { v.truthy() }; }
+
+// `pixelFormatInfo.get(format)?.name`, for messages.
+JsValue formatName(int format) {
+  JsValue info = pixelFormatInfo.get(format);
+  return if (info === undefined) { undefined } else { info.name };
+}
+
+// Frees a source the engine owns (an ImageBitmap or a typed array); false for sources it must keep.
+bool releaseSource(JsValue source) {
+  JsValue imageBitmap = globalThis.ImageBitmap;
+  if (imageBitmap !== undefined && source instanceof imageBitmap) {
+    source.close();
+    return true;
+  }
+  return globalThis.ArrayBuffer.isView(source).truthy();
+}
+
+JsValue sixFaces(JsValue value) {
+  JsValue faces = [];
+  for (int i = 0; i < 6; i++) faces.push(value);
+  return faces;
+}
+
+// `this.device?.texturesToUpload?.add(texture)`.
+void queueUpload(Texture texture) {
+  JsValue device = texture.device;
+  if (absent(device)) return;
+  JsValue pending = device.texturesToUpload;
+  if (!absent(pending)) pending.add(texture);
+}
+
+// Array layers or cubemap faces a copy can address.
+int layerCount(Texture t) {
+  if (t._cubemap) return 6;
+  return if (t._arrayLength > 1) { t._arrayLength } else { 1 };
+}
+
+export int textureGpuSize(Texture t) {
+  bool mips = t._mipmaps && !(t._compressed && (t._levels["length"] as int) == 1);
+  // unlike the depth of a volume texture, the layers of a texture array are not reduced by the mip
+  // levels, so each layer has a full mip chain
+  int layers = if (t._arrayLength > 1) { t._arrayLength } else { 1 };
+  return calcGpuSize(t._width, t._height, t._depth, t._format, mips, t._cubemap) * layers * t._samples;
+}
+
+void setTextureType(Texture t, TextureType value) {
+  if (t._type != value) {
+    t._type = value;
+    // update all shaders to respect the encoding of the texture (needed by the standard material)
+    t.device._shadersDirty = true;
+  }
+}
+
+export class Texture {
+  string name = "";
+  int _gpuSize = 0;
+  bool releaseSourceAfterUpload = false;
+  int id = 0;
+  bool _invalid = false;
+  int _lockedLevel = -1;
+  TextureLock _lockedMode = TextureLock.None;
+  int renderVersionDirty = 0;
+  int uploadVersion = 0;
+  bool _storage = false;
+  int _samples = 1;
+  int _numLevels = 0;
+  int? _numLevelsRequested = null;
+  MipmapFilter _mipmapFilter = MipmapFilter.Box;
+
+  JsValue device = null;
+  int _width = 4;
+  int _height = 4;
+  int _depth = 1;
+  int _arrayLength = 0;
+  int _format = PIXELFORMAT_RGBA8;
+  bool _compressed = false;
+  bool _integerFormat = false;
+  bool _volume = false;
+  bool _cubemap = false;
+  bool _flipY = false;
+  bool _premultiplyAlpha = false;
+  bool _mipmaps = true;
+  Filter _minFilter = Filter.LinearMipmapLinear;
+  Filter _magFilter = Filter.Linear;
+  float _anisotropy = 1.0;
+  AddressMode _addressU = AddressMode.Repeat;
+  AddressMode _addressV = AddressMode.Repeat;
+  AddressMode _addressW = AddressMode.Repeat;
+  bool _compareOnRead = false;
+  CompareFunc _compareFunc = CompareFunc.Less;
+  TextureType _type = TextureType.Default;
+  TextureProjection _projection = TextureProjection.None;
+  int profilerHint = 0;
+
+  // mip levels ([mip], or [mip][face] for a cubemap) hold user data: typed arrays, images, canvases
+  JsValue _levels = null;
+  JsValue _levelsUpdated = null;
+  bool _needsUpload = false;
+  bool _needsMipmapsUpload = false;
+  bool _mipmapsUploaded = false;
+  JsValue impl = null;
+
+  init(JsValue graphicsDevice, JsValue options = undefined) {
+    JsValue opts = if (options === undefined) { object {} } else { options };
+    this.id = nextId;
+    nextId++;
+    this.device = graphicsDevice;
+    JsValue isInteger = globalThis.Number.isInteger;
+    debugAssert(this.device, "Texture constructor requires a graphicsDevice to be valid");
+    debugAssert(!opts.width.truthy() || isInteger(opts.width).truthy(), "Texture width must be an integer number, got", opts);
+    debugAssert(!opts.height.truthy() || isInteger(opts.height).truthy(), "Texture height must be an integer number, got", opts);
+    debugAssert(!opts.depth.truthy() || isInteger(opts.depth).truthy(), "Texture depth must be an integer number, got", opts);
+
+    this.name = if (absent(opts.name)) { "" } else { opts.name as string };
+    this._width = optFloor(opts.width, 4);
+    this._height = optFloor(opts.height, 4);
+
+    // when srgb is requested, the texture is created in the sRGB variant of the format, if one exists -
+    // this avoids an expensive runtime format switch when it is first used as such
+    int format = optInt(opts.format, PIXELFORMAT_RGBA8);
+    this._format = if (opts.srgb.truthy()) { pixelFormatLinearToGamma(format) } else { format };
+    this._compressed = isCompressedPixelFormat(this._format);
+    this._integerFormat = isIntegerPixelFormat(this._format);
+    if (this._integerFormat) {
+      opts.minFilter = FILTER_NEAREST;
+      opts.magFilter = FILTER_NEAREST;
+    }
+
+    this._volume = optBool(opts.volume, false);
+    this._depth = optFloor(opts.depth, 1);
+    this._arrayLength = optFloor(opts.arrayLength, 0);
+    this._storage = optBool(opts.storage, false);
+    this._cubemap = optBool(opts.cubemap, false);
+    this._flipY = optBool(opts.flipY, false);
+    this._premultiplyAlpha = optBool(opts.premultiplyAlpha, false);
+
+    // multisampled (MSAA) texture, WebGPU only - can only be rendered into, and read in shaders using
+    // textureLoad
+    int requestedSamples = optInt(opts.samples, 1);
+    if (requestedSamples > 1) {
+      if (graphicsDevice.isWebGPU.truthy()) {
+        // WebGPU only supports sample counts of 1 or 4
+        this._samples = graphicsDevice.maxSamples as int;
+        debugAssert(!this._volume && !this._cubemap && this._arrayLength == 0,
+          "Multisampled texture '" + this.name + "' must be a 2D non-array texture.", this);
+        debugAssert(!this._storage, "Multisampled texture '" + this.name + "' cannot be a storage texture.", this);
+        debugAssert(!opts.levels.truthy(),
+          "Multisampled texture '" + this.name + "' cannot be created with initial data, it can only be rendered into.", this);
+        debugAssert(opts.numLevels === undefined,
+          "Multisampled texture '" + this.name + "' cannot use the numLevels option, it always has a single mip level.", this);
+        debugAssert(isMultisampleCapablePixelFormat(this._format),
+          "Multisampled texture '" + this.name + "' uses format " + formatName(this._format) + ", which does not support multisampling.", this);
+      } else {
+        debugWarnOnce("Texture '" + this.name + "' was created with samples > 1, which is only supported on WebGPU; the samples option is ignored.");
+      }
+    }
+
+    this._mipmaps = optBool(opts.mipmaps, true) && this._samples == 1;
+    MipmapFilter? mipmapFilter = if (absent(opts.mipmapFilter)) { MipmapFilter.Box } else { mipmapFilterFrom(opts.mipmapFilter as string) };
+    if (mipmapFilter != null) this._mipmapFilter = mipmapFilter;
+    if (opts.numLevels !== undefined) this._numLevelsRequested = opts.numLevels as int;
+    this._updateNumLevels();
+
+    Filter? minFilter = Filter.from(optInt(opts.minFilter, Filter.LinearMipmapLinear.abi));
+    if (minFilter != null) this._minFilter = minFilter;
+    Filter? magFilter = Filter.from(optInt(opts.magFilter, Filter.Linear.abi));
+    if (magFilter != null) this._magFilter = magFilter;
+    this._anisotropy = optFloat(opts.anisotropy, 1.0);
+    AddressMode? addressU = AddressMode.from(optInt(opts.addressU, AddressMode.Repeat.abi));
+    if (addressU != null) this._addressU = addressU;
+    AddressMode? addressV = AddressMode.from(optInt(opts.addressV, AddressMode.Repeat.abi));
+    if (addressV != null) this._addressV = addressV;
+    AddressMode? addressW = AddressMode.from(optInt(opts.addressW, AddressMode.Repeat.abi));
+    if (addressW != null) this._addressW = addressW;
+
+    this._compareOnRead = optBool(opts.compareOnRead, false);
+    CompareFunc? compareFunc = CompareFunc.from(optInt(opts.compareFunc, CompareFunc.Less.abi));
+    if (compareFunc != null) this._compareFunc = compareFunc;
+
+    if (!absent(opts.type)) {
+      TextureType? type = textureTypeFrom(opts.type as string);
+      if (type != null) this._type = type;
+    }
+    debugAssert(!opts.hasOwnProperty("rgbm").truthy(), "Use options.type.");
+    debugAssert(!opts.hasOwnProperty("swizzleGGGR").truthy(), "Use options.type.");
+
+    if (this._cubemap) {
+      this._projection = TextureProjection.Cube;
+    } else if (opts.projection.truthy()) {
+      TextureProjection? projection = textureProjectionFrom(opts.projection as string);
+      if (projection != null && projection != TextureProjection.Cube) this._projection = projection;
+    }
+
+    this.profilerHint = optInt(opts.profilerHint, 0);
+
+    this._levels = opts.levels;
+    bool upload = opts.levels.truthy();
+    if (!this._levels.truthy()) {
+      this._clearLevels();
+    }
+
+    this.recreateImpl(upload);
+
+    // a multisampled texture is never uploaded (the usual point where VRAM tracking is updated), so
+    // account for its VRAM at creation; destroy() subtracts it
+    if (this._samples > 1) {
+      this._gpuSize = textureGpuSize(this);
+      this.adjustVramSizeTracking(graphicsDevice._vram, this._gpuSize);
+    }
+
+    debugTrace(TRACEID_TEXTURE_ALLOC, "Alloc: Id " + this.id + " " + this.name + ": " + this._width + "x" + this._height + " [" + formatName(this._format) + "]" +
+      (if (this._cubemap) { "[Cubemap]" } else { "" }) +
+      (if (this._volume) { "[Volume]" } else { "" }) +
+      (if (this._arrayLength > 0) { "[Array]" } else { "" }) +
+      "[MipLevels:" + this._numLevels + "]", this);
+  }
+
+  void destroy() {
+    debugTrace(TRACEID_TEXTURE_ALLOC, "DeAlloc: Id " + this.id + " " + this.name);
+
+    JsValue device = this.device;
+    if (device.truthy()) {
+      device.onTextureDestroyed(this);
+      this.impl.destroy(device);
+      this.adjustVramSizeTracking(device._vram, -this._gpuSize);
+
+      // free CPU-side decoded pixel data if the owner opted in via setReleaseSourceAfterUpload; only
+      // safe when the source is engine-owned
+      if (this.releaseSourceAfterUpload) {
+        this.releaseSources();
+      }
+
+      this._levels = null;
+      this.device = null;
+    }
+  }
+
+  void releaseSources() {
+    this.releaseSourceAfterUpload = false;
+    JsValue levels = this._levels;
+    if (!levels.truthy()) {
+      return;
+    }
+    int count = levels["length"] as int;
+    for (int i = 0; i < count; i++) {
+      JsValue level = levels[i];
+      if (level.isArray()) {
+        int faces = level["length"] as int;
+        for (int j = 0; j < faces; j++) {
+          if (releaseSource(level[j])) {
+            level[j] = null;
+          }
+        }
+      } else if (releaseSource(level)) {
+        levels[i] = null;
+      }
+    }
+  }
+
+  void setReleaseSourceAfterUpload() {
+    this.releaseSourceAfterUpload = true;
+
+    // if the upload has already happened, release eagerly
+    if (!this._needsUpload && !this._needsMipmapsUpload) {
+      this.releaseSources();
+    }
+  }
+
+  void recreateImpl(bool upload = true) {
+    JsValue device = this.device;
+    if (!absent(this.impl)) this.impl.destroy(device);
+    this.impl = null;
+
+    this.impl = device.createTextureImpl(this);
+    this.dirtyAll();
+
+    if (upload) {
+      this.upload();
+    }
+  }
+
+  void _clearLevels() {
+    JsValue levels = [];
+    levels.push(if (this._cubemap) { sixFaces(null) } else { null });
+    this._levels = levels;
+  }
+
+  void resize(int width, int height, int depth = 1) {
+    if (this._width != width || this._height != height || this._depth != depth) {
+      JsValue device = this.device;
+      this.adjustVramSizeTracking(device._vram, -this._gpuSize);
+      this._gpuSize = 0;
+      this.impl.destroy(device);
+      this._clearLevels();
+
+      this._width = width;
+      this._height = height;
+      this._depth = depth;
+      this._updateNumLevels();
+
+      this.impl = device.createTextureImpl(this);
+      this.dirtyAll();
+
+      // a multisampled texture is never uploaded, so re-account for its VRAM here
+      if (this._samples > 1) {
+        this._gpuSize = textureGpuSize(this);
+        this.adjustVramSizeTracking(device._vram, this._gpuSize);
+      }
+    }
+  }
+
+  void loseContext() {
+    this.impl.loseContext();
+    this.dirtyAll();
+  }
+
+  void adjustVramSizeTracking(JsValue vram, int size) {
+    float tex = vram.tex as float;
+    debugTrace(TRACEID_VRAM_TEXTURE, "" + this.id + " " + this.name + " size: " + size + " vram.texture: " + vram.tex + " => " + (tex + float(size)));
+
+    vram.tex = tex + float(size);
+
+    if (this.profilerHint == TEXHINT_SHADOWMAP) {
+      vram.texShadow = (vram.texShadow as float) + float(size);
+    } else if (this.profilerHint == TEXHINT_ASSET) {
+      vram.texAsset = (vram.texAsset as float) + float(size);
+    } else if (this.profilerHint == TEXHINT_LIGHTMAP) {
+      vram.texLightmap = (vram.texLightmap as float) + float(size);
+    }
+  }
+
+  void propertyChanged(int flag) {
+    this.impl.propertyChanged(flag);
+    this.renderVersionDirty = this.device.renderVersion as int;
+  }
+
+  void _updateNumLevels() {
+    int maxLevels = if (this._mipmaps) {
+      calcMipLevelsCount(this._width, this._height, if (this._volume) { this._depth } else { 1 })
+    } else {
+      1
+    };
+    int? requestedLevels = this._numLevelsRequested;
+    if (requestedLevels != null && requestedLevels > maxLevels) {
+      debugWarn("Texture#numLevels: requested mip level count is greater than the maximum possible, will be clamped to", maxLevels, this);
+    }
+
+    int levels = requestedLevels ?? maxLevels;
+    this._numLevels = if (levels < maxLevels) { levels } else { maxLevels };
+    this._mipmaps = this._numLevels > 1;
+  }
+
+  // Force a full resubmission of the texture to the GPU (used on a context restore event)
+  void dirtyAll() {
+    JsValue updated = [];
+    updated.push(if (this._cubemap) { sixFaces(true) } else { true });
+    this._levelsUpdated = updated;
+
+    this.markForUpload();
+    this._needsMipmapsUpload = this._mipmaps;
+    this._mipmapsUploaded = false;
+
+    this.propertyChanged(TEXPROPERTY_ALL);
+  }
+
+  JsValue lock(JsValue options = undefined) {
+    JsValue opts = if (options === undefined) { object {} } else { options };
+    if (absent(opts.level)) opts.level = 0;
+    if (absent(opts.face)) opts.face = 0;
+    if (absent(opts.mode)) opts.mode = TextureLock.Write.abi;
+    int level = opts.level as int;
+    int face = opts.face as int;
+    int mode = opts.mode as int;
+
+    debugAssert(this._samples == 1, "Cannot lock a multisampled texture.", this);
+    debugAssert(this._lockedMode == TextureLock.None,
+      "The texture is already locked. Call `texture.unlock()` before attempting to lock again.", this);
+    debugAssert(mode == TextureLock.Read.abi || mode == TextureLock.Write.abi,
+      "Cannot lock a texture with TEXTURELOCK_NONE. To unlock a texture, call `texture.unlock()`.", this);
+
+    // cubemap levels are stored as [mip][face]
+    JsValue levels = this._levels;
+    if (this._cubemap) {
+      JsValue faces = levels[level];
+      if (absent(faces)) {
+        faces = sixFaces(null);
+        levels[level] = faces;
+      }
+      levels = faces;
+    }
+    int index = if (this._cubemap) { face } else { level };
+    if (!levels[index].truthy()) {
+      // allocate storage for this mip level
+      int width = calcLevelDimension(this._width, level);
+      int height = calcLevelDimension(this._height, level);
+      int depth = calcLevelDimension(this._depth, level);
+      ArrayBuffer data = new ArrayBuffer(calcLevelGpuSize(width, height, depth, this._format));
+      JsValue arrayType = getPixelFormatArrayType(this._format);
+      levels[index] = new arrayType(data);
+    }
+
+    // WebGL only re-uploads the cubemap faces flagged as updated
+    if (this._cubemap && mode == TextureLock.Write.abi) {
+      this._levelsUpdated[0][face] = true;
+    }
+
+    TextureLock? lockMode = TextureLock.from(mode);
+    if (lockMode != null) this._lockedMode = lockMode;
+    this._lockedLevel = level;
+
+    return levels[index];
+  }
+
+  void setSource(JsValue source, int mipLevel = 0) {
+    debugAssert(this._samples == 1, "Cannot set the source of a multisampled texture.", this);
+    JsValue device = this.device;
+    if (device._isHTMLElementInterface(source).truthy()) {
+      if (!device.supportsHtmlTextures.truthy()) {
+        debugError("Texture#setSource: HTML element textures are not supported on this device. Check device.supportsHtmlTextures before calling setSource with an HTML element.");
+        return;
+      }
+      if (this._cubemap || this._volume) {
+        debugError("Texture#setSource: HTML element textures can only be used with 2D textures, not cubemaps or volume textures.");
+        return;
+      }
+    }
+
+    bool invalid = false;
+    int width = 0;
+    int height = 0;
+    int prevWidth = this._width;
+    int prevHeight = this._height;
+
+    if (this._cubemap) {
+      JsValue first = source[0];
+      if (first.truthy()) {
+        // rely on the first face sizes
+        width = if (first.width.truthy()) { first.width as int } else { 0 };
+        height = if (first.height.truthy()) { first.height as int } else { 0 };
+
+        for (int i = 0; i < 6; i++) {
+          JsValue face = source[i];
+          // the cubemap becomes invalid if any face is missing, of a different size or not a browser
+          // interface
+          if (!face.truthy() ||
+              (face.width as int) != width ||
+              (face.height as int) != height ||
+              !device._isBrowserInterface(face).truthy()) {
+            invalid = true;
+            break;
+          }
+        }
+      } else {
+        // first face is missing
+        invalid = true;
+      }
+
+      if (!invalid) {
+        // mark levels as updated
+        for (int i = 0; i < 6; i++) {
+          if (this._levels[mipLevel][i] !== source[i]) {
+            this._levelsUpdated[mipLevel][i] = true;
+          }
+        }
+      }
+    } else {
+      // check if the source is a valid type of element
+      if (!device._isBrowserInterface(source).truthy()) {
+        invalid = true;
+      }
+
+      if (!invalid) {
+        // mark level as updated
+        if (source !== this._levels[mipLevel]) {
+          this._levelsUpdated[mipLevel] = true;
+        }
+
+        JsValue videoElement = globalThis.HTMLVideoElement;
+        if (videoElement !== undefined && source instanceof videoElement) {
+          width = source.videoWidth as int;
+          height = source.videoHeight as int;
+        } else if (device._isHTMLElementInterface(source).truthy()) {
+          JsValue rect = source.getBoundingClientRect();
+          int w = (rect.width as float).floor().toInt();
+          int h = (rect.height as float).floor().toInt();
+          width = if (w != 0) { w } else { 1 };
+          height = if (h != 0) { h } else { 1 };
+        } else {
+          width = source.width as int;
+          height = source.height as int;
+        }
+      }
+    }
+
+    if (invalid) {
+      // invalid texture: default sizes, levels removed
+      this._width = 4;
+      this._height = 4;
+
+      if (this._cubemap) {
+        for (int i = 0; i < 6; i++) {
+          this._levels[mipLevel][i] = null;
+          this._levelsUpdated[mipLevel][i] = true;
+        }
+      } else {
+        this._levels[mipLevel] = null;
+        this._levelsUpdated[mipLevel] = true;
+      }
+    } else {
+      if (mipLevel == 0) {
+        this._width = width;
+        this._height = height;
+      }
+
+      this._levels[mipLevel] = source;
+    }
+
+    // the mip chain follows the size of the base level, which the source may have changed
+    if (this._width != prevWidth || this._height != prevHeight) {
+      this._updateNumLevels();
+    }
+
+    // valid or changed state of validity
+    if (this._invalid != invalid || !invalid) {
+      this._invalid = invalid;
+      this.upload();
+    }
+  }
+
+  JsValue getSource(int mipLevel = 0) {
+    return this._levels[mipLevel];
+  }
+
+  void unlock() {
+    if (this._lockedMode == TextureLock.None) {
+      debugWarn("Texture#unlock: Attempting to unlock a texture that is not locked.", this);
+    }
+
+    // upload the new pixel data if locked in write mode (default)
+    if (this._lockedMode == TextureLock.Write) {
+      this.upload();
+    }
+    this._lockedLevel = -1;
+    this._lockedMode = TextureLock.None;
+  }
+
+  void markForUpload() {
+    this._needsUpload = true;
+
+    // stamp the content version, allowing consumers (e.g. the clustered cookie atlas) to detect that
+    // the content has changed since they last used it
+    if (this.device.truthy()) {
+      this.uploadVersion = this.device.renderVersion as int;
+    }
+
+    queueUpload(this);
+  }
+
+  void upload() {
+    this.markForUpload();
+    this._needsMipmapsUpload = this._mipmaps;
+    if (!absent(this.impl.uploadImmediate)) this.impl.uploadImmediate(this.device, this);
+  }
+
+  JsValue read(int x, int y, int width, int height, JsValue options = undefined) {
+    JsValue opts = if (options === undefined) { object {} } else { options };
+    debugAssert(this._samples == 1, "Cannot read back a multisampled texture.", this);
+    if (opts.slice !== undefined) {
+      int depth = calcLevelDimension(this._depth, optInt(opts.mipLevel, 0));
+      debugAssert(this._volume, "Texture#read: the slice option only applies to volume textures, '" + this.name + "' is not one.", this);
+      debugAssert((opts.slice as int) >= 0 && (opts.slice as int) < depth,
+        "Texture#read: slice " + opts.slice + " is out of range of the " + depth + " depth slices of '" + this.name + "'.", this);
+    }
+    if (absent(this.impl.read)) return undefined;
+    return this.impl.read(x, y, width, height, opts);
+  }
+
+  JsValue write(int x, int y, int width, int height, JsValue data) {
+    if (absent(this.impl.write)) return undefined;
+    return this.impl.write(x, y, width, height, data);
+  }
+
+  bool _validateCopy(Texture? source, JsValue options) {
+    if (source == null) {
+      debugError("Texture#copy: a source texture must be provided.");
+      return false;
+    }
+    if (source._format != this._format) {
+      debugError("Texture#copy: source and destination formats must match (source '" + source.name + "', destination '" + this.name + "').");
+      return false;
+    }
+    if (source._compressed || this._compressed) {
+      debugError("Texture#copy: copying compressed textures is not supported.");
+      return false;
+    }
+    if (source._volume != this._volume) {
+      debugError("Texture#copy: a volume texture can only be copied to or from another volume texture (source '" + source.name + "', destination '" + this.name + "').");
+      return false;
+    }
+    if (options.slice !== undefined && !source._volume) {
+      debugError("Texture#copy: the slice option only applies to volume textures.");
+      return false;
+    }
+    if (source._samples != this._samples) {
+      debugError("Texture#copy: source and destination sample counts must match (source '" + source.name + "' has " + source._samples + ", destination '" + this.name + "' has " + this._samples + "). A multisampled texture cannot be copied to or from a single-sampled texture - use a resolve instead.");
+      return false;
+    }
+
+    int sourceMipLevel = optInt(options.sourceMipLevel, 0);
+    int destMipLevel = optInt(options.destMipLevel, 0);
+    if (sourceMipLevel < 0 || sourceMipLevel >= source._numLevels) {
+      debugError("Texture#copy: sourceMipLevel " + sourceMipLevel + " is out of range (source has " + source._numLevels + " levels).");
+      return false;
+    }
+    if (destMipLevel < 0 || destMipLevel >= this._numLevels) {
+      debugError("Texture#copy: destMipLevel " + destMipLevel + " is out of range (destination has " + this._numLevels + " levels).");
+      return false;
+    }
+
+    // number of array layers / cubemap faces
+    debugAssert(options.face === undefined || options.layer === undefined, "Texture#copy: options.face and options.layer must not be used together.");
+    if (options.face !== undefined && (source._arrayLength > 0 || this._arrayLength > 0)) {
+      debugDeprecated("Texture#copy: the face option selecting a layer of a texture array is deprecated, use the layer option instead.");
+    }
+    int sourceLayers = layerCount(source);
+    int destLayers = layerCount(this);
+    int layer = if (absent(options.layer)) { optInt(options.face, 0) } else { options.layer as int };
+    if (layer < 0 || layer >= sourceLayers || layer >= destLayers) {
+      debugError("Texture#copy: face / layer " + layer + " is out of range.");
+      return false;
+    }
+
+    // depth slices of volume textures - a single slice, or all slices of the source mip level
+    if (source._volume) {
+      int sourceDepth = calcLevelDimension(source._depth, sourceMipLevel);
+      int destDepth = calcLevelDimension(this._depth, destMipLevel);
+      if (options.slice !== undefined) {
+        int slice = options.slice as int;
+        if (slice < 0 || slice >= sourceDepth || slice >= destDepth) {
+          debugError("Texture#copy: slice " + options.slice + " is out of range (source has " + sourceDepth + " depth slices, destination has " + destDepth + ").");
+          return false;
+        }
+      } else if (sourceDepth > destDepth) {
+        debugError("Texture#copy: the " + sourceDepth + " depth slices of the source do not fit into the " + destDepth + " depth slices of the destination. Use the slice option to copy a single slice.");
+        return false;
+      }
+    }
+
+    // region bounds, evaluated at the chosen mip levels
+    int sw = calcLevelDimension(source._width, sourceMipLevel);
+    int sh = calcLevelDimension(source._height, sourceMipLevel);
+    int dw = calcLevelDimension(this._width, destMipLevel);
+    int dh = calcLevelDimension(this._height, destMipLevel);
+    int sx = optInt(options.sourceX, 0);
+    int sy = optInt(options.sourceY, 0);
+    int dx = optInt(options.destX, 0);
+    int dy = optInt(options.destY, 0);
+    int w = optInt(options.width, sw - sx);
+    int h = optInt(options.height, sh - sy);
+    if (w <= 0 || h <= 0 || sx < 0 || sy < 0 || dx < 0 || dy < 0 ||
+        sx + w > sw || sy + h > sh || dx + w > dw || dy + h > dh) {
+      debugError("Texture#copy: copy region is out of bounds (source " + sw + "x" + sh + ", destination " + dw + "x" + dh + ").");
+      return false;
+    }
+
+    // WebGPU requires copies involving multisampled textures to cover the entire texture
+    if (this._samples > 1) {
+      if (sx != 0 || sy != 0 || dx != 0 || dy != 0 || w != sw || h != sh || sw != dw || sh != dh) {
+        debugError("Texture#copy: copies of multisampled textures must cover the entire texture (source '" + source.name + "' " + sw + "x" + sh + ", destination '" + this.name + "' " + dw + "x" + dh + ", no offsets or partial regions).");
+        return false;
+      }
+    }
+    return true;
+  }
+
+  JsValue copy(Texture? source, JsValue options = undefined) {
+    JsValue opts = if (options === undefined) { object {} } else { options };
+    if (!this._validateCopy(source, opts)) {
+      return false;
+    }
+    if (absent(this.impl.copy)) return true;
+    JsValue result = this.impl.copy(source, opts);
+    return if (absent(result)) { true } else { result };
+  }
+
+  TextureView getView(int baseMipLevel = 0, int mipLevelCount = 1, int baseArrayLayer = 0, int arrayLayerCount = 1) {
+    return new TextureView(this, baseMipLevel, mipLevelCount, baseArrayLayer, arrayLayerCount);
+  }
+}
+export constructor Texture;
+
+JsValue textureCtor = Texture as JsValue;
+JsValue textureProto = textureCtor.prototype;
+
+// Texture.createDataTexture2D: an unfiltered, clamped 2D texture without mipmaps.
+export Texture createDataTexture2D(JsValue graphicsDevice, string name, int width, int height, int format, JsValue levels) {
+  return new Texture(graphicsDevice, object {
+    name: name,
+    width: width,
+    height: height,
+    format: format,
+    mipmaps: false,
+    minFilter: FILTER_NEAREST,
+    magFilter: FILTER_NEAREST,
+    addressU: ADDRESS_CLAMP_TO_EDGE,
+    addressV: ADDRESS_CLAMP_TO_EDGE,
+    levels: levels
+  });
+}
+defMethod(textureCtor, "createDataTexture2D", createDataTexture2D);
+
+defAccessor(textureProto, "lockedMode", (this Texture self) => self._lockedMode.abi);
+defAccessor(textureProto, "minFilter", (this Texture self) => self._minFilter.abi, (this Texture self, int v) => {
+  if (self._minFilter.abi != v) {
+    if (isIntegerPixelFormat(self._format)) {
+      debugWarn("Texture#minFilter: minFilter property cannot be changed on an integer texture, will remain FILTER_NEAREST", self);
+    } else {
+      Filter? filter = Filter.from(v);
+      if (filter != null) {
+        self._minFilter = filter;
+        self.propertyChanged(TEXPROPERTY_MIN_FILTER);
+      }
+    }
+  }
+});
+defAccessor(textureProto, "magFilter", (this Texture self) => self._magFilter.abi, (this Texture self, int v) => {
+  if (self._magFilter.abi != v) {
+    if (isIntegerPixelFormat(self._format)) {
+      debugWarn("Texture#magFilter: magFilter property cannot be changed on an integer texture, will remain FILTER_NEAREST", self);
+    } else {
+      Filter? filter = Filter.from(v);
+      if (filter != null) {
+        self._magFilter = filter;
+        self.propertyChanged(TEXPROPERTY_MAG_FILTER);
+      }
+    }
+  }
+});
+defAccessor(textureProto, "addressU", (this Texture self) => self._addressU.abi, (this Texture self, int v) => {
+  AddressMode? mode = AddressMode.from(v);
+  if (mode != null && self._addressU != mode) {
+    self._addressU = mode;
+    self.propertyChanged(TEXPROPERTY_ADDRESS_U);
+  }
+});
+defAccessor(textureProto, "addressV", (this Texture self) => self._addressV.abi, (this Texture self, int v) => {
+  AddressMode? mode = AddressMode.from(v);
+  if (mode != null && self._addressV != mode) {
+    self._addressV = mode;
+    self.propertyChanged(TEXPROPERTY_ADDRESS_V);
+  }
+});
+defAccessor(textureProto, "addressW", (this Texture self) => self._addressW.abi, (this Texture self, int v) => {
+  if (!self._volume) {
+    debugWarn("Texture#addressW: Can't set W addressing mode for a non-3D texture.");
+    return;
+  }
+  AddressMode? mode = AddressMode.from(v);
+  if (mode != null && self._addressW != mode) {
+    self._addressW = mode;
+    self.propertyChanged(TEXPROPERTY_ADDRESS_W);
+  }
+});
+defAccessor(textureProto, "compareOnRead", (this Texture self) => self._compareOnRead, (this Texture self, bool v) => {
+  if (self._compareOnRead != v) {
+    self._compareOnRead = v;
+    self.propertyChanged(TEXPROPERTY_COMPARE_ON_READ);
+  }
+});
+defAccessor(textureProto, "compareFunc", (this Texture self) => self._compareFunc.abi, (this Texture self, int v) => {
+  CompareFunc? compare = CompareFunc.from(v);
+  if (compare != null && self._compareFunc != compare) {
+    self._compareFunc = compare;
+    self.propertyChanged(TEXPROPERTY_COMPARE_FUNC);
+  }
+});
+defAccessor(textureProto, "anisotropy", (this Texture self) => self._anisotropy, (this Texture self, float v) => {
+  if (self._anisotropy != v) {
+    self._anisotropy = v;
+    self.propertyChanged(TEXPROPERTY_ANISOTROPY);
+  }
+});
+defAccessor(textureProto, "mipmaps", (this Texture self) => self._mipmaps, (this Texture self, bool v) => {
+  if (self._mipmaps != v) {
+    if (isIntegerPixelFormat(self._format)) {
+      debugWarn("Texture#mipmaps: mipmap property cannot be changed on an integer texture, will remain false", self);
+    } else {
+      bool oldMipmaps = self._mipmaps;
+      int oldNumLevels = self._numLevels;
+
+      self._mipmaps = v;
+      self._updateNumLevels();
+
+      // array textures (and all textures on WebGPU) use immutable storage, so changing the mip count
+      // requires re-creating the texture
+      if ((self._arrayLength > 0 || self.device.isWebGPU.truthy()) && self._numLevels != oldNumLevels) {
+        debugWarn("Changing mipmaps of texture '" + self.name + "' requires it to be re-created. This is an expensive operation, and the texture should be created with the desired mipmaps setting to avoid this.", self);
+        self.recreateImpl();
+      } else if (self._mipmaps != oldMipmaps) {
+        self.propertyChanged(TEXPROPERTY_MIN_FILTER);
+
+        if (self._mipmaps) {
+          self._needsMipmapsUpload = true;
+          queueUpload(self);
+        } else {
+          self._needsMipmapsUpload = false;
+        }
+      }
+    }
+  }
+});
+defAccessor(textureProto, "mipmapFilter", (this Texture self) => mipmapFilterAbi(self._mipmapFilter), (this Texture self, string value) => {
+  MipmapFilter? filter = mipmapFilterFrom(value);
+  if (filter != null) self._mipmapFilter = filter;
+});
+defAccessor(textureProto, "numLevels", (this Texture self) => self._numLevels);
+defAccessor(textureProto, "storage", (this Texture self) => self._storage);
+defAccessor(textureProto, "samples", (this Texture self) => self._samples);
+defAccessor(textureProto, "width", (this Texture self) => self._width);
+defAccessor(textureProto, "height", (this Texture self) => self._height);
+defAccessor(textureProto, "depth", (this Texture self) => self._depth);
+defAccessor(textureProto, "format", (this Texture self) => self._format);
+defAccessor(textureProto, "cubemap", (this Texture self) => self._cubemap);
+defAccessor(textureProto, "gpuSize", (this Texture self) => textureGpuSize(self));
+defAccessor(textureProto, "array", (this Texture self) => self._arrayLength > 0);
+defAccessor(textureProto, "arrayLength", (this Texture self) => self._arrayLength);
+defAccessor(textureProto, "volume", (this Texture self) => self._volume);
+defAccessor(textureProto, "type", (this Texture self) => textureTypeAbi(self._type), (this Texture self, string value) => {
+  TextureType? type = textureTypeFrom(value);
+  if (type != null) setTextureType(self, type);
+});
+defAccessor(textureProto, "rgbm", (this Texture self) => {
+  debugDeprecated("Texture#rgbm is deprecated. Use Texture#type instead.");
+  return self._type == TextureType.Rgbm;
+}, (this Texture self, JsValue value) => {
+  debugDeprecated("Texture#rgbm is deprecated. Use Texture#type instead.");
+  setTextureType(self, if (value.truthy()) { TextureType.Rgbm } else { TextureType.Default });
+});
+defAccessor(textureProto, "swizzleGGGR", (this Texture self) => {
+  debugDeprecated("Texture#swizzleGGGR is deprecated. Use Texture#type instead.");
+  return self._type == TextureType.Swizzlegggr;
+}, (this Texture self, JsValue value) => {
+  debugDeprecated("Texture#swizzleGGGR is deprecated. Use Texture#type instead.");
+  setTextureType(self, if (value.truthy()) { TextureType.Swizzlegggr } else { TextureType.Default });
+});
+defAccessor(textureProto, "_glTexture", (this Texture self) => {
+  debugDeprecated("Texture#_glTexture is no longer available. Use Texture.impl._glTexture instead.");
+  return self.impl._glTexture;
+});
+defAccessor(textureProto, "projection", (this Texture self) => textureProjectionAbi(self._projection), (this Texture self, string value) => {
+  TextureProjection? projection = textureProjectionFrom(value);
+  if (projection != null) self._projection = projection;
+});
+defAccessor(textureProto, "srgb", (this Texture self) => isSrgbPixelFormat(self._format), (this Texture self, bool value) => {
+  bool currentSrgb = isSrgbPixelFormat(self._format);
+  if (value != currentSrgb) {
+    if (value) {
+      // switch to sRGB
+      int srgbFormat = pixelFormatLinearToGamma(self._format);
+      if (self._format != srgbFormat) {
+        debugWarn("Switching format of texture '" + self.name + "' to sRGB equivalent: " + formatName(self._format) + " -> " + formatName(srgbFormat) + ". This is an expensive operation, and the texture should be created using the right format to avoid this.", self);
+        self._format = srgbFormat;
+        self.recreateImpl();
+        // update all shaders to respect the encoding of the texture (needed by the standard material)
+        self.device._shadersDirty = true;
+      }
+    } else {
+      // switch to linear
+      int linearFormat = pixelFormatGammaToLinear(self._format);
+      if (self._format != linearFormat) {
+        debugWarn("Switching format of texture '" + self.name + "' to linear equivalent: " + formatName(self._format) + " -> " + formatName(linearFormat) + ". This is an expensive operation, and the texture should be created using the right format to avoid this.", self);
+        self._format = linearFormat;
+        self.recreateImpl();
+        // update all shaders to respect the encoding of the texture (needed by the standard material)
+        self.device._shadersDirty = true;
+      }
+    }
+  }
+});
+defAccessor(textureProto, "flipY", (this Texture self) => self._flipY, (this Texture self, bool flipY) => {
+  if (self._flipY != flipY) {
+    self._flipY = flipY;
+    self.markForUpload();
+  }
+});
+defAccessor(textureProto, "premultiplyAlpha", (this Texture self) => self._premultiplyAlpha, (this Texture self, bool premultiplyAlpha) => {
+  if (self._premultiplyAlpha != premultiplyAlpha) {
+    self._premultiplyAlpha = premultiplyAlpha;
+    self.markForUpload();
+  }
+});
+defAccessor(textureProto, "pot", (this Texture self) => isPowerOfTwo(self._width) && isPowerOfTwo(self._height));
+// the texture's encoding type; the srgb part only makes sense for a texture storing color data
+defAccessor(textureProto, "encoding", (this Texture self) => match (self._type) {
+  TextureType.Rgbm => "rgbm",
+  TextureType.Rgbe => "rgbe",
+  TextureType.Rgbp => "rgbp",
+  _ => if (requiresManualGamma(self._format)) { "srgb" } else { "linear" }
+});

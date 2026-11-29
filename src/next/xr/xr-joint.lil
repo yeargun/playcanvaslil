@@ -1,0 +1,247 @@
+// Port of src/framework/xr/xr-joint.js (playcanvas v2.24.3).
+// A joint is a view of its hand's pose table: the hand keeps one Float64Array with a slot of 8 floats per WebXR
+// hand joint (position xyz, orientation xyzw, radius), indexed by `HandJoint`. Only the world transform, which
+// callers read through getPosition/getRotation, is kept on the joint. This module also declares the WebXR and
+// XrManager edges shared by the XR input classes.
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { Mat4 } from "../../core/math/mat4.lil";
+import { platform } from "../../core/platform.lil";
+import { debugDeprecated } from "../../core/debug.lil";
+import { globalThis, defAccessor } from "../../host.lil";
+import { XrHand } from "./xr-hand.lil";
+import { XrFinger } from "./xr-finger.lil";
+
+// The 25 joints of the WebXR hand skeleton, in WebXR order: wrist, then each finger from metacarpal to tip
+// (the thumb has no intermediate phalanx).
+export enum HandJoint: int {
+  Wrist = 0,
+  ThumbMetacarpal = 1, ThumbProximal = 2, ThumbDistal = 3, ThumbTip = 4,
+  IndexMetacarpal = 5, IndexProximal = 6, IndexIntermediate = 7, IndexDistal = 8, IndexTip = 9,
+  MiddleMetacarpal = 10, MiddleProximal = 11, MiddleIntermediate = 12, MiddleDistal = 13, MiddleTip = 14,
+  RingMetacarpal = 15, RingProximal = 16, RingIntermediate = 17, RingDistal = 18, RingTip = 19,
+  PinkyMetacarpal = 20, PinkyProximal = 21, PinkyIntermediate = 22, PinkyDistal = 23, PinkyTip = 24
+}
+
+export const int HAND_JOINT_COUNT = 25;
+
+const string[] handJointNames = [
+  "wrist",
+  "thumb-metacarpal", "thumb-phalanx-proximal", "thumb-phalanx-distal", "thumb-tip",
+  "index-finger-metacarpal", "index-finger-phalanx-proximal", "index-finger-phalanx-intermediate",
+  "index-finger-phalanx-distal", "index-finger-tip",
+  "middle-finger-metacarpal", "middle-finger-phalanx-proximal", "middle-finger-phalanx-intermediate",
+  "middle-finger-phalanx-distal", "middle-finger-tip",
+  "ring-finger-metacarpal", "ring-finger-phalanx-proximal", "ring-finger-phalanx-intermediate",
+  "ring-finger-phalanx-distal", "ring-finger-tip",
+  "pinky-finger-metacarpal", "pinky-finger-phalanx-proximal", "pinky-finger-phalanx-intermediate",
+  "pinky-finger-phalanx-distal", "pinky-finger-tip"
+];
+
+export string handJointName(HandJoint j) { return handJointNames[j.abi]; }
+export string handJointNameAt(int j) { return handJointNames[j]; }
+export HandJoint? handJointFrom(string id) { return HandJoint.from(handJointNames.indexOf(id)); }
+
+// The first joint of finger `f` (0 thumb .. 4 little); the thumb has 4 joints, the other fingers 5.
+export int fingerFirstJoint(int f) { return if (f == 0) { 1 } else { 5 * f }; }
+export int fingerJointCount(int f) { return if (f == 0) { 4 } else { 5 }; }
+
+// Upstream names finger joints and tips only where the browser has XRHand.
+JsValue host = globalThis;
+export bool handJointsAvailable = platform.browser.truthy() && host.window.XRHand.truthy();
+
+bool isTipJoint(HandJoint j) { return j.abi % 5 == 4; }
+
+// Layout of a joint's slot in the hand's pose table.
+export const int POSE_STRIDE = 8;
+export const int POSE_RADIUS = 7;
+
+// The WebXR edge: the parts of XRFrame, XRPose, XRJointPose, XRSession and XRHand the input classes read.
+export extern class XrPoint {
+  float x;
+  float y;
+  float z;
+  float w;
+}
+
+export extern class XrRigidTransform {
+  XrPoint position;
+  XrPoint orientation;
+}
+
+export extern class XrPose {
+  XrRigidTransform transform;
+  XrPoint? linearVelocity;
+  float radius;
+}
+
+export extern class XrSessionHost {
+  string visibilityState;
+  JsValue inputSources;
+  void addEventListener(string type, func(JsValue)->void listener);
+  void removeEventListener(string type, func(JsValue)->void listener);
+}
+
+export extern class XrFrameHost {
+  XrSessionHost session;
+  XrPose? getPose(JsValue space, JsValue baseSpace);
+  XrPose? getJointPose(JsValue space, JsValue baseSpace);
+}
+
+export extern class XrHandSource {
+  JsValue get(string id);
+}
+
+// The upstream XrManager (and the records tests pass in its place): the camera, whose parent carries the
+// tracking space, the reference space, the session, the hit test subsystem and the input subsystem.
+export extern class XrCameraParent {
+  Mat4 getWorldTransform();
+}
+
+export extern class XrCameraHost {
+  XrCameraParent? parent;
+}
+
+export extern class XrManagerInput {
+  bool velocitiesSupported;
+  void fire(string name, JsValue arg);
+}
+
+export extern class XrHitTestHost {
+  void start(JsValue options);
+}
+
+export extern class XrManagerHost {
+  XrCameraHost? camera;
+  XrManagerInput input;
+  JsValue _referenceSpace;
+  XrSessionHost session;
+  XrHitTestHost hitTest;
+  void on(string name, func()->void callback, JsValue scope);
+}
+
+// The parent of the XR camera, or null once the session has ended and the camera is gone.
+export XrCameraParent? cameraParent(XrManagerHost manager) {
+  XrCameraHost? camera = manager.camera;
+  if (camera == null) return null;
+  return camera.parent;
+}
+
+Vec3 one = new Vec3(1.0, 1.0, 1.0);
+Vec3 slotPosition = new Vec3();
+Quat slotRotation = new Quat();
+
+export class XrJoint {
+  int _index;
+  HandJoint? _joint;
+  XrHand _hand;
+  XrFinger? _finger;
+  bool _tip;
+  Mat4 _localTransform = new Mat4();
+  Mat4 _worldTransform = new Mat4();
+  Vec3 _position = new Vec3();
+  Quat _rotation = new Quat();
+  bool _dirtyLocal = true;
+
+  init(int index, string id, XrHand hand, XrFinger? finger = null) {
+    HandJoint? joint = handJointFrom(id);
+    this._index = index;
+    this._joint = joint;
+    this._hand = hand;
+    this._finger = finger;
+    this._tip = handJointsAvailable && finger != null && joint != null && isTipJoint(joint);
+  }
+
+  // Copies an XRJointPose into the joint's slot of the hand's pose table.
+  void update(XrPose pose) {
+    HandJoint? joint = this._joint;
+    if (joint == null) return;
+    this._dirtyLocal = true;
+    Float64Array poses = this._hand._poses;
+    int o = joint.abi * POSE_STRIDE;
+    XrPoint p = pose.transform.position;
+    XrPoint q = pose.transform.orientation;
+    poses[o + POSE_RADIUS] = pose.radius;
+    poses[o] = p.x;
+    poses[o + 1] = p.y;
+    poses[o + 2] = p.z;
+    poses[o + 3] = q.x;
+    poses[o + 4] = q.y;
+    poses[o + 5] = q.z;
+    poses[o + 6] = q.w;
+  }
+
+  void _updateTransforms() {
+    if (this._dirtyLocal) {
+      this._dirtyLocal = false;
+      HandJoint? joint = this._joint;
+      if (joint != null) {
+        Float64Array poses = this._hand._poses;
+        int o = joint.abi * POSE_STRIDE;
+        slotPosition.set(poses[o], poses[o + 1], poses[o + 2]);
+        slotRotation.set(poses[o + 3], poses[o + 4], poses[o + 5], poses[o + 6]);
+      } else {
+        slotPosition.set(0.0, 0.0, 0.0);
+        slotRotation.set(0.0, 0.0, 0.0, 1.0);
+      }
+      this._localTransform.setTRS(slotPosition, slotRotation, one);
+    }
+
+    // the camera is null once the session has ended
+    XrCameraParent? parent = cameraParent(this._hand._manager);
+    if (parent != null) {
+      this._worldTransform.mul2(parent.getWorldTransform(), this._localTransform);
+    } else {
+      this._worldTransform.copy(this._localTransform);
+    }
+  }
+
+  Vec3 getPosition() {
+    this._updateTransforms();
+    this._worldTransform.getTranslation(this._position);
+    return this._position;
+  }
+
+  Quat getRotation() {
+    this._updateTransforms();
+    this._rotation.setFromMat4(this._worldTransform);
+    return this._rotation;
+  }
+}
+export constructor XrJoint;
+
+JsValue jointIdAbi(XrJoint joint) {
+  HandJoint? j = joint._joint;
+  return if (j != null) { handJointName(j) as JsValue } else { undefined };
+}
+
+bool jointIsWrist(XrJoint joint) { return joint._joint == HandJoint.Wrist; }
+
+// Upstream's tip flag is `finger && ...`, so a joint without a finger reports its null finger.
+JsValue jointIsTip(XrJoint joint) {
+  return if (joint._finger == null) { null } else { joint._tip as JsValue };
+}
+
+float jointRadius(XrJoint joint) {
+  HandJoint? j = joint._joint;
+  if (j == null) return 0.005;
+  float r = joint._hand._poses[j.abi * POSE_STRIDE + POSE_RADIUS];
+  return if (r != 0.0 && r == r) { r } else { 0.005 };
+}
+
+JsValue jointProto = (XrJoint as JsValue).prototype;
+defAccessor(jointProto, "id", (this XrJoint self) => jointIdAbi(self));
+defAccessor(jointProto, "index", (this XrJoint self) => self._index);
+defAccessor(jointProto, "hand", (this XrJoint self) => self._hand);
+defAccessor(jointProto, "finger", (this XrJoint self) => self._finger);
+defAccessor(jointProto, "isWrist", (this XrJoint self) => jointIsWrist(self));
+defAccessor(jointProto, "isTip", (this XrJoint self) => jointIsTip(self));
+defAccessor(jointProto, "radius", (this XrJoint self) => jointRadius(self));
+defAccessor(jointProto, "wrist", (this XrJoint self) => {
+  debugDeprecated("XrJoint#wrist is deprecated. Use XrJoint#isWrist instead.");
+  return jointIsWrist(self);
+});
+defAccessor(jointProto, "tip", (this XrJoint self) => {
+  debugDeprecated("XrJoint#tip is deprecated. Use XrJoint#isTip instead.");
+  return jointIsTip(self);
+});

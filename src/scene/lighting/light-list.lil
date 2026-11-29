@@ -1,0 +1,146 @@
+// Port of src/scene/lighting/light-list.js (playcanvas v2.24.3).
+//
+// The lights of a set that take part in rendering, in the forms the renderer consumes; a layer owns one and
+// rebuilds it lazily, the lightmapper owns one for the light it bakes. `slots` (light<N>_ is slots[N]),
+// `directional`, `key`, `hash` and `clustered` are read by the upstream renderer, shader generator and tests,
+// and keep their array identity across rebuilds.
+//
+// Lights are upstream `Light`s, or plain `{ enabled, mask, _type, key }` objects in the tests, so they are read
+// through an extern view. Internally the slot order is sorted on typed per-slot (type, rank, key) planes, and
+// the slot keys of the last build are kept, so an unchanged layout reuses its `key` string and `hash`.
+import { Math } from "../../host.lil";
+import { LightType, LightMask } from "../../constants/scene.lil";
+
+// The fields of a light the list reads.
+export extern class LightListLight {
+  bool enabled;
+  int mask;
+  int _type;
+  int key;
+}
+
+const int RUNTIME = LightMask.AffectRuntime.abi;
+const int DYNAMIC = LightMask.AffectDynamic.abi;
+const int DIRECTIONAL = LightType.Directional.abi;
+
+// How broadly a light applies, lowest first: every mesh instance, then dynamic geometry (usually most of the
+// draws), then lightmapped geometry only.
+int lightSlotRank(int mask) {
+  int runtime = mask & RUNTIME;
+  if (runtime == RUNTIME) return 0;
+  if ((runtime & DYNAMIC) != 0) return 1;
+  return 2;
+}
+
+export class LightList {
+  // the lights applied at runtime, in slot order: directional lights, then (without clustered lighting) omni
+  // and spot lights; a lightmap-only light takes no slot
+  LightListLight[] slots = [];
+  // the enabled directional lights, in no particular order (the shadow cull looks for casters among them)
+  LightListLight[] directional = [];
+  // the slot keys joined in slot order: the layout of the lights, so the shader code they generate
+  string key = "";
+  // FNV-1a of the slot keys, for the shader variant hash
+  float hash = 0.0;
+  // whether the slots were built for clustered lighting
+  bool clustered = true;
+
+  // per-slot sort planes while sorting, then the slot keys of the last build (`_keyCount` of them)
+  Int32Array _types = new Int32Array(8);
+  Int32Array _ranks = new Int32Array(8);
+  Int32Array _keys = new Int32Array(8);
+  int _keyCount = 0;
+
+  init() {}
+
+  // Rebuilds every form from the lights (enabled or not); with `clustered`, local lights take no slot.
+  void update(LightListLight[] lights, bool clustered) {
+    this.clustered = clustered;
+    LightListLight[] slots = this.slots;
+    LightListLight[] directional = this.directional;
+    slots.length = 0;
+    directional.length = 0;
+
+    for (int i = 0; i < lights.length; i++) {
+      LightListLight light = lights[i];
+      if (!light.enabled) continue;
+      bool isDirectional = light._type == DIRECTIONAL;
+      if (isDirectional) directional.push(light);
+      if ((light.mask & RUNTIME) != 0 && (isDirectional || !clustered)) slots.push(light);
+    }
+
+    int count = slots.length;
+    if (this._keys.length < count) {
+      int size = this._keys.length * 2;
+      if (size < count) size = count;
+      this._types = new Int32Array(size);
+      this._ranks = new Int32Array(size);
+      Int32Array keys = new Int32Array(size);
+      keys.set(this._keys);
+      this._keys = keys;
+    }
+    sortSlots(this, slots);
+    updateKey(this, slots);
+  }
+}
+export constructor LightList;
+
+// Stable insertion sort (light counts are small) by type, rank, then key, as upstream's comparator
+// `(a._type - b._type) || (rank(a) - rank(b)) || (a.key - b.key)`; the key makes the order a pure function of
+// the set of lights. The sort planes reuse `_types`/`_ranks`; `_keys` still holds the previous slot keys.
+void sortSlots(LightList list, LightListLight[] slots) {
+  Int32Array types = list._types;
+  Int32Array ranks = list._ranks;
+  int count = slots.length;
+  for (int i = 0; i < count; i++) {
+    LightListLight light = slots[i];
+    int type = light._type;
+    int rank = lightSlotRank(light.mask);
+    int key = light.key;
+    int j = i - 1;
+    while (j >= 0) {
+      int prevType = types[j];
+      if (prevType < type) break;
+      if (prevType == type) {
+        int prevRank = ranks[j];
+        if (prevRank < rank) break;
+        if (prevRank == rank && slots[j].key <= key) break;
+      }
+      types[j + 1] = prevType;
+      ranks[j + 1] = ranks[j];
+      slots[j + 1] = slots[j];
+      j--;
+    }
+    types[j + 1] = type;
+    ranks[j + 1] = rank;
+    slots[j + 1] = light;
+  }
+}
+
+// Rebuilds `key` and `hash` when the slot keys differ from the last build's.
+void updateKey(LightList list, LightListLight[] slots) {
+  Int32Array keys = list._keys;
+  int count = slots.length;
+  bool same = count == list._keyCount;
+  for (int i = 0; i < count; i++) {
+    int lightKey = slots[i].key;
+    if (keys[i] != lightKey) {
+      same = false;
+      keys[i] = lightKey;
+    }
+  }
+  list._keyCount = count;
+  if (same) return;
+
+  string key = "";
+  int hash = -2128831035; // FNV-1a offset basis 2166136261 as int32
+  for (int i = 0; i < count; i++) {
+    key = key + keys[i] + ",";
+    hash ^= keys[i];
+    hash = Math.imul(hash, 16777619);
+  }
+  list.key = key;
+  float unsigned = hash;
+  if (unsigned < 0.0) unsigned += 4294967296.0;
+  list.hash = if (count > 0) { unsigned } else { 0.0 };
+}

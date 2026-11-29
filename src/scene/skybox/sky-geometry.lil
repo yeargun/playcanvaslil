@@ -1,0 +1,42 @@
+// Port of src/scene/skybox/sky-geometry.js (playcanvas v2.24.3).
+import { defMethod } from "../../host.lil";
+import { debugAssert } from "../../core/debug.lil";
+import { SkyType, skyTypeFrom } from "../../constants/scene.lil";
+import { Mesh, meshFromGeometry } from "../mesh.lil";
+import { BoxGeometry } from "../geometry/box-geometry.lil";
+import { DomeGeometry } from "../geometry/dome-geometry.lil";
+
+export class SkyGeometry {
+  init() {}
+}
+export constructor SkyGeometry;
+
+export Mesh skyGeometryCreate(JsValue device, string type) {
+  SkyType? skyType = skyTypeFrom(type);
+  if (skyType == SkyType.Box) return skyGeometryBox(device);
+  if (skyType == SkyType.Dome) return skyGeometryDome(device);
+  debugAssert(skyType == SkyType.Infinite, "Unsupported sky geometry type " + type);
+  return skyGeometryInfinite(device);
+}
+
+export Mesh skyGeometryInfinite(JsValue device) {
+  return meshFromGeometry(device, new BoxGeometry() as JsValue);
+}
+
+export Mesh skyGeometryBox(JsValue device) {
+  return meshFromGeometry(device, new BoxGeometry(object { yOffset: 0.5 }) as JsValue);
+}
+
+export Mesh skyGeometryDome(JsValue device) {
+  DomeGeometry geom = new DomeGeometry(object { latitudeBands: 50, longitudeBands: 50 });
+  // remove unused normals and uvs
+  geom.normals = undefined as (float[] | undefined);
+  geom.uvs = undefined as (float[] | undefined);
+  return meshFromGeometry(device, geom as JsValue);
+}
+
+JsValue skyGeometryCtor = SkyGeometry as JsValue;
+defMethod(skyGeometryCtor, "create", skyGeometryCreate);
+defMethod(skyGeometryCtor, "infinite", skyGeometryInfinite);
+defMethod(skyGeometryCtor, "box", skyGeometryBox);
+defMethod(skyGeometryCtor, "dome", skyGeometryDome);

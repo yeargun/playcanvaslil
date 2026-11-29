@@ -9,7 +9,7 @@ import { Vec2 } from "../core/math/vec2.lil";
 import { Vec3 } from "../core/math/vec3.lil";
 import { Vec4 } from "../core/math/vec4.lil";
 import { Component } from "./component.lil";
-import { upstreamDebug } from "./upstream.lil";
+import { debugWarnOnce } from "../core/debug.lil";
 
 enum SchemaPropType: int {
   Rgb = 0,
@@ -95,7 +95,7 @@ void validateComponentOptions(ComponentSystem system, JsValue component, JsValue
     if (isSettableProperty(component, key)) {
       valid.add(key);
     } else {
-      upstreamDebug().warnOnce(`addComponent: ignoring unknown option '${key}' passed to the '${string(system.id)}' component - check for a typo.`);
+      debugWarnOnce(`addComponent: ignoring unknown option '${key}' passed to the '${string(system.id)}' component - check for a typo.`);
     }
   }
 }
@@ -150,7 +150,7 @@ export sealed class ComponentSystem extends EventHandler {
       Component? c = list[i];
       if (c != null) {
         if (w != i) list[w] = c;
-        c.slot = w;
+        c._denseSlot = w;
         w++;
       }
     }
@@ -159,15 +159,15 @@ export sealed class ComponentSystem extends EventHandler {
   }
 
   void _addToDenseList(Component component) {
-    component.slot = this._denseComponents.length;
+    component._denseSlot = this._denseComponents.length;
     this._denseComponents.push(component);
     this._denseCount++;
   }
 
   void _removeFromDenseList(Component component) {
-    int idx = component.slot;
+    int idx = component._denseSlot;
     if (idx < 0) return;
-    component.slot = -1;
+    component._denseSlot = -1;
     this._denseCount--;
     if (this._denseIterating > 0) {
       this._denseComponents[idx] = null;
@@ -178,7 +178,7 @@ export sealed class ComponentSystem extends EventHandler {
       for (int i = idx; i < last; i++) {
         Component? next = list[i + 1];
         list[i] = next;
-        if (next != null) next.slot = i;
+        if (next != null) next._denseSlot = i;
       }
       list.pop();
     }
@@ -205,7 +205,7 @@ export sealed class ComponentSystem extends EventHandler {
     entity[id] = component;
     entity.c[id] = component;
 
-    upstreamDebug().call(() => { validateComponentOptions(this, component, data); });
+    validateComponentOptions(this, component, data);
 
     (this as JsValue).initializeComponentData(component, data);
 

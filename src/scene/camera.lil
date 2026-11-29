@@ -1,0 +1,914 @@
+// Port of src/scene/camera.js (playcanvas v2.24.3).
+//
+// Fields keep upstream's names where other upstream code reads or writes them: the renderers, light slot uniforms,
+// shadow renderers, ElementComponent, CameraComponent, XrManager and TAA use `_node`, `_rect`, `_farClip`,
+// `_nearClip`, `_fov`, `_clear*`, `_cullFaces`, `_flipFaces`, `_scissorRectClear`, `_viewMatDirty`,
+// `_viewProjMatDirty`, `_clipPlanes`, `_xrViews`, `_viewProjInverse`, `_viewProjPrevious` and `_jitters`.
+// `_clearColors` stays a sparse JavaScript array: CameraComponent copies it with `forEach`, which skips the
+// attachments that never had a color. The XR overrides (`_xrProperties` upstream) are five scalar fields.
+// The two grab passes extend graphics' `FramePass` and stay upstream (extras lane issue C1).
+import { Math, defAccessor, defMethod } from "../host.lil";
+import { Color } from "../core/math/color.lil";
+import { Mat4 } from "../core/math/mat4.lil";
+import { Vec2 } from "../core/math/vec2.lil";
+import { Vec3 } from "../core/math/vec3.lil";
+import { Vec4 } from "../core/math/vec4.lil";
+import { clamp } from "../core/math/math.lil";
+import { Frustum } from "../core/shape/frustum.lil";
+import { BoundingSphere } from "../core/shape/bounding-sphere.lil";
+import { MipmapFilter, mipmapFilterAbi, mipmapFilterFrom } from "../constants/graphics.lil";
+import {
+  AspectMode, Projection, VIEW_CENTER,
+  LAYERID_WORLD, LAYERID_DEPTH, LAYERID_SKYBOX, LAYERID_UI, LAYERID_IMMEDIATE
+} from "../constants/scene.lil";
+import { CameraShaderParams } from "../shaderlib/camera-shader-params.lil";
+import { ClipPlanes, MAX_CLIP_PLANES } from "./clip-planes.lil";
+import { FogParams } from "./fog-params.lil";
+import { GraphNode } from "./graph-node.lil";
+import { RenderView } from "./render-view.lil";
+import {
+  FramePassColorGrab, FramePassDepthGrab, SceneColorMapHandle, SceneDepthMapHandle, UpstreamDebug
+} from "./upstream.lil";
+
+const float DEG_TO_RAD = 3.141592653589793 / 180.0;
+
+// Scratch values shared by every camera (upstream's module-level temporaries).
+Vec3 _deviceCoord = new Vec3();
+Vec3 _halfSize = new Vec3();
+Vec3 _point = new Vec3();
+Mat4 _invViewProjMat = new Mat4();
+Mat4 _xrViewProjMat = new Mat4();
+Frustum _xrViewFrustum = new Frustum();
+Mat4 _frustumViewInvMat = new Mat4();
+Mat4 _frustumViewMat = new Mat4();
+Mat4 _frustumViewProjMat = new Mat4();
+Vec3[] _frustumPoints = [new Vec3(), new Vec3(), new Vec3(), new Vec3(), new Vec3(), new Vec3(), new Vec3(), new Vec3()];
+Vec3 unitScale = new Vec3(1.0, 1.0, 1.0);
+Vec2 zeroOffset = new Vec2();
+
+Mat4 flipYProjectionMatrix = new Mat4().setScale(1.0, -1.0, 1.0);
+Mat4 webGpuDepthRangeMatrix = new Mat4().set([
+  1.0, 0.0, 0.0, 0.0,
+  0.0, 1.0, 0.0, 0.0,
+  0.0, 0.0, 0.5, 0.0,
+  0.0, 0.0, 0.5, 1.0
+]);
+Mat4 applyShaderProjectionScratch = new Mat4();
+
+int nextId = 0;
+
+// Upstream `static applyShaderProjectionTransform`.
+export Mat4 applyShaderProjectionTransform(Mat4 projection, Mat4 out, bool flipY, bool applyWebGpuDepthRange) {
+  if (!flipY && !applyWebGpuDepthRange) {
+    out.copy(projection);
+    return out;
+  }
+  if (flipY && applyWebGpuDepthRange) {
+    applyShaderProjectionScratch.mul2(flipYProjectionMatrix, projection);
+    out.mul2(webGpuDepthRangeMatrix, applyShaderProjectionScratch);
+    return out;
+  }
+  if (flipY) {
+    out.mul2(flipYProjectionMatrix, projection);
+    return out;
+  }
+  out.mul2(webGpuDepthRangeMatrix, projection);
+  return out;
+}
+
+export class Camera {
+  JsValue shaderPassInfo = null;
+  JsValue renderPassColorGrab = null;
+  JsValue renderPassDepthGrab = null;
+  FogParams? fogParams = null;
+  CameraShaderParams shaderParams = new CameraShaderParams();
+  JsValue[] framePasses = [];
+  JsValue[] beforePasses = [];
+  JsValue[] afterPasses = [];
+  JsValue sceneDepthMapHandle = new SceneDepthMapHandle();
+  JsValue sceneColorMapHandle = new SceneColorMapHandle();
+  bool sceneColorMapMipmaps = true;
+  MipmapFilter _sceneColorMapMipmapFilter = MipmapFilter.Box;
+  float jitter = 0.0;
+  float exposureScale = 1.0;
+  bool skyVisible = true;
+  ClipPlanes _clipPlanes = new ClipPlanes();
+  int id;
+  JsValue device;
+
+  float _aspectRatio = 16.0 / 9.0;
+  AspectMode _aspectRatioMode = AspectMode.Auto;
+  JsValue _calculateProjection = null;
+  JsValue _calculateTransform = null;
+  Color _clearColor = new Color(0.75, 0.75, 0.75, 1.0);
+  JsValue _clearColors = null;
+  bool _clearColorBuffer = true;
+  float _clearDepth = 1.0;
+  bool _clearDepthBuffer = true;
+  int _clearStencil = 0;
+  bool _clearStencilBuffer = true;
+  bool _cullFaces = true;
+  float _farClip = 1000.0;
+  bool _flipFaces = false;
+  float _fov = 45.0;
+  bool _frustumCulling = true;
+  bool _horizontalFov = false;
+  int[] _layers = [LAYERID_WORLD, LAYERID_DEPTH, LAYERID_SKYBOX, LAYERID_UI, LAYERID_IMMEDIATE];
+  Set<int> _layersSet = new Set<int>();
+  float _nearClip = 0.1;
+  GraphNode? _node = null;
+  float _orthoHeight = 10.0;
+  Projection _projection = Projection.Perspective;
+  Vec2 _projectionOffset = new Vec2();
+  Vec4 _rect = new Vec4(0.0, 0.0, 1.0, 1.0);
+  JsValue _renderTarget = null;
+  Vec4 _scissorRect = new Vec4(0.0, 0.0, 1.0, 1.0);
+  // by default rect is used when clearing; this allows scissorRect to be used when clearing
+  bool _scissorRectClear = false;
+  float _aperture = 16.0;
+  float _shutter = 1.0 / 1000.0;
+  float _sensitivity = 1000.0;
+
+  Mat4 _projMat = new Mat4();
+  bool _projMatDirty = true;
+  // the skybox shader always uses a perspective projection
+  Mat4 _projMatSkybox = new Mat4();
+  Mat4 _viewMat = new Mat4();
+  bool _viewMatDirty = true;
+  Mat4 _viewProjMat = new Mat4();
+  bool _viewProjMatDirty = true;
+
+  // the matrices the shaders used, kept for TAA: inverse and current view projection of this frame, the previous
+  // frame's, and the jitters (0-1 current frame, 2-3 previous frame)
+  int _shaderMatricesVersion = 0;
+  Mat4 _viewProjInverse = new Mat4();
+  Mat4? _viewProjCurrent = null;
+  Mat4 _viewProjPrevious = new Mat4();
+  float[] _jitters = [0.0, 0.0, 0.0, 0.0];
+
+  Frustum frustum = new Frustum();
+
+  // layers to cull for this camera in the current frame, filled by the culler's requestMeshInstanceCull
+  Set<JsValue> _cullLayers = new Set<JsValue>();
+
+  // the XrManager's live per-view array while an XR session drives this camera, null otherwise
+  RenderView[]? _xrViews = null;
+  bool _xrHorizontalFov = false;
+  float _xrFov = 45.0;
+  float _xrAspectRatio = 16.0 / 9.0;
+  float _xrFarClip = 1000.0;
+  float _xrNearClip = 0.1;
+
+  init(JsValue graphicsDevice) {
+    this.id = nextId;
+    nextId++;
+    this.device = graphicsDevice;
+    fillLayersSet(this);
+  }
+
+  void destroy() {
+    JsValue colorGrab = this.renderPassColorGrab;
+    if (colorGrab != null) colorGrab.destroy();
+    this.renderPassColorGrab = null;
+
+    JsValue depthGrab = this.renderPassDepthGrab;
+    if (depthGrab != null) depthGrab.destroy();
+    this.renderPassDepthGrab = null;
+
+    this.framePasses.length = 0;
+    this.beforePasses.length = 0;
+    this.afterPasses.length = 0;
+
+    // the handles can outlive the camera, held by whatever consumes the maps, so they record that their camera
+    // is gone instead of just being dropped
+    JsValue depthHandle = this.sceneDepthMapHandle;
+    depthHandle.texture = null;
+    depthHandle.destroyed = true;
+
+    JsValue colorHandle = this.sceneColorMapHandle;
+    colorHandle.texture = null;
+    colorHandle.destroyed = true;
+  }
+
+  void publishSceneDepthMap(JsValue texture, int renderVersion, bool linear, bool packed, bool reciprocal,
+                            bool flipY = false) {
+    JsValue handle = this.sceneDepthMapHandle;
+    handle.texture = texture;
+    handle.renderVersion = renderVersion;
+    handle.linear = linear;
+    handle.packed = linear && packed;
+    handle.reciprocal = linear && reciprocal;
+    this.fillShaderParams(handle.cameraParams);
+
+    // the matrices the shaders were given this frame, captured when the camera first rendered in it
+    (handle.viewProjectionInverse as Mat4).copy(this._viewProjInverse);
+
+    // the viewport the camera rendered to, the way Renderer#setupViewport sets it. WebGPU places it from the top
+    // of the target, unless the target stores its rows from the bottom (RENDERTARGET_ORIGIN_BOTTOM), as its
+    // flipY reflects
+    float width = texture.width as float;
+    float height = texture.height as float;
+    Vec4 rect = this._rect;
+    JsValue viewport = handle.viewport;
+    float y = (rect.y * height).floor();
+    viewport[0] = (rect.x * width).floor();
+    viewport[2] = (rect.z * width).floor();
+    viewport[3] = (rect.w * height).floor();
+    viewport[1] = if (flipY) { y } else { height - y - (viewport[3] as float) };
+
+    SceneDepthMapHandle.setUniform(this.device, texture);
+  }
+
+  void publishSceneColorMap(JsValue texture, bool gamma) {
+    JsValue handle = this.sceneColorMapHandle;
+    handle.texture = texture;
+    handle.gamma = gamma;
+    SceneColorMapHandle.setUniform(this.device, texture);
+  }
+
+  void _storeShaderMatrices(Mat4 viewProjMat, float jitterX, float jitterY, int renderVersion) {
+    if (this._shaderMatricesVersion != renderVersion) {
+      this._shaderMatricesVersion = renderVersion;
+
+      Mat4? previous = this._viewProjCurrent;
+      this._viewProjPrevious.copy(previous ?? viewProjMat);
+      Mat4 current = previous ?? new Mat4();
+      this._viewProjCurrent = current;
+      current.copy(viewProjMat);
+      this._viewProjInverse.invert(viewProjMat);
+
+      float[] jitters = this._jitters;
+      jitters[2] = jitters[0];
+      jitters[3] = jitters[1];
+      jitters[0] = jitterX;
+      jitters[1] = jitterY;
+    }
+  }
+
+  void setClearColor(int index, Color? color) {
+    if (index == 0) {
+      this._clearColor.copy(color as JsValue as Color);
+    } else if (color != null) {
+      // stored sparsely, most cameras render to a single color attachment
+      if (this._clearColors == null) this._clearColors = [] as JsValue;
+      JsValue colors = this._clearColors;
+      JsValue stored = colors[index];
+      if (stored == null) {
+        stored = new Color();
+        colors[index] = stored;
+      }
+      (stored as Color).copy(color);
+    } else if (this._clearColors != null) {
+      this._clearColors[index] = undefined;
+    }
+  }
+
+  Color getClearColor(int index) {
+    JsValue colors = this._clearColors;
+    if (colors != null) {
+      JsValue color = colors[index];
+      if (color != null) return color as Color;
+    }
+    return this._clearColor;
+  }
+
+  void _updateClipPlanes() {
+    ClipPlanes clipPlanes = this._clipPlanes;
+    clipPlanes.updateUniforms();
+    // CameraFlags is private to shaderlib, so this goes through the public accessor (lane doc request R7)
+    (this.shaderParams as JsValue).clipPlanes = clipPlanes.assigned.length > 0;
+  }
+
+  bool addCullLayer(JsValue layer) {
+    bool first = this._cullLayers.size == 0;
+    this._cullLayers.add(layer);
+    return first;
+  }
+
+  void clearCullLayers() {
+    this._cullLayers.clear();
+  }
+
+  float calculateAspectRatio(JsValue rt = undefined) {
+    JsValue target = if (rt != null) { rt } else { this._renderTarget };
+    float width = if (target.truthy()) { target.width as float } else { this.device.width as float };
+    float height = if (target.truthy()) { target.height as float } else { this.device.height as float };
+    return (width * this._rect.z) / (height * this._rect.w);
+  }
+
+  Camera clone() {
+    return new Camera(this.device).copy(this);
+  }
+
+  // Copies the stored values, not the XR-aware getters, so that screenToWorld and the UI input keep working.
+  Camera copy(Camera other) {
+    this._aspectRatio = other._aspectRatio;
+    this._farClip = other._farClip;
+    this._fov = other._fov;
+    this._horizontalFov = other._horizontalFov;
+    this._nearClip = other._nearClip;
+
+    this._xrAspectRatio = other._xrAspectRatio;
+    this._xrFarClip = other._xrFarClip;
+    this._xrFov = other._xrFov;
+    this._xrHorizontalFov = other._xrHorizontalFov;
+    this._xrNearClip = other._xrNearClip;
+
+    this._aspectRatioMode = other._aspectRatioMode;
+    this._calculateProjection = other._calculateProjection;
+    this._calculateTransform = other._calculateTransform;
+    this._clearColor.copy(other._clearColor);
+    this._clearColors = null;
+    JsValue otherColors = other._clearColors;
+    if (otherColors != null) {
+      otherColors.forEach((JsValue color, int index) => this.setClearColor(index, color as Color?));
+    }
+    this._clearColorBuffer = other._clearColorBuffer;
+    this._clearDepth = other._clearDepth;
+    this._clearDepthBuffer = other._clearDepthBuffer;
+    this._clearStencil = other._clearStencil;
+    this._clearStencilBuffer = other._clearStencilBuffer;
+    this._cullFaces = other._cullFaces;
+    this._flipFaces = other._flipFaces;
+    this._frustumCulling = other._frustumCulling;
+    this._layers = other._layers.slice(0);
+    fillLayersSet(this);
+    this._orthoHeight = other._orthoHeight;
+    this._projection = other._projection;
+    this._projectionOffset.copy(other._projectionOffset);
+    this._rect.copy(other._rect);
+    this._renderTarget = other._renderTarget;
+    this._scissorRect.copy(other._scissorRect);
+    this._aperture = other._aperture;
+    this._shutter = other._shutter;
+    this._sensitivity = other._sensitivity;
+    this.sceneColorMapMipmaps = other.sceneColorMapMipmaps;
+    this._sceneColorMapMipmapFilter = other._sceneColorMapMipmapFilter;
+
+    this._clipPlanes.copy(other._clipPlanes);
+    this._updateClipPlanes();
+
+    this.shaderPassInfo = other.shaderPassInfo;
+    this.jitter = other.jitter;
+    this.exposureScale = other.exposureScale;
+
+    this._projMatDirty = true;
+
+    return this;
+  }
+
+  void _enableRenderPassColorGrab(JsValue device, bool enable) {
+    if (enable) {
+      if (!this.renderPassColorGrab.truthy()) {
+        this.renderPassColorGrab = new FramePassColorGrab(device, this);
+      }
+    } else {
+      JsValue grab = this.renderPassColorGrab;
+      if (grab != null) grab.destroy();
+      this.renderPassColorGrab = null;
+    }
+  }
+
+  void _enableRenderPassDepthGrab(JsValue device, JsValue renderer, bool enable) {
+    if (enable) {
+      if (!this.renderPassDepthGrab.truthy()) {
+        this.renderPassDepthGrab = new FramePassDepthGrab(device, this);
+      }
+    } else {
+      JsValue grab = this.renderPassDepthGrab;
+      if (grab != null) grab.destroy();
+      this.renderPassDepthGrab = null;
+    }
+  }
+
+  void _updateViewProjMat() {
+    if (this._projMatDirty || this._viewMatDirty || this._viewProjMatDirty) {
+      this._viewProjMat.mul2(projectionMatrix(this), viewMatrix(this));
+      this._viewProjMatDirty = false;
+    }
+  }
+
+  void updateViewTransforms() {
+    RenderView[]? views = this._xrViews;
+    if (views == null) return;
+    GraphNode? node = this._node;
+    GraphNode? parent = if (node != null) { node._parent } else { null };
+    Mat4? parentWorldTransform = if (parent != null) { parent.getWorldTransform() } else { null };
+    for (int i = 0; i < views.length; i++) {
+      views[i].updateTransforms(parentWorldTransform);
+    }
+  }
+
+  bool updateXrFrustum() {
+    RenderView[]? views = this._xrViews;
+    if (views == null || views.length == 0) return false;
+
+    // culling runs before the renderer refreshes the derived per-view matrices, so refresh them here, for the
+    // current pose of the views and transform of the camera's parent
+    this.updateViewTransforms();
+
+    // the first view establishes the base frustum, the others expand it
+    _xrViewProjMat.mul2(views[0]._projMat, views[0]._viewOffMat);
+    this.frustum.setFromMat4(_xrViewProjMat);
+    for (int v = 1; v < views.length; v++) {
+      _xrViewProjMat.mul2(views[v]._projMat, views[v]._viewOffMat);
+      _xrViewFrustum.setFromMat4(_xrViewProjMat);
+      this.frustum.add(_xrViewFrustum);
+    }
+    return true;
+  }
+
+  void updateFrustum() {
+    // XR: combined frustum from all views (avoids culling objects visible in only one eye)
+    if (this.updateXrFrustum()) return;
+
+    Mat4 projMat = projectionMatrix(this);
+    JsValue calculateProjection = this._calculateProjection;
+    if (calculateProjection.truthy()) calculateProjection.call(this, projMat, VIEW_CENTER);
+
+    JsValue calculateTransform = this._calculateTransform;
+    if (calculateTransform.truthy()) {
+      calculateTransform.call(this, _frustumViewInvMat, VIEW_CENTER);
+    } else {
+      GraphNode node = cameraNode(this);
+      _frustumViewInvMat.setTRS(node.getPosition(), node.getRotation(), unitScale);
+    }
+    _frustumViewMat.copy(_frustumViewInvMat).invert(null);
+
+    _frustumViewProjMat.mul2(projMat, _frustumViewMat);
+    this.frustum.setFromMat4(_frustumViewProjMat);
+  }
+
+  Vec3 worldToScreen(Vec3 worldCoord, float cw, float ch, Vec3 screenCoord = new Vec3()) {
+    this._updateViewProjMat();
+    this._viewProjMat.transformPoint(worldCoord, screenCoord);
+
+    // the w coordinate
+    Float32Array vpm = this._viewProjMat.data;
+    float w = worldCoord.x * vpm[3] +
+      worldCoord.y * vpm[7] +
+      worldCoord.z * vpm[11] +
+      1.0 * vpm[15];
+
+    // normalized clip space to screen space [0, 1]
+    screenCoord.x = (screenCoord.x / w + 1.0) * 0.5;
+    screenCoord.y = (1.0 - screenCoord.y / w) * 0.5;
+
+    // screen space [0, 1] to pixel space, based on the camera rect
+    Vec4 rect = this._rect;
+    float rx = rect.x;
+    float ry = rect.y;
+    float rw = rect.z;
+    float rh = rect.w;
+    screenCoord.x = screenCoord.x * rw * cw + rx * cw;
+    screenCoord.y = screenCoord.y * rh * ch + (1.0 - ry - rh) * ch;
+
+    return screenCoord;
+  }
+
+  Vec3 screenToWorld(float x, float y, float z, float cw, float ch, Vec3 worldCoord = new Vec3()) {
+    // the screen click as a point on the far plane of the normalized device coordinate box (z = 1)
+    Vec4 rect = this._rect;
+    float rx = rect.x;
+    float ry = rect.y;
+    float rw = rect.z;
+    float rh = rect.w;
+    float range = cameraFarClip(this) - cameraNearClip(this);
+    _deviceCoord.set(
+      (x - rx * cw) / (rw * cw),
+      1.0 - (y - (1.0 - ry - rh) * ch) / (rh * ch),
+      z / range
+    );
+    _deviceCoord.mulScalar(2.0);
+    _deviceCoord.sub(unitScale);
+
+    if (this._projection == Projection.Perspective) {
+      // half width and height at the near clip plane (Mat4._getPerspectiveHalfSize)
+      float fov = cameraFov(this);
+      float aspect = cameraAspectRatio(this);
+      float znear = cameraNearClip(this);
+      if (cameraHorizontalFov(this)) {
+        _halfSize.x = znear * (fov * 3.141592653589793 / 360.0).tan();
+        _halfSize.y = _halfSize.x / aspect;
+      } else {
+        _halfSize.y = znear * (fov * 3.141592653589793 / 360.0).tan();
+        _halfSize.x = _halfSize.y * aspect;
+      }
+
+      // scale by the normalized screen coordinates, with the projection offset (ignored in XR, where the
+      // projection matrices come from the XR system)
+      Vec2 offset = if (this._xrViews != null) { zeroOffset } else { this._projectionOffset };
+      _halfSize.x *= _deviceCoord.x + offset.x;
+      _halfSize.y *= _deviceCoord.y + offset.y;
+
+      // to world space
+      GraphNode node = cameraNode(this);
+      Mat4 invView = node.getWorldTransform();
+      _halfSize.z = -cameraNearClip(this);
+      invView.transformPoint(_halfSize, _point);
+
+      // the point along the camera to _point ray at distance z from the camera
+      Vec3 cameraPos = node.getPosition();
+      worldCoord.sub2(_point, cameraPos);
+      worldCoord.normalize(null);
+      worldCoord.mulScalar(z);
+      worldCoord.add(cameraPos);
+    } else {
+      this._updateViewProjMat();
+      _invViewProjMat.copy(this._viewProjMat).invert(null);
+      _invViewProjMat.transformPoint(_deviceCoord, worldCoord);
+    }
+
+    return worldCoord;
+  }
+
+  void _evaluateProjectionMatrix() {
+    // in ASPECT_AUTO, reading the aspect ratio recomputes it from the current inputs and marks the projection
+    // dirty if it changed (e.g. after a backbuffer resize with no other input change)
+    float aspect = cameraAspectRatio(this);
+    if (this._projMatDirty) {
+      Vec2 offset = this._projectionOffset;
+      Mat4 projMat = this._projMat;
+      if (this._projection == Projection.Perspective) {
+        projMat.setPerspective(cameraFov(this), aspect, cameraNearClip(this), cameraFarClip(this),
+          cameraHorizontalFov(this));
+
+        // off-center projection: the offset is directly the frustum off-center terms (right+left)/(right-left)
+        // and (top+bottom)/(top-bottom), in half-frustum units
+        projMat.data[8] = offset.x;
+        projMat.data[9] = offset.y;
+        this._projMatSkybox.copy(projMat);
+      } else {
+        float y = this._orthoHeight;
+        float x = y * aspect;
+        projMat.setOrtho(-x, x, -y, y, cameraNearClip(this), cameraFarClip(this));
+
+        // off-center projection: the ortho window moves by the offset in half-window units, with the
+        // perspective sign convention
+        projMat.data[12] = -offset.x;
+        projMat.data[13] = -offset.y;
+        Mat4 skybox = this._projMatSkybox;
+        skybox.setPerspective(cameraFov(this), aspect, cameraNearClip(this), cameraFarClip(this), undefined);
+        skybox.data[8] = offset.x;
+        skybox.data[9] = offset.y;
+      }
+
+      this._projMatDirty = false;
+    }
+  }
+
+  Mat4 getProjectionMatrixSkybox() {
+    this._evaluateProjectionMatrix();
+    return this._projMatSkybox;
+  }
+
+  float getExposure() {
+    float ev100 = Math.log2((this._aperture * this._aperture) / this._shutter * 100.0 / this._sensitivity);
+    return 1.0 / (Math.pow(2.0, ev100) * 1.2);
+  }
+
+  // The estimated size of the sphere on the screen, in [0..1]: 0 infinitely small, 1 full screen or larger.
+  float getScreenSize(BoundingSphere sphere) {
+    if (this._projection == Projection.Perspective) {
+      GraphNode node = cameraNode(this);
+      float distance = node.getPosition().distance(sphere.center);
+
+      // inside the sphere
+      if (distance < sphere.radius) return 1.0;
+
+      // the view angle of the bounding sphere rendered on screen, with the near clipping plane at distance 1
+      float viewAngle = Math.asin(sphere.radius / distance);
+      float sphereViewHeight = viewAngle.tan();
+
+      // the size of (half) the screen with the near clipping plane at distance 1
+      float screenViewHeight = ((cameraFov(this) / 2.0) * DEG_TO_RAD).tan();
+
+      // the ratio of the geometry's screen size to the size of the screen
+      float ratio = sphereViewHeight / screenViewHeight;
+      return if (ratio < 1.0) { ratio } else { 1.0 };
+    }
+
+    return clamp(sphere.radius / this._orthoHeight, 0.0, 1.0);
+  }
+
+  Vec3[] getFrustumCorners(JsValue near = undefined, JsValue far = undefined) {
+    float n = if (near === undefined) { cameraNearClip(this) } else { near as float };
+    float f = if (far === undefined) { cameraFarClip(this) } else { far as float };
+
+    float fov = cameraFov(this) * DEG_TO_RAD;
+    Vec2 offset = if (this._xrViews != null) { zeroOffset } else { this._projectionOffset };
+    float x;
+    float y;
+
+    if (this._projection == Projection.Perspective) {
+      if (cameraHorizontalFov(this)) {
+        x = n * (fov / 2.0).tan();
+        y = x / cameraAspectRatio(this);
+      } else {
+        y = n * (fov / 2.0).tan();
+        x = y * cameraAspectRatio(this);
+      }
+    } else {
+      y = this._orthoHeight;
+      x = y * cameraAspectRatio(this);
+    }
+
+    // the center of the projection window, moved for off-center projections
+    float cx = offset.x * x;
+    float cy = offset.y * y;
+
+    Vec3[] points = _frustumPoints;
+    points[0].x = cx + x;
+    points[0].y = cy - y;
+    points[0].z = -n;
+    points[1].x = cx + x;
+    points[1].y = cy + y;
+    points[1].z = -n;
+    points[2].x = cx - x;
+    points[2].y = cy + y;
+    points[2].z = -n;
+    points[3].x = cx - x;
+    points[3].y = cy - y;
+    points[3].z = -n;
+
+    if (this._projection == Projection.Perspective) {
+      if (cameraHorizontalFov(this)) {
+        x = f * (fov / 2.0).tan();
+        y = x / cameraAspectRatio(this);
+      } else {
+        y = f * (fov / 2.0).tan();
+        x = y * cameraAspectRatio(this);
+      }
+      cx = offset.x * x;
+      cy = offset.y * y;
+    }
+    points[4].x = cx + x;
+    points[4].y = cy - y;
+    points[4].z = -f;
+    points[5].x = cx + x;
+    points[5].y = cy + y;
+    points[5].z = -f;
+    points[6].x = cx - x;
+    points[6].y = cy + y;
+    points[6].z = -f;
+    points[7].x = cx - x;
+    points[7].y = cy - y;
+    points[7].z = -f;
+
+    return points;
+  }
+
+  // Upstream `Object.assign(this._xrProperties, properties)`: XrManager passes fov, aspectRatio, farClip, nearClip.
+  void setXrProperties(JsValue properties) {
+    if (properties.horizontalFov !== undefined) this._xrHorizontalFov = properties.horizontalFov as bool;
+    if (properties.fov !== undefined) this._xrFov = properties.fov as float;
+    if (properties.aspectRatio !== undefined) this._xrAspectRatio = properties.aspectRatio as float;
+    if (properties.farClip !== undefined) this._xrFarClip = properties.farClip as float;
+    if (properties.nearClip !== undefined) this._xrNearClip = properties.nearClip as float;
+    this._projMatDirty = true;
+  }
+
+  JsValue fillShaderParams(JsValue output) {
+    float f = this._farClip;
+    output[0] = 1.0 / f;
+    output[1] = f;
+    output[2] = this._nearClip;
+    output[3] = if (this._projection == Projection.Orthographic) { 1 } else { 0 };
+    return output;
+  }
+}
+export constructor Camera;
+
+void fillLayersSet(Camera camera) {
+  Set<int> set = new Set<int>();
+  int[] layers = camera._layers;
+  for (int i = 0; i < layers.length; i++) set.add(layers[i]);
+  camera._layersSet = set;
+}
+
+// The XR-aware getters: an XR session supplies its own projection values.
+float cameraFarClip(Camera c) { return if (c._xrViews != null) { c._xrFarClip } else { c._farClip }; }
+float cameraNearClip(Camera c) { return if (c._xrViews != null) { c._xrNearClip } else { c._nearClip }; }
+float cameraFov(Camera c) { return if (c._xrViews != null) { c._xrFov } else { c._fov }; }
+bool cameraHorizontalFov(Camera c) { return if (c._xrViews != null) { c._xrHorizontalFov } else { c._horizontalFov }; }
+
+float cameraAspectRatio(Camera c) {
+  if (c._xrViews != null) return c._xrAspectRatio;
+
+  // in ASPECT_AUTO mode the ratio is always recomputed from the current inputs (render target or backbuffer
+  // size, and rect)
+  if (c._aspectRatioMode == AspectMode.Auto) {
+    float value = c.calculateAspectRatio(undefined);
+    if (c._aspectRatio != value) {
+      c._aspectRatio = value;
+      c._projMatDirty = true;
+    }
+  }
+  return c._aspectRatio;
+}
+
+export Mat4 projectionMatrix(Camera c) {
+  c._evaluateProjectionMatrix();
+  return c._projMat;
+}
+
+// The camera's node; upstream reads `_node` unguarded, so these paths require a camera that has one.
+GraphNode cameraNode(Camera c) {
+  return c._node as JsValue as GraphNode;
+}
+
+export Mat4 viewMatrix(Camera c) {
+  if (c._viewMatDirty) {
+    GraphNode node = cameraNode(c);
+    c._viewMat.copy(node.getWorldTransform()).invert(null);
+    c._viewMatDirty = false;
+  }
+  return c._viewMat;
+}
+
+JsValue cameraCtor = Camera as JsValue;
+cameraCtor._flipYProjectionMatrix = flipYProjectionMatrix;
+cameraCtor._webGpuDepthRangeMatrix = webGpuDepthRangeMatrix;
+cameraCtor._applyShaderProjectionScratch = applyShaderProjectionScratch;
+defMethod(cameraCtor, "applyShaderProjectionTransform", applyShaderProjectionTransform);
+
+JsValue proto = cameraCtor.prototype;
+defAccessor(proto, "fullSizeClearRect", (this Camera self) => {
+  Vec4 rect = if (self._scissorRectClear) { self._scissorRect } else { self._rect };
+  return rect.x == 0.0 && rect.y == 0.0 && rect.z == 1.0 && rect.w == 1.0;
+});
+defAccessor(proto, "aspectRatio",
+  (this Camera self) => cameraAspectRatio(self),
+  (this Camera self, float value) => {
+    if (self._aspectRatio != value) {
+      self._aspectRatio = value;
+      self._projMatDirty = true;
+    }
+  });
+defAccessor(proto, "aspectRatioMode",
+  (this Camera self) => self._aspectRatioMode.abi,
+  (this Camera self, int value) => {
+    AspectMode mode = AspectMode.from(value) ?? AspectMode.Auto;
+    if (self._aspectRatioMode != mode) {
+      self._aspectRatioMode = mode;
+      self._projMatDirty = true;
+    }
+  });
+defAccessor(proto, "calculateProjection",
+  (this Camera self) => self._calculateProjection,
+  (this Camera self, JsValue value) => {
+    self._calculateProjection = value;
+    self._projMatDirty = true;
+  });
+defAccessor(proto, "calculateTransform",
+  (this Camera self) => self._calculateTransform,
+  (this Camera self, JsValue value) => { self._calculateTransform = value; });
+defAccessor(proto, "clearColor",
+  (this Camera self) => self._clearColor,
+  (this Camera self, Color value) => { self._clearColor.copy(value); });
+defAccessor(proto, "clearColorBuffer",
+  (this Camera self) => self._clearColorBuffer,
+  (this Camera self, bool value) => { self._clearColorBuffer = value; });
+defAccessor(proto, "clearDepth",
+  (this Camera self) => self._clearDepth,
+  (this Camera self, float value) => { self._clearDepth = value; });
+defAccessor(proto, "clearDepthBuffer",
+  (this Camera self) => self._clearDepthBuffer,
+  (this Camera self, bool value) => { self._clearDepthBuffer = value; });
+defAccessor(proto, "clearStencil",
+  (this Camera self) => self._clearStencil,
+  (this Camera self, int value) => { self._clearStencil = value; });
+defAccessor(proto, "clearStencilBuffer",
+  (this Camera self) => self._clearStencilBuffer,
+  (this Camera self, bool value) => { self._clearStencilBuffer = value; });
+defAccessor(proto, "clippingPlanes",
+  (this Camera self) => self._clipPlanes.returned,
+  (this Camera self, JsValue value) => {
+    UpstreamDebug.assert(!value.truthy() || value.length <= MAX_CLIP_PLANES,
+      `CameraComponent#clippingPlanes supports up to ${MAX_CLIP_PLANES} planes, the rest are ignored.`);
+    self._clipPlanes.set(value, MAX_CLIP_PLANES);
+    self._updateClipPlanes();
+  });
+defAccessor(proto, "clipIntersection",
+  (this Camera self) => self._clipPlanes.intersection,
+  (this Camera self, bool value) => {
+    if (self._clipPlanes.intersection != value) {
+      self._clipPlanes.intersection = value;
+      self._updateClipPlanes();
+    }
+  });
+defAccessor(proto, "cullFaces",
+  (this Camera self) => self._cullFaces,
+  (this Camera self, bool value) => { self._cullFaces = value; });
+defAccessor(proto, "farClip",
+  (this Camera self) => cameraFarClip(self),
+  (this Camera self, float value) => {
+    if (self._farClip != value) {
+      self._farClip = value;
+      self._projMatDirty = true;
+    }
+  });
+defAccessor(proto, "flipFaces",
+  (this Camera self) => self._flipFaces,
+  (this Camera self, bool value) => { self._flipFaces = value; });
+defAccessor(proto, "fov",
+  (this Camera self) => cameraFov(self),
+  (this Camera self, float value) => {
+    if (self._fov != value) {
+      self._fov = value;
+      self._projMatDirty = true;
+    }
+  });
+defAccessor(proto, "frustumCulling",
+  (this Camera self) => self._frustumCulling,
+  (this Camera self, bool value) => { self._frustumCulling = value; });
+defAccessor(proto, "horizontalFov",
+  (this Camera self) => cameraHorizontalFov(self),
+  (this Camera self, bool value) => {
+    if (self._horizontalFov != value) {
+      self._horizontalFov = value;
+      self._projMatDirty = true;
+    }
+  });
+defAccessor(proto, "layers",
+  (this Camera self) => self._layers,
+  (this Camera self, int[] value) => {
+    self._layers = value.slice(0);
+    fillLayersSet(self);
+  });
+defAccessor(proto, "layersSet", (this Camera self) => self._layersSet);
+defAccessor(proto, "nearClip",
+  (this Camera self) => cameraNearClip(self),
+  (this Camera self, float value) => {
+    if (self._nearClip != value) {
+      self._nearClip = value;
+      self._projMatDirty = true;
+    }
+  });
+defAccessor(proto, "node",
+  (this Camera self) => self._node,
+  (this Camera self, GraphNode? value) => { self._node = value; });
+defAccessor(proto, "orthoHeight",
+  (this Camera self) => self._orthoHeight,
+  (this Camera self, float value) => {
+    if (self._orthoHeight != value) {
+      self._orthoHeight = value;
+      self._projMatDirty = true;
+    }
+  });
+defAccessor(proto, "projection",
+  (this Camera self) => self._projection.abi,
+  (this Camera self, int value) => {
+    Projection projection = Projection.from(value) ?? Projection.Perspective;
+    if (self._projection != projection) {
+      self._projection = projection;
+      self._projMatDirty = true;
+    }
+  });
+defAccessor(proto, "projectionMatrix", (this Camera self) => projectionMatrix(self));
+defAccessor(proto, "projectionOffset",
+  (this Camera self) => self._projectionOffset,
+  (this Camera self, Vec2 value) => {
+    self._projectionOffset.copy(value);
+    self._projMatDirty = true;
+  });
+defAccessor(proto, "rect",
+  (this Camera self) => self._rect,
+  (this Camera self, Vec4 value) => {
+    self._rect.copy(value);
+    self._projMatDirty = true;
+  });
+defAccessor(proto, "renderTarget",
+  (this Camera self) => self._renderTarget,
+  (this Camera self, JsValue value) => {
+    self._renderTarget = value;
+    self._projMatDirty = true;
+  });
+defAccessor(proto, "scissorRect",
+  (this Camera self) => self._scissorRect,
+  (this Camera self, Vec4 value) => { self._scissorRect.copy(value); });
+defAccessor(proto, "viewMatrix", (this Camera self) => viewMatrix(self));
+defAccessor(proto, "aperture",
+  (this Camera self) => self._aperture,
+  (this Camera self, float value) => { self._aperture = value; });
+defAccessor(proto, "sensitivity",
+  (this Camera self) => self._sensitivity,
+  (this Camera self, float value) => { self._sensitivity = value; });
+defAccessor(proto, "shutter",
+  (this Camera self) => self._shutter,
+  (this Camera self, float value) => { self._shutter = value; });
+defAccessor(proto, "xrViews",
+  (this Camera self) => self._xrViews,
+  (this Camera self, RenderView[]? value) => {
+    // the projection source switches between XR and non-XR with the XR activeness, so the cached projection
+    // matrix is invalidated on that transition
+    if ((value != null) != (self._xrViews != null)) self._projMatDirty = true;
+    self._xrViews = value;
+  });
+defAccessor(proto, "xrActive", (this Camera self) => self._xrViews != null);
+defAccessor(proto, "cullLayers", (this Camera self) => self._cullLayers);
+defAccessor(proto, "sceneColorMapMipmapFilter",
+  (this Camera self) => mipmapFilterAbi(self._sceneColorMapMipmapFilter),
+  (this Camera self, string value) => {
+    self._sceneColorMapMipmapFilter = mipmapFilterFrom(value) ?? MipmapFilter.Box;
+  });
