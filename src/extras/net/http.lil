@@ -187,16 +187,13 @@ class QueuedSend {
 }
 
 export class Http {
-  bool withCredentials;
-  float _maxConcurrentRequests;
-  int _activeRequests;
+  bool withCredentials = false;
+  float _maxConcurrentRequests = 128;
+  int _activeRequests = 0;
   QueuedSend[] _sendQueue;
   int _sendQueueHead;
 
   init() {
-    this.withCredentials = false;
-    this._maxConcurrentRequests = 128;
-    this._activeRequests = 0;
     this._sendQueue = [];
     this._sendQueueHead = 0;
   }

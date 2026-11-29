@@ -1,0 +1,550 @@
+// Port of src/extras/voxel/voxel-occupancy.js (playcanvas v2.24.3): the solid voxels splat-transform writes, as
+// the sparse octree it stores them in. CPU queries (`isSolid`, `raycast`, `readBlock`) and a volume texture for
+// shaders.
+//
+// Layout: `_nodes` and `_leafData` are `Uint32Array` views of the `.voxel.bin` buffer, read as int bit patterns. An
+// octree word is `SOLID_NODE`, a mixed leaf (child mask 0, the index of its two mask words) or an interior node
+// (child mask in the top 8 bits, the index of its first child in the low 24). The queries are scalar loops over
+// those words; the ray walk keeps upstream's float operation order, so its hits are bit-exact.
+
+import { Texture } from "../../graphics/texture.lil";
+import { debugAssert, debugWarn } from "../../core/debug.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+import { Ray } from "../../core/shape/ray.lil";
+import { ADDRESS_CLAMP_TO_EDGE, FILTER_NEAREST, PIXELFORMAT_RG32U } from "../../constants/graphics.lil";
+import { globalThis, defAccessor } from "../../host.lil";
+
+const float INFINITY = 1.0 / 0.0;
+const float NAN = 0.0 / 0.0;
+
+// 2^32: a `Uint32Array` word read as an int is negative from bit 31 on.
+const float TWO_POW_32 = 4294967296.0;
+
+// An octree node which is solid throughout (0xff000000 as an int bit pattern).
+const int SOLID_NODE = 0xff << 24;
+
+// The results of looking up a block of voxels, other than the index of the masks of a mixed block.
+const int BLOCK_EMPTY = -1;
+const int BLOCK_SOLID = -2;
+
+// The ints of one `_decodeBlocks` stack entry: node index, block x, y, z of its min corner, span in blocks.
+const int STACK_ENTRY = 5;
+
+// The number of set bits of an 8 bit value.
+int countBits8(int value) {
+  int v = value - ((value >> 1) & 0x55);
+  v = (v & 0x33) + ((v >> 2) & 0x33);
+  return (v + (v >> 4)) & 0x0f;
+}
+
+int minInt(int a, int b) {
+  return if (a < b) { a } else { b };
+}
+
+int maxInt(int a, int b) {
+  return if (a > b) { a } else { b };
+}
+
+// Upstream's `Math.sign` of a direction component, as the int step it is. A NaN component's step is never taken
+// (its next crossing is infinite), so 0 stands for upstream's NaN.
+int signOf(float d) {
+  if (d > 0.0) {
+    return 1;
+  }
+  if (d < 0.0) {
+    return -1;
+  }
+  return 0;
+}
+
+// The distance along the ray to the first voxel face it crosses along one axis.
+float firstCrossing(int i, float o, float d) {
+  if (d > 0.0) {
+    return (i + 1 - o) / d;
+  }
+  if (d < 0.0) {
+    return (i - o) / d;
+  }
+  return INFINITY;
+}
+
+// The unsigned value of a 32 bit mask word, as upstream hands it to a caller's array.
+float unsignedWord(int word) {
+  if (word < 0) {
+    return word + TWO_POW_32;
+  }
+  return word;
+}
+
+// Upstream's `Debug.call` version check: the versions before 1.1 have their voxels mirrored along x and y.
+debug void checkVersion(JsValue version) {
+  string[] parts = (globalThis.String(version) as string).split(".");
+  float major = globalThis.Number(parts[0]) as float;
+  float minor = if (parts.length > 1) { globalThis.Number(parts[1]) as float } else { NAN };
+  if (major != 1.0 || !(minor >= 1.0)) {
+    debugWarn("VoxelOccupancy: voxel format version " + version + " is not supported. Regenerate the voxels with a current version of splat-transform.");
+  }
+}
+
+debug void checkLeafSize(JsValue leafSize) {
+  debugAssert(leafSize === 4, "VoxelOccupancy: only blocks of 4x4x4 voxels are supported, not " + leafSize + ".");
+}
+
+debug void checkVolumeSize(VoxelOccupancy self, JsValue device) {
+  int largest = maxInt(maxInt(self._nbx, self._nby), self._nbz);
+  debugAssert(largest <= (device.maxVolumeSize as float),
+    "VoxelOccupancy: the grid of " + self._nbx + "x" + self._nby + "x" + self._nbz +
+    " blocks exceeds the volume texture size limit of " + device.maxVolumeSize + ".");
+}
+
+debug void checkTextureDevice(Texture texture, JsValue device) {
+  debugAssert(texture.device === device, "VoxelOccupancy#getTexture: the texture was created for another graphics device.");
+}
+
+// The block at block coordinates inside the grid: BLOCK_EMPTY, BLOCK_SOLID, or the index of a mixed block's masks.
+// The blocks outside of the root of the octree are empty.
+int findBlock(VoxelOccupancy self, int bx, int by, int bz) {
+  Uint32Array nodes = self._nodes;
+  int span = self._rootSpan;
+  if (nodes.length == 0 || bx >= span || by >= span || bz >= span) {
+    return BLOCK_EMPTY;
+  }
+
+  // Descend from the root, a bit of the block coordinates selecting the octant at each level.
+  int index = 0;
+  int level = self._treeDepth;
+  while (true) {
+    int word = nodes[index];
+    if (word == SOLID_NODE) {
+      return BLOCK_SOLID;
+    }
+
+    // A mixed leaf holds the index of its masks.
+    int childMask = word >>> 24;
+    if (childMask == 0) {
+      return word;
+    }
+
+    // The children of an interior node are stored in the order of their octants.
+    level--;
+    int octant = ((bx >> level) & 1) | (((by >> level) & 1) << 1) | (((bz >> level) & 1) << 2);
+    int bit = 1 << octant;
+    if ((childMask & bit) == 0) {
+      return BLOCK_EMPTY;
+    }
+    index = (word & 0xffffff) + countBits8(childMask & (bit - 1));
+  }
+  return BLOCK_EMPTY;
+}
+
+// Whether the voxel at float voxel coordinates is solid; the coordinates are tested against the grid as numbers,
+// then truncated to int32 as upstream's `>>` and `&` do.
+bool voxelSolid(VoxelOccupancy self, float x, float y, float z) {
+  if (x < 0.0 || y < 0.0 || z < 0.0 || x >= self._nx || y >= self._ny || z >= self._nz) {
+    return false;
+  }
+  int ix = x.toInt();
+  int iy = y.toInt();
+  int iz = z.toInt();
+  int block = findBlock(self, ix >> 2, iy >> 2, iz >> 2);
+  if (block == BLOCK_EMPTY) {
+    return false;
+  }
+  if (block == BLOCK_SOLID) {
+    return true;
+  }
+  int bit = (ix & 3) | ((iy & 3) << 2) | ((iz & 3) << 4);
+  return ((self._leafData[block * 2 + (bit >> 5)] >>> (bit & 31)) & 1) == 1;
+}
+
+export class VoxelOccupancy {
+  // The octree nodes.
+  Uint32Array _nodes;
+  // The voxel masks of the mixed blocks, two 32 bit words for each.
+  Uint32Array _leafData;
+  // The depth of the octree, its leaves are the blocks.
+  int _treeDepth;
+  // The number of blocks the root spans along each axis (it can span fewer blocks than the grid).
+  int _rootSpan;
+  float _voxelSize;
+  BoundingBox _bounds;
+  Vec3 _min;
+  Vec3 _gridSize;
+  // The number of voxels and of blocks along each axis.
+  int _nx;
+  int _ny;
+  int _nz;
+  int _nbx;
+  int _nby;
+  int _nbz;
+  // The texture of the voxels, created on request.
+  Texture? _texture;
+
+  init(JsValue metadata, JsValue data) {
+    checkVersion(metadata.version);
+    checkLeafSize(metadata.leafSize);
+
+    Uint32Array words = new Uint32Array(data as ArrayBuffer);
+    int nodeCount = metadata.nodeCount as int;
+    int treeDepth = metadata.treeDepth as int;
+    float voxelSize = metadata.voxelResolution as float;
+    JsValue min = metadata.gridBounds.min;
+    JsValue max = metadata.gridBounds.max;
+    float minX = min[0] as float;
+    float minY = min[1] as float;
+    float minZ = min[2] as float;
+    float blockSize = 4.0 * voxelSize;
+    int nbx = (((max[0] as float) - minX) / blockSize).round().toInt();
+    int nby = (((max[1] as float) - minY) / blockSize).round().toInt();
+    int nbz = (((max[2] as float) - minZ) / blockSize).round().toInt();
+    int nx = nbx * 4;
+    int ny = nby * 4;
+    int nz = nbz * 4;
+
+    // The fields in upstream's declaration order.
+    this._nodes = words.subarray(0, nodeCount);
+    this._leafData = words.subarray(nodeCount, nodeCount + (metadata.leafDataCount as int));
+    this._treeDepth = treeDepth;
+    this._rootSpan = 1 << treeDepth;
+    this._voxelSize = voxelSize;
+    this._bounds = new BoundingBox();
+    this._min = new Vec3(minX, minY, minZ);
+    this._gridSize = new Vec3(nx, ny, nz);
+    this._nx = nx;
+    this._ny = ny;
+    this._nz = nz;
+    this._nbx = nbx;
+    this._nby = nby;
+    this._nbz = nbz;
+    this._texture = null;
+    this._bounds.setMinMax(this._min, new Vec3(nx, ny, nz).mulScalar(voxelSize).add(this._min));
+  }
+
+  // Frees the texture of the voxels.
+  void destroy() {
+    Texture? texture = this._texture;
+    if (texture != null) {
+      JsValue device = texture.device;
+      if (device != null) {
+        device.off("devicerestored", (this as JsValue)._uploadTexture, this as JsValue);
+      }
+      texture.destroy();
+      this._texture = null;
+    }
+  }
+
+  // BLOCK_EMPTY, BLOCK_SOLID, or the index of the masks of a mixed block, for block coordinates inside the grid.
+  int _findBlock(int bx, int by, int bz) {
+    return findBlock(this, bx, by, bz);
+  }
+
+  // The two 32 bit masks of a block of 4x4x4 voxels into `out` (a `Uint32Array` or a number array): bit
+  // `x + y * 4 + z * 16`, low word first. A block outside the grid is empty.
+  JsValue readBlock(float bx, float by, float bz, JsValue out) {
+    float lo = 0.0;
+    float hi = 0.0;
+    if (bx >= 0.0 && by >= 0.0 && bz >= 0.0 && bx < this._nbx && by < this._nby && bz < this._nbz) {
+      int block = findBlock(this, bx.toInt(), by.toInt(), bz.toInt());
+      if (block == BLOCK_SOLID) {
+        lo = TWO_POW_32 - 1.0;
+        hi = TWO_POW_32 - 1.0;
+      } else if (block != BLOCK_EMPTY) {
+        lo = unsignedWord(this._leafData[block * 2]);
+        hi = unsignedWord(this._leafData[block * 2 + 1]);
+      }
+    }
+    out[0] = lo;
+    out[1] = hi;
+    return out;
+  }
+
+  // Whether the voxel at voxel coordinates is solid; false outside the grid.
+  bool isVoxelSolid(float ix, float iy, float iz) {
+    return voxelSolid(this, ix, iy, iz);
+  }
+
+  // Whether a position, in the space of the voxels, is inside a solid voxel.
+  bool isSolid(Vec3 position) {
+    Vec3 min = this._min;
+    float size = this._voxelSize;
+    return voxelSolid(this,
+      ((position.x - min.x) / size).floor(),
+      ((position.y - min.y) / size).floor(),
+      ((position.z - min.z) / size).floor());
+  }
+
+  // The first solid voxel along a ray with a normalized direction, up to `maxDistance`; `point` receives where the
+  // ray enters it and `normal` the normal of the face entered (the reversed direction for a ray starting inside).
+  bool raycast(Ray ray, float maxDistance = INFINITY, Vec3? point = null, Vec3? normal = null) {
+    Vec3 origin = ray.origin;
+    Vec3 direction = ray.direction;
+    float size = this._voxelSize;
+    Vec3 min = this._min;
+    int nx = this._nx;
+    int ny = this._ny;
+    int nz = this._nz;
+    float fnx = nx;
+    float fny = ny;
+    float fnz = nz;
+
+    // The ray in voxel units, where the voxel (i, j, k) spans [i, i + 1] along x, and so on.
+    float ox = (origin.x - min.x) / size;
+    float oy = (origin.y - min.y) / size;
+    float oz = (origin.z - min.z) / size;
+    float dx = direction.x;
+    float dy = direction.y;
+    float dz = direction.z;
+
+    // Clip the ray to the grid, remembering the axis of the face it enters through.
+    float tEnter = 0.0;
+    float tExit = maxDistance / size;
+    int axis = -1;
+    if (dx == 0.0) {
+      if (ox < 0.0 || ox >= fnx) return false;
+    } else {
+      float t0 = -ox / dx;
+      float t1 = (fnx - ox) / dx;
+      if (t0.min(t1) > tEnter) {
+        tEnter = t0.min(t1);
+        axis = 0;
+      }
+      tExit = tExit.min(t0.max(t1));
+    }
+    if (dy == 0.0) {
+      if (oy < 0.0 || oy >= fny) return false;
+    } else {
+      float t0 = -oy / dy;
+      float t1 = (fny - oy) / dy;
+      if (t0.min(t1) > tEnter) {
+        tEnter = t0.min(t1);
+        axis = 1;
+      }
+      tExit = tExit.min(t0.max(t1));
+    }
+    if (dz == 0.0) {
+      if (oz < 0.0 || oz >= fnz) return false;
+    } else {
+      float t0 = -oz / dz;
+      float t1 = (fnz - oz) / dz;
+      if (t0.min(t1) > tEnter) {
+        tEnter = t0.min(t1);
+        axis = 2;
+      }
+      tExit = tExit.min(t0.max(t1));
+    }
+    if (tEnter > tExit) {
+      return false;
+    }
+
+    // The voxel the ray starts in, kept inside the grid against rounding. A NaN coordinate (a NaN origin or
+    // direction component) truncates to 0, as upstream's `>>` and `&` read it, and is never stepped along nor
+    // leaves the grid: its next crossing is NaN or infinite, as upstream's.
+    float sx = (ox + dx * tEnter).floor().max(0.0).min(fnx - 1.0);
+    float sy = (oy + dy * tEnter).floor().max(0.0).min(fny - 1.0);
+    float sz = (oz + dz * tEnter).floor().max(0.0).min(fnz - 1.0);
+    int ix = sx.toInt();
+    int iy = sy.toInt();
+    int iz = sz.toInt();
+
+    // Step from voxel to voxel, through the face the ray leaves the voxel through first.
+    int stepX = signOf(dx);
+    int stepY = signOf(dy);
+    int stepZ = signOf(dz);
+    float deltaX = (1.0 / dx).abs();
+    float deltaY = (1.0 / dy).abs();
+    float deltaZ = (1.0 / dz).abs();
+    float nextX = firstCrossing(ix, ox, dx);
+    float nextY = firstCrossing(iy, oy, dy);
+    float nextZ = firstCrossing(iz, oz, dz);
+    float t = tEnter;
+
+    // The voxels of a block are tested from its masks, read once for the block.
+    Uint32Array leafData = this._leafData;
+    int nbx = this._nbx;
+    int nby = this._nby;
+    int blockIndex = -1;
+    int lo = 0;
+    int hi = 0;
+    while (true) {
+      int bx = ix >> 2;
+      int by = iy >> 2;
+      int bz = iz >> 2;
+      int index = bx + nbx * (by + nby * bz);
+      if (index != blockIndex) {
+        blockIndex = index;
+        int block = findBlock(this, bx, by, bz);
+        if (block == BLOCK_EMPTY) {
+          lo = 0;
+          hi = 0;
+        } else if (block == BLOCK_SOLID) {
+          lo = -1;
+          hi = -1;
+        } else {
+          lo = leafData[block * 2];
+          hi = leafData[block * 2 + 1];
+        }
+      }
+      int bit = (ix & 3) | ((iy & 3) << 2) | ((iz & 3) << 4);
+      int mask = if (bit < 32) { lo } else { hi };
+      if (((mask >>> (bit & 31)) & 1) != 0) {
+        if (point != null) {
+          point.copy(direction).mulScalar(t * size).add(origin);
+        }
+        if (normal != null) {
+          if (axis == 0) {
+            normal.set(-stepX, 0.0, 0.0);
+          } else if (axis == 1) {
+            normal.set(0.0, -stepY, 0.0);
+          } else if (axis == 2) {
+            normal.set(0.0, 0.0, -stepZ);
+          } else {
+            normal.copy(direction).mulScalar(-1.0);
+          }
+        }
+        return true;
+      }
+
+      if (nextX < nextY && nextX < nextZ) {
+        t = nextX;
+        nextX += deltaX;
+        ix += stepX;
+        axis = 0;
+      } else if (nextY < nextZ) {
+        t = nextY;
+        nextY += deltaY;
+        iy += stepY;
+        axis = 1;
+      } else {
+        t = nextZ;
+        nextZ += deltaZ;
+        iz += stepZ;
+        axis = 2;
+      }
+      if (t > tExit || ix < 0 || iy < 0 || iz < 0 || ix >= nx || iy >= ny || iz >= nz) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  // The volume texture of the voxels (PIXELFORMAT_RG32U, a texel of two mask words per block), created on the
+  // first call and owned by the VoxelOccupancy. It is written again from the octree when the device is restored.
+  JsValue getTexture(JsValue device) {
+    Texture? existing = this._texture;
+    if (existing != null) {
+      checkTextureDevice(existing, device);
+      return existing as JsValue;
+    }
+    checkVolumeSize(this, device);
+    Texture texture = new Texture(device, object {
+      name: "VoxelOccupancy",
+      width: this._nbx,
+      height: this._nby,
+      depth: this._nbz,
+      volume: true,
+      format: PIXELFORMAT_RG32U,
+      mipmaps: false,
+      minFilter: FILTER_NEAREST,
+      magFilter: FILTER_NEAREST,
+      addressU: ADDRESS_CLAMP_TO_EDGE,
+      addressV: ADDRESS_CLAMP_TO_EDGE,
+      addressW: ADDRESS_CLAMP_TO_EDGE
+    });
+    this._texture = texture;
+    this._uploadTexture();
+
+    // The texture loses its content with the device. The handler is the prototype method, as upstream, so
+    // `destroy` removes the same function.
+    device.on("devicerestored", (this as JsValue)._uploadTexture, this as JsValue);
+    checkTextureDevice(texture, device);
+    return texture as JsValue;
+  }
+
+  // Writes the voxels to the texture, which releases its full grid of blocks once uploaded.
+  void _uploadTexture() {
+    Texture? texture = this._texture;
+    if (texture == null) {
+      return;
+    }
+    Uint32Array blocks = texture.lock() as Uint32Array;
+    blocks.fill(0);
+    // Dispatched through the instance, as upstream: `_decodeBlocks` may be replaced on it (the upstream test spies
+    // on it).
+    (this as JsValue)._decodeBlocks(blocks);
+    texture.setReleaseSourceAfterUpload();
+    texture.unlock();
+  }
+
+  // Writes the masks of all blocks of the octree to the full grid of blocks (two words each, ordered by x, then y,
+  // then z). The empty blocks are not written to.
+  void _decodeBlocks(Uint32Array blocks) {
+    Uint32Array nodes = this._nodes;
+    Uint32Array leafData = this._leafData;
+    int nbx = this._nbx;
+    int nby = this._nby;
+    int nbz = this._nbz;
+    if (nodes.length == 0) {
+      return;
+    }
+
+    // The nodes to visit, depth first, upstream's push/pop order: at most 7 pending siblings per level plus the 8
+    // children of the deepest, grown only for an octree deeper than its `treeDepth`.
+    Int32Array stack = new Int32Array((7 * this._treeDepth + 8) * STACK_ENTRY);
+    stack[4] = this._rootSpan;
+    int top = STACK_ENTRY;
+    while (top > 0) {
+      top -= STACK_ENTRY;
+      int word = nodes[stack[top]];
+      int bx = stack[top + 1];
+      int by = stack[top + 2];
+      int bz = stack[top + 3];
+      int span = stack[top + 4];
+
+      if (word == SOLID_NODE) {
+        // A solid node can extend past the grid.
+        int zEnd = minInt(bz + span, nbz);
+        int yEnd = minInt(by + span, nby);
+        int xEnd = minInt(bx + span, nbx);
+        for (int z = bz; z < zEnd; z++) {
+          for (int y = by; y < yEnd; y++) {
+            int row = (nbx * (y + nby * z)) * 2;
+            blocks.fill(-1, row + bx * 2, row + xEnd * 2);
+          }
+        }
+      } else if (word >>> 24 == 0) {
+        if (bx < nbx && by < nby && bz < nbz) {
+          int i = (bx + nbx * (by + nby * bz)) * 2;
+          blocks[i] = leafData[word * 2];
+          blocks[i + 1] = leafData[word * 2 + 1];
+        }
+      } else {
+        int childMask = word >>> 24;
+        int half = span >> 1;
+        int child = word & 0xffffff;
+        if (top + 8 * STACK_ENTRY > stack.length) {
+          Int32Array grown = new Int32Array(stack.length * 2 + 8 * STACK_ENTRY);
+          grown.set(stack);
+          stack = grown;
+        }
+        for (int octant = 0; octant < 8; octant++) {
+          if ((childMask & (1 << octant)) != 0) {
+            stack[top] = child;
+            stack[top + 1] = bx + (octant & 1) * half;
+            stack[top + 2] = by + ((octant >> 1) & 1) * half;
+            stack[top + 3] = bz + ((octant >> 2) & 1) * half;
+            stack[top + 4] = half;
+            top += STACK_ENTRY;
+            child++;
+          }
+        }
+      }
+    }
+  }
+}
+export constructor VoxelOccupancy;
+
+JsValue prototype = (VoxelOccupancy as JsValue).prototype;
+defAccessor(prototype, "voxelSize", (this VoxelOccupancy self) => self._voxelSize);
+defAccessor(prototype, "bounds", (this VoxelOccupancy self) => self._bounds);
+defAccessor(prototype, "gridSize", (this VoxelOccupancy self) => self._gridSize);

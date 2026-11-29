@@ -1,0 +1,91 @@
+// Port of src/extras/input/controllers/fly-controller.js: free flight. `rotate` deltas turn the pose about yaw and
+// pitch within `yawRange`/`pitchRange`, `move` deltas translate it along its own right, up and forward axes, and the
+// motion is smoothed with `rotateDamping` and `moveDamping`.
+import { defAccessor } from "../../../host.lil";
+import { Quat } from "../../../core/math/quat.lil";
+import { Vec2 } from "../../../core/math/vec2.lil";
+import { Vec3 } from "../../../core/math/vec3.lil";
+import { InputController, InputFrame } from "../input.lil";
+import { Pose } from "../pose.lil";
+import { damp } from "../math.lil";
+
+Vec3 VEC3_ZERO = (Vec3 as JsValue).ZERO as Vec3;
+Vec3 VEC3_FORWARD = (Vec3 as JsValue).FORWARD as Vec3;
+Vec3 VEC3_RIGHT = (Vec3 as JsValue).RIGHT as Vec3;
+Vec3 VEC3_UP = (Vec3 as JsValue).UP as Vec3;
+
+Vec3 offset = new Vec3(0.0, 0.0, 0.0);
+Vec3 angles = new Vec3(0.0, 0.0, 0.0);
+Vec3 forward = new Vec3(0.0, 0.0, 0.0);
+Vec3 right = new Vec3(0.0, 0.0, 0.0);
+Vec3 up = new Vec3(0.0, 0.0, 0.0);
+Quat rotation = new Quat(0.0, 0.0, 0.0, 1.0);
+
+export class FlyController extends InputController {
+  Pose _targetPose;
+  // In the range 0 to 1, where 0 means no damping and 1 full damping.
+  float rotateDamping;
+  float moveDamping;
+
+  init() {
+    super();
+    this._targetPose = new Pose();
+    this.rotateDamping = 0.98;
+    this.moveDamping = 0.98;
+  }
+
+  override void attach(Pose pose, bool smooth = true) {
+    this._targetPose.copy(pose);
+    if (!smooth) {
+      this._pose.copy(this._targetPose);
+    }
+  }
+
+  override void detach() {
+    this._targetPose.copy(this._pose);
+  }
+
+  // `frame` holds `move` ([x, y, z]) and `rotate` ([yaw, pitch]) deltas.
+  override JsValue update(InputFrame frame, float dt) {
+    JsValue data = (frame as JsValue).read();
+    JsValue move = data.move;
+    JsValue rotate = data.rotate;
+
+    // rotate
+    this._targetPose.rotate(angles.set(-(rotate[1] as float), -(rotate[0] as float), 0.0));
+
+    // move
+    rotation.setFromEulerAngles(this._pose.angles as JsValue, 0.0, 0.0);
+    rotation.transformVector(VEC3_FORWARD, forward);
+    rotation.transformVector(VEC3_RIGHT, right);
+    rotation.transformVector(VEC3_UP, up);
+    offset.set(0.0, 0.0, 0.0);
+    offset.add(forward.mulScalar(move[2] as float));
+    offset.add(right.mulScalar(move[0] as float));
+    offset.add(up.mulScalar(move[1] as float));
+    this._targetPose.move(offset);
+
+    // smoothing
+    return this._pose.lerp(this._pose, this._targetPose, damp(this.moveDamping, dt), damp(this.rotateDamping, dt))
+      as JsValue;
+  }
+
+  override void destroy() {
+    (this as JsValue).detach();
+  }
+}
+export constructor FlyController;
+
+JsValue proto = (FlyController as JsValue).prototype;
+defAccessor(proto, "pitchRange",
+  (this FlyController self) => self._targetPose.pitchRange,
+  (this FlyController self, Vec2 value) => {
+    self._targetPose.pitchRange.copy(value);
+    self._pose.copy(self._targetPose.rotate(VEC3_ZERO));
+  });
+defAccessor(proto, "yawRange",
+  (this FlyController self) => self._targetPose.yawRange,
+  (this FlyController self, Vec2 value) => {
+    self._targetPose.yawRange.copy(value);
+    self._pose.copy(self._targetPose.rotate(VEC3_ZERO));
+  });

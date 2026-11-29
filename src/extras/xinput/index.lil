@@ -1,0 +1,32 @@
+// Barrel of src/extras/input/ (the camera input system; `src/extras/input/` of this port is platform/input).
+// Sources and controllers add one import line, their names to the export list, and an `export constructor` line.
+import { InputDelta, InputFrame, InputSource, InputConsumer, InputController } from "./input.lil";
+import { Pose } from "./pose.lil";
+import { KeyboardMouseSource } from "./sources/keyboard-mouse-source.lil";
+import { MultiTouchSource } from "./sources/multi-touch-source.lil";
+import { SingleGestureSource } from "./sources/single-gesture-source.lil";
+import { DualGestureSource } from "./sources/dual-gesture-source.lil";
+import { GamepadSource } from "./sources/gamepad-source.lil";
+import { FlyController } from "./controllers/fly-controller.lil";
+import { FocusController } from "./controllers/focus-controller.lil";
+import { OrbitController } from "./controllers/orbit-controller.lil";
+export {
+  InputDelta, InputFrame, InputSource, InputConsumer, InputController,
+  Pose,
+  KeyboardMouseSource, MultiTouchSource, SingleGestureSource, DualGestureSource, GamepadSource,
+  FlyController, FocusController, OrbitController
+};
+export constructor InputDelta;
+export constructor InputFrame;
+export constructor InputSource;
+export constructor InputConsumer;
+export constructor InputController;
+export constructor Pose;
+export constructor KeyboardMouseSource;
+export constructor MultiTouchSource;
+export constructor SingleGestureSource;
+export constructor DualGestureSource;
+export constructor GamepadSource;
+export constructor FlyController;
+export constructor FocusController;
+export constructor OrbitController;

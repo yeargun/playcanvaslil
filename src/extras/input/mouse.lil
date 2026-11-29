@@ -19,13 +19,13 @@ const int FRAME_BUTTONS = 3;
 void ignoreEvent(JsValue event) {}
 
 export class Mouse extends EventHandler {
-  float _lastX;
-  float _lastY;
-  bool _lastPositionValid;
-  Uint8Array _buttons;
-  Uint8Array _lastbuttons;
-  JsValue _target;
-  bool _attached;
+  float _lastX = 0;
+  float _lastY = 0;
+  bool _lastPositionValid = false;
+  Uint8Array _buttons = new Uint8Array(BUTTON_TABLE_SIZE);
+  Uint8Array _lastbuttons = new Uint8Array(BUTTON_TABLE_SIZE);
+  JsValue _target = null;
+  bool _attached = false;
   func(JsValue)->void _upHandler = ignoreEvent;
   func(JsValue)->void _downHandler = ignoreEvent;
   func(JsValue)->void _moveHandler = ignoreEvent;
@@ -36,13 +36,6 @@ export class Mouse extends EventHandler {
 
   init(JsValue element) {
     super();
-    this._lastX = 0;
-    this._lastY = 0;
-    this._lastPositionValid = false;
-    this._buttons = new Uint8Array(BUTTON_TABLE_SIZE);
-    this._lastbuttons = new Uint8Array(BUTTON_TABLE_SIZE);
-    this._target = null;
-    this._attached = false;
     this._upHandler = (JsValue e) => handleUp(this, e);
     this._downHandler = (JsValue e) => handleDown(this, e);
     this._moveHandler = (JsValue e) => handleMove(this, e);
