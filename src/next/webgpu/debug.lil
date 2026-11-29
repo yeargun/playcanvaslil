@@ -1,0 +1,126 @@
+// Port of src/platform/graphics/webgpu/webgpu-debug.js (playcanvas v2.24.3).
+// WebGPU validation through error scopes. The open scopes are a stack of `ErrorScope` values with the GPU marker
+// path current at each push; repeats of one error message are counted in a map and logged at most five times.
+import { GpuError, GpuCompilationInfo, GpuShaderModule, WebgpuDeviceHost } from "./gpu-host.lil";
+import { debugAssert } from "../../core/debug.lil";
+import { debugGraphicsToString } from "../../graphics/debug-graphics.lil";
+import { console, defAccessor, defMethod } from "../../host.lil";
+
+// Maximum number of times a duplicate error message is logged.
+const int MAX_DUPLICATES = 5;
+
+enum ErrorScope: int { Validation = 0, OutOfMemory = 1, Internal = 2 }
+
+// GPUErrorFilter of each scope.
+const string[] errorFilters = ["validation", "out-of-memory", "internal"];
+
+// When true, the error scopes are skipped entirely, removing their per-pass cost (useful when profiling).
+bool skipValidation = false;
+
+ErrorScope[] scopes = [];
+string[] markers = [];
+Map<string, int> loggedMessages = new Map();
+
+void push(WebgpuDeviceHost device, ErrorScope scope) {
+  if (skipValidation) return;
+  device.wgpu.pushErrorScope(errorFilters[scope.abi]);
+  scopes.push(scope);
+  markers.push(debugGraphicsToString());
+}
+
+// Starts a validation error scope.
+export void validate(WebgpuDeviceHost device) { push(device, ErrorScope.Validation); }
+
+// Starts an out-of-memory error scope.
+export void memory(WebgpuDeviceHost device) { push(device, ErrorScope.OutOfMemory); }
+
+// Starts an internal error scope.
+export void internal(WebgpuDeviceHost device) { push(device, ErrorScope.Internal); }
+
+// The filter name of the innermost scope, removed from the stack with its marker; "undefined" for an unmatched end.
+string popScope() {
+  ErrorScope? scope = scopes.pop();
+  debugAssert(scope != null, "Non matching end.");
+  return if (scope == null) { "undefined" } else { errorFilters[scope.abi] };
+}
+
+string popMarker() {
+  return markers.pop() ?? "undefined";
+}
+
+// The pop rejects when the device is lost, which is not an error to report.
+Task<GpuError?> popError(WebgpuDeviceHost device) {
+  return device.wgpu.popErrorScope().catch((JsValue reason) => null);
+}
+
+// Ends the innermost error scope and logs its error, if any.
+export async void end(WebgpuDeviceHost device, string label, JsValue... args) {
+  if (skipValidation) return;
+  string header = popScope();
+  string marker = popMarker();
+
+  GpuError? error = await popError(device);
+  if (error != null) {
+    string message = error.message;
+    int count = loggedMessages.get(message) ?? 0;
+    if (count < MAX_DUPLICATES) {
+      string tooMany = if (count == MAX_DUPLICATES - 1) { " (Too many errors, ignoring this one from now)" } else { "" };
+      loggedMessages.set(message, count + 1);
+      console.error("WebGPU " + label + " " + header + " error: " + message, tooMany, "while rendering", marker, ...args);
+    }
+  }
+}
+
+// The compilation messages of a shader module, each with `contextLines` source lines around it.
+string compilationReport(GpuCompilationInfo info, string source, int contextLines) {
+  string report = "";
+  string[] sourceLines = source.split("\n");
+  for (int index = 0; index < info.messages.length; index++) {
+    auto message = info.messages[index];
+    string type = message.type;
+    int lineNum = message.lineNum;
+    int lineIndex = lineNum - 1;
+    report += "\n----- " + type.toUpperCase() + " " + (index + 1) + " context: :" + lineNum + ":" + message.linePos +
+      " " + type + ": " + message.message + "\n";
+
+    int startLine = if (lineIndex - contextLines > 0) { lineIndex - contextLines } else { 0 };
+    int endLine = if (lineIndex + contextLines + 1 < sourceLines.length) { lineIndex + contextLines + 1 } else { sourceLines.length };
+    for (int i = startLine; i < endLine; i++) {
+      string linePrefix = if (i == lineIndex) { "> " } else { "  " };
+      report += linePrefix + (i + 1) + ": " + sourceLines[i] + "\n";
+    }
+  }
+  return report;
+}
+
+// Ends the shader module's validation scope and logs its error and its compilation messages, if any.
+export async void endShader(WebgpuDeviceHost device, GpuShaderModule shaderModule, string source, int contextLines = 2,
+                            JsValue... args) {
+  if (skipValidation) return;
+  string header = popScope();
+  string marker = popMarker();
+
+  GpuError? error = await popError(device);
+  string errorMessage = "";
+  if (error != null) {
+    errorMessage += "WebGPU ShaderModule creation " + header + " error: " + error.message;
+    errorMessage += " - While rendering " + marker + "\n";
+  }
+
+  GpuCompilationInfo? info = await shaderModule.getCompilationInfo().catch((JsValue reason) => null);
+  if (info != null && info.messages.length > 0) errorMessage += compilationReport(info, source, contextLines);
+
+  if (errorMessage != "") console.error(errorMessage, ...args);
+}
+
+// Upstream's class only carries statics.
+export class WebgpuDebug {}
+export constructor WebgpuDebug;
+
+JsValue debugCtor = WebgpuDebug as JsValue;
+defAccessor(debugCtor, "skipValidation", () => skipValidation, (bool skip) => { skipValidation = skip; });
+defMethod(debugCtor, "validate", validate);
+defMethod(debugCtor, "memory", memory);
+defMethod(debugCtor, "internal", internal);
+defMethod(debugCtor, "end", end);
+defMethod(debugCtor, "endShader", endShader);

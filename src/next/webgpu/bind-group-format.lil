@@ -1,0 +1,179 @@
+// Port of src/platform/graphics/webgpu/webgpu-bind-group-format.js (playcanvas v2.24.3).
+// The GPUBindGroupLayout of a BindGroupFormat, and its cache key. The key is upstream's descriptor string interned
+// to an int: upstream tests read the string `createDescriptor` returns, and it is built once per layout, never per
+// frame, so no second (packed) key is kept beside it.
+import { debugAssert } from "../../core/debug.lil";
+import { StringIds } from "../../core/string-ids.lil";
+import { GPU_SHADER_STAGE_COMPUTE, GpuBindGroupLayout, WebgpuDeviceHost, setGpuLabel } from "./gpu-host.lil";
+import { gpuShaderStage } from "./utils.lil";
+import { validate, end } from "./debug.lil";
+import { gpuTextureFormats } from "./constants.lil";
+
+// GPUTextureSampleType by SAMPLETYPE_*.
+const string[] sampleTypes = ["float", "unfilterable-float", "depth", "sint", "uint"];
+
+// GPUSamplerBindingType by SAMPLETYPE_*. Integer textures use 'comparison', not 'non-filtering': the latter fails
+// validation with texelFetch/textureLoad, and 'comparison' serves their common use.
+const string[] samplerTypes = ["filtering", "non-filtering", "comparison", "comparison", "comparison"];
+
+// The resource formats of a BindGroupFormat (upstream classes, or records with their fields).
+extern class BufferFormatHost {
+  int slot;
+  int visibility;
+  bool readOnly;
+}
+
+extern class TextureFormatHost {
+  int slot;
+  int visibility;
+  int sampleType;
+  string textureDimension;
+  JsValue multisampled;
+  bool hasSampler;
+}
+
+extern class StorageTextureFormatHost {
+  int slot;
+  int format;
+  string textureDimension;
+  bool read;
+  bool write;
+}
+
+// The BindGroupFormat this implements.
+extern class BindGroupFormatHost {
+  WebgpuDeviceHost device;
+  string name;
+  BufferFormatHost[] uniformBufferFormats;
+  TextureFormatHost[] textureFormats;
+  StorageTextureFormatHost[] storageTextureFormats;
+  BufferFormatHost[] storageBufferFormats;
+}
+
+StringIds stringIds = new StringIds();
+
+// The GPUBindGroupLayoutEntry list of a format and the string that identifies it. Entries per resource kind:
+// buffer (GPUBufferBinding), sampler, texture (GPUTextureView) and storageTexture (GPUTextureView).
+JsValue describe(BindGroupFormatHost format) {
+  JsValue[] entries = [];
+  string key = "";
+
+  for (int i = 0; i < format.uniformBufferFormats.length; i++) {
+    BufferFormatHost buffer = format.uniformBufferFormats[i];
+    int visibility = gpuShaderStage(buffer.visibility);
+    key += "#" + buffer.slot + "U:" + visibility;
+    // every uniform buffer is bound with a dynamic offset
+    entries.push(object {
+      binding: buffer.slot,
+      visibility: visibility,
+      buffer: object { type: "uniform", hasDynamicOffset: true }
+    });
+  }
+
+  for (int i = 0; i < format.textureFormats.length; i++) {
+    TextureFormatHost texture = format.textureFormats[i];
+    int visibility = gpuShaderStage(texture.visibility);
+    string viewDimension = texture.textureDimension;
+    bool multisampled = texture.multisampled.truthy();
+    string gpuSampleType = sampleTypes[texture.sampleType];
+    if (multisampled) {
+      debugAssert(viewDimension == "2d", "Multisampled texture binding requires 2d viewDimension, got '" + viewDimension + "'");
+      debugAssert(gpuSampleType != "float", "Multisampled texture binding cannot use sampleType 'float'");
+    }
+
+    key += "#" + texture.slot + "T:" + visibility + "-" + gpuSampleType + "-" + viewDimension + "-" + multisampled;
+    entries.push(object {
+      binding: texture.slot,
+      visibility: visibility,
+      texture: object { sampleType: gpuSampleType, viewDimension: viewDimension, multisampled: multisampled }
+    });
+
+    if (texture.hasSampler) {
+      string gpuSamplerType = samplerTypes[texture.sampleType];
+      key += "#" + (texture.slot + 1) + "S:" + visibility + "-" + gpuSamplerType;
+      entries.push(object {
+        binding: texture.slot + 1,
+        visibility: visibility,
+        sampler: object { type: gpuSamplerType }
+      });
+    }
+  }
+
+  for (int i = 0; i < format.storageTextureFormats.length; i++) {
+    StorageTextureFormatHost texture = format.storageTextureFormats[i];
+    bool read = texture.read;
+    bool write = texture.write;
+    key += "#" + texture.slot + "ST:" + texture.format + "-" + texture.textureDimension + "-" +
+      (if (read) { "r1" } else { "r0" }) + "-" + (if (write) { "w1" } else { "w0" });
+    // 'write-only' is always supported, 'read-write' and 'read-only' optionally
+    string access = if (!read) { "write-only" } else if (write) { "read-write" } else { "read-only" };
+    entries.push(object {
+      binding: texture.slot,
+      visibility: GPU_SHADER_STAGE_COMPUTE,
+      storageTexture: object {
+        access: access,
+        format: gpuTextureFormats[texture.format],
+        viewDimension: texture.textureDimension
+      }
+    });
+  }
+
+  for (int i = 0; i < format.storageBufferFormats.length; i++) {
+    BufferFormatHost buffer = format.storageBufferFormats[i];
+    bool readOnly = buffer.readOnly;
+    int visibility = gpuShaderStage(buffer.visibility);
+    key += "#" + buffer.slot + "SB:" + visibility + "-" + (if (readOnly) { "ro" } else { "rw" });
+    entries.push(object {
+      binding: buffer.slot,
+      visibility: visibility,
+      buffer: object { type: if (readOnly) { "read-only-storage" } else { "storage" } }
+    });
+  }
+
+  return object { key: key, desc: object { entries: entries } };
+}
+
+export class WebgpuBindGroupFormat {
+  BindGroupFormatHost bindGroupFormat;
+  // Unique key of the layout, used for caching.
+  int key = 0;
+  GpuBindGroupLayout? bindGroupLayout = null;
+  // The layout descriptor, kept for debugging.
+  JsValue desc = undefined;
+
+  init(BindGroupFormatHost bindGroupFormat) {
+    this.bindGroupFormat = bindGroupFormat;
+    bindGroupFormat.device._bindGroupFormats.add(this as JsValue);
+    this.restoreContext();
+  }
+
+  void restoreContext() {
+    BindGroupFormatHost bindGroupFormat = this.bindGroupFormat;
+    WebgpuDeviceHost device = bindGroupFormat.device;
+    JsValue described = describe(bindGroupFormat);
+    JsValue desc = described.desc;
+    this.key = stringIds.get(described.key as string);
+    this.desc = desc;
+
+    validate(device);
+    GpuBindGroupLayout layout = device.wgpu.createBindGroupLayout(desc);
+    setGpuLabel(layout as JsValue, bindGroupFormat.name);
+    this.bindGroupLayout = layout;
+    end(device, "BindGroupLayout creation", object { desc: desc, bindGroupFormat: bindGroupFormat as JsValue });
+  }
+
+  void destroy() {
+    this.bindGroupFormat.device._bindGroupFormats.delete(this as JsValue);
+    this.bindGroupLayout = null;
+  }
+
+  void loseContext() {
+    this.bindGroupLayout = null;
+  }
+
+  // `{ key, desc }`: the layout descriptor of `bindGroupFormat` and its identifying string.
+  JsValue createDescriptor(BindGroupFormatHost bindGroupFormat) {
+    return describe(bindGroupFormat);
+  }
+}
+export constructor WebgpuBindGroupFormat;

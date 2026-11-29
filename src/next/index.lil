@@ -81,7 +81,27 @@ export constructor GSplatPlacementStateTracker;
 // gsplat unified leaves end
 
 // xr views begin
-// xr-view.lil / xr-views.lil are written but not wired: XrView extends upstream RenderView and creates upstream
-// Textures, and a foreign import reached after a source initializer fails single-file delivery
-// (docs/compiler-issues.md 18; lane doc, request 9).
+// XrView/XrViews (xr/xr-view.lil, xr/xr-views.lil) extend the native RenderView but still create upstream Textures
+// through src/scene/upstream.lil, a foreign module the package entry must import first (compiler issue 18; lane
+// doc, request 9). Until then they are built and tested through the lane's internals build only.
 // xr views end
+
+// webgpu leaves begin
+import { WebgpuUtils } from "./webgpu/utils.lil";
+import { getCanvasNavigatorGpu } from "./webgpu/navigator-gpu.lil";
+import { WebgpuDebug } from "./webgpu/debug.lil";
+import { WebgpuQuerySet } from "./webgpu/query-set.lil";
+import { WebgpuDrawCommands } from "./webgpu/draw-commands.lil";
+import { WebgpuUploadStream } from "./webgpu/upload-stream.lil";
+import { WebgpuVertexBufferLayout } from "./webgpu/vertex-buffer-layout.lil";
+import { WebgpuBindGroupFormat } from "./webgpu/bind-group-format.lil";
+export { WebgpuUtils, getCanvasNavigatorGpu, WebgpuDebug, WebgpuQuerySet, WebgpuDrawCommands, WebgpuUploadStream,
+  WebgpuVertexBufferLayout, WebgpuBindGroupFormat };
+export constructor WebgpuUtils;
+export constructor WebgpuDebug;
+export constructor WebgpuQuerySet;
+export constructor WebgpuDrawCommands;
+export constructor WebgpuUploadStream;
+export constructor WebgpuVertexBufferLayout;
+export constructor WebgpuBindGroupFormat;
+// webgpu leaves end

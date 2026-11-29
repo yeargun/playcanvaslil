@@ -1,0 +1,92 @@
+// Port of src/platform/graphics/webgpu/webgpu-draw-commands.js (playcanvas v2.24.3).
+// WebGPU implementation of DrawCommands: an array of 5-word indirect draw records (count, instance count, first
+// index or vertex, base vertex, first instance) and the storage buffer they are uploaded to. The device retains it
+// for context recovery until the owning DrawCommands destroys it.
+import { BUFFERUSAGE_COPY_DST, BUFFERUSAGE_INDIRECT } from "../../constants/graphics.lil";
+import { StorageBuffer } from "../../graphics/storage-buffer.lil";
+import { getPrimitiveCount } from "../../graphics/primitive-utils.lil";
+import { WebgpuDeviceHost } from "./gpu-host.lil";
+
+// Words per indirect draw record.
+const int RECORD_WORDS = 5;
+
+// The storage buffer, called through its published methods (the device's recovery and tests replace it).
+extern class IndirectStorage {
+  string name;
+  void write(int bufferOffset, Uint32Array data, int dataOffset, int size);
+  void destroy();
+}
+
+export class WebgpuDrawCommands {
+  WebgpuDeviceHost device;
+  Uint32Array? gpuIndirect = null;
+  // Signed view of gpuIndirect, for the base vertex.
+  Int32Array? gpuIndirectSigned = null;
+  IndirectStorage? storage = null;
+  int count = 0;
+
+  init(WebgpuDeviceHost device) {
+    this.device = device;
+    device._drawCommands.add(this as JsValue);
+  }
+
+  // Allocates the records of `maxCount` sub-draws and their storage buffer, unless the size is unchanged.
+  void allocate(int maxCount) {
+    Uint32Array? current = this.gpuIndirect;
+    if (current != null && current.length == RECORD_WORDS * maxCount) return;
+    this.storage?.destroy();
+    this.count = 0;
+    Uint32Array records = new Uint32Array(RECORD_WORDS * maxCount);
+    this.gpuIndirect = records;
+    this.gpuIndirectSigned = new Int32Array(records.buffer);
+    StorageBuffer buffer = new StorageBuffer(this.device as JsValue, records.byteLength, BUFFERUSAGE_INDIRECT | BUFFERUSAGE_COPY_DST);
+    IndirectStorage storage = buffer as JsValue as IndirectStorage;
+    storage.name = "WebgpuDrawCommands.indirectStorage";
+    this.storage = storage;
+  }
+
+  // Writes the record of draw `i`.
+  void add(int i, int indexOrVertexCount, int instanceCount, int firstIndexOrVertex, int baseVertex = 0,
+           int firstInstance = 0) {
+    Uint32Array records = this.gpuIndirect as Uint32Array;
+    int o = i * RECORD_WORDS;
+    records[o] = indexOrVertexCount;
+    records[o + 1] = instanceCount;
+    records[o + 2] = firstIndexOrVertex;
+    (this.gpuIndirectSigned as Int32Array)[o + 3] = baseVertex;
+    records[o + 4] = firstInstance;
+  }
+
+  // Uploads the records of the first `count` draws.
+  void update(int count) {
+    this.count = count;
+    IndirectStorage? storage = this.storage;
+    if (storage != null && count > 0) storage.write(0, this.gpuIndirect as Uint32Array, 0, count * RECORD_WORDS);
+  }
+
+  // Total primitives of the first `count` draws, each sub-draw counted on its own so strip overhead and incomplete
+  // list primitives are handled per instance (profiler statistics).
+  float getPrimitiveCount(int count, int type) {
+    float totalPrimitives = 0.0;
+    Uint32Array? records = this.gpuIndirect;
+    if (records != null && count > 0) {
+      for (int d = 0; d < count; d++) {
+        int offset = d * RECORD_WORDS;
+        totalPrimitives += float(getPrimitiveCount(type, records[offset])) * float(records[offset + 1]);
+      }
+    }
+    return totalPrimitives;
+  }
+
+  // The storage buffer is recreated empty; the CPU-authored records are uploaded again.
+  void restoreContext() {
+    this.update(this.count);
+  }
+
+  void destroy() {
+    this.device._drawCommands.delete(this as JsValue);
+    this.storage?.destroy();
+    this.storage = null;
+  }
+}
+export constructor WebgpuDrawCommands;

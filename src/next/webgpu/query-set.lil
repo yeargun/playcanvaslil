@@ -1,0 +1,158 @@
+// Port of src/platform/graphics/webgpu/webgpu-query-set.js (playcanvas v2.24.3).
+// A GPUQuerySet of timestamp or occlusion queries; results are copied back through pooled staging buffers so
+// reading them never blocks. Timestamps are 64-bit nanoseconds; they are read as (high, low) int32 halves and their
+// differences are formed exactly, so no BigInt is created per pass.
+import {
+  GPU_BUFFER_USAGE_COPY_DST, GPU_BUFFER_USAGE_COPY_SRC, GPU_BUFFER_USAGE_MAP_READ, GPU_BUFFER_USAGE_QUERY_RESOLVE,
+  GPU_BUFFER_USAGE_STORAGE, GPU_MAP_MODE_READ, GpuBuffer, GpuQuerySet, WebgpuDeviceHost, setGpuLabel
+} from "./gpu-host.lil";
+
+export enum QueryKind: int { Timestamp = 0, Occlusion = 1 }
+
+// GPUQueryType of each kind, and the labels of their query sets.
+const string[] queryTypes = ["timestamp", "occlusion"];
+const string[] querySetLabels = ["QuerySet-Timestamp", "QuerySet-Occlusion"];
+
+const float NANOSECONDS_TO_MS = 0.000001;
+
+int bytesPerQuery(QueryKind kind) {
+  return match (kind) {
+    QueryKind.Timestamp => 8,
+    QueryKind.Occlusion => 4
+  };
+}
+
+// Whether the 64-bit value (hiA, loA) is less than (hiB, loB): signed high words, unsigned low words.
+bool lessThan(int hiA, int loA, int hiB, int loB) {
+  return hiA < hiB || (hiA == hiB && (loA >>> 0) < (loB >>> 0));
+}
+
+// The 64-bit difference (hiA, loA) - (hiB, loB) as the nearest double, as Number(a - b) of the BigInts. Both terms
+// are exact doubles, so the one rounding of their sum is the correct one.
+float difference(int hiA, int loA, int hiB, int loB) {
+  return (float(hiA) - float(hiB)) * 4294967296.0 + (float(loA >>> 0) - float(loB >>> 0));
+}
+
+export class WebgpuQuerySet {
+  WebgpuDeviceHost device;
+  int capacity;
+  int bytesPerSlot;
+  GpuQuerySet? querySet;
+  // GPU buffer the query results are resolved to.
+  GpuBuffer? queryBuffer;
+  GpuBuffer[]? stagingBuffers = [];
+  GpuBuffer? activeStagingBuffer = null;
+
+  init(WebgpuDeviceHost device, bool isTimestamp, int capacity) {
+    QueryKind kind = if (isTimestamp) { QueryKind.Timestamp } else { QueryKind.Occlusion };
+    this.device = device;
+    this.capacity = capacity;
+    this.bytesPerSlot = bytesPerQuery(kind);
+
+    GpuQuerySet querySet = device.wgpu.createQuerySet(object { type: queryTypes[kind.abi], count: capacity });
+    setGpuLabel(querySet as JsValue, querySetLabels[kind.abi]);
+    this.querySet = querySet;
+
+    GpuBuffer queryBuffer = device.wgpu.createBuffer(object {
+      size: this.bytesPerSlot * capacity,
+      usage: GPU_BUFFER_USAGE_QUERY_RESOLVE | GPU_BUFFER_USAGE_STORAGE | GPU_BUFFER_USAGE_COPY_SRC | GPU_BUFFER_USAGE_COPY_DST
+    });
+    setGpuLabel(queryBuffer as JsValue, "QueryGpuBuffer");
+    this.queryBuffer = queryBuffer;
+  }
+
+  void destroy() {
+    this.device.deferDestroy(this.querySet as JsValue);
+    this.querySet = null;
+    this.device.deferDestroy(this.queryBuffer as JsValue);
+    this.queryBuffer = null;
+    this.activeStagingBuffer = null;
+    GpuBuffer[]? pool = this.stagingBuffers;
+    if (pool != null) {
+      for (int i = 0; i < pool.length; i++) pool[i].destroy();
+    }
+    this.stagingBuffers = null;
+  }
+
+  GpuBuffer getStagingBuffer() {
+    GpuBuffer? pooled = (this.stagingBuffers as GpuBuffer[]).pop();
+    if (pooled != null) return pooled;
+    GpuBuffer stagingBuffer = this.device.wgpu.createBuffer(object {
+      size: (this.queryBuffer as GpuBuffer).size,
+      usage: GPU_BUFFER_USAGE_COPY_DST | GPU_BUFFER_USAGE_MAP_READ
+    });
+    setGpuLabel(stagingBuffer as JsValue, "QueryStagingBuffer");
+    return stagingBuffer;
+  }
+
+  // Resolves `count` queries to the GPU buffer and copies them to a staging buffer.
+  void resolve(int count) {
+    auto commandEncoder = this.device.getCommandEncoder();
+    GpuQuerySet querySet = this.querySet as GpuQuerySet;
+    GpuBuffer queryBuffer = this.queryBuffer as GpuBuffer;
+    commandEncoder.resolveQuerySet(querySet, 0, count, queryBuffer, 0);
+
+    GpuBuffer activeStagingBuffer = this.getStagingBuffer();
+    this.activeStagingBuffer = activeStagingBuffer;
+    commandEncoder.copyBufferToBuffer(queryBuffer, 0, activeStagingBuffer, 0, this.bytesPerSlot * count);
+  }
+
+  // The per-pass durations and the frame time in ms of the last resolved `count` timestamp pairs, or null when
+  // the staging buffer cannot be mapped (the device was lost).
+  async JsValue request(int count, int renderVersion) {
+    GpuBuffer stagingBuffer = this.activeStagingBuffer as GpuBuffer;
+    this.activeStagingBuffer = null;
+
+    bool mapped = await this.device.mapBufferAsync(stagingBuffer, GPU_MAP_MODE_READ);
+    if (!mapped) {
+      stagingBuffer.destroy();
+      return null;
+    }
+
+    // Valid until the staging buffer is unmapped. Word 2k is the low half of timestamp k, 2k + 1 its high half.
+    Int32Array words = new Int32Array(stagingBuffer.getMappedRange());
+
+    // Durations are clamped to be non-negative: some GPUs report the begin and end of a pass slightly out of
+    // order. The frame time is the span from the earliest to the latest timestamp across all passes, not the sum
+    // of the durations, as passes overlap on tile-based and other pipelined GPUs.
+    float[] timings = [];
+    int minHi = 0;
+    int minLo = 0;
+    int maxHi = 0;
+    int maxLo = 0;
+    for (int i = 0; i < count; i++) {
+      int beginLo = words[i * 4];
+      int beginHi = words[i * 4 + 1];
+      int endLo = words[i * 4 + 2];
+      int endHi = words[i * 4 + 3];
+
+      float duration = difference(endHi, endLo, beginHi, beginLo) * NANOSECONDS_TO_MS;
+      timings.push(if (duration > 0.0) { duration } else { 0.0 });
+
+      if (i == 0 || lessThan(beginHi, beginLo, minHi, minLo)) {
+        minHi = beginHi;
+        minLo = beginLo;
+      }
+      if (lessThan(endHi, endLo, minHi, minLo)) {
+        minHi = endHi;
+        minLo = endLo;
+      }
+      if (i == 0 || lessThan(maxHi, maxLo, endHi, endLo)) {
+        maxHi = endHi;
+        maxLo = endLo;
+      }
+      if (lessThan(maxHi, maxLo, beginHi, beginLo)) {
+        maxHi = beginHi;
+        maxLo = beginLo;
+      }
+    }
+    float frameTime = if (count > 0) { difference(maxHi, maxLo, minHi, minLo) * NANOSECONDS_TO_MS } else { 0.0 };
+
+    stagingBuffer.unmap();
+    GpuBuffer[]? pool = this.stagingBuffers;
+    if (pool != null) pool.push(stagingBuffer);
+
+    return object { renderVersion: renderVersion, timings: timings, frameTime: frameTime };
+  }
+}
+export constructor WebgpuQuerySet;
