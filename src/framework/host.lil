@@ -4,6 +4,8 @@ export extern JsValue Array;
 export extern float Infinity;
 export extern bool Boolean(JsValue value);
 export extern bool isFinite(float value);
+export extern class NumberHost { bool isInteger(JsValue value); }
+export extern NumberHost Number;
 
 // Installs a read-only prototype accessor, as an upstream class body `get name() {}` does.
 export void getter<T, V>(JsValue cls, string key, func(this: T)->V get) {

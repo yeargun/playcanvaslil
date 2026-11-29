@@ -29,6 +29,13 @@ export constructor AnimEvaluator;
 import { getLang, replaceLang, findAvailableLocale, getPluralFn } from "./i18n/utils.lil";
 export { getLang, replaceLang, findAvailableLocale, getPluralFn };
 
+// anim/state-graph and anim/binder (public)
+import { AnimStateGraph } from "./anim/state-graph/anim-state-graph.lil";
+import { AnimBinder } from "./anim/binder/anim-binder.lil";
+export { AnimStateGraph, AnimBinder };
+export constructor AnimStateGraph;
+export constructor AnimBinder;
+
 // anim/controller. The nodes and transitions are internal upstream (tests import them by path).
 // anim-state.lil first: it imports the node classes, which import it back, and must be entered first so that
 // AnimNode evaluates before the trees that extend it.

@@ -2,9 +2,8 @@
 // (https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html); each language maps
 // to one PluralRule and pluralIndex evaluates it. getPluralFn keeps upstream's function-returning API.
 import { DEFAULT_LOCALE } from "../../constants/i18n.lil";
+import { Number } from "../host.lil";
 
-extern class NumberHost { bool isInteger(float value); }
-extern NumberHost Number;
 
 export enum PluralRule: int {
     Other = 0,          // ja, ko, th, vi, zh, id: one form
