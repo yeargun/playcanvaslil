@@ -119,13 +119,12 @@ JsValue argAt(JsValue[] args, int i) {
 
 export sealed class InputSource extends InputFrame {
   // The attached HTMLElement, or null.
-  JsValue _element;
+  JsValue _element = null;
   EventHandler _events;
 
   // Upstream has no constructor (length 0); the data is InputFrame's.
   init(JsValue data = undefined) {
     super(data);
-    this._element = null;
     this._events = new EventHandler();
   }
 

@@ -12,7 +12,12 @@ import { BlendState } from "../../graphics/blend-state.lil";
 import { DepthState } from "../../graphics/depth-state.lil";
 import { VertexFormat } from "../../graphics/vertex-format.lil";
 import { GraphNode } from "../../scene/graph-node.lil";
-import { IndexBuffer, Mesh, MeshInstance, ShaderMaterial, VertexBuffer } from "../host/upstream.lil";
+import { IndexBuffer } from "../../graphics/index-buffer.lil";
+import { VertexBuffer } from "../../graphics/vertex-buffer.lil";
+import { Mesh } from "../../scene/mesh.lil";
+import { ShaderMaterial } from "../../shaderlib/shader-material.lil";
+// Not native yet (scene lane, `scene/mesh-instance.js`): mini-stats stays out of the lane barrel until it is.
+import { MeshInstance } from "../../scene/mesh-instance.lil";
 import { Graph } from "./graph.lil";
 
 // The fragment shader's branch per quad (the vertex position's z): solid color, atlas text, graph history.

@@ -1,23 +1,24 @@
 // Lane barrel: every public name of the extras lane (upstream extras/, platform/input, sound, net, deprecated).
 // Only names upstream src/index.js exports; internals (Listener, GamePad, ...) are imported from their modules.
 // Constants are exported by the package entry from src/constants.
-// voxel/ and mini-stats/ are ported but stay out of the barrel until the entry evaluates foreign (upstream) modules
-// before native initializers (compiler gap 18; integrator request 9).
+// mini-stats/ is ported but stays out of the barrel until the scene lane's MeshInstance is native (an upstream copy
+// drags a second Mesh/Material closure into the package).
 import {
   KeyboardEvent, Keyboard, MouseEvent, Mouse,
   getTouchTargetCoords, Touch, TouchEvent, TouchDevice,
   GamePads, GamePad, GamePadButton, Controller
 } from "./input/index.lil";
 import { Sound, SoundManager, SoundInstance, SoundInstance3d } from "./sound/index.lil";
-// Internal upstream names (exported by their module, not by index.js) that upstream code or tests still import from
-// a redirected module: `getFetchCredentials` (bundle/ply/sog loaders) and `GamePad`, `GamePadButton`
-// (game-pads.test). They are published until the package has an internal-export channel, so one copy exists.
+// Internal upstream names (exported by their module, not by index.js) that upstream code or tests import from a
+// redirected module: `getFetchCredentials` (bundle/ply/sog loaders) and `GamePad`, `GamePadButton` (game-pads.test).
+// The package entry keeps them out; the test entry serves them, so one copy exists.
 import { Http, http, getFetchCredentials } from "./net/index.lil";
 import {
   InputDelta, InputFrame, InputSource, InputConsumer, InputController, Pose,
   KeyboardMouseSource, MultiTouchSource, SingleGestureSource, DualGestureSource, GamepadSource,
   FlyController, FocusController, OrbitController
 } from "./xinput/index.lil";
+import { VoxelOccupancy } from "./voxel/index.lil";
 
 export {
   KeyboardEvent, Keyboard, MouseEvent, Mouse,
@@ -27,7 +28,8 @@ export {
   Http, http, getFetchCredentials,
   InputDelta, InputFrame, InputSource, InputConsumer, InputController, Pose,
   KeyboardMouseSource, MultiTouchSource, SingleGestureSource, DualGestureSource, GamepadSource,
-  FlyController, FocusController, OrbitController
+  FlyController, FocusController, OrbitController,
+  VoxelOccupancy
 };
 export constructor KeyboardEvent;
 export constructor Keyboard;
@@ -59,3 +61,4 @@ export constructor GamepadSource;
 export constructor FlyController;
 export constructor FocusController;
 export constructor OrbitController;
+export constructor VoxelOccupancy;

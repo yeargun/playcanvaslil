@@ -7,9 +7,7 @@
 // (child mask in the top 8 bits, the index of its first child in the low 24). The queries are scalar loops over
 // those words; the ray walk keeps upstream's float operation order, so its hits are bit-exact.
 
-// First: the upstream Texture module is foreign and evaluates before every source initializer. Its one extern
-// declaration is the scene lane bridge's.
-import { Texture } from "../../scene/upstream.lil";
+import { Texture } from "../../graphics/texture.lil";
 import { debugAssert, debugWarn } from "../../core/debug.lil";
 import { Vec3 } from "../../core/math/vec3.lil";
 import { BoundingBox } from "../../core/shape/bounding-box.lil";
@@ -100,7 +98,7 @@ debug void checkVolumeSize(VoxelOccupancy self, JsValue device) {
     " blocks exceeds the volume texture size limit of " + device.maxVolumeSize + ".");
 }
 
-debug void checkTextureDevice(JsValue texture, JsValue device) {
+debug void checkTextureDevice(Texture texture, JsValue device) {
   debugAssert(texture.device === device, "VoxelOccupancy#getTexture: the texture was created for another graphics device.");
 }
 
@@ -180,8 +178,8 @@ export class VoxelOccupancy {
   int _nbx;
   int _nby;
   int _nbz;
-  // The texture of the voxels, created on request (an upstream `Texture`, or null).
-  JsValue _texture;
+  // The texture of the voxels, created on request.
+  Texture? _texture;
 
   init(JsValue metadata, JsValue data) {
     checkVersion(metadata.version);
@@ -225,7 +223,7 @@ export class VoxelOccupancy {
 
   // Frees the texture of the voxels.
   void destroy() {
-    JsValue texture = this._texture;
+    Texture? texture = this._texture;
     if (texture != null) {
       JsValue device = texture.device;
       if (device != null) {
@@ -433,36 +431,42 @@ export class VoxelOccupancy {
   // The volume texture of the voxels (PIXELFORMAT_RG32U, a texel of two mask words per block), created on the
   // first call and owned by the VoxelOccupancy. It is written again from the octree when the device is restored.
   JsValue getTexture(JsValue device) {
-    if (this._texture == null) {
-      checkVolumeSize(this, device);
-      this._texture = new Texture(device, object {
-        name: "VoxelOccupancy",
-        width: this._nbx,
-        height: this._nby,
-        depth: this._nbz,
-        volume: true,
-        format: PIXELFORMAT_RG32U,
-        mipmaps: false,
-        minFilter: FILTER_NEAREST,
-        magFilter: FILTER_NEAREST,
-        addressU: ADDRESS_CLAMP_TO_EDGE,
-        addressV: ADDRESS_CLAMP_TO_EDGE,
-        addressW: ADDRESS_CLAMP_TO_EDGE
-      });
-      this._uploadTexture();
-
-      // The texture loses its content with the device. The handler is the prototype method, as upstream, so
-      // `destroy` removes the same function.
-      device.on("devicerestored", (this as JsValue)._uploadTexture, this as JsValue);
+    Texture? existing = this._texture;
+    if (existing != null) {
+      checkTextureDevice(existing, device);
+      return existing as JsValue;
     }
+    checkVolumeSize(this, device);
+    Texture texture = new Texture(device, object {
+      name: "VoxelOccupancy",
+      width: this._nbx,
+      height: this._nby,
+      depth: this._nbz,
+      volume: true,
+      format: PIXELFORMAT_RG32U,
+      mipmaps: false,
+      minFilter: FILTER_NEAREST,
+      magFilter: FILTER_NEAREST,
+      addressU: ADDRESS_CLAMP_TO_EDGE,
+      addressV: ADDRESS_CLAMP_TO_EDGE,
+      addressW: ADDRESS_CLAMP_TO_EDGE
+    });
+    this._texture = texture;
+    this._uploadTexture();
 
-    checkTextureDevice(this._texture, device);
-    return this._texture;
+    // The texture loses its content with the device. The handler is the prototype method, as upstream, so
+    // `destroy` removes the same function.
+    device.on("devicerestored", (this as JsValue)._uploadTexture, this as JsValue);
+    checkTextureDevice(texture, device);
+    return texture as JsValue;
   }
 
   // Writes the voxels to the texture, which releases its full grid of blocks once uploaded.
   void _uploadTexture() {
-    JsValue texture = this._texture;
+    Texture? texture = this._texture;
+    if (texture == null) {
+      return;
+    }
     Uint32Array blocks = texture.lock() as Uint32Array;
     blocks.fill(0);
     // Dispatched through the instance, as upstream: `_decodeBlocks` may be replaced on it (the upstream test spies

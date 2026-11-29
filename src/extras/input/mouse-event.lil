@@ -11,10 +11,10 @@ export bool isMousePointerLocked() {
 }
 
 export class MouseEvent {
-  float x;
-  float y;
-  float dx;
-  float dy;
+  float x = 0;
+  float y = 0;
+  float dx = 0;
+  float dy = 0;
   int button;
   JsValue buttons;
   int wheelDelta;
@@ -26,10 +26,6 @@ export class MouseEvent {
   JsValue event;
 
   init(Mouse mouse, JsValue event) {
-    this.x = 0;
-    this.y = 0;
-    this.dx = 0;
-    this.dy = 0;
     this.button = MouseButton.None.abi;
     this.buttons = undefined;
     this.wheelDelta = 0;

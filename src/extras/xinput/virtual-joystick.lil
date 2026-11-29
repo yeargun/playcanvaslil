@@ -8,13 +8,12 @@ import { Vec2 } from "../../core/math/vec2.lil";
 Vec2 v = new Vec2(0.0, 0.0);
 
 export class VirtualJoystick {
-  float _range;
+  float _range = 70.0;
   Vec2 _position;
   Vec2 _value;
 
   // `options` is upstream's `{ range } = {}`: an absent object reads as `{}`, a `null` one throws.
   init(JsValue options = undefined) {
-    this._range = 70.0;
     this._position = new Vec2(0.0, 0.0);
     this._value = new Vec2(0.0, 0.0);
     JsValue opts = if (options === undefined) { object {} } else { options };

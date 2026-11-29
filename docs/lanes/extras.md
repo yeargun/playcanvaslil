@@ -300,20 +300,8 @@ code or tests still import from a redirected module (`getFetchCredentials`, `Gam
 5. **Test port**: `upstream/engine/test/fixtures.mjs` listens on the fixed port 3210, so two lanes' mocha runs on this
    machine collide (`EADDRINUSE`, no report). `scripts/lanes/extras/test-lane.mjs` waits and retries. A shared fix
    (a loader-level port override, or one test lock like the compiler lock) belongs in the integrator's runner.
-6. **Internal-export channel (now blocking 5 upstream tests).** Since `main` `0e1b649` the package entry keeps a
-   barrel's non-public names out (`lane-entry.mjs`), and the redirect loader falls back to the upstream original for
-   them. For these three that gives two copies of one state, so with this lane redirected 5 tests differ from the
-   baseline (4769 passed / 5 failed / 44 pending, round 4):
-   - `GamePad`, `GamePadButton` (game-pads.test imports them next to `GamePads`): upstream's `GamePad` is not the
-     class the build's `GamePads.poll()` creates, so `instanceOf(GamePad)` fails (`GamePads #poll returns one
-     GamePad per connected device...`).
-   - `getFetchCredentials` (net/http.js; read by the bundle handler and the ply/sog parsers): upstream's copy reads
-     upstream's `http.withCredentials`, while the tests set the build's (`BundleHandler fetches the bundle with
-     credentials enabled`, `PlyParser streams with credentials...`, `SogParser SogBundleParser streams...`,
-     `Http #withCredentials maps to the fetch credentials mode...`).
-   Please add a channel the loader reads for internal names of redirected files (e.g. a second entry
-   `src/internal.lil` generated from the barrels' non-public names, or a `__internal` namespace export), so the
-   package surface stays exactly upstream's and these come from the build. The lane barrel keeps exporting them.
+6. ~~Internal-export channel~~ (done on `main`: the test entry `src/playcanvaslil-internal.lil`; with it the 5 tests
+   that differed in round 4 pass, round 5: 4818 / 4774 passed / 0 failed / 44 pending, same as upstream).
 7. **Lane builds and external upstream imports.** `.tmp/lanes/<lane>.mjs` imports unconverted upstream files as
    `../upstream/engine/src/...` (paths written for `dist/`), which from `.tmp/lanes/` resolve to
    `.tmp/upstream/...`: `node scripts/test-upstream.mjs --lane extras` fails with "mocha produced no report"
@@ -326,16 +314,19 @@ code or tests still import from a redirected module (`getFetchCredentials`, `Gam
    behaviour); input never prints, but `SoundInstance3d#velocity is not implemented.` still prints from the lane.
    Which one is the contract? If release, `debugWarn` and friends should compile to nothing in published builds.
 
-9. **Foreign modules first in the entry (compiler gap 18; blocks voxel + mini-stats).** `VoxelOccupancy` needs
-   upstream `Texture` (`src/scene/upstream.lil`), and mini-stats needs upstream `VertexBuffer`/`IndexBuffer`/`Mesh`/
-   `MeshInstance`/`ShaderMaterial` (`src/extras/host/upstream.lil`). In single-file delivery a foreign import is
-   refused once a native initializer ran first, and the entry loads `./shaderlib/upstream.lil` (native graphics)
-   before the lane block: "a foreign module must evaluate after a source initializer". Both slices are ported and
-   kept in the tree but out of `src/extras/index.lil` until the entry (or `lane-entry.mjs`) emits lanes' upstream
-   bridges before any native import. Probe builds with that one-line change: voxel 17/17 upstream tests,
-   voxel-diff 1,715,655 checks / 0 differences, raycast 2.0× faster than upstream (release). Caution from the
-   probe: loading upstream `Mesh`/`MeshInstance`/`ShaderMaterial` as a second copy made 358 element/button/anim
-   tests differ, so mini-stats needs native mesh classes (or the internal channel of request 6) before it lands.
+9. ~~Foreign modules first in the entry~~ (done: `src/externs.lil`). Voxel landed with it (round 5). Note for the
+   integrator: `lane-entry.mjs` collects `import extern` lines from **every** `.lil` under `src/`, also from modules
+   no barrel reaches. In round 5 that pulled the unwired mini-stats bridge (upstream `Mesh`/`MeshInstance`/
+   `ShaderMaterial`) into the build and 353 element/button/anim tests failed (`Vec3.toString` recursion on an
+   upstream Entity copy). The lane removed that bridge; collecting only from modules the entry reaches would avoid
+   the trap for every lane.
+10. **Bare package externs (`fflate`, USDZ exporter).** `lane-entry.mjs` rewrites every `import extern` specifier
+   relative to `src/`, so `import extern { zipSync, strToU8 } from "fflate";` would become a file path. Please keep
+   bare specifiers as they are (and keep `fflate` external in the package config). The USDZ exporter waits on this.
+11. **Mini-stats needs scene's native `MeshInstance`.** Its other dependencies are native now (`Texture`,
+   `VertexBuffer`, `IndexBuffer`, `Mesh`, `ShaderMaterial`); `render2d.lil` imports `../../scene/mesh-instance.lil`
+   and lands in the barrel when the scene lane converts `scene/mesh-instance.js`. Same for `TextureRenderer`,
+   `WideLineRenderer`, `Grid` and the gizmos.
 
 ## Compiler issues
 
@@ -399,6 +390,23 @@ With `[language] absence = "unified"` (round 2, LilScript `2a3ed25d`, effort 4) 
 function (which also calls the class without `new`), so `A.X` is undefined. Any default value triggers it; with
 `absence = "legacy"` the output is `A.X="x"`. Workaround: the lane build keeps `absence` at its default (`legacy`), as
 `lilscript.toml` does. This is how `Keyboard.EVENT_KEYDOWN` went missing.
+
+### C6. A field assigned only in the constructor gets a dead default store first (generalizes C3)
+Under `field_initialization = "explicit"`, every field without an initializer is first stored its default value,
+then the constructor's real store follows, even when nothing can read the field in between (round 5, lilc wrapper,
+effort 16):
+
+```lilscript
+export class K { bool flag; JsValue el; init(JsValue o) { this.el = null; this.flag = bool(o.flag || false); } }
+export constructor K;
+```
+emits `constructor(o){this.flag=!1;this.el=null;this.flag=!!(o.flag||!1)}`: `el`'s constant store is merged with its
+default, but `flag` keeps the dead `!1` store. Expected: one store per field (nothing can read `flag` before the real
+store). In a derived class (after `super()`) the constant stores are not merged either: `Keyboard` emitted
+`this._element=null;…this.down=new Uint8Array(0);…this._element=null;…this.down=new Uint8Array(256)`. Measured on `Keyboard` in
+round 4's size-group build: about 200 raw bytes of the lane's +246 B (gzip +198) loss against the original were
+such pairs. Workaround in the lane (round 5): constant values moved into field initializers (29 stores in 9 files);
+fields whose value needs `this` (the DOM handler lambdas) or the options keep the dead store.
 
 ### C4. Gaps noted while porting (no workaround needed, listed for the integrator)
 - No `?:`. Write `if (c) { a } else { b }` as an expression.
