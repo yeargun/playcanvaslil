@@ -35,10 +35,14 @@ sky-geometry; Skeleton/Animation without string dictionaries; GraphNode recursio
 - Differentials (all bit-exact): geometry 227 configs / 213,464 elements; GraphNode 300 programs / 8,216,285 floats;
   leaves (light-mask, clip-planes, mesh-instance-sorter, line-writer) 865,542 values; Light 300×80 / 2,778,517
   values; Skeleton+Animation 300×60 / 1,313,400 values.
-- **GraphNode bench loses on the dev build** (min over 7 alternating processes, load ~7): sync 10k all dirty
-  1.06, 100k all dirty 1.22, 100k 1% dirty 1.83, rotateLocal+getPosition 1.66, chain 1.12, setPosition+Euler 1.20.
-  The dev build is unoptimized; the production-build numbers are next (see the digest), and the loss is the
-  lane's first item before more conversions.
+- GraphNode bench (`benchmarks/lanes/scene/graph-node.bench.mjs`, 7 alternating processes, load ~7), ratio
+  lane/upstream as median / min:
+  - dev build (unoptimized, the test build): loses every row (min 1.06–1.83). Not a published shape.
+  - production build, effort 4 (`--mode production`, `logical_work` raised to 4e10, 8 s): sync 10k all dirty
+    0.83 / 0.94, **100k all dirty 0.99 / 1.10**, 100k 1% dirty 0.89 / 0.92, rotateLocal+getPosition 1.00 / 0.66,
+    chain 0.85 / 0.78, setPosition+Euler 0.95 / 0.77. The 100k all-dirty minimum is the one losing number: next.
+  - the effort-16 production build of the lane test entry stops with `Candidate(Budget(WorkExhausted(Baseline)))`
+    under the package's `logical_work = 2000000000` (request 8).
 
 Round 5 (2026-11-29), finishing the interrupted round's WIP (camera, morph, batch-group, mesh-instance-sorter,
 noise-textures, fisheye-projection, lightmap-cache, area-light-luts) after merging `main` (upstream v2.24.3):
@@ -389,6 +393,10 @@ Found in round 3 (GraphNode):
    package) so upstream tests that stub `Debug.assert` see lane asserts; scene imports upstream `Debug` until then.
 7. (round 6) `scripts/test-upstream.mjs` could refuse (or warn on) an extern whose upstream closure contains a
    redirected file: it silently creates a second `GraphNode`/`Camera`/... world (see round 6 above).
+8. (round 6) The effort-16 package build exhausts `[policy.resources] logical_work = 2000000000` at the baseline
+   once the scene lane's 49 files are in (`Candidate(Budget(WorkExhausted(Baseline)))` after 4.7 s; effort 4 with
+   4e10 builds in 8 s). The published build needs a larger budget, or a compiler issue if the baseline itself
+   should fit.
 4. Done, thanks: scaffolding, shared constants, `--lane` test option with one exit code.
 
 ## Upstream moves
