@@ -1,0 +1,212 @@
+// Port of src/scene/gsplat/gsplat-resource-base.js (playcanvas v2.24.3).
+//
+// The base of the splat resources: the source data, its centers and bounds, the stream textures, the shared
+// quad mesh and the reference counts that defer destruction while placements still render the resource.
+// Subclasses supply the format, their kind and the state their shader defines read; the per-kind material
+// setup is a `match` here rather than virtual overrides (one closed set of resources, and sealed overrides
+// are compiler issue 20). Subclasses override `numSplats`, `extras` and `supportsWorkBufferGeometry` as
+// prototype accessors.
+import { defAccessor, defMethod } from "../../host.lil";
+import { debugRemoved } from "../../core/debug.lil";
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Mesh } from "../../scene/mesh.lil";
+import { GSplatFormat } from "./gsplat-format.lil";
+import { GSplatStreams } from "./gsplat-streams.lil";
+import { queueDestroy } from "./gsplat-resource-cleanup.lil";
+
+// Splats per instance of the quad mesh.
+export const int SPLAT_INSTANCE_SIZE = 128;
+
+int nextId = 0;
+
+int allocId() {
+  int id = nextId;
+  nextId++;
+  return id;
+}
+
+export enum ResourceKind: int { Base = 0, Plain = 1, Compressed = 2, Sog = 3, Container = 4 }
+
+export class GSplatResourceBase {
+  JsValue device;
+  JsValue gsplatData;
+  Float32Array? centerData = null;    // public as `centers`
+  int centersVersion = 0;
+  BoundingBox bounds;                 // public as `aabb`
+  Mesh? mesh = null;
+  int id = allocId();
+  Map<string, JsValue> workBufferRenderInfos = new Map<string, JsValue>();
+  GSplatFormat? splatFormat = null;   // public as `format`
+  GSplatStreams streams;
+  Map<string, JsValue> parameters = new Map<string, JsValue>();   // material parameters set by subclasses
+  bool antiAliasing = false;          // public as `antiAlias`
+  int refs = 0;                       // public as `refCount`
+  int meshRefs = 0;
+  ResourceKind kind = ResourceKind.Base;
+  int shBands = 0;                    // GSplatResource: the data's SH bands at construction
+  string[] blindDefines = [];         // GSplatSogResource: a define per blind field
+  string[] borrowedTextures = [];     // GSplatSogResource: stream textures the data owns
+
+  init(JsValue device, JsValue gsplatData, JsValue options = undefined) {
+    this.device = device;
+    this.gsplatData = gsplatData;
+    this.streams = new GSplatStreams(device);
+    bool prepareCenters = options === undefined || options.prepareCenters !== false;
+    this.centerData = if (prepareCenters) { gsplatData.getCenters() as Float32Array? } else { null };
+    this.bounds = new BoundingBox();
+    gsplatData.calcAabb(this.bounds);
+  }
+
+  // Destroys the resource now, or once no placement references it.
+  void destroy() {
+    if (this.refs > 0) {
+      queueDestroy(this.device, this);
+      return;
+    }
+    this.actualDestroy();
+  }
+
+  void actualDestroy() {
+    Map<string, JsValue> textures = this.streams.textures;
+    for (string name of this.borrowedTextures) {
+      textures.delete(name);
+    }
+    if (this.kind == ResourceKind.Sog) {
+      this.gsplatData.destroy();
+    }
+    this.streams.destroy();
+    Mesh? mesh = this.mesh;
+    if (mesh != null) mesh.destroy();
+    for (string key, JsValue info of this.workBufferRenderInfos) {
+      info.destroy();
+    }
+    this.workBufferRenderInfos.clear();
+  }
+
+  void incRefCount() {
+    this.refs++;
+  }
+
+  void decRefCount() {
+    this.refs--;
+  }
+
+  // Creates the quad mesh on first use; `releaseMesh` drops it after the last user.
+  void ensureMesh() {
+    if (this.mesh == null) {
+      Mesh mesh = createMesh(this.device);
+      mesh._aabb.copy(this.bounds);
+      this.mesh = mesh;
+    }
+    this.meshRefs++;
+  }
+
+  void releaseMesh() {
+    this.meshRefs--;
+    if (this.meshRefs < 1) {
+      this.mesh = null;   // mesh instances destroy the mesh when their ref count reaches zero
+    }
+  }
+
+  JsValue getTexture(string name) {
+    return this.streams.getTexture(name) ?? null;
+  }
+
+  void configureMaterial(JsValue material, JsValue workBufferModifier = undefined,
+                         JsValue formatDeclarations = undefined) {
+    this.configureMaterialDefines(material.defines);
+    this.streams.syncWithFormat(this.splatFormat);
+    JsValue chunks = shaderChunks(this.device, material);
+    chunks.set("gsplatDeclarationsVS", formatDeclarations);
+    GSplatFormat? format = this.splatFormat;
+    if (format != null) chunks.set("gsplatReadVS", format.getReadCode());
+    if (workBufferModifier != null && workBufferModifier.code.truthy()) {
+      chunks.set("gsplatModifyVS", workBufferModifier.code);
+    }
+    for (string name, JsValue texture of this.streams.textures) {
+      material.setParameter(name, texture);
+    }
+    for (string name, JsValue value of this.parameters) {
+      material.setParameter(name, value);
+    }
+    Vec2 size = this.streams.dimensions;
+    if (size.x > 0.0) {
+      material.setParameter("splatTextureSize", size.x);
+    }
+    if (this.kind == ResourceKind.Container) {
+      // the container reads its user-defined streams
+      GSplatFormat containerFormat = this.splatFormat as JsValue as GSplatFormat;
+      chunks.set("gsplatContainerDeclarationsVS", containerFormat.getInputDeclarations());
+      chunks.set("gsplatDeclarationsVS", "#include \"gsplatContainerDeclVS\"");
+      chunks.set("gsplatReadVS", containerFormat.getReadCode());
+    }
+  }
+
+  void configureMaterialDefines(JsValue defines) {
+    ResourceKind kind = this.kind;
+    if (kind == ResourceKind.Base) return;
+    defines.set("SH_BANDS", match (kind) {
+      ResourceKind.Plain => this.shBands as JsValue,
+      ResourceKind.Compressed => if (this.streams.textures.has("shTexture0")) { 3 as JsValue } else { 0 as JsValue },
+      ResourceKind.Sog => this.gsplatData.shBands,
+      _ => "0" as JsValue
+    });
+    if (kind == ResourceKind.Sog) {
+      defines.set("SOG_VERSION", this.gsplatData.meta.version ?? 1);
+      for (string define of this.blindDefines) {
+        defines.set(define, "");
+      }
+    }
+  }
+
+  void instantiate() {
+    debugRemoved("GSplatResource.instantiate is removed. Use gsplat component instead");
+  }
+}
+export constructor GSplatResourceBase;
+
+// The material's shader chunk map for the device's shader language.
+export JsValue shaderChunks(JsValue device, JsValue material) {
+  return if (device.isWebGPU.truthy()) { material.shaderChunks.wgsl } else { material.shaderChunks.glsl };
+}
+
+// The quad mesh: SPLAT_INSTANCE_SIZE quads, quad i at z = i.
+export Mesh createMesh(JsValue device) {
+  Float32Array positions = new Float32Array(12 * SPLAT_INSTANCE_SIZE);
+  Uint32Array indices = new Uint32Array(6 * SPLAT_INSTANCE_SIZE);
+  for (int i = 0; i < SPLAT_INSTANCE_SIZE; ++i) {
+    int p = i * 12;
+    float z = float(i);
+    positions[p] = -1.0; positions[p + 1] = -1.0; positions[p + 2] = z;
+    positions[p + 3] = 1.0; positions[p + 4] = -1.0; positions[p + 5] = z;
+    positions[p + 6] = 1.0; positions[p + 7] = 1.0; positions[p + 8] = z;
+    positions[p + 9] = -1.0; positions[p + 10] = 1.0; positions[p + 11] = z;
+    int b = i * 4;
+    int q = i * 6;
+    indices[q] = b; indices[q + 1] = b + 1; indices[q + 2] = b + 2;
+    indices[q + 3] = b; indices[q + 4] = b + 2; indices[q + 5] = b + 3;
+  }
+  Mesh mesh = new Mesh(device);
+  mesh.setPositions(positions as JsValue, 3);
+  mesh.setIndices(indices as JsValue);
+  mesh.update();
+  return mesh;
+}
+
+JsValue baseCtor = GSplatResourceBase as JsValue;
+JsValue baseProto = baseCtor.prototype;
+defMethod(baseCtor, "createMesh", createMesh);
+defAccessor(baseCtor, "instanceSize", () => SPLAT_INSTANCE_SIZE);
+defAccessor(baseProto, "centers", (this GSplatResourceBase self) => self.centerData,
+  (this GSplatResourceBase self, JsValue value) => { self.centerData = value as Float32Array?; });
+defAccessor(baseProto, "hasCenters", (this GSplatResourceBase self) => self.centerData != null);
+defAccessor(baseProto, "refCount", (this GSplatResourceBase self) => self.refs);
+defAccessor(baseProto, "supportsWorkBufferGeometry", (this GSplatResourceBase self) => false);
+defAccessor(baseProto, "extras", (this GSplatResourceBase self) => undefined);
+defAccessor(baseProto, "numSplats", (this GSplatResourceBase self) => self.gsplatData.numSplats);
+defAccessor(baseProto, "aabb", (this GSplatResourceBase self) => self.bounds);
+defAccessor(baseProto, "antiAlias", (this GSplatResourceBase self) => self.antiAliasing,
+  (this GSplatResourceBase self, bool value) => { self.antiAliasing = value; });
+defAccessor(baseProto, "format", (this GSplatResourceBase self) => self.splatFormat);
+defAccessor(baseProto, "textureDimensions", (this GSplatResourceBase self) => self.streams.dimensions);

@@ -1,8 +1,8 @@
 {
- "measuredAt": "2026-11-29T22:07:51.384Z",
+ "measuredAt": "2026-11-29T22:58:03.826Z",
  "upstream": "playcanvas@2.24.3",
  "revision": "2e89103f4",
- "entry": "export { 1141 names of dist/playcanvaslil.mjs } from src/index.js",
+ "entry": "export { 1155 names of dist/playcanvaslil.mjs } from src/index.js",
  "target": "es2022",
  "names": [
   "ABSOLUTE_URL",
@@ -81,7 +81,11 @@
   "Animation",
   "AnimationKey",
   "AnimationNode",
+  "AppOptions",
   "Asset",
+  "AssetListLoader",
+  "AssetReference",
+  "AssetRegistry",
   "AudioListenerComponent",
   "AudioListenerComponentSystem",
   "BAKE_COLOR",
@@ -209,6 +213,7 @@
   "Camera",
   "CameraComponent",
   "CameraComponentSystem",
+  "CanvasFont",
   "CapsuleGeometry",
   "ChunkUtils",
   "CircleGeometry",
@@ -351,7 +356,15 @@
   "GSPLAT_SHADOW",
   "GSPLAT_STREAM_INSTANCE",
   "GSPLAT_STREAM_RESOURCE",
+  "GSplatCompressedResource",
+  "GSplatContainer",
   "GSplatData",
+  "GSplatFormat",
+  "GSplatOctreeResource",
+  "GSplatResource",
+  "GSplatResourceBase",
+  "GSplatSogData",
+  "GSplatSogResource",
   "GamePads",
   "GamepadSource",
   "Geometry",
@@ -509,6 +522,7 @@
   "LightingParams",
   "LitMaterial",
   "LitShaderOptions",
+  "LocalizedAsset",
   "MASK_AFFECT_DYNAMIC",
   "MASK_AFFECT_LIGHTMAPPED",
   "MASK_AFFECT_RUNTIME",
@@ -1151,7 +1165,9 @@
  "externals": [
   "src/scene/graphics/frame-pass-color-grab.js",
   "src/scene/graphics/frame-pass-depth-grab.js",
+  "src/scene/graphics/quad-render.js",
   "src/scene/graphics/render-pass-shader-quad.js",
+  "src/scene/gsplat/gsplat-sort-worker.js",
   "src/scene/renderer/view-textures.js"
  ],
  "transforms": "upstream release pipeline (jscc rel, strip 26 Debug functions, shader chunk compaction, doc-comment strip)",
@@ -1163,13 +1179,13 @@
    "version": "vite 8.3.8",
    "artifact": "comparison/original-package/vite.mjs",
    "sizes": {
-    "raw": 847276,
-    "gzip9": 219795,
-    "brotli11": 180486
+    "raw": 899052,
+    "gzip9": 235009,
+    "brotli11": 193292
    },
-   "sha256": "191727c6ce205208124b456194a7477c2bbf7f75da4e6160f9f3bae2be66b418",
-   "buildSeconds": 0.261,
-   "exports": 1141,
+   "sha256": "c4d6a67eeba406e04a92ea6399368cae06bb6654573e5b49dc5db8233671cf6e",
+   "buildSeconds": 0.301,
+   "exports": 1155,
    "missingExports": []
   },
   {
@@ -1178,13 +1194,13 @@
    "version": "rolldown 1.3.3",
    "artifact": "comparison/original-package/rolldown.mjs",
    "sizes": {
-    "raw": 845745,
-    "gzip9": 218346,
-    "brotli11": 179601
+    "raw": 898062,
+    "gzip9": 233578,
+    "brotli11": 192313
    },
-   "sha256": "dedfab5f38ec4581c56cd9a6be88a4c7758068cf473ea96a725f20d416f975f1",
-   "buildSeconds": 0.223,
-   "exports": 1141,
+   "sha256": "e17d7d1784134f7d57680ec9a7936414a9e212bf8facf00f474ead46b1d3096c",
+   "buildSeconds": 0.273,
+   "exports": 1155,
    "missingExports": []
   },
   {
@@ -1193,13 +1209,13 @@
    "version": "esbuild 0.28.2",
    "artifact": "comparison/original-package/esbuild.mjs",
    "sizes": {
-    "raw": 849125,
-    "gzip9": 223286,
-    "brotli11": 183794
+    "raw": 901416,
+    "gzip9": 239271,
+    "brotli11": 196932
    },
-   "sha256": "c5feae7f82a6b96eb13d0fa5db0a01319529ca3d319dbffb2032bf09ffabe578",
-   "buildSeconds": 0.303,
-   "exports": 1141,
+   "sha256": "0ed7b6b708c7ec06837003353bdbea88abbc33c8c050de301a37d5a9aee7297e",
+   "buildSeconds": 0.693,
+   "exports": 1155,
    "missingExports": []
   },
   {
@@ -1208,13 +1224,13 @@
    "version": "esbuild 0.28.2 link + terser 5.51.4",
    "artifact": "comparison/original-package/terser.mjs",
    "sizes": {
-    "raw": 849962,
-    "gzip9": 219100,
-    "brotli11": 179742
+    "raw": 902669,
+    "gzip9": 234467,
+    "brotli11": 192445
    },
-   "sha256": "3c9b9a58bc4d9d76d990e250873bf42fc9ad992dbf33e35353bb3e801c1a73e6",
-   "buildSeconds": 2.871,
-   "exports": 1141,
+   "sha256": "eb07716b169bdcb58bbdbcaca7e9c78ba06e2ef37389f5a3636d03fad653b2f6",
+   "buildSeconds": 2.869,
+   "exports": 1155,
    "missingExports": []
   },
   {
@@ -1223,28 +1239,28 @@
    "version": "esbuild 0.28.2 link + oxc-minify 0.159.0",
    "artifact": "comparison/original-package/oxc.mjs",
    "sizes": {
-    "raw": 842742,
-    "gzip9": 218554,
-    "brotli11": 180069
+    "raw": 894659,
+    "gzip9": 233817,
+    "brotli11": 192826
    },
-   "sha256": "fa161af2abe90fbc44f2c265c3a571ecefb9f25f5d7357205d146e4f9d16ff39",
-   "buildSeconds": 0.247,
-   "exports": 1141,
+   "sha256": "b0aa80d0d932ca342c41a688382908e15b03e0ef52a54cec2d79ce4a755b57a8",
+   "buildSeconds": 0.271,
+   "exports": 1155,
    "missingExports": []
   }
  ],
  "best": {
   "raw": {
    "lane": "oxc",
-   "bytes": 842742
+   "bytes": 894659
   },
   "gzip9": {
    "lane": "rolldown",
-   "bytes": 218346
+   "bytes": 233578
   },
   "brotli11": {
    "lane": "rolldown",
-   "bytes": 179601
+   "bytes": 192313
   }
  }
 }

@@ -10,11 +10,12 @@
 // `__executionOrder`, safe to change while they are being looped through; destroyed scripts are only taken out of
 // `_scripts` once every loop over them has ended.
 
+import { debugError, debugWarn, debugWarnOnce } from "../../core/debug.lil";
 import { Object, TypeError, console, defAccessor } from "../../host.lil";
 import { emit } from "../../core/event-handler.lil";
 import { SortedLoopArray } from "../../core/sorted-loop-array.lil";
 import { Component } from "../component.lil";
-import { loadUpstream, upstreamDebug } from "../upstream.lil";
+import { loadUpstream } from "../upstream.lil";
 import { upstreamEntity } from "../screen/upstream-ui.lil";
 
 // Framework classes and helpers the component uses (framework lane, still upstream).
@@ -303,14 +304,14 @@ string? classScriptName(ScriptComponent component, JsValue scriptType) {
   // a `scriptName` declared on THIS class; an inherited one would belong to a base class
   bool ownScriptName = hasOwn(scriptType, "scriptName") && scriptType.scriptName.truthy();
   if (!(scriptType.prototype instanceof upstreamScriptType()) && !ownScriptName) {
-    upstreamDebug().warnOnce(`The Script class "${inferredScriptName}" must have a static "scriptName" property: \`${inferredScriptName}.scriptName = "${toLowerCamelCase(inferredScriptName)}";\`. This will be an error in future versions of PlayCanvas.`);
+    debugWarnOnce(`The Script class "${inferredScriptName}" must have a static "scriptName" property: \`${inferredScriptName}.scriptName = "${toLowerCamelCase(inferredScriptName)}";\`. This will be an error in future versions of PlayCanvas.`);
   }
 
   // an own `__name`, so this class is never confused with a base class's name
   if (!hasOwn(scriptType, "__name")) scriptType.__name = getScriptRegistryName(scriptType);
   JsValue name = scriptType.__name;
   if (!name.truthy()) {
-    upstreamDebug().error(`The script class could not be added to entity '${ownerOf(component).name}' because its name could not be resolved. Add a static "scriptName" property to the class.`);
+    debugError(`The script class could not be added to entity '${ownerOf(component).name}' because its name could not be resolved. Add a static "scriptName" property to the class.`);
     return null;
   }
   return name as string;
@@ -496,7 +497,7 @@ export class ScriptComponent extends Component {
     JsValue registry = app.scripts;
     JsValue schema = if (registry === null || registry === undefined) { undefined } else { registry.getSchema(name) };
     if (!schema.truthy()) {
-      upstreamDebug().warnOnce(`No schema exists for the script '${name}'. A schema must exist for data to be instantiated on the script.`);
+      debugWarnOnce(`No schema exists for the script '${name}'. A schema must exist for data to be instantiated on the script.`);
       return;
     }
     upstreamScriptAttributes().assignAttributesToScript(app, schema.attributes, data, script);
@@ -599,10 +600,10 @@ export class ScriptComponent extends Component {
       if (existing == null || existing.instance == null) {
         return createInstance(this, scriptType, scriptName, args, existing != null);
       }
-      upstreamDebug().warn(`script '${scriptName}' is already added to entity '${ownerOf(this).name}'`);
+      debugWarn(`script '${scriptName}' is already added to entity '${ownerOf(this).name}'`);
     } else {
       declareAwaiting(this, scriptName, args, existing != null);
-      upstreamDebug().warn(`script '${scriptName}' is not found, awaiting it to be added to registry`);
+      debugWarn(`script '${scriptName}' is not found, awaiting it to be added to registry`);
     }
     return null;
   }

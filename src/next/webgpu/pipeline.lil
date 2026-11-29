@@ -1,0 +1,68 @@
+// Port of src/platform/graphics/webgpu/webgpu-pipeline.js (playcanvas v2.24.3).
+// Base of the render and compute pipelines: the pipeline layout of a list of bind group formats.
+import { TRACEID_PIPELINELAYOUT_ALLOC } from "../../constants/core.lil";
+import { debugAssert, debugTrace } from "../../core/debug.lil";
+import { defMethod } from "../../host.lil";
+import { GpuBindGroupLayout, GpuPipelineLayout, WebgpuDeviceHost, setGpuLabel } from "./gpu-host.lil";
+import { end, validate } from "./debug.lil";
+
+// The WebgpuBindGroupFormat of a bind group format, as far as pipelines use it.
+export extern class BindGroupFormatImplHost {
+  int key;
+  GpuBindGroupLayout? bindGroupLayout;
+}
+
+// The upstream BindGroupFormat.
+export extern class BindGroupFormatHost {
+  BindGroupFormatImplHost impl;
+}
+
+int layoutId = 0;
+
+debug void traceLayout(int id, JsValue desc, JsValue bindGroupFormats) {
+  debugTrace(TRACEID_PIPELINELAYOUT_ALLOC, "Alloc: Id " + id, object { desc: desc, bindGroupFormats: bindGroupFormats });
+}
+
+// Whether two pipeline cache keys of the same length are equal.
+export bool keysEqual(Uint32Array a, Uint32Array b) {
+  for (int i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+export class WebgpuPipeline {
+  WebgpuDeviceHost device;
+
+  init(WebgpuDeviceHost device) {
+    this.device = device;
+  }
+
+  // The layout of the bind groups of `bindGroupFormats` (WebgpuBindGroupFormat), in bind group index order. The
+  // list cannot have a gap: it would shift every following bind group to a wrong slot.
+  GpuPipelineLayout getPipelineLayout(BindGroupFormatImplHost[] bindGroupFormats) {
+    JsValue[] bindGroupLayouts = [];
+    for (int i = 0; i < bindGroupFormats.length; i++) {
+      BindGroupFormatImplHost format = bindGroupFormats[i];
+      debugAssert(format as JsValue, "Bind group format at index " + i + " is not set, the pipeline layout cannot have a gap.");
+      bindGroupLayouts.push(format.bindGroupLayout as JsValue);
+    }
+
+    JsValue desc = object { bindGroupLayouts: bindGroupLayouts };
+    layoutId++;
+    int id = layoutId;
+    setGpuLabel(desc, "PipelineLayoutDescr-" + id);
+
+    WebgpuDeviceHost device = this.device;
+    validate(device);
+    GpuPipelineLayout pipelineLayout = device.wgpu.createPipelineLayout(desc);
+    setGpuLabel(pipelineLayout as JsValue, "PipelineLayout-" + id);
+    traceLayout(id, desc, bindGroupFormats as JsValue);
+    end(device, "PipelineLayout creation", object { desc: desc, bindGroupFormats: bindGroupFormats as JsValue });
+
+    return pipelineLayout;
+  }
+}
+export constructor WebgpuPipeline;
+
+defMethod(WebgpuPipeline as JsValue, "keysEqual", keysEqual);

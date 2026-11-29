@@ -1,0 +1,99 @@
+// Port of src/platform/graphics/webgpu/webgpu-dynamic-buffers.js (playcanvas v2.24.3).
+// The bump allocator's WebGPU side: used staging buffers are copied to their GPU buffers in a command buffer that
+// runs before the frame's, then mapped again for reuse once the GPU is done with them. The pools and used records
+// are the base's host-shaped values, so their buffers are called by name.
+import { popGpuMarker, pushGpuMarker } from "../../graphics/debug-graphics.lil";
+import { DynamicBuffers } from "../../graphics/dynamic-buffers.lil";
+import { defMethod } from "../../host.lil";
+import { GPU_MAP_MODE_WRITE, GpuBuffer, WebgpuDeviceHost, setGpuLabel } from "./gpu-host.lil";
+import { WebgpuDynamicBuffer } from "./dynamic-buffer.lil";
+
+export class WebgpuDynamicBuffers extends DynamicBuffers {
+  // staging buffers copied in submitted command buffers, waiting to be mapped again
+  JsValue[] pendingStagingBuffers = [];
+
+  init(JsValue device, int bufferSize, int bufferAlignment) {
+    super(device, bufferSize, bufferAlignment);
+  }
+
+  override void destroy() {
+    // a lost device can interrupt a frame before its active allocations were submitted
+    this.scheduleSubmit();
+    JsValue device = this.device;
+    JsValue[] usedBuffers = this.usedBuffers as JsValue as JsValue[];
+    for (JsValue used of usedBuffers) {
+      used.gpuBuffer.destroy(device);
+      used.stagingBuffer.destroy(device);
+    }
+    JsValue[] pending = this.pendingStagingBuffers;
+    for (JsValue stagingBuffer of pending) stagingBuffer.destroy(device);
+    pending.length = 0;
+    super.destroy();
+  }
+
+  override void submit() {
+    super.submit();
+    JsValue[] usedBuffers = this.usedBuffers as JsValue as JsValue[];
+    int count = usedBuffers.length;
+    if (count == 0) return;
+
+    WebgpuDeviceHost device = this.device as WebgpuDeviceHost;
+    JsValue[] gpuBuffers = this.gpuBuffers as JsValue as JsValue[];
+
+    // a separate command encoder: the copies run before the rendering encoder being recorded is submitted
+    auto commandEncoder = device.wgpu.createCommandEncoder();
+    setGpuLabel(commandEncoder as JsValue, "DynamicBuffersSubmit");
+    pushGpuMarker(device as JsValue, "DynamicBuffersSubmit");
+
+    // backwards, to keep the order of the buffers in gpuBuffers
+    for (int i = count - 1; i >= 0; i--) {
+      JsValue used = usedBuffers[i];
+      JsValue gpuBuffer = used.gpuBuffer;
+      int offset = used.offset as int;
+      // the CPU is done writing to the staging buffer
+      GpuBuffer src = used.stagingBuffer.buffer as GpuBuffer;
+      src.unmap();
+      commandEncoder.copyBufferToBuffer(src, offset, gpuBuffer.buffer as GpuBuffer, offset, used.size as int);
+      // the GPU buffer can be reused immediately
+      gpuBuffers.push(gpuBuffer);
+    }
+
+    popGpuMarker(device as JsValue);
+
+    auto commandBuffer = commandEncoder.finish();
+    setGpuLabel(commandBuffer as JsValue, "DynamicBuffers");
+    device.addCommandBuffer(commandBuffer, true);
+
+    for (int i = 0; i < count; i++) this.pendingStagingBuffers.push(usedBuffers[i].stagingBuffer);
+    usedBuffers.length = 0;
+  }
+
+  // Maps the pending staging buffers for writing, which completes when the command buffers using them are done.
+  void onCommandBuffersSubmitted() {
+    JsValue[] pending = this.pendingStagingBuffers;
+    int count = pending.length;
+    if (count == 0) return;
+    WebgpuDeviceHost device = this.device as WebgpuDeviceHost;
+    for (int i = 0; i < count; i++) this.recycle(device, pending[i]);
+    pending.length = 0;
+  }
+
+  // The mapping fails when the device is lost and can complete after the device was destroyed; either way the
+  // buffer cannot be reused, so it is destroyed to release its memory and vram tracking.
+  async void recycle(WebgpuDeviceHost device, JsValue stagingBuffer) {
+    bool mapped = await device.mapBufferAsync(stagingBuffer.buffer as GpuBuffer, GPU_MAP_MODE_WRITE);
+    JsValue[]? stagingBuffers = this.stagingBuffers;
+    if (mapped && stagingBuffers != null) {
+      stagingBuffer.onAvailable();
+      stagingBuffers.push(stagingBuffer);
+    } else {
+      stagingBuffer.destroy(device);
+    }
+  }
+}
+export constructor WebgpuDynamicBuffers;
+
+// The base allocator creates its buffers through this, by name.
+defMethod((WebgpuDynamicBuffers as JsValue).prototype, "createBuffer",
+  (this WebgpuDynamicBuffers self, WebgpuDeviceHost device, int size, bool isStaging) =>
+    new WebgpuDynamicBuffer(device, size, isStaging) as JsValue);

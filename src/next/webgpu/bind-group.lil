@@ -1,0 +1,276 @@
+// Port of src/platform/graphics/webgpu/webgpu-bind-group.js (playcanvas v2.24.3).
+// The GPUBindGroup of a BindGroup: its uniform buffers, textures with their samplers, storage textures and storage
+// buffers, at the slots of the bind group format. Must match WebgpuBindGroupFormat's layout descriptor.
+import { BUFFERUSAGE_STORAGE, PIXELFORMAT_DEPTH, PIXELFORMAT_DEPTH16, PIXELFORMAT_DEPTHSTENCIL, SAMPLETYPE_FLOAT,
+  isFloat32PixelFormat, pixelFormatInfo } from "../../constants/graphics.lil";
+import { debugAssert, debugErrorOnce } from "../../core/debug.lil";
+import { debugGraphicsToString } from "../../graphics/debug-graphics.lil";
+import { TextureView } from "../../graphics/texture-view.lil";
+import { GpuBindGroup, GpuBuffer, GpuSampler, GpuTextureView, WebgpuDeviceHost } from "./gpu-host.lil";
+import { end, validate } from "./debug.lil";
+import { BindGroupFormatImplHost } from "./pipeline.lil";
+
+// The backend buffer (WebgpuBuffer) of a uniform, vertex, index or storage buffer.
+extern class BufferImplHost {
+  GpuBuffer? buffer;
+  int usageFlags;
+}
+
+// The upstream WebgpuTexture.
+extern class TextureImplHost {
+  GpuTextureView getView(WebgpuDeviceHost device, JsValue textureView);
+  GpuSampler getSampler(WebgpuDeviceHost device, int sampleType);
+}
+
+// The upstream Texture.
+extern class TextureHost {
+  TextureImplHost impl;
+  int format;
+  string name;
+}
+
+extern class UniformBufferFormatHost {
+  int byteSize;
+}
+
+// A dynamic buffer allocation of a non-persistent uniform buffer.
+extern class UniformAllocationHost {
+  BufferImplHost gpuBuffer;
+}
+
+// The upstream UniformBuffer.
+extern class UniformBufferHost {
+  bool persistent;
+  BufferImplHost impl;
+  UniformAllocationHost allocation;
+  UniformBufferFormatHost format;
+}
+
+// A StorageBuffer, or a VertexBuffer or IndexBuffer bound as storage.
+extern class StorageBufferHost {
+  BufferImplHost impl;
+  int id;
+  int byteSize;
+  JsValue name;
+}
+
+// The uniform buffer, texture and storage entries of a BindGroupFormat.
+extern class SlotFormatHost {
+  int slot;
+  string name;
+}
+
+extern class TextureSlotFormatHost {
+  int slot;
+  string name;
+  int sampleType;
+  bool hasSampler;
+}
+
+extern class BindGroupFormatHost {
+  SlotFormatHost[] uniformBufferFormats;
+  TextureSlotFormatHost[] textureFormats;
+  SlotFormatHost[] storageTextureFormats;
+  SlotFormatHost[] storageBufferFormats;
+  BindGroupFormatImplHost impl;
+}
+
+// The upstream BindGroup. Its resource lists are sparse: a hole is an unset slot and is skipped.
+extern class BindGroupHost {
+  WebgpuDeviceHost device;
+  BindGroupFormatHost format;
+  UniformBufferHost[] uniformBuffers;
+  // Texture or TextureView
+  JsValue[] textures;
+  JsValue[] storageTextures;
+  StorageBufferHost[] storageBuffers;
+  JsValue name;
+  int id;
+  bool dirty;
+}
+
+bool isHole(JsValue value) {
+  return value === undefined;
+}
+
+JsValue bindGroupName(BindGroupHost bindGroup) {
+  JsValue name = bindGroup.name;
+  return if (name === undefined || name === null) { bindGroup.id as JsValue } else { name };
+}
+
+// A texture bound to a filterable float slot the device cannot filter makes WebGPU reject the bind group, and
+// every draw using it then fails with an error that does not name the cause. Depth formats are never filterable as
+// float, 32-bit float formats only with the float32-filterable feature.
+void checkFilterable(WebgpuDeviceHost device, BindGroupHost bindGroup, TextureHost texture,
+                           TextureSlotFormatHost textureFormat) {
+  if (textureFormat.sampleType != SAMPLETYPE_FLOAT) return;
+  int pixelFormat = texture.format;
+  bool depth = pixelFormat == PIXELFORMAT_DEPTH || pixelFormat == PIXELFORMAT_DEPTH16 ||
+    pixelFormat == PIXELFORMAT_DEPTHSTENCIL;
+  bool float32 = isFloat32PixelFormat(pixelFormat);
+  if (!depth && !(float32 && !device.textureFloatFilterable)) return;
+
+  string reason = if (depth) { "depth formats cannot be filtered" } else {
+    "the device does not support the float32-filterable feature" };
+  string declaration = if (depth) { "'texture_depth_2d' or 'texture_2d<uff>' in WGSL" } else {
+    "'texture_2d<uff>' in WGSL, or a highp sampler in GLSL" };
+  JsValue info = pixelFormatInfo.get(pixelFormat);
+  JsValue formatName = if (info === undefined || info === null) { undefined } else { info.name };
+  debugErrorOnce("Texture '" + texture.name + "' of format " + string(formatName) +
+    " is bound to the filterable float slot '" + textureFormat.name + "' of bind group " +
+    string(bindGroupName(bindGroup)) + ", but " + reason + ", and so the bind group is invalid. Declare the texture" +
+    " as unfilterable - " + declaration + " - and read it with textureLoad or a non-filtering sampler. Rendering [" +
+    debugGraphicsToString() + "]", texture as JsValue);
+}
+
+void checkStorageUsage(BindGroupHost bindGroup, StorageBufferHost buffer, SlotFormatHost bufferFormat) {
+  if ((buffer.impl.usageFlags & BUFFERUSAGE_STORAGE) != 0) return;
+  JsValue name = buffer.name;
+  JsValue bufferName = if (name === undefined || name === null) { buffer.id as JsValue } else { name };
+  debugErrorOnce(string((buffer as JsValue).constructor.name) + " " + string(bufferName) +
+    " is bound to the storage buffer [" + bufferFormat.name + "] (slot " + bufferFormat.slot + ") of bind group " +
+    string(bindGroupName(bindGroup)) + ", but was created without storage usage, so the bind group is invalid." +
+    " Create a VertexBuffer or IndexBuffer bound to a storage buffer with the storage option.", buffer as JsValue);
+}
+
+// The messages are built only in debug builds.
+debug void assertResource(JsValue resource, string kind, string name, int slot) {
+  debugAssert(resource, "NULL " + kind + " [" + name + "] (slot " + slot + ") cannot be used by the bind group");
+}
+
+debug void assertStorageBuffer(JsValue wgpuBuffer, StorageBufferHost buffer, SlotFormatHost bufferFormat) {
+  debugAssert(wgpuBuffer, "NULL storage buffer [" + bufferFormat.name + "] (slot " + bufferFormat.slot + ", id " +
+    buffer.id + ", size " + buffer.byteSize + ") cannot be used by the bind group");
+}
+
+void labelDescriptor(JsValue desc, JsValue name) {
+  if (desc.truthy()) desc.label = name;
+}
+
+// The slots of the bound resources, one line each, kept in debug builds.
+debug void resetDebugFormat(WebgpuBindGroup group) {
+  group.debugFormat = "";
+}
+
+debug void addDebugSlot(WebgpuBindGroup group, int slot, string name) {
+  group.debugFormat += slot + ": " + name + "\n";
+}
+
+export class WebgpuBindGroup {
+  BindGroupHost owner;
+  GpuBindGroup? bindGroup = null;
+  // see addDebugSlot
+  string debugFormat = "";
+
+  init(BindGroupHost owner) {
+    this.owner = owner;
+    owner.device._bindGroups.add(this as JsValue);
+  }
+
+  void loseContext() {
+    this.bindGroup = null;
+    this.owner.dirty = true;
+  }
+
+  void update(BindGroupHost bindGroup) {
+    this.bindGroup = null;
+    WebgpuDeviceHost device = bindGroup.device;
+
+    // the descriptor creates the samplers and texture views the bind group uses
+    validate(device);
+    JsValue desc = this.createDescriptor(device, bindGroup);
+    this.bindGroup = device.wgpu.createBindGroup(desc);
+
+    end(device, "BindGroup creation", object {
+      debugFormat: this.debugFormat,
+      desc: desc,
+      format: bindGroup.format as JsValue,
+      bindGroup: bindGroup as JsValue
+    });
+  }
+
+  void destroy() {
+    this.owner.device._bindGroups.delete(this as JsValue);
+    this.bindGroup = null;
+  }
+
+  JsValue createDescriptor(WebgpuDeviceHost device, BindGroupHost bindGroup) {
+    JsValue[] entries = [];
+    BindGroupFormatHost format = bindGroup.format;
+    resetDebugFormat(this);
+
+    UniformBufferHost[] uniformBuffers = bindGroup.uniformBuffers;
+    for (int i = 0; i < uniformBuffers.length; i++) {
+      UniformBufferHost ub = uniformBuffers[i];
+      if (isHole(ub as JsValue)) continue;
+      int slot = format.uniformBufferFormats[i].slot;
+      GpuBuffer? buffer = if (ub.persistent) { ub.impl.buffer } else { ub.allocation.gpuBuffer.buffer };
+      debugAssert(buffer as JsValue, "NULL uniform buffer cannot be used by the bind group");
+      addDebugSlot(this, slot, "UB");
+      entries.push(object {
+        binding: slot,
+        resource: object { buffer: buffer as JsValue, offset: 0, size: ub.format.byteSize }
+      });
+    }
+
+    JsValue[] textures = bindGroup.textures;
+    for (int i = 0; i < textures.length; i++) {
+      JsValue value = textures[i];
+      if (isHole(value)) continue;
+      // a TextureView selects mip levels and array layers of its texture
+      bool isTextureView = value instanceof TextureView;
+      TextureHost texture = if (isTextureView) { (value as TextureView).texture as TextureHost } else {
+        value as TextureHost };
+      TextureImplHost wgpuTexture = texture.impl;
+      TextureSlotFormatHost textureFormat = format.textureFormats[i];
+      int slot = textureFormat.slot;
+
+      GpuTextureView view = wgpuTexture.getView(device, if (isTextureView) { value } else { undefined });
+      assertResource(view as JsValue, "texture view", textureFormat.name, slot);
+      addDebugSlot(this, slot, textureFormat.name);
+      checkFilterable(device, bindGroup, texture, textureFormat);
+      entries.push(object { binding: slot, resource: view as JsValue });
+
+      if (textureFormat.hasSampler) {
+        GpuSampler sampler = wgpuTexture.getSampler(device, textureFormat.sampleType);
+        assertResource(sampler as JsValue, "sampler", textureFormat.name, slot + 1);
+        addDebugSlot(this, slot + 1, sampler.label);
+        entries.push(object { binding: slot + 1, resource: sampler as JsValue });
+      }
+    }
+
+    JsValue[] storageTextures = bindGroup.storageTextures;
+    for (int i = 0; i < storageTextures.length; i++) {
+      JsValue value = storageTextures[i];
+      if (isHole(value)) continue;
+      bool isTextureView = value instanceof TextureView;
+      TextureHost texture = if (isTextureView) { (value as TextureView).texture as TextureHost } else {
+        value as TextureHost };
+      SlotFormatHost textureFormat = format.storageTextureFormats[i];
+      int slot = textureFormat.slot;
+
+      GpuTextureView view = texture.impl.getView(device, if (isTextureView) { value } else { undefined });
+      assertResource(view as JsValue, "storage texture view", textureFormat.name, slot);
+      addDebugSlot(this, slot, textureFormat.name);
+      entries.push(object { binding: slot, resource: view as JsValue });
+    }
+
+    StorageBufferHost[] storageBuffers = bindGroup.storageBuffers;
+    for (int i = 0; i < storageBuffers.length; i++) {
+      StorageBufferHost buffer = storageBuffers[i];
+      if (isHole(buffer as JsValue)) continue;
+      GpuBuffer? wgpuBuffer = buffer.impl.buffer;
+      SlotFormatHost bufferFormat = format.storageBufferFormats[i];
+      int slot = bufferFormat.slot;
+      assertStorageBuffer(wgpuBuffer as JsValue, buffer, bufferFormat);
+      checkStorageUsage(bindGroup, buffer, bufferFormat);
+      addDebugSlot(this, slot, "SB");
+      entries.push(object { binding: slot, resource: object { buffer: wgpuBuffer as JsValue } });
+    }
+
+    JsValue desc = object { layout: format.impl.bindGroupLayout as JsValue, entries: entries };
+    labelDescriptor(desc, bindGroup.name);
+    return desc;
+  }
+}
+export constructor WebgpuBindGroup;

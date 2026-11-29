@@ -1,0 +1,72 @@
+// Port of src/framework/script/script-type.js: the legacy script base class that `createScript` returns, with
+// attribute definitions (`attributes`) and a raw attribute bag applied on initialization.
+import { Object } from "../../host.lil";
+import { defMethod } from "../../host.lil";
+import { Script, initScriptFields } from "./script.lil";
+import { ScriptAttributes } from "./script-attributes.lil";
+
+export sealed class ScriptType extends Script {
+    JsValue __attributes = undefined;       // attribute name -> value
+    JsValue __attributesRaw = undefined;    // the raw attribute data until __initializeAttributes applies it
+
+    init(JsValue args) {
+        super(args);
+        this.initScriptType(args);
+    }
+
+    override void initScript(JsValue args) {
+        initScriptFields(this, args);
+        this.__attributes = object {};
+        // at least an empty object, so that default attribute values are initialized
+        this.__attributesRaw = args.attributes || object {};
+    }
+
+    // initScript under its historical name
+    void initScriptType(JsValue args) {
+        (this as JsValue).initScript(args);
+    }
+
+    // Sets every attribute of the class: from the raw data, else (when not set yet) its default, else null.
+    void __initializeAttributes(bool force = false) {
+        JsValue raw = this.__attributesRaw;
+        if (!force && !raw.truthy()) {
+            return;
+        }
+        JsValue self = this as JsValue;
+        JsValue index = this.__scriptType.attributes.index;
+        for (string key in index) {
+            if (raw.truthy() && raw.hasOwnProperty(key).truthy()) {
+                self[key] = raw[key];
+            } else if (!this.__attributes.hasOwnProperty(key).truthy()) {
+                JsValue def = index[key];
+                self[key] = if (def.hasOwnProperty("default").truthy()) { def.default } else { null };
+            }
+        }
+        this.__attributesRaw = null;
+    }
+}
+export constructor ScriptType;
+
+// The attribute definitions owned by a script class, created on first use.
+ScriptAttributes attributesOf(JsValue cls) {
+    if (!cls.hasOwnProperty("__attributes").truthy()) {
+        cls.__attributes = new ScriptAttributes(cls) as JsValue;
+    }
+    return cls.__attributes as ScriptAttributes;
+}
+
+// Copies the own members of `methods` onto the class prototype.
+void extendPrototype(JsValue cls, JsValue methods) {
+    for (string key in methods) {
+        if (methods.hasOwnProperty(key).truthy()) {
+            cls.prototype[key] = methods[key];
+        }
+    }
+}
+
+JsValue scriptTypeCtor = ScriptType as JsValue;
+Object.defineProperty(scriptTypeCtor, "attributes", object {
+    get: (this JsValue cls) => attributesOf(cls),
+    configurable: true
+});
+defMethod(scriptTypeCtor, "extend", ((this JsValue cls, JsValue methods) => extendPrototype(cls, methods)) as JsValue);

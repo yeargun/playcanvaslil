@@ -1,7 +1,7 @@
-// Upstream classes the sprite component, its system and its clips use from other lanes (scene and platform/graphics,
-// not converted yet): typed extern views of the objects, and the constructors resolved once through the lane bridge.
-// Replace each with the owning lane's native import when it lands.
-
+// Classes the sprite component, its system and its clips use from other lanes: typed extern views of the scene
+// objects still upstream (MeshInstance), and the native StandardMaterial and Texture constructors.
+import { StandardMaterial } from "../../shaderlib/standard-material.lil";
+import { Texture } from "../../graphics/texture.lil";
 import { loadUpstream } from "../upstream.lil";
 import { Vec2 } from "../../core/math/vec2.lil";
 import { Vec4 } from "../../core/math/vec4.lil";
@@ -67,16 +67,6 @@ export JsValue upstreamMeshInstance() {
   return _MeshInstance;
 }
 
-JsValue _StandardMaterial = null;
-export JsValue upstreamStandardMaterial() {
-  if (_StandardMaterial === null) {
-    _StandardMaterial = loadUpstream("./scene/materials/standard-material.js", "StandardMaterial");
-  }
-  return _StandardMaterial;
-}
+export JsValue upstreamStandardMaterial() { return StandardMaterial as JsValue; }
 
-JsValue _Texture = null;
-export JsValue upstreamTexture() {
-  if (_Texture === null) _Texture = loadUpstream("./platform/graphics/texture.js", "Texture");
-  return _Texture;
-}
+export JsValue upstreamTexture() { return Texture as JsValue; }

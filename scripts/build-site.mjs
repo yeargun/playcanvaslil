@@ -12,3 +12,4 @@ await writeFile(join(output,'.nojekyll'),'');
 console.log(`Built current objective comparisons at ${output}`);
 
 await import('./package-download.mjs').then(({writePackageDownload}) => writePackageDownload(root, output));
+await import('./build-examples-site.mjs').then(({writeExamples}) => writeExamples(root, output));

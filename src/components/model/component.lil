@@ -11,12 +11,12 @@
 // one shared listener per event, so `off` matches `on` without a closure per mesh instance. `_materialEvents` shows
 // them in upstream's shape for code that inspects it.
 
+import { debugDeprecated, debugError } from "../../core/debug.lil";
 import { Array, defAccessor, parseInt } from "../../host.lil";
 import { BoundingBox } from "../../core/shape/bounding-box.lil";
 import { LAYERID_WORLD } from "../../constants/scene.lil";
 import { Component } from "../component.lil";
 import { ModelType, parseModelType, modelTypeName } from "../enums.lil";
-import { upstreamDebug } from "../upstream.lil";
 import { assetId } from "../render/component.lil";
 import {
   upstreamGetShapePrimitive, upstreamGraphNode, upstreamMeshInstance, upstreamModel, AppHost, AssetHost,
@@ -294,7 +294,7 @@ export class ModelComponent extends Component {
   }
 
   void setVisible(bool visible) {
-    upstreamDebug().deprecated("ModelComponent#setVisible is deprecated. Use ModelComponent#enabled instead.");
+    debugDeprecated("ModelComponent#setVisible is deprecated. Use ModelComponent#enabled instead.");
     (this as JsValue).enabled = visible;
   }
 }
@@ -536,7 +536,7 @@ export void setModel(ModelComponent c, ModelHost? value) {
 
   // return if the model has been flagged as immutable
   if (value != null && value._immutable) {
-    upstreamDebug().error("Invalid attempt to assign a model to multiple ModelComponents");
+    debugError("Invalid attempt to assign a model to multiple ModelComponents");
     return;
   }
 

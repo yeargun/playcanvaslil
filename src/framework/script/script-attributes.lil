@@ -1,0 +1,399 @@
+// Port of src/framework/script/script-attributes.js: the attribute definitions of a ScriptType class and the
+// conversion of raw attribute data (editor json, user values) to typed values.
+//
+// The attribute `type` string is converted once, when the attribute is added, to `ScriptAttrType`; conversions
+// switch on it, and a vector's length comes from the enum. Attribute values and their definitions (`args`, kept
+// in the public `index`, read live by the editor and for defaults) are user data and stay host values.
+import { Asset } from "../asset/asset.lil";
+import { GraphNode } from "../../scene/graph-node.lil";
+import { Color } from "../../core/math/color.lil";
+import { Curve } from "../../core/math/curve.lil";
+import { CurveSet } from "../../core/math/curve-set.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { emit } from "../../core/event-handler.lil";
+import { Object, Array, parseInt } from "../../host.lil";
+import { isNaN } from "../../extras/host/dom.lil";
+import { warn } from "../debug.lil";
+import { scriptError } from "./script.lil";
+import { ScriptType } from "./script-type.lil";
+
+// A set of names (the native Set constructor takes no initial list).
+export Set<string> nameSet(string[] names) {
+    Set<string> set = new Set<string>();
+    for (string name of names) {
+        set.add(name);
+    }
+    return set;
+}
+
+enum ScriptAttrType: int {
+    Boolean = 0, Number = 1, String = 2, Json = 3, Asset = 4, Entity = 5,
+    Rgb = 6, Rgba = 7, Vec2 = 8, Vec3 = 9, Vec4 = 10, Curve = 11
+}
+
+const string[] attrTypeNames = [
+    "boolean", "number", "string", "json", "asset", "entity", "rgb", "rgba", "vec2", "vec3", "vec4", "curve"
+];
+
+// The attribute type named by a schema's `type`; null for a name the engine does not convert.
+ScriptAttrType? attrTypeOf(JsValue schema) {
+    JsValue type = schema.type;
+    if (typeof type !== "string") {
+        return null;
+    }
+    return ScriptAttrType.from(attrTypeNames.indexOf(type as string));
+}
+
+Regex hexColor = new Regex("#(?:[0-9a-f]{2}){3,4}", "i");
+
+// True for an array of `min` to `max` numbers.
+bool isNumberArray(JsValue value, int min, int max) {
+    if (!(value instanceof Array)) {
+        return false;
+    }
+    int len = value.length as JsValue as int;
+    if (len < min || len > max) {
+        return false;
+    }
+    for (int i = 0; i < len; i++) {
+        if (typeof value[i] !== "number") {
+            return false;
+        }
+    }
+    return true;
+}
+
+JsValue numberValue(JsValue value) {
+    if (typeof value === "number") {
+        return value;
+    }
+    if (typeof value === "string") {
+        float v = parseInt(value as string, 10);
+        return if (isNaN(v)) { null } else { v };
+    }
+    if (typeof value === "boolean") {
+        return if (value.truthy()) { 1 } else { 0 };
+    }
+    return null;
+}
+
+// A json attribute: an object built field by field from the schema, each field converted by its own type.
+JsValue jsonValue(JsValue app, JsValue args, JsValue value) {
+    JsValue result = object {};
+    JsValue schema = args.schema;
+    if (!schema.isArray()) {
+        return result;
+    }
+    JsValue source = if (value.truthy() && typeof value === "object") { value } else { object {} };
+    int count = schema.length as JsValue as int;
+    for (int i = 0; i < count; i++) {
+        JsValue field = schema[i];
+        JsValue name = field.name;
+        if (!name.truthy()) {
+            continue;
+        }
+        ScriptAttrType? type = attrTypeOf(field);
+        if (field.array.truthy()) {
+            JsValue[] list = [];
+            result[name] = list;
+            JsValue items = source[name];
+            if (items.isArray()) {
+                int n = items.length as JsValue as int;
+                for (int j = 0; j < n; j++) {
+                    list.push(rawToValue(app, type, field, items[j], undefined));
+                }
+            }
+        } else {
+            // the value passed in for the field, else the field's default
+            JsValue item = if (source.hasOwnProperty(name).truthy()) { source[name] } else { field.default };
+            result[name] = rawToValue(app, type, field, item, undefined);
+        }
+    }
+    return result;
+}
+
+JsValue assetValue(JsValue app, JsValue value) {
+    if (value instanceof Asset) {
+        return value;
+    }
+    if (typeof value === "number") {
+        return app.assets.get(value) || null;
+    }
+    if (typeof value === "string") {
+        return app.assets.get(parseInt(value as string, 10)) || null;
+    }
+    return null;
+}
+
+JsValue entityValue(JsValue app, JsValue value) {
+    if (value instanceof GraphNode) {
+        return value;
+    }
+    if (typeof value === "string") {
+        return app.getEntityFromIndex(value);
+    }
+    return null;
+}
+
+JsValue colorValue(JsValue value, JsValue old) {
+    if (value instanceof Color) {
+        if (old instanceof Color) {
+            (old as Color).copy(value as Color);
+            return old;
+        }
+        return (value as Color).clone();
+    }
+    if (isNumberArray(value, 3, 4)) {
+        Color color = if (old.truthy()) { old as Color } else { new Color() };
+        color.r = value[0] as float;
+        color.g = value[1] as float;
+        color.b = value[2] as float;
+        color.a = if (value.length as JsValue as int == 3) { 1.0 } else { value[3] as float };
+        return color;
+    }
+    if (typeof value === "string" && hexColor.test(value as string)) {
+        Color color = if (old.truthy()) { old as Color } else { new Color() };
+        color.fromString(value as string);
+        return color;
+    }
+    return null;
+}
+
+JsValue vec2Value(JsValue value, JsValue old) {
+    if (value instanceof Vec2) {
+        if (old instanceof Vec2) {
+            (old as Vec2).copy(value as Vec2);
+            return old;
+        }
+        return (value as Vec2).clone();
+    }
+    if (!isNumberArray(value, 2, 2)) {
+        return null;
+    }
+    Vec2 v = if (old.truthy()) { old as Vec2 } else { new Vec2() };
+    v.x = value[0] as float;
+    v.y = value[1] as float;
+    return v;
+}
+
+JsValue vec3Value(JsValue value, JsValue old) {
+    if (value instanceof Vec3) {
+        if (old instanceof Vec3) {
+            (old as Vec3).copy(value as Vec3);
+            return old;
+        }
+        return (value as Vec3).clone();
+    }
+    if (!isNumberArray(value, 3, 3)) {
+        return null;
+    }
+    Vec3 v = if (old.truthy()) { old as Vec3 } else { new Vec3() };
+    v.x = value[0] as float;
+    v.y = value[1] as float;
+    v.z = value[2] as float;
+    return v;
+}
+
+JsValue vec4Value(JsValue value, JsValue old) {
+    if (value instanceof Vec4) {
+        if (old instanceof Vec4) {
+            (old as Vec4).copy(value as Vec4);
+            return old;
+        }
+        return (value as Vec4).clone();
+    }
+    if (!isNumberArray(value, 4, 4)) {
+        return null;
+    }
+    Vec4 v = if (old.truthy()) { old as Vec4 } else { new Vec4() };
+    v.x = value[0] as float;
+    v.y = value[1] as float;
+    v.z = value[2] as float;
+    v.w = value[3] as float;
+    return v;
+}
+
+JsValue curveValue(JsValue value) {
+    if (!value.truthy()) {
+        return value;
+    }
+    if (value instanceof Curve) {
+        return (value as Curve).clone();
+    }
+    if (value instanceof CurveSet) {
+        return (value as CurveSet).clone();
+    }
+    JsValue keys = value.keys;
+    JsValue curve = if (keys[0] instanceof Array) { new CurveSet(keys) as JsValue } else { new Curve(keys) as JsValue };
+    // the raw `type` is user data, copied as is (it may be absent)
+    curve.type = value.type;
+    return curve;
+}
+
+// Converts one raw value to an attribute value of `type`, reusing `old` where the type allows. `args` is the
+// attribute's definition (a json attribute reads its schema).
+JsValue rawToValue(JsValue app, ScriptAttrType? type, JsValue args, JsValue value, JsValue old) {
+    if (type == null) {
+        return value;
+    }
+    return match(type) {
+        ScriptAttrType.Boolean => value.truthy(),
+        ScriptAttrType.Number => numberValue(value),
+        ScriptAttrType.String => value,
+        ScriptAttrType.Json => jsonValue(app, args, value),
+        ScriptAttrType.Asset => assetValue(app, value),
+        ScriptAttrType.Entity => entityValue(app, value),
+        ScriptAttrType.Rgb => colorValue(value, old),
+        ScriptAttrType.Rgba => colorValue(value, old),
+        ScriptAttrType.Vec2 => vec2Value(value, old),
+        ScriptAttrType.Vec3 => vec3Value(value, old),
+        ScriptAttrType.Vec4 => vec4Value(value, old),
+        ScriptAttrType.Curve => curveValue(value)
+    };
+}
+
+// Converts a value against an attribute schema (`{ type, array?, schema? }`), reusing `current` where possible.
+export JsValue attributeToValue(JsValue app, JsValue schema, JsValue value, JsValue current) {
+    ScriptAttrType? type = attrTypeOf(schema);
+    if (schema.array.truthy()) {
+        return value.map((JsValue item, int index) =>
+            rawToValue(app, type, schema, item, if (current.truthy()) { current[index] } else { null }));
+    }
+    return rawToValue(app, type, schema, value, current);
+}
+
+// Assigns `data` to the script through its attribute setters, for every attribute of the schema map that the
+// data defines.
+export void assignAttributesToScript(JsValue app, JsValue attributeSchemaMap, JsValue data, JsValue script) {
+    if (!data.truthy()) {
+        return;
+    }
+    for (string name in attributeSchemaMap) {
+        JsValue value = data[name];
+        if (value === undefined) {
+            continue;
+        }
+        script[name] = attributeToValue(app, attributeSchemaMap[name], value, script[name]);
+    }
+}
+
+// One attribute of a script class, as its prototype accessor sees it.
+class AttributeDef {
+    string name;
+    string eventName;           // `attr:${name}`
+    ScriptAttrType? type;
+    bool isArray;
+    bool keepsOld;              // the old value may be cloned for the events (not json, not entity)
+    JsValue args;
+
+    init(string name, JsValue args) {
+        this.name = name;
+        this.eventName = `attr:${name}`;
+        ScriptAttrType? type = attrTypeOf(args);
+        this.type = type;
+        this.isArray = args.array.truthy();
+        this.keepsOld = type != ScriptAttrType.Json && type != ScriptAttrType.Entity;
+        this.args = args;
+    }
+}
+
+void setAttribute(ScriptType self, AttributeDef def, JsValue raw) {
+    JsValue values = self.__attributes;
+    string name = def.name;
+    JsValue old = values[name];
+    // a copy of the old value for the events, made only when someone listens (json values may have a `clone`
+    // field, and entities are never cloned)
+    JsValue oldCopy = old;
+    if (old.truthy() && def.keepsOld && old.clone.truthy()) {
+        if (self.hasEvent("attr") || self.hasEvent(def.eventName)) {
+            oldCopy = old.clone();
+        }
+    }
+
+    if (def.isArray) {
+        JsValue[] list = [];
+        values[name] = list;
+        if (raw.truthy()) {
+            int len = raw.length as JsValue as int;
+            for (int i = 0; i < len; i++) {
+                list.push(rawToValue(self.app, def.type, def.args, raw[i], if (old.truthy()) { old[i] } else { null }));
+            }
+        }
+    } else {
+        values[name] = rawToValue(self.app, def.type, def.args, raw, old);
+    }
+
+    emit(self, "attr", name, values[name], oldCopy);
+    emit(self, def.eventName, values[name], oldCopy);
+}
+
+// Names an attribute may not take: members of Script and EventHandler.
+export const string[] reservedAttributeNameList = [
+    "app", "entity", "enabled", "_enabled", "_enabledOld", "_destroyed",
+    "__attributes", "__attributesRaw", "__scriptType", "__executionOrder",
+    "_callbacks", "_callbackActive", "has", "get", "on", "off", "fire", "once", "hasEvent"
+];
+Set<string> reservedAttributeNames = nameSet(reservedAttributeNameList);
+
+export class ScriptAttributes {
+    JsValue scriptType;     // the ScriptType class
+    JsValue index;          // attribute name -> its definition (`args`), as given
+
+    init(JsValue scriptType) {
+        this.scriptType = scriptType;
+        this.index = object {};
+    }
+
+    void add(string name, JsValue args) {
+        if (!args.truthy()) {
+            scriptError(`Cannot add attribute '${name}' to script type '${this.scriptType.name as string}': args parameter is required`);
+            return;
+        }
+        if (!args.type.truthy()) {
+            scriptError(`Cannot add attribute '${name}' to script type '${this.scriptType.name as string}': args.type is required`);
+            return;
+        }
+        if (this.index[name].truthy()) {
+            warn(`attribute '${name}' is already defined for script type '${this.scriptType.name as string}'`);
+            return;
+        }
+        if (reservedAttributeNames.has(name)) {
+            warn(`attribute '${name}' is a reserved attribute name`);
+            return;
+        }
+
+        this.index[name] = args;
+        AttributeDef def = new AttributeDef(name, args);
+        // not configurable, as upstream's descriptor
+        Object.defineProperty(this.scriptType.prototype, name, object {
+            get: (this ScriptType self) => self.__attributes[name],
+            set: (this ScriptType self, JsValue raw) => setAttribute(self, def, raw)
+        });
+    }
+
+    bool remove(string name) {
+        if (!this.index[name].truthy()) {
+            return false;
+        }
+        delete this.index[name];
+        delete this.scriptType.prototype[name];
+        return true;
+    }
+
+    bool has(string name) {
+        return this.index[name].truthy();
+    }
+
+    // The definition of an attribute, or null.
+    JsValue get(string name) {
+        return this.index[name] || null;
+    }
+}
+export constructor ScriptAttributes;
+
+JsValue attributesCtor = ScriptAttributes as JsValue;
+attributesCtor.assignAttributesToScript = assignAttributesToScript as JsValue;
+attributesCtor.attributeToValue = attributeToValue as JsValue;
+attributesCtor.reservedNames = reservedAttributeNames as JsValue;

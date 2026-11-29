@@ -1,7 +1,7 @@
 # Lane `framework`
 
 Upstream scope: `src/framework/**` minus `components/`, `xr/`, `gsplat/` at `v2.24.2`: **171 files, 1,238,407
-bytes**. LilScript dir: `src/framework/`. Ledger: `docs/lanes/framework.status.json` (round 4: 34 / 171 files `converted`, 153,104 B).
+bytes**. LilScript dir: `src/framework/`. Ledger: `docs/lanes/framework.status.json` (round 5: 49 / 171 files `converted`, 287,209 B).
 Upstream tests in scope: 64 files, **905 passing, 2 pending (i18n), 0 failing** in `test/upstream-baseline.json`.
 
 | Area | Files | Bytes | Baseline tests |
@@ -394,53 +394,52 @@ To be filled per slice from the upstream tests. Known so far: `ElementInput.buil
 
 ## Requests to the integrator
 
-1. Scaffolding: `src/framework/index.lil`, re-exported from the package entry, and a lane build config
-   (`config/lanes/framework.toml`). The lane cannot convert until these exist.
-2. `scripts/test-upstream.mjs --lane framework`: redirect only the files that `docs/lanes/framework.status.json`
-   marks `converted`/`verified`.
-3. Shared enums: framework `constants.js` (FILLMODE_*, RESOLUTION_*), `asset/constants.js` (ASSET_*),
-   `anim/**/constants.js`, `script/constants.js`, `i18n/constants.js`, `font/constants.js` and
-   `physics/ammo/constants.js` are in this lane's scope. If the integrator converts every `constants.js` centrally,
-   please give them string-ABI enums (`enum AssetType: string { Animation = "animation", … }`) so the API edge
-   can use `AssetType.from`.
-4. Fold the compiler issue below into `docs/compiler-issues.md`.
-5. Upstream's `test/fixtures.mjs` server listens on the fixed port 3210, so concurrent lane test runs fail with
-   `EADDRINUSE`. `scripts/lanes/framework/test-upstream.mjs` now waits for the port and retries. A shared fix
-   (a lock in `scripts/test-upstream.mjs`, or a loader shim that picks a free port) would help every lane.
-6. When scaffolding lands: re-export `src/framework/lane.lil`'s names (`AnimData`, `AnimCurve`, `AnimCache`,
-   `AnimEvents`, `AnimSnapshot`, `AnimTrack`, `AnimClip`, `AnimTarget`, `AnimTargetValue`, `AnimEvaluator`,
-   `INTERPOLATION_*`) from `src/framework/index.lil`. The lane will do this itself once the file exists.
+Done and dropped (30 Nov, round 5): 1 scaffolding, 2 `--lane`, 3 shared enums (answered with int enums + `xxxFrom`),
+6 barrel, 7/10 extras `http` on `main`, 8 internal test entry. Still open:
 
-7. Extras: publish `Http`/`http` from `src/extras/index.lil` (and fix `http.lil` for the current compiler),
-   so the native `Asset.fetchArrayBuffer` and the upstream tests share one `http` (blocks Asset, I18n,
-   AssetRegistry, every handler).
-8. Internal classes the upstream tests import by path (`AnimCache`, `AnimTargetValue`, `getLang`,
-   `findAvailableLocale`, the anim controller nodes, later `getApplication`, `AssetFile`...) are exported from the
-   lane barrel only so the test redirect reaches them, which makes them public package names upstream does not
-   have. Please give the package a separate internal entry (or a barrel marker such as `// internal:`) that the
-   test build exports and the published entry drops.
-10. Merge `lane/extras` (its barrel exports `Http`/`http`, and its `net/http.lil` compiles) before or with this
-   lane: then the lane can export native `Asset` and `I18n` (both ready, see round 4) and move on to
-   AssetRegistry and the handlers. Overlaying `lane/extras`' whole `src/extras` on this lane's entry gave a
-   `ReferenceError: Cannot access 'a' before initialization` at extras' `SoundInstance3d` class at load (dev
-   build), so check the merged package loads.
-11. Declare `Number` (and `isFinite`, `setTimeout`, `JSON`) once in `src/host.lil`: extras' `dom.lil` and this
-   lane both need them, and the compiler accepts one extern contract per global.
-9. `import extern` from a lane module that is reached after source initializers fails in the single-file
-   package (see round 3). A bridge for upstream singletons (`http`) is needed until each is native.
-12. `src/core/debug.lil`: its header says internal modules call `debug void` helpers, but `debugWarn`, `debugError`,
-   `debugWarnOnce`... are plain `export void`, so release builds keep every call and the whole `Debug` class
-   (2.4 KB in every lane row that calls them: components, scene, next and extras import it). Declaring them
-   `debug void` fixes all lanes at once; CI-framework-3 means a module that only imports them still keeps
-   `Debug`, so the class itself may need to move out of that module.
-13. `scripts/size-groups.mjs` reads `src/playcanvaslil.lil` before `scripts/build.mjs` regenerates it, so a stale
-   entry measures the original side with fewer names than ours (this lane: 10 vs 17, ratio 3.4 instead of 1.25).
-   Run `scripts/lane-entry.mjs` first.
-14. The lanes' externs (`src/externs.lil`) add five dead `import { ... } from "../upstream/..."` lines (~580 B raw)
-   to each lane row.
+5. Upstream's `test/fixtures.mjs` port 3210: the test lock now serializes runs; keep it.
+9. `import extern` from a lane module reached after source initializers fails in the single-file package (round 3).
+11. Declare `Number`, `isFinite`, `setTimeout`, `JSON` once in `src/host.lil` (this lane still declares
+   `isFinite` in `src/framework/host.lil`).
+12. `src/core/debug.lil`: make `debugWarn`, `debugError`, `debugWarnOnce`... `debug void` so release builds drop the
+   calls and the `Debug` class (2.4 KB in every lane row that imports them).
+13. `scripts/size-groups.mjs`: run `scripts/lane-entry.mjs` before reading `src/playcanvaslil.lil` (stale entry).
+14. `src/externs.lil` adds ~580 B of dead upstream imports to each lane row.
 15. Fold CI-framework-2, -3 and -4 into `docs/compiler-issues.md`.
+16. `scripts/test-upstream.mjs --lane framework` keeps extras' `net/http.js` upstream, so the handler tests that
+   stub upstream `http` fail against the native `Asset.fetchArrayBuffer` (9 tests). With `--also
+   src/platform/net/http.js` 4 remain (upstream handlers read upstream `getFetchCredentials`); the all-lanes run
+   has none. Please redirect a lane's identity dependencies that other lanes already converted (or document
+   that lanes check with the all-lanes run, which is what this lane now does).
+17. The all-lanes run against a dev build of this checkout (`node scripts/test-upstream.mjs --build
+   .tmp/framework-test.mjs`) shows 575 diffs, all in `test/extras/**` (render-passes, mini-stats), with or without
+   this lane's files: is that the `redirect-hold.json` set, or a dev-build-only problem?
+
+18. **Components bridge, switch `upstreamAsset()` to native `Asset`** (`src/components/upstream.lil`; components lane
+   or the integrator at merge). It loads upstream `framework/asset/asset.js` through `createRequire`, which the test
+   redirect does not reach, so `value instanceof upstreamAsset()` is false for native assets: in the all-lanes run
+   3 SpriteComponent tests fail (`_spriteAsset` keeps the Asset object instead of its id). With
+   `globalThis.__pcUpstream.Asset` set to the native class the sprite file passes 10/10. Use
+   `import { Asset } from "../../framework/asset/asset.lil"` (also anim/component.lil, sound/slot.lil). Until then,
+   hold `src/framework/asset/asset.js` in `test/redirect-hold.json` for the merged run if needed.
+19. **Test loader, absolute `file:` URLs.** `test/redirect-loader.mjs` redirects only relative imports. The script
+   handler and headless tests load user module scripts that import upstream `script.js` by absolute `file:` URL, so
+   those user classes extend upstream `Script` while the registry would be native (9 tests). The native script
+   system (`src/framework/script/*.lil`, 5 files, done) stays out of the barrel until the loader also redirects
+   absolute `file:` URLs from outside upstream and the build; the 3-line change is
+   `scripts/lanes/framework/redirect-loader-abs-file-urls.patch` and gives zero new diffs.
 
 ## Compiler issues
+
+### Round 5 language gaps (worked around; minimal repros)
+
+- `new Set<string>(["a"])`: "expects 0 arguments" (no iterable constructor). `src/constants/script.lil`'s
+  `reservedScriptNames` cannot be written natively; the script system builds it with a helper.
+- A block arm in `match` (`X.A => { stmt; }`) parses as a record literal.
+- `Array.isArray(x)` through the host extern is refused; `x.isArray()` works.
+- No `string.substring`; `int` has no `.max`/`.min`; `a?.m()` is unsupported; `splice` needs both arguments.
+- Narrowing does not apply to fields (copy to a local first); float to int needs `toInt()` plus a round-trip check.
+
 
 ### CI-framework-1: JS subclass overrides of an exported `sealed` class are never called
 
@@ -566,3 +565,4 @@ would do.
   declares `extern JsValue Number` (one contract per global), so when extras merges one of you renames. Prefer
   native code over `Number.*`. Internal names now reach the test build (request 8); lane builds are
   `.tmp/lane-framework.mjs`.
+- **30 Nov, round 8: merged `d6e166f`.** Integrator switched `font/canvas-font.lil` from upstream `Texture` (`import extern`) to graphics' native `Texture` (the package held two copies of the class). Request 12 done: `src/core/debug.lil` helpers are `debug void`, so `strip_debug` drops their calls in published builds. Request 19 done: `test/redirect-loader.mjs` now redirects absolute `file:` URLs from user scripts, so the native script system can go into the barrel. Next priority for the gallery: `Application`, `AppBase`, `Entity`, `AssetListLoader` are not in the package, so none of the 8 examples (`examples/`, `site/examples.html`) start on playcanvaslil (`pc.Application is not a constructor`).

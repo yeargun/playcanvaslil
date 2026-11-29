@@ -1,0 +1,96 @@
+// Port of src/scene/gsplat/gsplat-streams.js (playcanvas v2.24.3).
+//
+// The textures of a format's streams, all of one size: a resource's (`resourceStreams`) or an instance's
+// (`instanceStreams`). `textures` stays a public name-keyed Map: resources register textures they own outside
+// the format (SOG data, chunk tables) and upstream's work buffer and placement code read it.
+import { defAccessor, defMethod } from "../../host.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Texture } from "../../scene/upstream.lil";
+import { GSplatFormat } from "./gsplat-format.lil";
+
+export class GSplatStreams {
+  JsValue device;
+  GSplatFormat? format = null;
+  Map<string, JsValue> textures = new Map<string, JsValue>();
+  Vec2 dimensions = new Vec2();     // public as `textureDimensions`
+  bool isInstance;
+  int _formatVersion = -1;          // upstream name: the work buffer compares it with its render targets
+
+  init(JsValue device, bool isInstance = false) {
+    this.device = device;
+    this.isInstance = isInstance;
+  }
+
+  void destroy() {
+    for (string name, JsValue texture of this.textures) {
+      texture.destroy();
+    }
+    this.textures.clear();
+  }
+
+  // Upstream `init`: creates a texture per stream of the format's group, sized for `numElements` texels.
+  void setup(GSplatFormat format, int numElements) {
+    this.format = format;
+    float width = float(numElements).sqrt().ceil();
+    this.dimensions = new Vec2(width, (float(numElements) / width).ceil());
+    this.addTextures(format);
+    this._formatVersion = format.version;
+  }
+
+  JsValue getTexture(string name) {
+    this.syncWithFormat(this.format);
+    return if (this.textures.has(name)) { this.textures.get(name) } else { undefined };
+  }
+
+  // The group's textures in stream order.
+  JsValue[] getTexturesInOrder() {
+    JsValue[] result = [];
+    GSplatFormat? format = this.format;
+    if (format != null) {
+      for (JsValue stream of this.group(format)) {
+        JsValue texture = this.textures.get(stream.name as string);
+        if (texture.truthy()) result.push(texture);
+      }
+    }
+    return result;
+  }
+
+  // Creates the textures of streams added to the format since the last sync.
+  void syncWithFormat(GSplatFormat? format) {
+    if (format == null) return;
+    if (this.format == format && this._formatVersion == format.version) return;
+    this.format = format;
+    this.addTextures(format);
+    this._formatVersion = format.version;
+  }
+
+  void addTextures(GSplatFormat format) {
+    for (JsValue stream of this.group(format)) {
+      string name = stream.name as string;
+      if (!this.textures.has(name)) {
+        this.textures.set(name, this.createTexture(name, stream.format as int, this.dimensions));
+      }
+    }
+  }
+
+  JsValue[] group(GSplatFormat format) {
+    return if (this.isInstance) { format.instanceDescs() } else { format.resourceDescs() };
+  }
+
+  void resize(float width, float height) {
+    this.dimensions.set(width, height);
+    for (string name, JsValue texture of this.textures) {
+      texture.resize(width, height);
+    }
+  }
+
+  JsValue createTexture(string name, int format, Vec2 size, JsValue data = undefined) {
+    JsValue levels = if (data.truthy()) { [data] } else { undefined };
+    return Texture.createDataTexture2D(this.device, name, size.x, size.y, format, levels);
+  }
+}
+export constructor GSplatStreams;
+
+JsValue streamsProto = (GSplatStreams as JsValue).prototype;
+defAccessor(streamsProto, "textureDimensions", (this GSplatStreams self) => self.dimensions);
+defMethod(streamsProto, "init", (this GSplatStreams self, GSplatFormat format, int numElements) => self.setup(format, numElements));

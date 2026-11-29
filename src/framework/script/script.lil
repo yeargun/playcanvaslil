@@ -1,0 +1,172 @@
+// Port of src/framework/script/script.js: `Script`, the base class of every user script, and the helpers that
+// resolve a script class's name.
+//
+// `Script` is the engine's real override point: user code subclasses it in plain JavaScript (`class X extends
+// Script`, `createScript` prototypes), so its lifecycle methods (`initialize`, `postInitialize`, ...) are looked up
+// on the instance. The enabled state and the init flags are typed fields; the still-upstream ScriptComponent reads
+// and writes them by name (`_initialized`, `_postInitialized`, `_destroyed`, `__executionOrder`, `__scriptType`).
+// The application, the entity and script classes are host values until their files are converted.
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { Object, console } from "../../host.lil";
+import { accessor } from "../host.lil";
+
+// The method names the ScriptComponent's `_scriptMethod` takes (upstream SCRIPT_INITIALIZE, SCRIPT_POST_INITIALIZE).
+// src/constants/script.lil does not compile yet (its `new Set(list)`), so they are spelled here.
+const string SCRIPT_INITIALIZE = "initialize";
+const string SCRIPT_POST_INITIALIZE = "postInitialize";
+
+export sealed class Script extends EventHandler {
+    JsValue app = undefined;            // the AppBase running the script
+    JsValue entity = undefined;         // the Entity the script is attached to
+    bool _enabled = false;
+    bool _enabledOld = false;
+    bool _initialized = false;
+    bool _postInitialized = false;
+    bool _destroyed = false;            // set by the ScriptComponent when it destroys the instance
+    JsValue __scriptType = undefined;   // the script class (constructor)
+    int __executionOrder = -1;          // position in the component's run order
+
+    init(JsValue args) {
+        super();
+        // `initScript` is protected and overridable (ScriptType overrides it)
+        (this as JsValue).initScript(args);
+    }
+
+    virtual void initScript(JsValue args) {
+        initScriptFields(this, args);
+    }
+}
+export constructor Script;
+
+// What `Script#initScript` sets up; ScriptType's override runs it first, as upstream's
+// `Script.prototype.initScript.call(this, args)`.
+export void initScriptFields(Script self, JsValue args) {
+    JsValue scriptClass = (self as JsValue).constructor;
+    assertArgs(scriptClass, args);
+    self.app = args.app;
+    self.entity = args.entity;
+    self._enabled = if (typeof args.enabled === "boolean") { args.enabled as bool } else { true };
+    self._enabledOld = isEnabled(self);
+    self.__scriptType = scriptClass;
+    self.__executionOrder = -1;
+}
+
+debug void assertArgs(JsValue scriptClass, JsValue args) {
+    if (!(args.truthy() && args.app.truthy() && args.entity.truthy())) {
+        console.error("ASSERT FAILED: ", `script [${scriptClass.__name as string}] has missing arguments in constructor`);
+    }
+}
+
+// Upstream's `Debug.error(message)` (the lane's debug.lil always passes a detail argument).
+export debug void scriptError(string message) {
+    console.error(message);
+}
+
+// The running state: the instance, its ScriptComponent and its Entity (with all ancestors) are enabled.
+export bool isEnabled(Script self) {
+    return self._enabled && !self._destroyed && self.entity.script.enabled.truthy() && self.entity.enabled.truthy();
+}
+
+void setEnabled(Script self, JsValue value) {
+    self._enabled = value.truthy();
+    if (isEnabled(self) == self._enabledOld) {
+        return;
+    }
+    self._enabledOld = isEnabled(self);
+    emit(self, if (isEnabled(self)) { "enable" } else { "disable" });
+    emit(self, "state", isEnabled(self));
+
+    JsValue host = self as JsValue;
+    // initialize the script if it has not been initialized yet and it is enabled
+    if (!self._initialized && isEnabled(self)) {
+        self._initialized = true;
+        emit(self, "preInitialize");
+        if (host.initialize.truthy()) {
+            self.entity.script._scriptMethod(host, SCRIPT_INITIALIZE);
+        }
+    }
+
+    // post initialize it if that has not happened yet and it is still enabled (initialize may have disabled it).
+    // Not while the script component itself is being enabled: then postInitialize must wait until every script
+    // of the component has been initialized.
+    if (self._initialized && !self._postInitialized && isEnabled(self) && !self.entity.script._beingEnabled.truthy()) {
+        self._postInitialized = true;
+        if (host.postInitialize.truthy()) {
+            self.entity.script._scriptMethod(host, SCRIPT_POST_INITIALIZE);
+        }
+    }
+}
+
+// Lower-cases the first character; anything empty or falsy is returned unchanged.
+export JsValue toLowerCamelCase(JsValue str) {
+    if (!str.truthy()) {
+        return str;
+    }
+    string s = str as string;
+    return s.charAt(0).toLowerCase() + s.slice(1);
+}
+
+bool hasOwn(JsValue target, string key) {
+    return Object.prototype.hasOwnProperty.call(target, key).truthy();
+}
+
+// The intrinsic (display) name of a script class: its own `scriptName`, otherwise its class name. Every engine
+// the package runs on has `Function.prototype.name`, which makes upstream's source-text fallback unreachable.
+export JsValue getScriptName(JsValue constructorFn) {
+    if (typeof constructorFn !== "function") {
+        return undefined;
+    }
+    if (hasOwn(constructorFn, "scriptName") && constructorFn.scriptName.truthy()) {
+        return constructorFn.scriptName;
+    }
+    return constructorFn.name;
+}
+
+// The name a class declares itself: its own `scriptName`, or the own `__name` the `scriptName` setter stores.
+// null marks a base class that is not a script itself; undefined means no declared name.
+export JsValue getDeclaredScriptName(JsValue constructorFn) {
+    if (hasOwn(constructorFn, "scriptName")) {
+        return constructorFn.scriptName;
+    }
+    if (hasOwn(constructorFn, "__name")) {
+        return constructorFn.__name;
+    }
+    return undefined;
+}
+
+// The name a class is registered and looked up under, from own properties only (a subclass never takes its
+// base's name): an own `__name`, an own `scriptName`, else the class name in lowerCamelCase.
+export JsValue getScriptRegistryName(JsValue constructorFn) {
+    if (typeof constructorFn !== "function") {
+        return undefined;
+    }
+    if (hasOwn(constructorFn, "__name") && constructorFn.__name.truthy()) {
+        return constructorFn.__name;
+    }
+    if (hasOwn(constructorFn, "scriptName") && constructorFn.scriptName.truthy()) {
+        return constructorFn.scriptName;
+    }
+    JsValue name = getScriptName(constructorFn);
+    return if (name.truthy()) { toLowerCamelCase(name) } else { undefined };
+}
+
+JsValue scriptCtor = Script as JsValue;
+scriptCtor.EVENT_ENABLE = "enable";
+scriptCtor.EVENT_DISABLE = "disable";
+scriptCtor.EVENT_STATE = "state";
+scriptCtor.EVENT_DESTROY = "destroy";
+scriptCtor.EVENT_ATTR = "attr";
+scriptCtor.EVENT_ERROR = "error";
+scriptCtor.__name = null;      // assigned by createScript, registerScript and the registry
+scriptCtor.__getScriptName = getScriptName as JsValue;
+
+accessor(scriptCtor, "enabled", (this Script self) => isEnabled(self), (this Script self, JsValue value) => setEnabled(self, value));
+
+// static `scriptName`: stored as the class's own `__name`
+Object.defineProperty(scriptCtor, "scriptName", object {
+    get: (this JsValue cls) => cls.__name,
+    set: (this JsValue cls, JsValue value) => {
+        cls.__name = value;
+    },
+    configurable: true
+});
