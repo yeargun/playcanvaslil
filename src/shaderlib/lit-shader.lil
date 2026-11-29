@@ -10,11 +10,11 @@ import {
   primitiveGlslToWgslTypeMap, semanticToLocation
 } from "../constants/graphics";
 import {
-  LIGHTSHAPE_PUNCTUAL, LIGHTSHAPE_RECT, LIGHTSHAPE_DISK, LIGHTSHAPE_SPHERE,
+  FRESNEL_SCHLICK, LIGHTSHAPE_PUNCTUAL, LIGHTSHAPE_RECT, LIGHTSHAPE_DISK, LIGHTSHAPE_SPHERE,
   LIGHTTYPE_DIRECTIONAL, LIGHTTYPE_OMNI, LIGHTTYPE_SPOT,
   SHADER_PICK, SHADER_PREPASS,
   SPRITE_RENDERMODE_SLICED, SPRITE_RENDERMODE_TILED, shadowTypeInfo,
-  lightTypeNames, lightShapeNames, spriteRenderModeNames, fresnelNames, blendNames, lightFalloffNames,
+  lightTypeNames, lightShapeNames, spriteRenderModeNames, blendNames, lightFalloffNames,
   cubemaProjectionNames, specularOcclusionNames, reflectionSrcNames, ambientSrcNames,
   ditherNames, DITHER_NONE, REFLECTIONSRC_NONE
 } from "../constants/scene";
@@ -23,6 +23,11 @@ import { shaderPassOf, ShaderPassInfo } from "./shader-pass";
 import { validateUserChunks } from "./chunk-validation";
 import { chunksOf } from "./shader-chunks";
 import { copyMap } from "./maps";
+
+// Upstream's fresnelNames keys the table by the FRESNEL_* value (NONE = 0, SCHLICK = 2).
+string fresnelName(int model) {
+  return if (model == FRESNEL_SCHLICK) { "SCHLICK" } else { "NONE" };
+}
 
 JsValue builtinAttributes = object {
   vertex_normal: SEMANTIC_NORMAL,
@@ -467,7 +472,7 @@ export class LitShader {
     this.fDefineSet(options.useAo, "LIT_AO");
     this.fDefineSet(options.msdfTextAttribute, "LIT_MSDF_TEXT_ATTRIBUTE");
     this.fDefineSet(options.shadowCatcher, "LIT_SHADOW_CATCHER");
-    this.fDefineSet(true, "LIT_FRESNEL_MODEL", fresnelNames[options.fresnelModel]);
+    this.fDefineSet(true, "LIT_FRESNEL_MODEL", fresnelName(options.fresnelModel as int));
     this.fDefineSet(true, "LIT_NONE_SLICE_MODE", spriteRenderModeNames[options.nineSlicedMode]);
     this.fDefineSet(true, "LIT_BLEND_TYPE", blendNames[options.blendType]);
     this.fDefineSet(true, "LIT_CUBEMAP_PROJECTION", cubemaProjectionNames[options.cubeMapProjection]);

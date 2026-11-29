@@ -223,12 +223,20 @@ copies.
   `test/scene/materials/*` (5), `camera-shader-params`, particle material, render passes) run with the
   lane redirected once `scripts/test-upstream.mjs` supports per-lane redirect.
 - Chunks: `chunks.differential.mjs` (above).
-- Programs: for a matrix of `StandardMaterial` / `LitMaterial` settings (each map on/off, uv set,
-  channel, vertex color, blend types, passes forward/prepass/shadow×light type×shadow type/pick,
-  clustered on/off, fog, tonemap, gamma, reflection/ambient sources, WebGL2 and WebGPU null devices),
-  generate the final processed `vshader`/`fshader` through upstream and through playcanvaslil and compare
-  bytes, plus the generation-key equality classes (two materials share a shader upstream ⇔ they share
-  one here).
+- Programs: `programs.differential.mjs` (round 6, runs on the leaves build). Seeded `StandardMaterial` /
+  `LitMaterial` settings (maps with uv set, channel, rotation, tiling; vertex colors; flags; blend, dither,
+  parallax, detail, specular-occlusion, fresnel; cube/sphere/env maps; nine-slice), × shader pass (forward,
+  prepass, shadow, pick, depth pick) × object defines × 9 vertex formats × 14 light lists (shadow types,
+  cascades, falloff, shapes, cookies, masks) × camera shader params. A quarter of the settings replay an
+  earlier one on fresh materials. Both sides' processed `vshader`/`fshader`/`attributes`/`defines` must be
+  byte-identical, and two settings share one shader upstream ⇔ they share one here. Modes: GLSL
+  non-clustered (default), `--clustered`, `--webgpu` (null device flagged WebGPU, WGSL path, clustered).
+  Round 6: 22,000 settings over seeds 1, 99, 20261129 in the three modes, 0 differ. It found one bug:
+  `LIT_FRESNEL_MODEL` came out empty for SCHLICK (R8). The harness mirrors chunks that scene-lane code
+  (`lights-buffer.js`) adds to upstream's `ShaderChunks` at runtime into ours; in the package that code
+  calls ours directly.
+  Not covered yet: user chunk overrides (`material.shaderChunks`, so `chunk-validation`), particle,
+  `ShaderMaterial`/`shader-generator-shader`, uniform upload.
 - Benchmarks (`benchmarks/lanes/shaderlib/`): `getShaderVariant` cache-hit and key-miss rate on 10k
   materials, `generateKey` for the shared options, cold program generation for 200 variants,
   `StandardMaterial.update()` + uniform upload for 10k materials.
@@ -355,6 +363,11 @@ Workarounds for C3–C5 are in the converted leaves; each goes away when the lan
   `defaults: { "<file>": "<build export name>" }` map (or per-file names) so `export { x as default }` can be
   served. The generated collections already export every chunk under upstream's name.
 - **R6 update**: the barrel now also exports `StandardMaterial` (native).
+
+- **R8 (bug in `src/constants/scene.lil`)**: `fresnelNames = idxObj(["NONE", "SCHLICK"])` maps 1 → SCHLICK, but
+  upstream keys it by value: `{ [FRESNEL_NONE = 0]: 'NONE', [FRESNEL_SCHLICK = 2]: 'SCHLICK' }`, so any reader
+  gets `undefined` for SCHLICK. The lane no longer reads it (`lit-shader.lil` has a `fresnelName(int)`); fix the
+  table or drop it (it is not a public export). The other `*Names` tables the lane reads match upstream.
 
 ## Requests to other lanes
 
