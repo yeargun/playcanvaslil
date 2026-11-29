@@ -1,6 +1,6 @@
 // Upstream vs lane: GraphNode transform sync. Each side runs in its own process (a fresh JIT per side, so
 // neither side's type feedback leaks into the other); the driver alternates 2N processes and reports, per case,
-// the median over processes of each process's median-of-rounds.
+// the median over processes of each process's median-of-rounds, and the minimum over processes (minRatio).
 //   node benchmarks/lanes/scene/graph-node.bench.mjs [<lane module>] [--procs N] [--rounds N]
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
@@ -26,7 +26,10 @@ if (!sideArg) {
     }
     const rows = Object.keys(runs.up[0]).map((name) => {
         const u = median(runs.up.map((r) => r[name])), l = median(runs.lane.map((r) => r[name]));
-        return { case: name, upstreamMs: +u.toFixed(3), laneMs: +l.toFixed(3), ratio: +(l / u).toFixed(3) };
+        // the minimum over processes is the number that counts on a loaded machine (brief: "never worse")
+        const um = Math.min(...runs.up.map((r) => r[name])), lm = Math.min(...runs.lane.map((r) => r[name]));
+        return { case: name, upstreamMs: +u.toFixed(3), laneMs: +l.toFixed(3), ratio: +(l / u).toFixed(3),
+            upstreamMinMs: +um.toFixed(3), laneMinMs: +lm.toFixed(3), minRatio: +(lm / um).toFixed(3) };
     });
     console.table(rows);
     console.log(JSON.stringify({ node: process.version, procs, rounds, rows }));

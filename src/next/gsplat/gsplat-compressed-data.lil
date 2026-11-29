@@ -1,0 +1,383 @@
+// Port of src/scene/gsplat/gsplat-compressed-data.js (playcanvas v2.24.3).
+//
+// Compressed PLY splats, filled field by field by the PLY parser: `chunkData` holds 12 or 18 floats per chunk of
+// 256 splats (position min/max, scale min/max, optional color min/max), `vertexData` 4 u32 per splat (position
+// 11/10/11, rotation 2+10/10/10, scale 11/10/11, color 8888), `shData0-2` 16 bytes per splat. Decoding is scalar
+// per splat with upstream's float operation order (unorm divisions, lerps, the rotation's square root), so
+// decompress() and the iterator give bit-identical values; decompress() writes straight into the columns without
+// Vec3/Quat/Vec4 temporaries.
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+import { defAccessor, defMethod } from "../../host.lil";
+import { GSplatData, SH_C0 } from "./gsplat-data.lil";
+
+const float SQRT2 = 1.4142135623730951;
+const float SH_SCALE = 8.0 / 255.0;
+const int SH_REST = 45;
+
+Uint8Array EMPTY_U8 = new Uint8Array(0);
+
+float lerp(float a, float b, float t) { return a * (1.0 - t) + b * t; }
+
+float unorm11(int v) { return float(v & 2047) / 2047.0; }
+float unorm10(int v) { return float(v & 1023) / 1023.0; }
+float unorm8(int v) { return float(v & 255) / 255.0; }
+
+// Rotation 2,10,10,10 (index of the largest component, three 10-bit components), decoded into rot (x, y, z, w).
+Float64Array rot = new Float64Array(4);
+void unpackRot(int value) {
+  float a = (unorm10(value >>> 20) - 0.5) * SQRT2;
+  float b = (unorm10(value >>> 10) - 0.5) * SQRT2;
+  float c = (unorm10(value) - 0.5) * SQRT2;
+  float m = (1.0 - (a * a + b * b + c * c)).sqrt();
+  int largest = value >>> 30;
+  if (largest == 0) {
+    rot[0] = a; rot[1] = b; rot[2] = c; rot[3] = m;
+  } else if (largest == 1) {
+    rot[0] = m; rot[1] = b; rot[2] = c; rot[3] = a;
+  } else if (largest == 2) {
+    rot[0] = b; rot[1] = m; rot[2] = c; rot[3] = a;
+  } else {
+    rot[0] = b; rot[1] = c; rot[2] = m; rot[3] = a;
+  }
+}
+
+// SH coefficients stored per band count (upstream `[3, 8, 15][shBands - 1]`; anything else reads none).
+int shCoeffsOf(int shBands) {
+  if (shBands == 1) return 3;
+  if (shBands == 2) return 8;
+  if (shBands == 3) return 15;
+  return 0;
+}
+
+int numChunksOf(GSplatCompressedData d) { return (float(d.numSplats) / 256.0).ceil().toInt(); }
+
+float chunkSizeOf(GSplatCompressedData d) { return float(d.chunkData.length) / float(numChunksOf(d)); }
+
+// Iterator over compressed splats (upstream `SplatCompressedIterator`); the data's arrays are taken when it is
+// created.
+export class SplatCompressedIterator {
+  Vec3? p;
+  Quat? r;
+  Vec3? s;
+  Vec4? c;
+  Float32Array? sh;
+  Float32Array chunkData;
+  int chunkSize;
+  bool chunkColor;
+  Uint32Array vertexData;
+  Uint8Array shData0;
+  Uint8Array shData1;
+  Uint8Array shData2;
+  int shBands;
+  int shCoeffs;
+
+  init(GSplatCompressedData data, Vec3? p, Quat? r, Vec3? s, Vec4? c, Float32Array? sh) {
+    float chunkSize = chunkSizeOf(data);
+    this.p = p;
+    this.r = r;
+    this.s = s;
+    this.c = c;
+    this.sh = sh;
+    this.chunkData = data.chunkData;
+    this.chunkSize = chunkSize.toInt();
+    this.chunkColor = chunkSize > 12.0;
+    this.vertexData = data.vertexData;
+    this.shData0 = data.shData0 ?? EMPTY_U8;
+    this.shData1 = data.shData1 ?? EMPTY_U8;
+    this.shData2 = data.shData2 ?? EMPTY_U8;
+    this.shBands = data.shBands;
+    this.shCoeffs = shCoeffsOf(data.shBands);
+  }
+
+  void readSplat(int i) {
+    Float32Array cd = this.chunkData;
+    Uint32Array vd = this.vertexData;
+    int ci = (i >> 8) * this.chunkSize;
+
+    Vec3? p = this.p;
+    if (p != null) {
+      int v = vd[i * 4];
+      p.x = lerp(cd[ci], cd[ci + 3], unorm11(v >>> 21));
+      p.y = lerp(cd[ci + 1], cd[ci + 4], unorm10(v >>> 11));
+      p.z = lerp(cd[ci + 2], cd[ci + 5], unorm11(v));
+    }
+
+    Quat? r = this.r;
+    if (r != null) {
+      unpackRot(vd[i * 4 + 1]);
+      r.set(rot[0], rot[1], rot[2], rot[3]);
+    }
+
+    Vec3? s = this.s;
+    if (s != null) {
+      int v = vd[i * 4 + 2];
+      s.x = lerp(cd[ci + 6], cd[ci + 9], unorm11(v >>> 21));
+      s.y = lerp(cd[ci + 7], cd[ci + 10], unorm10(v >>> 11));
+      s.z = lerp(cd[ci + 8], cd[ci + 11], unorm11(v));
+    }
+
+    Vec4? c = this.c;
+    if (c != null) {
+      int v = vd[i * 4 + 3];
+      float cr = unorm8(v >>> 24);
+      float cg = unorm8(v >>> 16);
+      float cb = unorm8(v >>> 8);
+      if (this.chunkColor) {
+        cr = lerp(cd[ci + 12], cd[ci + 15], cr);
+        cg = lerp(cd[ci + 13], cd[ci + 16], cg);
+        cb = lerp(cd[ci + 14], cd[ci + 17], cb);
+      }
+      c.x = cr;
+      c.y = cg;
+      c.z = cb;
+      c.w = unorm8(v);
+    }
+
+    Float32Array? sh = this.sh;
+    if (sh != null && this.shBands > 0) {
+      int coeffs = this.shCoeffs;
+      int base = i * 16;
+      for (int k = 0; k < 15; ++k) {
+        bool stored = k < coeffs;
+        sh[k] = if (stored) { float(this.shData0[base + k]) * SH_SCALE - 4.0 } else { 0.0 };
+        sh[15 + k] = if (stored) { float(this.shData1[base + k]) * SH_SCALE - 4.0 } else { 0.0 };
+        sh[30 + k] = if (stored) { float(this.shData2[base + k]) * SH_SCALE - 4.0 } else { 0.0 };
+      }
+    }
+  }
+}
+
+JsValue floatProperty(string name, Float32Array storage) {
+  return object { name: name, type: "float", byteSize: 4, storage: storage };
+}
+
+export class GSplatCompressedData {
+  int numSplats = 0;
+  JsValue comments = undefined;
+  Float32Array chunkData = new Float32Array(0);
+  Uint32Array vertexData = new Uint32Array(0);
+  Uint8Array? shData0 = null;
+  Uint8Array? shData1 = null;
+  Uint8Array? shData2 = null;
+  int shBands = 0;
+
+  SplatCompressedIterator createIter(Vec3? p, Quat? r, Vec3? s, Vec4? c, Float32Array? sh) {
+    return new SplatCompressedIterator(this, p, r, s, c, sh);
+  }
+
+  // Pessimistic scene aabb taking splat size into account.
+  bool calcAabb(BoundingBox result) {
+    Float32Array cd = this.chunkData;
+    int numChunks = numChunksOf(this);
+    int chunkSize = chunkSizeOf(this).toInt();
+
+    float s = cd[9].max(cd[10]).max(cd[11]).exp();
+    float mx = cd[0] - s;
+    float my = cd[1] - s;
+    float mz = cd[2] - s;
+    float Mx = cd[3] + s;
+    float My = cd[4] + s;
+    float Mz = cd[5] + s;
+
+    for (int i = 1; i < numChunks; ++i) {
+      int off = i * chunkSize;
+      s = cd[off + 9].max(cd[off + 10]).max(cd[off + 11]).exp();
+      mx = mx.min(cd[off] - s);
+      my = my.min(cd[off + 1] - s);
+      mz = mz.min(cd[off + 2] - s);
+      Mx = Mx.max(cd[off + 3] + s);
+      My = My.max(cd[off + 4] + s);
+      Mz = Mz.max(cd[off + 5] + s);
+    }
+
+    result.center.set((mx + Mx) * 0.5, (my + My) * 0.5, (mz + Mz) * 0.5);
+    result.halfExtents.set((Mx - mx) * 0.5, (My - my) * 0.5, (Mz - mz) * 0.5);
+
+    return true;
+  }
+
+  // A new Float32Array of centers (x, y, z per splat).
+  Float32Array getCenters() {
+    Float32Array cd = this.chunkData;
+    Uint32Array vd = this.vertexData;
+    int numSplats = this.numSplats;
+    int numChunks = numChunksOf(this);
+    int chunkSize = chunkSizeOf(this).toInt();
+    Float32Array result = new Float32Array(numSplats * 3);
+
+    for (int c = 0; c < numChunks; ++c) {
+      int off = c * chunkSize;
+      float mx = cd[off];
+      float my = cd[off + 1];
+      float mz = cd[off + 2];
+      float Mx = cd[off + 3];
+      float My = cd[off + 4];
+      float Mz = cd[off + 5];
+
+      int end = (c + 1) * 256;
+      if (numSplats < end) end = numSplats;
+      for (int i = c * 256; i < end; ++i) {
+        int p = vd[i * 4];
+        float px = float(p >>> 21) / 2047.0;
+        float py = float((p >>> 11) & 0x3ff) / 1023.0;
+        float pz = float(p & 0x7ff) / 2047.0;
+        result[i * 3] = (1.0 - px) * mx + px * Mx;
+        result[i * 3 + 1] = (1.0 - py) * my + py * My;
+        result[i * 3 + 2] = (1.0 - pz) * mz + pz * Mz;
+      }
+    }
+
+    return result;
+  }
+
+  void getChunks(Float32Array result) {
+    Float32Array cd = this.chunkData;
+    int numChunks = numChunksOf(this);
+    int chunkSize = chunkSizeOf(this).toInt();
+    for (int c = 0; c < numChunks; ++c) {
+      int off = c * chunkSize;
+      result[c * 6] = cd[off];
+      result[c * 6 + 1] = cd[off + 1];
+      result[c * 6 + 2] = cd[off + 2];
+      result[c * 6 + 3] = cd[off + 3];
+      result[c * 6 + 4] = cd[off + 4];
+      result[c * 6 + 5] = cd[off + 5];
+    }
+  }
+
+  void calcFocalPoint(Vec3 result) {
+    Float32Array cd = this.chunkData;
+    int numChunks = numChunksOf(this);
+    int chunkSize = chunkSizeOf(this).toInt();
+
+    result.x = 0.0;
+    result.y = 0.0;
+    result.z = 0.0;
+
+    for (int i = 0; i < numChunks; ++i) {
+      int off = i * chunkSize;
+      result.x += cd[off] + cd[off + 3];
+      result.y += cd[off + 1] + cd[off + 4];
+      result.z += cd[off + 2] + cd[off + 5];
+    }
+    result.mulScalar(0.5 / float(numChunks));
+  }
+
+  // decompress into GSplatData
+  GSplatData decompress() {
+    int n = this.numSplats;
+    int shBands = this.shBands;
+    bool hasSH = shBands > 0;
+    Float32Array cd = this.chunkData;
+    Uint32Array vd = this.vertexData;
+    float chunkSizeF = chunkSizeOf(this);
+    int chunkSize = chunkSizeF.toInt();
+    bool chunkColor = chunkSizeF > 12.0;
+
+    Float32Array x = new Float32Array(n);
+    Float32Array y = new Float32Array(n);
+    Float32Array z = new Float32Array(n);
+    Float32Array dc0 = new Float32Array(n);
+    Float32Array dc1 = new Float32Array(n);
+    Float32Array dc2 = new Float32Array(n);
+    Float32Array opacity = new Float32Array(n);
+    Float32Array scale0 = new Float32Array(n);
+    Float32Array scale1 = new Float32Array(n);
+    Float32Array scale2 = new Float32Array(n);
+    Float32Array rot0 = new Float32Array(n);
+    Float32Array rot1 = new Float32Array(n);
+    Float32Array rot2 = new Float32Array(n);
+    Float32Array rot3 = new Float32Array(n);
+    Float32Array[] rest = [];
+    if (hasSH) {
+      for (int k = 0; k < SH_REST; ++k) rest.push(new Float32Array(n));
+    }
+
+    for (int i = 0; i < n; ++i) {
+      int ci = (i >> 8) * chunkSize;
+      int base = i * 4;
+
+      int pv = vd[base];
+      x[i] = lerp(cd[ci], cd[ci + 3], unorm11(pv >>> 21));
+      y[i] = lerp(cd[ci + 1], cd[ci + 4], unorm10(pv >>> 11));
+      z[i] = lerp(cd[ci + 2], cd[ci + 5], unorm11(pv));
+
+      unpackRot(vd[base + 1]);
+      rot1[i] = rot[0];
+      rot2[i] = rot[1];
+      rot3[i] = rot[2];
+      rot0[i] = rot[3];
+
+      int sv = vd[base + 2];
+      scale0[i] = lerp(cd[ci + 6], cd[ci + 9], unorm11(sv >>> 21));
+      scale1[i] = lerp(cd[ci + 7], cd[ci + 10], unorm10(sv >>> 11));
+      scale2[i] = lerp(cd[ci + 8], cd[ci + 11], unorm11(sv));
+
+      int cv = vd[base + 3];
+      float cr = unorm8(cv >>> 24);
+      float cg = unorm8(cv >>> 16);
+      float cb = unorm8(cv >>> 8);
+      if (chunkColor) {
+        cr = lerp(cd[ci + 12], cd[ci + 15], cr);
+        cg = lerp(cd[ci + 13], cd[ci + 16], cg);
+        cb = lerp(cd[ci + 14], cd[ci + 17], cb);
+      }
+      float ca = unorm8(cv);
+      dc0[i] = (cr - 0.5) / SH_C0;
+      dc1[i] = (cg - 0.5) / SH_C0;
+      dc2[i] = (cb - 0.5) / SH_C0;
+      // log sigmoid, taking the infinities at 0 and 1 into account
+      float o = -40.0;
+      if (ca <= 0.0) {
+        o = -40.0;
+      } else if (ca >= 1.0) {
+        o = 40.0;
+      } else {
+        o = -(1.0 / ca - 1.0).log();
+      }
+      opacity[i] = o;
+    }
+
+    if (hasSH) this.decompressSH(rest, n);
+
+    JsValue[] props = [floatProperty("x", x), floatProperty("y", y), floatProperty("z", z),
+      floatProperty("f_dc_0", dc0), floatProperty("f_dc_1", dc1), floatProperty("f_dc_2", dc2)];
+    for (int k = 0; k < rest.length; ++k) props.push(floatProperty("f_rest_" + k.toString(), rest[k]));
+    props.push(floatProperty("opacity", opacity));
+    props.push(floatProperty("scale_0", scale0));
+    props.push(floatProperty("scale_1", scale1));
+    props.push(floatProperty("scale_2", scale2));
+    props.push(floatProperty("rot_0", rot0));
+    props.push(floatProperty("rot_1", rot1));
+    props.push(floatProperty("rot_2", rot2));
+    props.push(floatProperty("rot_3", rot3));
+
+    JsValue[] elements = [object { name: "vertex", count: n, properties: props as JsValue }];
+    return new GSplatData(elements as JsValue, this.comments);
+  }
+
+  // f_rest_(j * 15 + k) of every splat: stored coefficients dequantized, the rest 0 (upstream's iterator `sh`).
+  void decompressSH(Float32Array[] rest, int n) {
+    int coeffs = shCoeffsOf(this.shBands);
+    Uint8Array[] bands = [this.shData0 ?? EMPTY_U8, this.shData1 ?? EMPTY_U8, this.shData2 ?? EMPTY_U8];
+    for (int j = 0; j < 3; ++j) {
+      Uint8Array src = bands[j];
+      for (int k = 0; k < coeffs; ++k) {
+        Float32Array dst = rest[j * 15 + k];
+        for (int i = 0; i < n; ++i) dst[i] = float(src[i * 16 + k]) * SH_SCALE - 4.0;
+      }
+    }
+  }
+}
+export constructor GSplatCompressedData;
+
+JsValue compressedProto = (GSplatCompressedData as JsValue).prototype;
+defAccessor(compressedProto, "isCompressed", (this GSplatCompressedData self) => true);
+defAccessor(compressedProto, "numChunks", (this GSplatCompressedData self) => numChunksOf(self));
+defAccessor(compressedProto, "chunkSize", (this GSplatCompressedData self) => chunkSizeOf(self));
+
+// createIter's result is not a published class, so its one public method is installed under upstream's name.
+defMethod((SplatCompressedIterator as JsValue).prototype, "read", (this SplatCompressedIterator self, int i) => self.readSplat(i));

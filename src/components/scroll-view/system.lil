@@ -1,0 +1,103 @@
+// The public ScrollViewComponentSystem (upstream framework/components/scroll-view/system.js).
+import { Orientation } from "../../constants/scene.lil";
+import { ComponentSystem, baseInitComponentData, baseDestroySystem } from "../system.lil";
+import {
+  ScrollViewComponent, setHorizontal, setVertical, setScrollMode, setBounceAmount, setFriction, setUseMouseWheel,
+  setMouseWheelSensitivity, getMouseWheelSensitivity, setHorizontalScrollbarVisibility,
+  setVerticalScrollbarVisibility, setViewportEntity, setContentEntity, setScrollbarEntity, entityValue
+} from "./component.lil";
+
+export class ScrollViewComponentSystem extends ComponentSystem {
+  init(JsValue app) {
+    super(app);
+    this.id = "scrollview";
+    this.ComponentType = ScrollViewComponent as JsValue;
+    JsValue self = this as JsValue;
+    this.on("beforeremove", self.onBeforeRemove, self);
+    this.app.systems.on("update", self.onUpdate, self);
+  }
+
+  // Each option in upstream's property order: scalars, booleans and visibility first, because assigning a
+  // scrollbar entity syncs the scrollbar's enabled state from them. `undefined` keeps the class-field default.
+  override void initializeComponentData(JsValue component, JsValue data = undefined, JsValue properties = undefined) {
+    if (data === undefined) data = object {};
+    ScrollViewComponent scrollView = component as ScrollViewComponent;
+    JsValue v = data.horizontal;
+    if (v !== undefined) setHorizontal(scrollView, v);
+    v = data.vertical;
+    if (v !== undefined) setVertical(scrollView, v);
+    v = data.scrollMode;
+    if (v !== undefined) setScrollMode(scrollView, v);
+    v = data.bounceAmount;
+    if (v !== undefined) setBounceAmount(scrollView, v);
+    v = data.friction;
+    if (v !== undefined) setFriction(scrollView, v);
+    v = data.dragThreshold;
+    if (v !== undefined) scrollView._dragThreshold = v as float;
+    v = data.useMouseWheel;
+    if (v !== undefined) setUseMouseWheel(scrollView, v);
+    v = data.mouseWheelSensitivity;
+    if (v !== undefined) setMouseWheelSensitivity(scrollView, v);
+    v = data.horizontalScrollbarVisibility;
+    if (v !== undefined) setHorizontalScrollbarVisibility(scrollView, v);
+    v = data.verticalScrollbarVisibility;
+    if (v !== undefined) setVerticalScrollbarVisibility(scrollView, v);
+    v = data.viewportEntity;
+    if (v !== undefined) setViewportEntity(scrollView, v);
+    v = data.contentEntity;
+    if (v !== undefined) setContentEntity(scrollView, v);
+    v = data.horizontalScrollbarEntity;
+    if (v !== undefined) setScrollbarEntity(scrollView, Orientation.Horizontal, v);
+    v = data.verticalScrollbarEntity;
+    if (v !== undefined) setScrollbarEntity(scrollView, Orientation.Vertical, v);
+
+    baseInitComponentData(this, component, data);
+  }
+
+  override JsValue cloneComponent(JsValue entity, JsValue clone) {
+    ScrollViewComponent c = entity.scrollview as ScrollViewComponent;
+    return this.addComponent(clone, object {
+      enabled: c._enabled,
+      horizontal: c._horizontal,
+      vertical: c._vertical,
+      scrollMode: c._scrollModeValue,
+      bounceAmount: c._bounceAmountValue,
+      friction: c._frictionValue,
+      dragThreshold: c._dragThreshold,
+      useMouseWheel: c._useMouseWheelValue,
+      mouseWheelSensitivity: getMouseWheelSensitivity(c),
+      horizontalScrollbarVisibility: c._horizontalScrollbarVisibilityValue,
+      verticalScrollbarVisibility: c._verticalScrollbarVisibilityValue,
+      viewportEntity: entityValue(c._viewportEntity),
+      contentEntity: entityValue(c._contentEntity),
+      horizontalScrollbarEntity: entityValue(c._horizontalScrollbarEntity),
+      verticalScrollbarEntity: entityValue(c._verticalScrollbarEntity)
+    });
+  }
+
+  // Updates the enabled scroll views in insertion order; views added during the pass wait for the next update,
+  // removed ones are skipped.
+  void onUpdate(float dt) {
+    this._beginIteration();
+    try {
+      int count = this.componentCount();
+      for (int i = 0; i < count; i++) {
+        ScrollViewComponent? scrollView = this.componentAt(i) as? ScrollViewComponent;
+        if (scrollView != null && scrollView._enabled && scrollView.entity.enabled.truthy()) scrollView.onUpdate();
+      }
+    } finally {
+      this._endIteration();
+    }
+  }
+
+  void onBeforeRemove(JsValue entity, JsValue component) {
+    (component as ScrollViewComponent).onBeforeRemove();
+  }
+
+  override void destroy() {
+    baseDestroySystem(this);
+    JsValue self = this as JsValue;
+    this.app.systems.off("update", self.onUpdate, self);
+  }
+}
+export constructor ScrollViewComponentSystem;

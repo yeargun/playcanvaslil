@@ -41,7 +41,7 @@ export sealed class Component extends EventHandler {
   JsValue entity;
   bool _enabled = true;
   // Dense per-system slot index (-1 when not registered in a ComponentSystem).
-  int slot = -1;
+  int _denseSlot = -1;
 
   init(JsValue system, JsValue entity) {
     super();

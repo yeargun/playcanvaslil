@@ -22,7 +22,9 @@ const externalClosure = new Set();
 // only at call time: these resolve to the build even inside an external's closure, so one copy exists. Every other
 // converted module stays the upstream original there (top-level reads during the build's own evaluation would hit
 // the half-evaluated bundle: TDZ).
-const SHARED_FROM_BUILD = new Set(['src/core/debug.js'].map((f) => upstreamSrc + f));
+// The shader utilities are shared too: an external's own copy would read a second shader-pass registry, whose
+// pass indices the build's renderer never allocated.
+const SHARED_FROM_BUILD = new Set(['src/core/debug.js', 'src/scene/shader-lib/shader-utils.js'].map((f) => upstreamSrc + f));
 
 const buildNames = config?.build ? exportNames(config.build) : new Set();
 // Public `playcanvas` names must come from the build: a redirected file may fall back to upstream only for internals.
@@ -35,7 +37,7 @@ export async function resolve(specifier, context, nextResolve) {
       const url = new URL(specifier, context.parentURL).href;
       const parent = context.parentURL.replace(/\?upstream$/, '');
       if (parent === buildUrl || externalClosure.has(parent)) {
-        if (redirected.has(url) && SHARED_FROM_BUILD.has(url) && buildNames.has('Debug')) return { url: `${SHIM}${url.slice(upstreamSrc.length)}`, shortCircuit: true };
+        if (redirected.has(url) && SHARED_FROM_BUILD.has(url)) return { url: `${SHIM}${url.slice(upstreamSrc.length)}`, shortCircuit: true };
         externalClosure.add(url);
         if (redirected.has(url)) return { url: url + '?upstream', shortCircuit: true };
         return nextResolve(specifier, context);

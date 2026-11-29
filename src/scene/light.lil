@@ -1,0 +1,1219 @@
+// Port of src/scene/light.js (playcanvas v2.24.3).
+//
+// Fields keep upstream's names: the renderers, shadow renderers, light slot uniforms, world clusters, the culler,
+// the lit shader and the light component read and write `_type`, `_shape`, `_shadowType`, `_falloffMode`,
+// `_cookie*`, `_colorLinear`, `_shadowMap`, `_shadowResolution`, `_shadowMatrixPalette`, `_shadowCascadeDistances`,
+// `_shadowCascadeParams`, `_shadowRenderParams`, `_shadowCameraParams`, `_softShadowParams`, `_isVsm`, `_isPcf`,
+// `_isPcss`, `_node`, `_position`, `_direction`, the cone cosines and the atlas fields. Light type, shape, falloff,
+// shadow type and shadow update mode are int enums (their numeric values are the public constants).
+// `_cookieChannel` stays the public string (the lit shader writes it into a define); the key and clustered-flag
+// bits of the channel are decoded from it once, in the setter.
+import { Math, defAccessor, defMethod } from "../host.lil";
+import { Color } from "../core/math/color.lil";
+import { Mat4 } from "../core/math/mat4.lil";
+import { Vec2 } from "../core/math/vec2.lil";
+import { Vec3 } from "../core/math/vec3.lil";
+import { Vec4 } from "../core/math/vec4.lil";
+import { clamp } from "../core/math/math.lil";
+import { float2Half } from "../core/math/float-packing.lil";
+import { BoundingBox } from "../core/shape/bounding-box.lil";
+import { BoundingSphere } from "../core/shape/bounding-sphere.lil";
+import {
+  BlurType, LightFalloff, LightShape, LightType, ShadowType, ShadowUpdate,
+  LIGHTTYPE_DIRECTIONAL, LIGHTTYPE_OMNI, LIGHTTYPE_SPOT, LIGHT_COLOR_DIVIDER,
+  MASK_AFFECT_DYNAMIC, MASK_AFFECT_LIGHTMAPPED, MASK_BAKE, SHADOWCAMERA_NAME
+} from "../constants/scene.lil";
+import { Camera } from "./camera.lil";
+import { GraphNode } from "./graph-node.lil";
+import { createLightCamera } from "./renderer/light-camera.lil";
+import { DepthState, UpstreamDebug } from "./upstream.lil";
+
+const float DEG_TO_RAD = 3.141592653589793 / 180.0;
+const float PI = 3.141592653589793;
+
+// Scratch values shared by every light (upstream's module-level temporaries).
+Vec3 tmpVec = new Vec3();
+Color tmpColor = new Color();
+// returned to the light slot uniforms (unconverted), which read `.bias` and `.normalBias`
+JsValue tmpBiases = object { bias: 0.0, normalBias: 0.0 };
+
+// Upstream `lightTypes`: the light component and the glTF parser map their type names through it.
+export JsValue lightTypes = object {
+  directional: LIGHTTYPE_DIRECTIONAL,
+  omni: LIGHTTYPE_OMNI,
+  point: LIGHTTYPE_OMNI,
+  spot: LIGHTTYPE_SPOT
+};
+
+// viewport in shadows map for cascades for directional light
+Vec4[][] directionalCascades = [
+  [new Vec4(0.0, 0.0, 1.0, 1.0)],
+  [new Vec4(0.0, 0.0, 0.5, 0.5), new Vec4(0.0, 0.5, 0.5, 0.5)],
+  [new Vec4(0.0, 0.0, 0.5, 0.5), new Vec4(0.0, 0.5, 0.5, 0.5), new Vec4(0.5, 0.0, 0.5, 0.5)],
+  [new Vec4(0.0, 0.0, 0.5, 0.5), new Vec4(0.0, 0.5, 0.5, 0.5), new Vec4(0.5, 0.0, 0.5, 0.5), new Vec4(0.5, 0.5, 0.5, 0.5)]
+];
+
+int nextId = 0;
+
+// Upstream `chanId[c]`: the 2-bit index of a cookie channel letter (any other letter reads `undefined`, shifted to 0).
+int chanId(string c) {
+  return match(c) {
+    "g" => 1,
+    "b" => 2,
+    "a" => 3,
+    _ => 0
+  };
+}
+
+// Upstream `channelMap[channel] ?? 0`: the clustered-lighting channel mask.
+int channelMask(string channel) {
+  return match(channel) {
+    "rrr" => 0x1,
+    "ggg" => 0x2,
+    "bbb" => 0x4,
+    "aaa" => 0x8,
+    "rgb" => 0x7,
+    _ => 0
+  };
+}
+
+// Upstream `shadowTypeInfo.get(type).vsm / .pcf / .pcss`.
+bool shadowIsVsm(ShadowType t) {
+  return match(t) {
+    ShadowType.Vsm16f => true,
+    ShadowType.Vsm32f => true,
+    _ => false
+  };
+}
+
+bool shadowIsPcss(ShadowType t) {
+  return t == ShadowType.Pcss32f;
+}
+
+bool shadowIsPcf(ShadowType t) {
+  return !shadowIsVsm(t) && !shadowIsPcss(t);
+}
+
+// Upstream `ShadowRenderer.createShadowCamera`: a light camera that clears what the shadow type renders into.
+export Camera createShadowCamera(JsValue device, ShadowType shadowType, int lightType, int face) {
+  Camera camera = createLightCamera(device, SHADOWCAMERA_NAME, lightType, face);
+  bool isVsm = shadowIsVsm(shadowType);
+  float clear = if (isVsm) { 0.0 } else { 1.0 };
+  camera._clearColor.set(clear, clear, clear, clear);
+  camera._clearDepthBuffer = true;
+  camera._clearStencilBuffer = false;
+  // the color buffer is cleared only when it is rendered into
+  camera._clearColorBuffer = !shadowIsPcf(shadowType);
+  return camera;
+}
+
+// Class storing shadow rendering related private information.
+export class LightRenderData {
+  // light this data belongs to
+  Light light;
+
+  // camera this applies to. Only used by directional light, as directional shadow map is culled and rendered for
+  // each camera. Local lights' shadow is culled and rendered one time and shared between cameras.
+  Camera? camera;
+
+  // camera used to cull / render the shadow map
+  Camera shadowCamera;
+
+  // shadow view-projection matrix
+  Mat4 shadowMatrix = new Mat4();
+
+  // viewport for the shadow rendering to the texture (x, y, width, height)
+  Vec4 shadowViewport = new Vec4(0.0, 0.0, 1.0, 1.0);
+
+  // scissor rectangle for the shadow rendering to the texture (x, y, width, height)
+  Vec4 shadowScissor = new Vec4(0.0, 0.0, 1.0, 1.0);
+
+  // depth range compensation for PCSS with directional lights
+  float projectionCompensation = 0.0;
+
+  // face index: spot 0, omni cubemap face 0..5, directional cascade index
+  int face;
+
+  // Face 0 stores the cull request: per camera for directional lights, or with a null camera for local lights.
+  bool shadowCullRequested = false;
+
+  // On directional face 0, the cascades requested by this camera's scheduled shadow passes.
+  int shadowCascadeMask = 0;
+
+  // On directional face 0, the cascade split distances the cull fitted to this camera.
+  Float32Array? shadowCascadeDistances = null;
+
+  // Retain PCSS caster bounds so cached cascades remain part of the depth-fitting union.
+  BoundingBox? shadowCasterAabb = null;
+  bool shadowCasterAabbValid = false;
+
+  // visible shadow casters (mesh instances, filled by the shadow renderers)
+  JsValue[] visibleCasters = [];
+
+  init(Camera? camera, int face, Light light) {
+    this.light = light;
+    this.camera = camera;
+    this.shadowCamera = createShadowCamera(light.device, light._shadowType, light._type.abi, face);
+    this.face = face;
+  }
+}
+export constructor LightRenderData;
+
+// returns shadow buffer currently attached to the shadow camera
+defAccessor((LightRenderData as JsValue).prototype, "shadowBuffer", (this LightRenderData self) => {
+  JsValue rt = (self.shadowCamera as JsValue).renderTarget;
+  if (rt.truthy()) {
+    return if (self.light._isPcf) { rt.depthBuffer } else { rt.colorBuffer };
+  }
+  return null;
+});
+
+// A light.
+export class Light {
+  // The Layers the light is on.
+  Set<JsValue> layers = new Set<JsValue>();
+
+  // True if the clustered lighting is enabled.
+  bool clusteredLighting;
+
+  // The depth state used when rendering the shadow map.
+  JsValue shadowDepthState = DepthState.DEFAULT.clone();
+
+  // A multiplier of the light's contribution to the volumetric fog (omni and spot lights).
+  float volumetricScattering = 1.0;
+
+  // The flags used for clustered lighting, updated as properties change.
+  int clusteredFlags = 0;
+
+  // Storage data for light properties, and its 16bit alias.
+  Uint32Array clusteredData;
+  Uint16Array clusteredData16;
+
+  JsValue _evtDeviceRestored = null;
+
+  JsValue device;
+  int id;
+
+  // Light properties
+  LightType _type = LightType.Directional;
+  Color _color = new Color(0.8, 0.8, 0.8); // color in sRGB space
+  float _intensity = 1.0;
+  bool _affectSpecularity = true;
+  float _luminance = 0.0;
+  bool _castShadows = false;
+  bool _enabled = false;
+  int _mask = MASK_AFFECT_DYNAMIC;
+  bool isStatic = false;
+  int key = 0;
+  bool bakeDir = true;
+  int bakeNumSamples = 1;
+  float bakeArea = 0.0;
+
+  // Omni and spot properties
+  float attenuationStart = 10.0;
+  float attenuationEnd = 10.0;
+  LightFalloff _falloffMode = LightFalloff.Linear;
+  ShadowType _shadowType = ShadowType.Pcf332f;
+  int _vsmBlurSize = 11;
+  BlurType vsmBlurMode = BlurType.Gaussian;
+  float vsmBias = 0.01 * 0.25;
+  JsValue _cookie = null; // light cookie texture (2D for spot, cubemap for omni)
+  float cookieIntensity = 1.0;
+  bool _cookieFalloff = true;
+  string _cookieChannel = "rgb";
+  // `_cookieChannel` decoded: its channel bits of the key, and its clustered-lighting channel mask
+  int _cookieChannelKey = (1 << 16) | (2 << 14);
+  int _cookieChannelMask = 0x7;
+  Vec4? _cookieTransform = null; // 2d rotation/scale matrix (spot only)
+  Float32Array _cookieTransformUniform = new Float32Array(4);
+  Vec2? _cookieOffset = null; // 2d position offset (spot only)
+  Float32Array _cookieOffsetUniform = new Float32Array(2);
+  bool _cookieTransformSet = false;
+  bool _cookieOffsetSet = false;
+
+  // Spot properties
+  float _innerConeAngle = 40.0;
+  float _outerConeAngle = 45.0;
+
+  // Directional properties
+  Vec4[]? cascades = null; // an array of Vec4 viewports per cascade
+  Float32Array? _shadowMatrixPalette = null; // a float array, 16 floats per cascade
+  Float32Array? _shadowCascadeDistances = null;
+  float _cascadeBlend = 0.0;
+  float cascadeDistribution = 0.5;
+
+  // The world space bounds the directional shadow covers, or null for cascades fitted to each camera.
+  BoundingBox? _shadowBounds = null;
+
+  // Light source shape properties
+  LightShape _shape = LightShape.Punctual;
+
+  // light color and intensity in the linear space
+  Float32Array _colorLinear = new Float32Array(3);
+
+  Vec3 _position = new Vec3(0.0, 0.0, 0.0);
+  Vec3 _direction = new Vec3(0.0, 0.0, 0.0);
+  float _innerConeAngleCos = 0.0;
+  float _outerConeAngleCos = 0.0;
+  float _outerConeAngleSin = 0.0;
+
+  bool _usePhysicalUnits = false;
+
+  // Shadow mapping resources
+  JsValue _shadowMap = null;
+
+  // Keep a recreated directional map's refresh pending even when the application replaces shadowUpdateOverrides
+  // each frame. Cleared only after all cascades have rendered.
+  bool _shadowCascadesInvalidated = false;
+  float[] _shadowRenderParams = [];
+  float[] _shadowCameraParams = [];
+
+  // Per-cascade camera parameters for directional PCSS, packed into four vec4s; allocated by the renderer.
+  Float32Array? _shadowCascadeParams = null;
+
+  // Shadow mapping properties
+  float shadowDistance = 40.0;
+  int _shadowResolution = 1024;
+  float _shadowBias = -0.0005;
+  float _shadowIntensity = 1.0;
+  float _normalOffsetBias = 0.0;
+  ShadowUpdate shadowUpdateMode = ShadowUpdate.Realtime;
+  int[]? shadowUpdateOverrides = null;
+  bool _isVsm = false;
+  bool _isPcf = true;
+  bool _isPcss = false;
+
+  // shadowSamples, shadowBlockerSamples, penumbraSize, penumbraFalloff
+  Float32Array _softShadowParams = new Float32Array(4);
+  float _penumbraSize = 1.0;
+
+  // cookie matrix (used in case the shadow mapping is disabled and so the shadow matrix cannot be used)
+  Mat4? _cookieMatrix = null;
+
+  // viewport of the cookie texture / shadow in the atlas
+  Vec4? _atlasViewport = null;
+  bool atlasViewportAllocated = false; // if true, atlas slot is allocated for the current frame
+  int atlasVersion = 0; // version of the atlas for the allocated slot
+  int atlasSlotIndex = 0; // allocated slot index, used for more persistent slot allocation
+  bool atlasSlotUpdated = false; // true if the atlas slot was reassigned this frame
+  int cookieRenderVersion = -1; // cookie texture's uploadVersion last rendered into the atlas
+
+  GraphNode? _node = null;
+
+  // private rendering data
+  LightRenderData[]? _renderData = null;
+
+  // true if the light is visible by any camera within a frame
+  bool visibleThisFrame = false;
+
+  // maximum size of the light bounding sphere on the screen by any camera within a frame, range [0..1]
+  float maxScreenSize = 0.0;
+
+  init(JsValue graphicsDevice, bool clusteredLighting) {
+    ArrayBuffer clusteredBuffer = new ArrayBuffer(12);
+    this.clusteredData = new Uint32Array(clusteredBuffer);
+    this.clusteredData16 = new Uint16Array(clusteredBuffer);
+    LightRenderData[] renderData = [];
+    this._renderData = renderData;
+    this.device = graphicsDevice;
+    this.clusteredLighting = clusteredLighting;
+    this.id = nextId;
+    nextId++;
+
+    this._evtDeviceRestored = graphicsDevice.on("devicerestored", (this as JsValue).onDeviceRestored, this as JsValue);
+
+    // upstream's `numCascades = 1` in the constructor
+    this.cascades = directionalCascades[0];
+    this._shadowMatrixPalette = new Float32Array(4 * 16);
+    this._shadowCascadeDistances = new Float32Array(4);
+    // Upstream computes the first key in that `numCascades` setter, before `_normalOffsetBias` is assigned, so
+    // `undefined !== 0.0` sets the normal offset bias bit (22). The key keeps it until a setter recomputes it.
+    this.key = lightKey(this) | (1 << 22);
+
+    this._updateLinearColor();
+
+    this._innerConeAngleCos = Math.cos(this._innerConeAngle * DEG_TO_RAD);
+    this._updateOuterAngle(this._outerConeAngle);
+
+    this._softShadowParams[0] = 16.0;
+    this._softShadowParams[1] = 16.0;
+    this._softShadowParams[2] = 1.0;
+    this._softShadowParams[3] = 1.0;
+
+    this._updateShadowBias();
+  }
+
+  void destroy() {
+    JsValue evt = this._evtDeviceRestored;
+    if (evt != null) evt.off();
+    this._evtDeviceRestored = null;
+
+    this._destroyShadowMap();
+
+    this.releaseRenderData();
+    this._renderData = null;
+  }
+
+  void onDeviceRestored() {
+    // when context is restored, re-render shadow map
+    if (this.shadowUpdateMode == ShadowUpdate.None) {
+      this.shadowUpdateMode = ShadowUpdate.Thisframe;
+    }
+  }
+
+  void releaseRenderData() {
+    LightRenderData[]? renderData = this._renderData;
+    if (renderData != null) renderData.length = 0;
+  }
+
+  void addLayer(JsValue layer) {
+    this.layers.add(layer);
+  }
+
+  void removeLayer(JsValue layer) {
+    this.layers.delete(layer);
+  }
+
+  // prepares light for the frame rendering
+  void beginFrame() {
+    this.visibleThisFrame = this._type == LightType.Directional && this._enabled;
+    this.maxScreenSize = 0.0;
+    this.atlasViewportAllocated = false;
+    this.atlasSlotUpdated = false;
+  }
+
+  // destroys shadow map related resources, called when shadow properties change and resources need to be recreated
+  void _destroyShadowMap() {
+    this.releaseRenderData();
+
+    JsValue shadowMap = this._shadowMap;
+    if (shadowMap.truthy()) {
+      if (this._type == LightType.Directional) {
+        this._shadowCascadesInvalidated = true;
+      }
+      if (!shadowMap.cached.truthy()) {
+        shadowMap.destroy();
+      }
+      this._shadowMap = null;
+    }
+
+    if (this.shadowUpdateMode == ShadowUpdate.None) {
+      this.shadowUpdateMode = ShadowUpdate.Thisframe;
+    }
+
+    int[]? overrides = this.shadowUpdateOverrides;
+    if (overrides != null) {
+      for (int i = 0; i < overrides.length; i++) {
+        if (overrides[i] == ShadowUpdate.None.abi) {
+          overrides[i] = ShadowUpdate.Thisframe.abi;
+        }
+      }
+    }
+  }
+
+  // returns LightRenderData with matching camera and face
+  LightRenderData getRenderData(Camera? camera, int face) {
+    LightRenderData[] renderData = this._renderData as JsValue as LightRenderData[];
+
+    // returns existing
+    for (int i = 0; i < renderData.length; i++) {
+      LightRenderData current = renderData[i];
+      if (current.camera == camera && current.face == face) {
+        return current;
+      }
+    }
+
+    // create new one
+    LightRenderData rd = new LightRenderData(camera, face, this);
+    renderData.push(rd);
+    return rd;
+  }
+
+  // Duplicates a light node but does not 'deep copy' the hierarchy.
+  Light clone() {
+    Light clone = new Light(this.device, this.clusteredLighting);
+
+    // Clone Light properties
+    setLightType(clone, this._type);
+    clone.setColor(this._color);
+    setIntensity(clone, this._intensity);
+    setAffectSpecularity(clone, this._affectSpecularity);
+    setLuminance(clone, this._luminance);
+    setCastShadows(clone, lightCastShadows(this));
+    clone._enabled = this._enabled;
+
+    // Omni and spot properties
+    clone.attenuationStart = this.attenuationStart;
+    clone.attenuationEnd = this.attenuationEnd;
+    setFalloffMode(clone, this._falloffMode);
+    setShadowType(clone, this._shadowType.abi, false);
+    setVsmBlurSize(clone, this._vsmBlurSize);
+    clone.vsmBlurMode = this.vsmBlurMode;
+    clone.vsmBias = this.vsmBias;
+    clone.shadowUpdateMode = this.shadowUpdateMode;
+    setMask(clone, this._mask);
+
+    int[]? overrides = this.shadowUpdateOverrides;
+    if (overrides != null) {
+      clone.shadowUpdateOverrides = overrides.slice();
+    }
+
+    // Spot properties
+    setInnerConeAngle(clone, this._innerConeAngle);
+    setOuterConeAngle(clone, this._outerConeAngle);
+
+    // Directional properties
+    setNumCascades(clone, lightNumCascades(this));
+    clone.cascadeDistribution = this.cascadeDistribution;
+    setCascadeBlend(clone, this._cascadeBlend);
+    setShadowBounds(clone, this._shadowBounds);
+
+    // shape properties
+    setShape(clone, this._shape);
+
+    // Shadow properties
+    clone.shadowDepthState.copy(this.shadowDepthState);
+    setShadowBias(clone, this._shadowBias);
+    setNormalOffsetBias(clone, this._normalOffsetBias);
+    setShadowResolution(clone, this._shadowResolution);
+    clone.shadowDistance = this.shadowDistance;
+    setShadowIntensity(clone, this._shadowIntensity);
+
+    clone._softShadowParams[0] = this._softShadowParams[0];
+    clone._softShadowParams[1] = this._softShadowParams[1];
+    clone._penumbraSize = this._penumbraSize;
+    clone._softShadowParams[2] = this._penumbraSize;
+    clone._softShadowParams[3] = this._softShadowParams[3];
+
+    // volumetric properties
+    clone.volumetricScattering = this.volumetricScattering;
+
+    // cookie properties are not cloned (upstream)
+    return clone;
+  }
+
+  // Returns the bias (.x) and normalBias (.y) value for lights as passed to shaders by uniforms.
+  // Note: vsmBias is not used at all for omni light, even though it is editable in the Editor.
+  JsValue _getUniformBiasValues(LightRenderData lightRenderData) {
+    float farClip = lightRenderData.shadowCamera._farClip;
+
+    LightType type = this._type;
+    if (type == LightType.Omni) {
+      tmpBiases.bias = this._shadowBias;
+      tmpBiases.normalBias = this._normalOffsetBias;
+    } else if (type == LightType.Spot) {
+      if (this._isVsm) {
+        tmpBiases.bias = -0.00001 * 20.0;
+      } else {
+        tmpBiases.bias = this._shadowBias * 20.0; // approx remap from old bias values
+      }
+      tmpBiases.normalBias = if (this._isVsm) { this.vsmBias / (this.attenuationEnd / 7.0) } else { this._normalOffsetBias };
+    } else if (type == LightType.Directional) {
+      // make bias dependent on far plane because it's not constant for direct light
+      // clip distance used is based on the nearest shadow cascade
+      if (this._isVsm) {
+        tmpBiases.bias = -0.00001 * 20.0;
+      } else {
+        tmpBiases.bias = (this._shadowBias / farClip) * 100.0;
+      }
+      tmpBiases.normalBias = if (this._isVsm) { this.vsmBias / (farClip / 7.0) } else { this._normalOffsetBias };
+    }
+
+    return tmpBiases;
+  }
+
+  Color getColor() {
+    return this._color;
+  }
+
+  void getBoundingSphere(BoundingSphere sphere) {
+    if (this._type == LightType.Spot) {
+      // based on https://bartwronski.com/2017/04/13/cull-that-cone/
+      float size = this.attenuationEnd;
+      float angle = this._outerConeAngle;
+      float cosAngle = this._outerConeAngleCos;
+      GraphNode node = lightNode(this);
+      // upstream copies `node.up`: the normalized Y axis of the world transform
+      node.getWorldTransform().getY(tmpVec).normalize(null);
+
+      if (angle > 45.0) {
+        sphere.radius = size * this._outerConeAngleSin;
+        tmpVec.mulScalar(-size * cosAngle);
+      } else {
+        sphere.radius = size / (2.0 * cosAngle);
+        tmpVec.mulScalar(-sphere.radius);
+      }
+
+      sphere.center.add2(node.getPosition(), tmpVec);
+    } else if (this._type == LightType.Omni) {
+      sphere.center.copy(lightNode(this).getPosition());
+      sphere.radius = this.attenuationEnd;
+    }
+  }
+
+  void getBoundingBox(BoundingBox box) {
+    if (this._type == LightType.Spot) {
+      float range = this.attenuationEnd;
+      float angle = this._outerConeAngle;
+      GraphNode node = lightNode(this);
+
+      float scl = (Math.sin(angle * DEG_TO_RAD) * range).abs();
+
+      box.center.set(0.0, -range * 0.5, 0.0);
+      box.halfExtents.set(scl, range * 0.5, scl);
+
+      box.setFromTransformedAabb(box, node.getWorldTransform(), true);
+    } else if (this._type == LightType.Omni) {
+      box.center.copy(lightNode(this).getPosition());
+      box.halfExtents.set(this.attenuationEnd, this.attenuationEnd, this.attenuationEnd);
+    }
+  }
+
+  void _updateShadowBias() {
+    // No hardware depth bias (polygon offset) for non-clustered omni lights (they store distance, not depth), or
+    // for PCSS shadows of any light type (PCSS applies its bias in the shader).
+    JsValue depthState = this.shadowDepthState;
+    if ((this._type == LightType.Omni && !this.clusteredLighting) || this._isPcss) {
+      depthState.depthBias = 0;
+      depthState.depthBiasSlope = 0;
+    } else {
+      float bias = this._shadowBias * -1000.0;
+      depthState.depthBias = bias;
+      depthState.depthBiasSlope = bias;
+    }
+  }
+
+  void _updateLinearColor() {
+    float intensity = this._intensity;
+
+    // To calculate the lux, which is lm/m^2, we need to convert from luminous power
+    if (this._usePhysicalUnits) {
+      intensity = this._luminance / lightUnitConversion(this._type, this._outerConeAngle * DEG_TO_RAD,
+        this._innerConeAngle * DEG_TO_RAD);
+    }
+
+    // Note: below 1, intensity scales the color in gamma 2.2 space (backwards compatibility; the lightmapper's
+    // virtual lights rely on it)
+    Float32Array colorLinear = this._colorLinear;
+    if (intensity >= 1.0) {
+      tmpColor.linear(this._color).mulScalar(intensity);
+    } else {
+      tmpColor.linear(this._color).mulScalar(Math.pow(intensity, 2.2));
+    }
+
+    colorLinear[0] = tmpColor.r;
+    colorLinear[1] = tmpColor.g;
+    colorLinear[2] = tmpColor.b;
+
+    this.updateClusterData(true, false);
+  }
+
+  void _updateOuterAngle(float angle) {
+    float radAngle = angle * DEG_TO_RAD;
+    this._outerConeAngleCos = Math.cos(radAngle);
+    this._outerConeAngleSin = Math.sin(radAngle);
+    this.updateClusterData(false, true);
+  }
+
+  // setColor(color) or setColor(r, g, b)
+  void setColor(JsValue... args) {
+    if (args.length == 1) {
+      JsValue c = args[0];
+      this._color.set(c.r as float, c.g as float, c.b as float);
+    } else if (args.length == 3) {
+      this._color.set(args[0] as float, args[1] as float, args[2] as float);
+    }
+
+    this._updateLinearColor();
+  }
+
+  void layersDirty() {
+    (this.layers as JsValue).forEach((JsValue layer) => {
+      if (layer.hasLight(this).truthy()) {
+        layer.markLightsDirty();
+      }
+    });
+  }
+
+  // Updates an integer key for the light. The key identifies all shader related features of the light.
+  void updateKey() {
+    int key = lightKey(this);
+    if (key != this.key) {
+      // The layer maintains lights split and sorted by the key, notify it when the key changes
+      this.layersDirty();
+    }
+    this.key = key;
+  }
+
+  // Updates 32bit flags used by the clustered lighting (constant data only; matches clusteredLight.js).
+  void updateClusteredFlags() {
+    bool isDynamic = (this._mask & MASK_AFFECT_DYNAMIC) != 0;
+    bool isLightmapped = (this._mask & MASK_AFFECT_LIGHTMAPPED) != 0;
+
+    this.clusteredFlags =
+      ((if (this._type == LightType.Spot) { 1 } else { 0 }) << 30) | // bits 30
+      ((this._shape.abi & 0x3) << 28) | // bits 29 - 28
+      ((this._falloffMode.abi & 0x1) << 27) | // bits 27
+      (this._cookieChannelMask << 23) | // bits 26 - 23
+      ((if (isDynamic) { 1 } else { 0 }) << 22) | // bits 22
+      ((if (isLightmapped) { 1 } else { 0 }) << 21); // bits 21
+  }
+
+  // Adds per-frame dynamic data to the 32bit flags used by the clustered lighting.
+  int getClusteredFlags(bool castShadows, bool useCookie) {
+    int shadow = if (castShadows) { (this._shadowIntensity * 255.0).floor().toInt() } else { 0 };
+    int cookie = if (useCookie) { (this.cookieIntensity * 255.0).floor().toInt() } else { 0 };
+    return this.clusteredFlags | (shadow & 0xFF) | ((cookie & 0xFF) << 8);
+  }
+
+  void updateClusterData(bool updateColor, bool updateAngles) {
+    Uint16Array clusteredData16 = this.clusteredData16;
+
+    if (updateColor) {
+      // bring HDR color to half-float range, as those values can be over 65K
+      Float32Array colorLinear = this._colorLinear;
+      float divider = float(LIGHT_COLOR_DIVIDER);
+      clusteredData16[0] = float2Half(clamp(colorLinear[0] / divider, 0.0, 65504.0));
+      clusteredData16[1] = float2Half(clamp(colorLinear[1] / divider, 0.0, 65504.0));
+      clusteredData16[2] = float2Half(clamp(colorLinear[2] / divider, 0.0, 65504.0));
+      // unused 16bits here
+    }
+
+    if (updateAngles) {
+      // Small angles store 1 - cos(angle) (versine, precise near 0 in half floats), larger ones cos(angle); two
+      // flag bits tell which.
+      float cosThreshold = 0.5;
+      int flags = 0;
+
+      // Shrink angles slightly (~1%) to prevent light leaking outside shadow boundaries
+      float angleShrinkFactor = 0.99;
+      float innerCos = Math.cos(this._innerConeAngle * angleShrinkFactor * DEG_TO_RAD);
+      if (innerCos > cosThreshold) {
+        innerCos = 1.0 - innerCos;
+        flags |= 1; // bit 0 for inner angle: 1 = versine, 0 = cosine
+      }
+
+      float outerCos = Math.cos(this._outerConeAngle * angleShrinkFactor * DEG_TO_RAD);
+      if (outerCos > cosThreshold) {
+        outerCos = 1.0 - outerCos;
+        flags |= 2; // bit 1 for outer angle: 1 = versine, 0 = cosine
+      }
+
+      clusteredData16[3] = flags;
+      clusteredData16[4] = float2Half(innerCos);
+      clusteredData16[5] = float2Half(outerCos);
+    }
+  }
+}
+export constructor Light;
+
+// The light's node; upstream reads `_node` unguarded, so these paths require a light that has one.
+GraphNode lightNode(Light l) {
+  return l._node as JsValue as GraphNode;
+}
+
+// Key definition:
+// Bit
+// 31      : sign bit (leave)
+// 29 - 30 : type
+// 25 - 28 : shadow type
+// 23 - 24 : falloff mode
+// 22      : normal offset bias
+// 21      : cookie
+// 20      : cookie falloff
+// 18 - 19 : cookie channel R
+// 16 - 17 : cookie channel G
+// 14 - 15 : cookie channel B
+// 12      : cookie transform
+// 10 - 11 : light source shape
+//  9      : use cascades (never with shadow bounds, which render a single shadow map)
+//  8      : cascade blend (never with shadow bounds, as it fades at the shadow distance)
+//  7      : disable specular
+//  6 -  4 : mask
+//  3      : cast shadows
+int lightKey(Light l) {
+  return (l._type.abi << 29) |
+    (l._shadowType.abi << 25) |
+    (l._falloffMode.abi << 23) |
+    ((if (l._normalOffsetBias != 0.0) { 1 } else { 0 }) << 22) |
+    ((if (l._cookie.truthy()) { 1 } else { 0 }) << 21) |
+    ((if (l._cookieFalloff) { 1 } else { 0 }) << 20) |
+    l._cookieChannelKey |
+    ((if (l._cookieTransform != null) { 1 } else { 0 }) << 12) |
+    (l._shape.abi << 10) |
+    ((if (shadowCascadeCount(l) > 1) { 1 } else { 0 }) << 9) |
+    ((if (usesCascadeBlend(l)) { 1 } else { 0 }) << 8) |
+    ((if (l._affectSpecularity) { 1 } else { 0 }) << 7) |
+    (l._mask << 6) |
+    ((if (l._castShadows) { 1 } else { 0 }) << 3);
+}
+
+// Get conversion factor for luminance -> light specific light unit.
+float lightUnitConversion(LightType type, float outerAngle, float innerAngle) {
+  if (type == LightType.Spot) {
+    float falloffEnd = Math.cos(outerAngle);
+    float falloffStart = Math.cos(innerAngle);
+    // https://github.com/mmp/pbrt-v4/blob/faac34d1a0ebd24928828fe9fa65b65f7efc5937/src/pbrt/lights.cpp#L1463
+    return 2.0 * PI * ((1.0 - falloffStart) + (falloffStart - falloffEnd) / 2.0);
+  }
+  // https://google.github.io/filament/Filament.md.html#lighting/directlighting/punctuallights/pointlights
+  if (type == LightType.Omni) return 4.0 * PI;
+  // https://google.github.io/filament/Filament.md.html#lighting/directlighting/directionallights
+  if (type == LightType.Directional) return 1.0;
+  // upstream returns undefined
+  return 0.0 / 0.0;
+}
+
+// Upstream `static getLightUnitConversion`: undefined for anything but a light type.
+JsValue getLightUnitConversion(JsValue type, float outerAngle = 0.7853981633974483, float innerAngle = 0.0) {
+  LightType? lightType = if (typeof type === "number") { LightType.from(type as int) } else { null };
+  if (lightType == null || lightType == LightType.Count) return undefined;
+  return lightUnitConversion(lightType, outerAngle, innerAngle);
+}
+
+int lightNumCascades(Light l) {
+  return (l.cascades as JsValue as Vec4[]).length;
+}
+
+int shadowCascadeCount(Light l) {
+  return if (l._shadowBounds != null) { 1 } else { lightNumCascades(l) };
+}
+
+bool usesCascadeBlend(Light l) {
+  return l._cascadeBlend > 0.0 && l._shadowBounds == null;
+}
+
+bool lightCastShadows(Light l) {
+  return l._castShadows && l._mask != MASK_BAKE && l._mask != 0;
+}
+
+// The setters (upstream accessors), shared by the prototype accessors and `clone`.
+
+void setShadowBias(Light l, float value) {
+  if (l._shadowBias != value) {
+    l._shadowBias = value;
+    l._updateShadowBias();
+  }
+}
+
+void setNumCascades(Light l, int value) {
+  if (l.cascades == null || lightNumCascades(l) != value) {
+    l.cascades = directionalCascades[value - 1];
+    l._shadowMatrixPalette = new Float32Array(4 * 16); // always 4
+    l._shadowCascadeDistances = new Float32Array(4); // always 4
+    l._destroyShadowMap();
+    l.updateKey();
+  }
+}
+
+void setCascadeBlend(Light l, float value) {
+  if (l._cascadeBlend != value) {
+    l._cascadeBlend = value;
+    l.updateKey();
+  }
+}
+
+void setShadowBounds(Light l, BoundingBox? value) {
+  BoundingBox? bounds = l._shadowBounds;
+  if (value != null) {
+    if (bounds == null) {
+      l._shadowBounds = value.clone();
+      l._destroyShadowMap();
+      l.updateKey();
+
+    // the bounds returned by the getter could have been modified before they are set again, so setting them is a
+    // change too
+    } else if (value == bounds || !bounds.equals(value)) {
+      bounds.copy(value);
+
+      // a cached shadow renders once for the new bounds, including a cascade cached by shadowUpdateOverrides
+      l._shadowCascadesInvalidated = true;
+      if (l.shadowUpdateMode == ShadowUpdate.None) {
+        l.shadowUpdateMode = ShadowUpdate.Thisframe;
+      }
+    }
+  } else if (bounds != null) {
+    l._shadowBounds = null;
+    l._destroyShadowMap();
+    l.updateKey();
+  }
+}
+
+void setMask(Light l, int value) {
+  // a mesh instance only holds these values of a mask, so only they can match, see MeshInstance#mask
+  int all = MASK_AFFECT_DYNAMIC | MASK_AFFECT_LIGHTMAPPED | MASK_BAKE;
+  UpstreamDebug.assert((value & ~all) == 0,
+    `Light#mask ${value} has bits other than MASK_AFFECT_DYNAMIC, MASK_AFFECT_LIGHTMAPPED and MASK_BAKE`);
+  int mask = value & all;
+
+  if (l._mask != mask) {
+    l._mask = mask;
+    l.updateKey();
+    l.updateClusteredFlags();
+  }
+}
+
+void setLightType(Light l, LightType value) {
+  if (l._type == value) return;
+
+  l._type = value;
+  l._destroyShadowMap();
+  l._updateShadowBias();
+  l.updateKey();
+  l.updateClusteredFlags();
+
+  // refresh shadow type; switching from direct/spot to omni and back may change it
+  l.shadowUpdateOverrides = null;
+  setShadowType(l, l._shadowType.abi, true);
+}
+
+void setShape(Light l, LightShape value) {
+  if (l._shape == value) return;
+
+  l._shape = value;
+  l._destroyShadowMap();
+  l.updateKey();
+  l.updateClusteredFlags();
+
+  // refresh shadow type; switching shape and back may change it
+  setShadowType(l, l._shadowType.abi, true);
+}
+
+void setUsePhysicalUnits(Light l, bool value) {
+  if (l._usePhysicalUnits != value) {
+    l._usePhysicalUnits = value;
+    l._updateLinearColor();
+  }
+}
+
+// `refresh`: upstream's type and shape setters null `_shadowType` first, so the same type is applied again.
+void setShadowType(Light l, int requested, bool refresh) {
+  if (!refresh && l._shadowType.abi == requested) return;
+
+  // unsupported shadow type
+  ShadowType value = ShadowType.from(requested) ?? ShadowType.Pcf332f;
+
+  JsValue device = l.device;
+  bool floatRenderable = device.textureFloatRenderable.truthy() && device.textureFloatFilterable.truthy();
+
+  // PCSS requires filterable F32 render targets
+  if (value == ShadowType.Pcss32f && !floatRenderable) {
+    value = ShadowType.Pcf332f;
+  }
+
+  // omni light supports PCF1, PCF3 and PCSS only
+  if (l._type == LightType.Omni && value != ShadowType.Pcf132f && value != ShadowType.Pcf332f &&
+      value != ShadowType.Pcf116f && value != ShadowType.Pcf316f && value != ShadowType.Pcss32f) {
+    value = ShadowType.Pcf332f;
+  }
+
+  // fallback from vsm32 to vsm16
+  if (value == ShadowType.Vsm32f && !floatRenderable) {
+    value = ShadowType.Vsm16f;
+  }
+
+  // fallback from vsm16 to pcf3
+  if (value == ShadowType.Vsm16f && !device.textureHalfFloatRenderable.truthy()) {
+    value = ShadowType.Pcf332f;
+  }
+
+  l._isVsm = shadowIsVsm(value);
+  l._isPcf = shadowIsPcf(value);
+  l._isPcss = shadowIsPcss(value);
+
+  l._shadowType = value;
+
+  // hardware depth bias is skipped for PCSS, so refresh it now that _isPcss is known
+  l._updateShadowBias();
+
+  l._destroyShadowMap();
+  l.updateKey();
+}
+
+void setEnabled(Light l, bool value) {
+  if (l._enabled != value) {
+    l._enabled = value;
+    l.layersDirty();
+  }
+}
+
+void setCastShadows(Light l, bool value) {
+  if (l._castShadows != value) {
+    l._castShadows = value;
+    l._destroyShadowMap();
+    l.layersDirty();
+    l.updateKey();
+  }
+}
+
+void setShadowIntensity(Light l, float value) {
+  if (l._shadowIntensity != value) {
+    l._shadowIntensity = value;
+    l.updateKey();
+  }
+}
+
+void setShadowResolution(Light l, int value) {
+  if (l._shadowResolution != value) {
+    JsValue device = l.device;
+    int max = if (l._type == LightType.Omni) { device.maxCubeMapSize as int } else { device.maxTextureSize as int };
+    l._shadowResolution = if (value < max) { value } else { max };
+    l._destroyShadowMap();
+  }
+}
+
+void setVsmBlurSize(Light l, int value) {
+  if (l._vsmBlurSize == value) return;
+  // don't allow even size
+  l._vsmBlurSize = if (value % 2 == 0) { value + 1 } else { value };
+}
+
+void setNormalOffsetBias(Light l, float value) {
+  float previous = l._normalOffsetBias;
+  if (previous != value) {
+    // the key holds whether the bias is set
+    bool dirty = (previous == 0.0) != (value == 0.0);
+    l._normalOffsetBias = value;
+    if (dirty) l.updateKey();
+  }
+}
+
+void setFalloffMode(Light l, LightFalloff value) {
+  if (l._falloffMode == value) return;
+  l._falloffMode = value;
+  l.updateKey();
+  l.updateClusteredFlags();
+}
+
+void setInnerConeAngle(Light l, float value) {
+  if (l._innerConeAngle == value) return;
+
+  l._innerConeAngle = value;
+  l._innerConeAngleCos = Math.cos(value * DEG_TO_RAD);
+  l.updateClusterData(false, true);
+
+  if (l._usePhysicalUnits) l._updateLinearColor();
+}
+
+void setOuterConeAngle(Light l, float value) {
+  if (l._outerConeAngle == value) return;
+
+  l._outerConeAngle = value;
+  l._updateOuterAngle(value);
+
+  if (l._usePhysicalUnits) l._updateLinearColor();
+}
+
+void setIntensity(Light l, float value) {
+  if (l._intensity != value) {
+    l._intensity = value;
+    l._updateLinearColor();
+  }
+}
+
+void setAffectSpecularity(Light l, bool value) {
+  if (l._type == LightType.Directional) {
+    l._affectSpecularity = value;
+    l.updateKey();
+  }
+}
+
+void setLuminance(Light l, float value) {
+  if (l._luminance != value) {
+    l._luminance = value;
+    l._updateLinearColor();
+  }
+}
+
+void setCookie(Light l, JsValue value) {
+  if (l._cookie === value) return;
+  l._cookie = value;
+  l.updateKey();
+}
+
+void setCookieFalloff(Light l, bool value) {
+  if (l._cookieFalloff == value) return;
+  l._cookieFalloff = value;
+  l.updateKey();
+}
+
+void setCookieChannel(Light l, string requested) {
+  if (l._cookieChannel == requested) return;
+
+  // a shorter channel repeats its last letter
+  string value = requested;
+  if (value.length < 3) {
+    string chr = value.charAt(value.length - 1);
+    int addLen = 3 - value.length;
+    for (int i = 0; i < addLen; i++) value += chr;
+  }
+  l._cookieChannel = value;
+
+  int key = chanId(value.charAt(0)) << 18;
+  if (value.length == 3) {
+    key |= chanId(value.charAt(1)) << 16;
+    key |= chanId(value.charAt(2)) << 14;
+  }
+  l._cookieChannelKey = key;
+  l._cookieChannelMask = channelMask(value);
+
+  l.updateKey();
+  l.updateClusteredFlags();
+}
+
+void setCookieTransform(Light l, Vec4? value) {
+  if (l._cookieTransform == value) return;
+
+  l._cookieTransform = value;
+  l._cookieTransformSet = value != null;
+  if (value != null && l._cookieOffset == null) {
+    setCookieOffset(l, new Vec2()); // using transform forces using offset code
+    l._cookieOffsetSet = false;
+  }
+  l.updateKey();
+}
+
+void setCookieOffset(Light l, Vec2? value) {
+  if (l._cookieOffset == value) return;
+
+  Vec2? offset = l._cookieOffset;
+  bool xformNew = l._cookieTransformSet || value != null;
+  if (xformNew && value == null && offset != null) {
+    offset.set(0.0, 0.0);
+  } else {
+    l._cookieOffset = value;
+  }
+  l._cookieOffsetSet = value != null;
+  if (value != null && l._cookieTransform == null) {
+    setCookieTransform(l, new Vec4(1.0, 1.0, 0.0, 0.0)); // using offset forces using matrix code
+    l._cookieTransformSet = false;
+  }
+  l.updateKey();
+}
+
+JsValue lightCtor = Light as JsValue;
+defMethod(lightCtor, "getLightUnitConversion", getLightUnitConversion);
+
+JsValue proto = lightCtor.prototype;
+defAccessor(proto, "shadowSamples",
+  (this Light self) => self._softShadowParams[0],
+  (this Light self, float value) => { self._softShadowParams[0] = value; });
+defAccessor(proto, "shadowBlockerSamples",
+  (this Light self) => self._softShadowParams[1],
+  (this Light self, float value) => { self._softShadowParams[1] = value; });
+defAccessor(proto, "shadowBias",
+  (this Light self) => self._shadowBias,
+  (this Light self, float value) => setShadowBias(self, value));
+defAccessor(proto, "numCascades",
+  (this Light self) => lightNumCascades(self),
+  (this Light self, int value) => setNumCascades(self, value));
+defAccessor(proto, "cascadeBlend",
+  (this Light self) => self._cascadeBlend,
+  (this Light self, float value) => setCascadeBlend(self, value));
+defAccessor(proto, "shadowBounds",
+  (this Light self) => self._shadowBounds,
+  (this Light self, BoundingBox? value) => setShadowBounds(self, value));
+defAccessor(proto, "shadowCascadeCount", (this Light self) => shadowCascadeCount(self));
+defAccessor(proto, "usesCascadeBlend", (this Light self) => usesCascadeBlend(self));
+defAccessor(proto, "shadowMap",
+  (this Light self) => self._shadowMap,
+  (this Light self, JsValue shadowMap) => {
+    if (self._shadowMap !== shadowMap) {
+      self._destroyShadowMap();
+      self._shadowMap = shadowMap;
+    }
+  });
+defAccessor(proto, "mask",
+  (this Light self) => self._mask,
+  (this Light self, int value) => setMask(self, value));
+// number of render targets to render the shadow map
+defAccessor(proto, "numShadowFaces", (this Light self) => {
+  return match(self._type) {
+    LightType.Directional => shadowCascadeCount(self),
+    LightType.Omni => 6,
+    _ => 1
+  };
+});
+defAccessor(proto, "type",
+  (this Light self) => self._type.abi,
+  (this Light self, int value) => setLightType(self, LightType.from(value) ?? LightType.Directional));
+defAccessor(proto, "shape",
+  (this Light self) => self._shape.abi,
+  (this Light self, int value) => setShape(self, LightShape.from(value) ?? LightShape.Punctual));
+defAccessor(proto, "usePhysicalUnits",
+  (this Light self) => self._usePhysicalUnits,
+  (this Light self, bool value) => setUsePhysicalUnits(self, value));
+defAccessor(proto, "shadowType",
+  (this Light self) => self._shadowType.abi,
+  (this Light self, int value) => setShadowType(self, value, false));
+defAccessor(proto, "enabled",
+  (this Light self) => self._enabled,
+  (this Light self, bool value) => setEnabled(self, value));
+defAccessor(proto, "castShadows",
+  (this Light self) => lightCastShadows(self),
+  (this Light self, bool value) => setCastShadows(self, value));
+defAccessor(proto, "shadowIntensity",
+  (this Light self) => self._shadowIntensity,
+  (this Light self, float value) => setShadowIntensity(self, value));
+defAccessor(proto, "bakeShadows", (this Light self) => self._castShadows && self._mask == MASK_BAKE);
+defAccessor(proto, "shadowResolution",
+  (this Light self) => self._shadowResolution,
+  (this Light self, int value) => setShadowResolution(self, value));
+defAccessor(proto, "vsmBlurSize",
+  (this Light self) => self._vsmBlurSize,
+  (this Light self, int value) => setVsmBlurSize(self, value));
+defAccessor(proto, "normalOffsetBias",
+  (this Light self) => self._normalOffsetBias,
+  (this Light self, float value) => setNormalOffsetBias(self, value));
+defAccessor(proto, "falloffMode",
+  (this Light self) => self._falloffMode.abi,
+  (this Light self, int value) => setFalloffMode(self, LightFalloff.from(value) ?? LightFalloff.Linear));
+defAccessor(proto, "innerConeAngle",
+  (this Light self) => self._innerConeAngle,
+  (this Light self, float value) => setInnerConeAngle(self, value));
+defAccessor(proto, "outerConeAngle",
+  (this Light self) => self._outerConeAngle,
+  (this Light self, float value) => setOuterConeAngle(self, value));
+defAccessor(proto, "penumbraSize",
+  (this Light self) => self._penumbraSize,
+  (this Light self, float value) => {
+    self._penumbraSize = value;
+    self._softShadowParams[2] = value;
+  });
+defAccessor(proto, "penumbraFalloff",
+  (this Light self) => self._softShadowParams[3],
+  (this Light self, float value) => { self._softShadowParams[3] = value; });
+defAccessor(proto, "intensity",
+  (this Light self) => self._intensity,
+  (this Light self, float value) => setIntensity(self, value));
+defAccessor(proto, "affectSpecularity",
+  (this Light self) => self._affectSpecularity,
+  (this Light self, bool value) => setAffectSpecularity(self, value));
+defAccessor(proto, "luminance",
+  (this Light self) => self._luminance,
+  (this Light self, float value) => setLuminance(self, value));
+defAccessor(proto, "cookieMatrix", (this Light self) => {
+  Mat4 m = self._cookieMatrix ?? new Mat4();
+  self._cookieMatrix = m;
+  return m;
+});
+defAccessor(proto, "atlasViewport", (this Light self) => {
+  Vec4 v = self._atlasViewport ?? new Vec4(0.0, 0.0, 1.0, 1.0);
+  self._atlasViewport = v;
+  return v;
+});
+defAccessor(proto, "cookie",
+  (this Light self) => self._cookie,
+  (this Light self, JsValue value) => setCookie(self, value));
+defAccessor(proto, "cookieFalloff",
+  (this Light self) => self._cookieFalloff,
+  (this Light self, bool value) => setCookieFalloff(self, value));
+defAccessor(proto, "cookieChannel",
+  (this Light self) => self._cookieChannel,
+  (this Light self, string value) => setCookieChannel(self, value));
+defAccessor(proto, "cookieTransform",
+  (this Light self) => self._cookieTransform,
+  (this Light self, Vec4? value) => setCookieTransform(self, value));
+defAccessor(proto, "cookieOffset",
+  (this Light self) => self._cookieOffset,
+  (this Light self, Vec2? value) => setCookieOffset(self, value));

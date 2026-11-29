@@ -1,0 +1,552 @@
+// The public AnimComponent (upstream framework/components/anim/component.js).
+//
+// The component owns the layers (native AnimComponentLayers over upstream AnimControllers), one native
+// AnimComponentBinder per layer, and the speed/activate/playing/normalizeWeights state as typed fields. What user code
+// and the framework lane's anim classes share with it stays a host object, as upstream has it: the parameter records
+// (the controllers read `findParameter(name).value`), the target values (the evaluator writes `targets[path]`), the
+// layer index and animation asset dictionaries, and the state graph. Assets, entities and the controllers belong to
+// other lanes and are reached through the extern views below.
+
+import {
+  upstreamAnimTrack, upstreamAnimEvaluator, upstreamAnimController, upstreamAnimStateGraph, upstreamEntity
+} from "./upstream-anim.lil";
+import { upstreamAsset } from "../upstream.lil";
+import { AnimComponentBinder, BinderAnimComponentHost, linkBinderBase } from "./component-binder.lil";
+import { AnimComponentLayer, AnimControllerHost, AnimComponentHost } from "./component-layer.lil";
+import { Object, globalThis, defAccessor } from "../../host.lil";
+import { debugAssert, debugDeprecated, debugError, debugLog } from "../../core/debug.lil";
+import {
+  AnimParameter, animParameterAbi, animStateFrom, ANIM_LAYER_OVERWRITE
+} from "../../constants/anim-controller.lil";
+import { Component } from "../component.lil";
+
+extern class AssetHost {
+  JsValue id;
+  JsValue resource;
+  bool loaded;
+  JsValue _data;
+  JsValue on(string name, JsValue callback, JsValue scope);
+  JsValue once(string name, JsValue callback, JsValue scope);
+  JsValue off(string name, JsValue callback, JsValue scope);
+}
+
+extern class AssetRegistryHost {
+  AssetHost? get(JsValue id);
+  void add(JsValue asset);
+  void load(AssetHost asset);
+}
+
+extern class AppHost {
+  AssetRegistryHost assets;
+}
+
+extern class SystemHost {
+  AppHost app;
+}
+
+extern class EntityHost {
+  EntityHost root;
+  JsValue name;
+  JsValue guid;
+  EntityHost? findByGuid(JsValue guid);
+  bool isAncestorOf(JsValue node);
+}
+
+// A state graph: an AnimStateGraph, or the plain object `loadStateGraph` documents.
+extern class StateGraphHost {
+  JsValue[] layers;
+  JsValue parameters;
+}
+
+// A layer of a state graph, as `_addLayer` destructures it.
+extern class StateGraphLayerHost {
+  JsValue name;
+  JsValue[] states;
+  JsValue transitions;
+  JsValue weight;
+  JsValue mask;
+  JsValue blendType;
+}
+
+// The control states (START, END, ANY) carry no animation.
+bool isControlState(JsValue stateName) {
+  return typeof stateName === "string" && animStateFrom(stateName as string) != null;
+}
+
+JsValue[] stateNames(AnimComponentLayer layer) {
+  return layer._controller.states as JsValue[];
+}
+
+// The state graph `assignAnimation`/`addAnimationState` create when none is loaded: START plus one default state.
+JsValue singleStateGraph(JsValue layerName, JsValue nodeName, JsValue speed, JsValue loop) {
+  JsValue AnimStateGraph = upstreamAnimStateGraph();
+  return new AnimStateGraph(object {
+    layers: [object {
+      name: layerName,
+      states: [
+        object { name: "START", speed: 1 },
+        object { name: nodeName, speed: speed, loop: loop, defaultState: true }
+      ],
+      transitions: [object { from: "START", to: nodeName }]
+    }],
+    parameters: object {}
+  });
+}
+
+export class AnimComponent extends Component {
+  JsValue _stateGraphAsset = null;
+  JsValue _animationAssets = object {};
+  float _speed = 1.0;
+  bool _activate = true;
+  bool _playing = false;
+  EntityHost? _rootBone = null;
+  StateGraphHost? _stateGraph = null;
+  AnimComponentLayer[] _layers = [];
+  JsValue _layerIndices = object {};
+  JsValue _parameters = object {};
+  JsValue _targets = object {};
+  // Triggers to reset after this frame's update, in first-consumed order (upstream's Set).
+  string[] _consumedTriggers = [];
+  bool _normalizeWeights = false;
+  // Handed to every AnimController, which calls them unbound (upstream's arrow fields).
+  JsValue findParameter = undefined;
+  JsValue consumeTrigger = undefined;
+
+  init(JsValue system, JsValue entity) {
+    super(system, entity);
+    this.findParameter = (JsValue name) => this._parameters[name];
+    this.consumeTrigger = (string name) => { consumeTriggerName(this, name); };
+  }
+
+  AssetRegistryHost _assets() {
+    return (this.system as SystemHost).app.assets;
+  }
+
+  void _onStateGraphAssetChangeEvent(AssetHost asset) {
+    // Both animationAssets and layer masks are kept when switching AnimStateGraph assets.
+    JsValue prevAnimationAssets = this._animationAssets;
+    JsValue[] prevMasks = [];
+    for (int i = 0; i < this._layers.length; i++) prevMasks.push(this._layers[i]._mask);
+    this.removeStateGraph();
+    JsValue AnimStateGraph = upstreamAnimStateGraph();
+    this._stateGraph = new AnimStateGraph(asset._data) as StateGraphHost;
+    this.loadStateGraph(this._stateGraph as JsValue);
+    setAnimationAssets(this, prevAnimationAssets);
+    this.loadAnimationAssets();
+    for (int i = 0; i < this._layers.length; i++) (this._layers[i] as JsValue).mask = prevMasks[i];
+    this.rebind();
+  }
+
+  void dirtifyTargets() {
+    JsValue targets = Object.values(this._targets);
+    int count = (targets["length"] as float).toInt();
+    for (int i = 0; i < count; i++) targets[i].dirty = true;
+  }
+
+  AnimComponentLayer _addLayer(JsValue name, JsValue states, JsValue transitions, JsValue weight, JsValue mask,
+                               JsValue blendType) {
+    EntityHost? rootBone = this._rootBone;
+    JsValue graph = if (rootBone != null && (rootBone as JsValue).truthy()) { rootBone as JsValue } else { this.entity };
+    int layerIndex = this._layers.length;
+    linkBinderBase();
+    AnimComponentBinder animBinder = new AnimComponentBinder(this as JsValue as BinderAnimComponentHost, graph, name,
+      mask, layerIndex);
+    JsValue AnimEvaluator = upstreamAnimEvaluator();
+    JsValue animEvaluator = new AnimEvaluator(animBinder as JsValue);
+    JsValue AnimController = upstreamAnimController();
+    JsValue controller = new AnimController(animEvaluator, states, transitions, this._activate, this as JsValue,
+      this.findParameter, this.consumeTrigger);
+    float layerWeight = if (weight === undefined) { 1.0 } else { weight as float };
+    JsValue layerBlend = if (blendType === undefined) { ANIM_LAYER_OVERWRITE } else { blendType };
+    AnimComponentLayer layer = new AnimComponentLayer(name, controller as AnimControllerHost,
+      this as JsValue as AnimComponentHost, layerWeight, layerBlend);
+    this._layers.push(layer);
+    this._layerIndices[name] = layerIndex;
+    return layer;
+  }
+
+  AnimComponentLayer addLayer(JsValue name, JsValue weight = undefined, JsValue mask = undefined,
+                              JsValue blendType = undefined) {
+    AnimComponentLayer? layer = this.findLayer(name);
+    if (layer != null) return layer;
+    JsValue states = [object { name: "START", speed: 1 }];
+    JsValue transitions = [];
+    return this._addLayer(name, states, transitions, weight, mask, blendType);
+  }
+
+  void _assignParameters(JsValue stateGraph) {
+    JsValue parameters = object {};
+    this._parameters = parameters;
+    JsValue source = stateGraph.parameters;
+    JsValue keys = Object.keys(source);
+    int count = (keys["length"] as float).toInt();
+    for (int i = 0; i < count; i++) {
+      JsValue key = keys[i];
+      parameters[key] = object { type: source[key].type, value: source[key].value };
+    }
+  }
+
+  void loadStateGraph(JsValue stateGraph) {
+    this._stateGraph = stateGraph as StateGraphHost?;
+    this._assignParameters(stateGraph);
+    this._layers = [];
+
+    bool containsBlendTree = false;
+    JsValue[] layers = (stateGraph as StateGraphHost).layers;
+    for (int i = 0; i < layers.length; i++) {
+      StateGraphLayerHost layer = layers[i] as StateGraphLayerHost;
+      this._addLayer(layer.name, layer.states as JsValue, layer.transitions, layer.weight, layer.mask, layer.blendType);
+      JsValue[] states = layer.states;
+      for (int j = 0; j < states.length; j++) {
+        if (states[j].blendTree.truthy()) {
+          containsBlendTree = true;
+          break;
+        }
+      }
+    }
+    // Blend trees do not support the automatic assignment of animation assets.
+    if (!containsBlendTree) this.setupAnimationAssets();
+  }
+
+  void setupAnimationAssets() {
+    for (int i = 0; i < this._layers.length; i++) {
+      AnimComponentLayer layer = this._layers[i];
+      JsValue[] states = stateNames(layer);
+      for (int j = 0; j < states.length; j++) {
+        JsValue stateName = states[j];
+        if (!isControlState(stateName)) {
+          string stateKey = `${layer._name}:${stateName}`;
+          if (!this._animationAssets[stateKey].truthy()) this._animationAssets[stateKey] = object { asset: null };
+        }
+      }
+    }
+    this.loadAnimationAssets();
+  }
+
+  void loadAnimationAssets() {
+    for (int i = 0; i < this._layers.length; i++) {
+      AnimComponentLayer layer = this._layers[i];
+      JsValue[] states = stateNames(layer);
+      for (int j = 0; j < states.length; j++) {
+        JsValue stateName = states[j];
+        if (isControlState(stateName)) continue;
+        JsValue layerName = layer._name;
+        JsValue animationAsset = this._animationAssets[`${layerName}:${stateName}`];
+        if (!animationAsset.truthy() || !animationAsset.asset.truthy()) {
+          (this.findLayer(layerName) as JsValue as AnimComponentLayer).assignAnimation(stateName, upstreamAnimTrack().EMPTY,
+            undefined, undefined);
+          continue;
+        }
+        AssetRegistryHost assets = this._assets();
+        AssetHost? asset = assets.get(animationAsset.asset);
+        // The assigned animation asset may have been removed.
+        if (asset != null) {
+          if (asset.resource.truthy()) {
+            this.onAnimationAssetLoaded(layerName, stateName, asset);
+          } else {
+            asset.once("load", (AssetHost loaded) => { this.onAnimationAssetLoaded(layerName, stateName, loaded); },
+              undefined);
+            assets.load(asset);
+          }
+        }
+      }
+    }
+  }
+
+  void onAnimationAssetLoaded(JsValue layerName, JsValue stateName, AssetHost asset) {
+    (this.findLayer(layerName) as JsValue as AnimComponentLayer).assignAnimation(stateName, asset.resource, undefined, undefined);
+  }
+
+  void removeStateGraph() {
+    this._stateGraph = null;
+    this._stateGraphAsset = null;
+    this._animationAssets = object {};
+    this._layers = [];
+    this._layerIndices = object {};
+    this._parameters = object {};
+    this._playing = false;
+    this.unbind();
+    // Clear all targets of the previous binding.
+    this._targets = object {};
+  }
+
+  void reset() {
+    this._assignParameters(this._stateGraph as JsValue);
+    for (int i = 0; i < this._layers.length; i++) {
+      AnimControllerHost controller = this._layers[i]._controller;
+      JsValue layerPlaying = controller.playing;
+      this._layers[i].reset();
+      controller.playing = layerPlaying;
+    }
+  }
+
+  void unbind() {
+    if (!this._normalizeWeights) {
+      JsValue targets = this._targets;
+      JsValue keys = Object.keys(targets);
+      int count = (keys["length"] as float).toInt();
+      for (int i = 0; i < count; i++) targets[keys[i]].unbind();
+    }
+  }
+
+  void rebind() {
+    // Clear all targets of the previous binding, then rebind every layer.
+    this._targets = object {};
+    for (int i = 0; i < this._layers.length; i++) this._layers[i].rebind();
+  }
+
+  bool animatesEntity(JsValue entity) {
+    EntityHost? rootBone = this._rootBone;
+    JsValue graph = if (rootBone != null && (rootBone as JsValue).truthy()) { rootBone as JsValue } else { this.entity };
+    return graph === entity || (graph as EntityHost).isAncestorOf(entity);
+  }
+
+  AnimComponentLayer? findLayer(JsValue name) {
+    JsValue layer = (this._layers as JsValue)[this._layerIndices[name]];
+    if (layer.truthy()) return layer as AnimComponentLayer;
+    return null;
+  }
+
+  void addAnimationState(JsValue nodeName, JsValue animTrack, JsValue speed = 1, JsValue loop = true,
+                         JsValue layerName = "Base") {
+    if (this._stateGraph == null || !(this._stateGraph as JsValue).truthy()) {
+      this.loadStateGraph(singleStateGraph(layerName, nodeName, speed, loop));
+    }
+    AnimComponentLayer? layer = this.findLayer(layerName);
+    if (layer != null) {
+      layer.assignAnimation(nodeName, animTrack, speed, loop);
+    } else {
+      this.addLayer(layerName).assignAnimation(nodeName, animTrack, speed, loop);
+    }
+  }
+
+  void assignAnimation(JsValue nodePath, JsValue animTrack, JsValue layerName = undefined, JsValue speed = 1,
+                       JsValue loop = true) {
+    if ((this._stateGraph == null || !(this._stateGraph as JsValue).truthy()) &&
+        (nodePath.indexOf(".") as float) == -1.0) {
+      this.loadStateGraph(singleStateGraph("Base", nodePath, speed, loop));
+      (baseLayerOf(this) as JsValue as AnimComponentLayer).assignAnimation(nodePath, animTrack, undefined, undefined);
+      return;
+    }
+    AnimComponentLayer? layer = if (layerName.truthy()) { this.findLayer(layerName) } else { baseLayerOf(this) };
+    if (layer == null) {
+      debugError("assignAnimation: Trying to assign an anim track to a layer that doesn't exist");
+      return;
+    }
+    layer.assignAnimation(nodePath, animTrack, speed, loop);
+  }
+
+  void removeNodeAnimations(JsValue nodeName, JsValue layerName = undefined) {
+    AnimComponentLayer? layer = if (layerName.truthy()) { this.findLayer(layerName) } else { baseLayerOf(this) };
+    if (layer == null) {
+      debugError("removeStateAnimations: Trying to remove animation tracks from a state before the state graph has been loaded. Have you called loadStateGraph?");
+      return;
+    }
+    layer.removeNodeAnimations(nodeName);
+  }
+
+  JsValue getParameterValue(JsValue name, JsValue type) {
+    JsValue param = this._parameters[name];
+    if (param.truthy() && param.type === type) return param.value;
+    debugLog(`Cannot get parameter value. No parameter found in anim controller named "${name}" of type "${type}"`);
+    return undefined;
+  }
+
+  void setParameterValue(JsValue name, JsValue type, JsValue value) {
+    JsValue param = this._parameters[name];
+    if (param.truthy() && param.type === type) {
+      param.value = value;
+      return;
+    }
+    debugLog(`Cannot set parameter value. No parameter found in anim controller named "${name}" of type "${type}"`);
+  }
+
+  JsValue getFloat(JsValue name) {
+    return this.getParameterValue(name, animParameterAbi(AnimParameter.Float));
+  }
+
+  void setFloat(JsValue name, JsValue value) {
+    this.setParameterValue(name, animParameterAbi(AnimParameter.Float), value);
+  }
+
+  JsValue getInteger(JsValue name) {
+    return this.getParameterValue(name, animParameterAbi(AnimParameter.Integer));
+  }
+
+  void setInteger(JsValue name, JsValue value) {
+    if (typeof value === "number" && (value as float) % 1.0 == 0.0) {
+      this.setParameterValue(name, animParameterAbi(AnimParameter.Integer), value);
+    } else {
+      debugError("Attempting to assign non integer value to integer parameter", name, value);
+    }
+  }
+
+  JsValue getBoolean(JsValue name) {
+    return this.getParameterValue(name, animParameterAbi(AnimParameter.Boolean));
+  }
+
+  void setBoolean(JsValue name, JsValue value) {
+    this.setParameterValue(name, animParameterAbi(AnimParameter.Boolean), value.truthy());
+  }
+
+  JsValue getTrigger(JsValue name) {
+    return this.getParameterValue(name, animParameterAbi(AnimParameter.Trigger));
+  }
+
+  void setTrigger(string name, bool singleFrame = false) {
+    this.setParameterValue(name, animParameterAbi(AnimParameter.Trigger), true);
+    if (singleFrame) consumeTriggerName(this, name);
+  }
+
+  void resetTrigger(JsValue name) {
+    this.setParameterValue(name, animParameterAbi(AnimParameter.Trigger), false);
+  }
+
+  void onBeforeRemove() {
+    if (globalThis.Number.isFinite(this._stateGraphAsset) as bool) {
+      AssetHost stateGraphAsset = this._assets().get(this._stateGraphAsset) as JsValue as AssetHost;
+      stateGraphAsset.off("change", (this as JsValue)._onStateGraphAssetChangeEvent, this as JsValue);
+    }
+  }
+
+  void update(float dt) {
+    for (int i = 0; i < this._layers.length; i++) this._layers[i].update(dt * this._speed);
+    string[] consumed = this._consumedTriggers;
+    for (int i = 0; i < consumed.length; i++) this._parameters[consumed[i]].value = false;
+    this._consumedTriggers = [];
+  }
+
+  void resolveDuplicatedEntityReferenceProperties(JsValue oldAnim, JsValue duplicatedIdsMap) {
+    JsValue oldRootBone = oldAnim.rootBone;
+    if (oldRootBone.truthy() && duplicatedIdsMap[oldRootBone.guid].truthy()) {
+      setRootBone(this, duplicatedIdsMap[oldRootBone.guid]);
+    } else {
+      this.rebind();
+    }
+  }
+
+  AnimComponentLayer? findAnimationLayer(JsValue name) {
+    debugDeprecated("AnimComponent#findAnimationLayer is deprecated. Use AnimComponent#findLayer instead.");
+    return this.findLayer(name);
+  }
+}
+export constructor AnimComponent;
+
+void consumeTriggerName(AnimComponent anim, string name) {
+  if (anim._consumedTriggers.indexOf(name) == -1) anim._consumedTriggers.push(name);
+}
+
+AnimComponentLayer? baseLayerOf(AnimComponent anim) {
+  if (anim._layers.length > 0) return anim._layers[0];
+  return null;
+}
+
+void setAnimationAssets(AnimComponent anim, JsValue value) {
+  anim._animationAssets = value;
+  anim.loadAnimationAssets();
+}
+
+void setRootBone(AnimComponent anim, JsValue value) {
+  if (typeof value === "string") {
+    EntityHost? entity = (anim.entity as EntityHost).root.findByGuid(value);
+    debugAssert(entity as JsValue, `rootBone entity for supplied guid:${value} cannot be found in the scene`);
+    anim._rootBone = entity;
+  } else if (value instanceof upstreamEntity()) {
+    anim._rootBone = value as EntityHost;
+  } else {
+    anim._rootBone = null;
+  }
+  anim.rebind();
+}
+
+void setStateGraphAsset(AnimComponent anim, JsValue value) {
+  if (value === null) {
+    anim.removeStateGraph();
+    return;
+  }
+
+  AssetRegistryHost assets = anim._assets();
+  JsValue self = anim as JsValue;
+  JsValue onChange = self._onStateGraphAssetChangeEvent;
+
+  // Remove the listener from the previous asset.
+  if (anim._stateGraphAsset.truthy()) {
+    (assets.get(anim._stateGraphAsset) as JsValue as AssetHost).off("change", onChange, self);
+  }
+
+  JsValue id;
+  AssetHost? asset;
+  if (value instanceof upstreamAsset()) {
+    id = value.id;
+    asset = assets.get(id);
+    if (asset == null) {
+      assets.add(value);
+      asset = assets.get(id);
+    }
+  } else {
+    id = value;
+    asset = assets.get(id);
+  }
+  if (asset == null || anim._stateGraphAsset === id) return;
+
+  if (asset.resource.truthy()) {
+    anim._stateGraph = asset.resource as StateGraphHost;
+    anim.loadStateGraph(asset.resource);
+    asset.on("change", onChange, self);
+  } else {
+    asset.once("load", (AssetHost loaded) => {
+      anim._stateGraph = loaded.resource as StateGraphHost;
+      anim.loadStateGraph(loaded.resource);
+    }, undefined);
+    asset.on("change", onChange, self);
+    assets.load(asset);
+  }
+  anim._stateGraphAsset = id;
+}
+
+JsValue animProto = (AnimComponent as JsValue).prototype;
+defAccessor(animProto, "stateGraphAsset",
+  (this AnimComponent self) => self._stateGraphAsset,
+  (this AnimComponent self, JsValue value) => { setStateGraphAsset(self, value); });
+defAccessor(animProto, "normalizeWeights",
+  (this AnimComponent self) => self._normalizeWeights,
+  (this AnimComponent self, bool value) => {
+    self._normalizeWeights = value;
+    self.unbind();
+  });
+defAccessor(animProto, "animationAssets",
+  (this AnimComponent self) => self._animationAssets,
+  (this AnimComponent self, JsValue value) => { setAnimationAssets(self, value); });
+defAccessor(animProto, "speed",
+  (this AnimComponent self) => self._speed,
+  (this AnimComponent self, float value) => { self._speed = value; });
+defAccessor(animProto, "activate",
+  (this AnimComponent self) => self._activate,
+  (this AnimComponent self, bool value) => { self._activate = value; });
+defAccessor(animProto, "playing",
+  (this AnimComponent self) => self._playing,
+  (this AnimComponent self, bool value) => { self._playing = value; });
+defAccessor(animProto, "rootBone",
+  (this AnimComponent self) => self._rootBone,
+  (this AnimComponent self, JsValue value) => { setRootBone(self, value); });
+defAccessor(animProto, "stateGraph",
+  (this AnimComponent self) => self._stateGraph,
+  (this AnimComponent self, JsValue value) => { self._stateGraph = value as StateGraphHost?; });
+defAccessor(animProto, "layers", (this AnimComponent self) => self._layers);
+defAccessor(animProto, "layerIndices",
+  (this AnimComponent self) => self._layerIndices,
+  (this AnimComponent self, JsValue value) => { self._layerIndices = value; });
+defAccessor(animProto, "parameters",
+  (this AnimComponent self) => self._parameters,
+  (this AnimComponent self, JsValue value) => { self._parameters = value; });
+defAccessor(animProto, "targets",
+  (this AnimComponent self) => self._targets,
+  (this AnimComponent self, JsValue value) => { self._targets = value; });
+defAccessor(animProto, "playable", (this AnimComponent self) => {
+  AnimComponentLayer[] layers = self._layers;
+  for (int i = 0; i < layers.length; i++) {
+    if (!layers[i]._controller.playable.truthy()) return false;
+  }
+  return true;
+});
+defAccessor(animProto, "baseLayer", (this AnimComponent self) => baseLayerOf(self));

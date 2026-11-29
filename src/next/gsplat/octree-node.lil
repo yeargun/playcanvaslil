@@ -1,0 +1,39 @@
+// Port of src/scene/gsplat-unified/gsplat-octree-node.js (playcanvas v2.24.3): one node of a GSplatOctree, its
+// local-space bounds and the bounding sphere derived from them for GPU frustum culling.
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+
+// A manifest node's bounds: `{ min: [x, y, z], max: [x, y, z] }`.
+extern class OctreeNodeBound {
+  float[] min;
+  float[] max;
+}
+
+Vec3 tmpMin = new Vec3();
+Vec3 tmpMax = new Vec3();
+
+class GSplatOctreeNode {
+  // The node's LOD entries `{ file, fileIndex, offset, count }`, as the octree built them.
+  JsValue lods;
+  // The axis-aligned bounding box of this octree node in local space.
+  BoundingBox bounds = new BoundingBox();
+  // (center.x, center.y, center.z, radius) of the sphere around the bounds.
+  Vec4 boundingSphere = new Vec4();
+
+  init(JsValue lods, OctreeNodeBound boundData) {
+    this.lods = lods;
+
+    tmpMin.set(boundData.min[0], boundData.min[1], boundData.min[2]);
+    tmpMax.set(boundData.max[0], boundData.max[1], boundData.max[2]);
+    this.bounds.setMinMax(tmpMin, tmpMax);
+
+    Vec3 center = this.bounds.center;
+    Vec3 he = this.bounds.halfExtents;
+    float radius = (he.x * he.x + he.y * he.y + he.z * he.z).sqrt();
+    this.boundingSphere.set(center.x, center.y, center.z, radius);
+  }
+}
+
+export { GSplatOctreeNode };
+export constructor GSplatOctreeNode;

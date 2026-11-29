@@ -7,7 +7,7 @@
 //   node scripts/build.mjs --lane <lane> [--release]  a lane's build: the test entry (package + core and lane internals,
 //                                    every lane barrel on this checkout) into .tmp/lane-<lane>.mjs; development mode
 //                                    unless --release. `npm run test:upstream -- --lane <lane>` tests that file.
-//   node scripts/build.mjs --internal  the test entry src/playcanvaslil-internal.lil (production) into
+//   node scripts/build.mjs --internal  the test entry src/playcanvaslil-internal.lil (production, debug kept) into
 //                                    dist/playcanvaslil-internal.mjs; the published build (no flag) writes it too.
 // Outputs sit one directory below the root, so the bundle's `../upstream/engine/...` externals resolve.
 // The package entry's lane block is regenerated from src/<lane>/index.lil first (scripts/lane-entry.mjs).
@@ -45,6 +45,8 @@ function buildEngine({dev, entry, target}) {
     let toml = readFileSync(resolve(root, 'lilscript.toml'), 'utf8').replace(/^public = ".*"$/m, `public = ${JSON.stringify(resolve(root, entry))}`)
     // --no-host: an entry that doesn't reach the extended host classes (the compiler rejects unused host bindings).
     if (argv.includes('--no-host')) toml = toml.replace(/^\[host\.javascript\]\n(?:[A-Za-z]\w* = .*\n)*/m, '')
+    // The test entry keeps `debug` declarations: upstream's tests run against its debug sources (warnings, asserts).
+    if (entry === INTERNAL_ENTRY) toml = toml.replace(/^strip_debug = true$/m, 'strip_debug = false')
     writeFileSync(config, toml)
   }
   const r = spawnSync(compiler, ['--config', config, '--target', 'js-module', '--mode', dev ? 'development' : 'production', '--out-dir', out],

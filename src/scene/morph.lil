@@ -217,7 +217,7 @@ export class Morph extends RefCountedObject {
 export constructor Morph;
 
 // Upstream `get aabb()`: the union of the target bounds, computed on first use (skipped when a custom aabb is set).
-BoundingBox morphAabb(Morph morph) {
+export BoundingBox morphAabb(Morph morph) {
   BoundingBox? aabb = morph._aabb;
   if (aabb != null) return aabb;
   Vec3 min = new Vec3();

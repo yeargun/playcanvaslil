@@ -161,8 +161,13 @@
     },
     "src/scene/gsplat/gsplat-compressed-data.js": {
       "bytes": 11640,
-      "status": "todo",
-      "evidence": []
+      "status": "converted",
+      "evidence": [
+        "native src/next/gsplat/gsplat-compressed-data.lil (internal; kept upstream in the package redirect)",
+        "upstream: gsplat tests against the internals build (test-output/next-barrel.mjs, scripts/lanes/next/build-internals.mjs) with this file redirected: 208/208 passed, same pass list, 16 files redirected (2026-11-29)",
+        "differential test/lanes/next/gsplat-data.differential.mjs: 6,688 entries identical over 120 PLY + 60 compressed scenes, perturbations detected",
+        "bench (1M): decompress 0.047x, getCenters 0.898x"
+      ]
     },
     "src/scene/gsplat/gsplat-compressed-resource.js": {
       "bytes": 4889,
@@ -176,8 +181,14 @@
     },
     "src/scene/gsplat/gsplat-data.js": {
       "bytes": 15330,
-      "status": "todo",
-      "evidence": []
+      "status": "converted",
+      "evidence": [
+        "native src/next/gsplat/gsplat-data.lil (public GSplatData; columns resolved once per call into a PlyCol table, radix-sorted Morton order)",
+        "upstream: full suite with the lane redirected (test-output/lane-next.mjs), 4774/4818 passed, 0 failed, same pass list as upstream, 72 files redirected (2026-11-29)",
+        "upstream: gsplat tests against the internals build (test-output/next-barrel.mjs, scripts/lanes/next/build-internals.mjs) with this file redirected: 208/208 passed, same pass list, 16 files redirected (2026-11-29)",
+        "differential test/lanes/next/gsplat-data.differential.mjs: 6,688 entries identical over 120 PLY + 60 compressed scenes, perturbations detected",
+        "benchmarks/lanes/next/gsplat-data.bench.mjs (1M splats): calcMortonOrder 0.022x, reorderData 0.118x, reorder 0.755x, calcAabb 0.491x, getCenters 0.767x, shBands 0.123x"
+      ]
     },
     "src/scene/gsplat/gsplat-format.js": {
       "bytes": 23109,
@@ -242,8 +253,12 @@
     },
     "src/scene/gsplat-unified/constants.js": {
       "bytes": 365,
-      "status": "todo",
-      "evidence": []
+      "status": "converted",
+      "evidence": [
+        "native src/next/gsplat/constants.lil (internal)",
+        "upstream: gsplat tests against the internals build (test-output/next-barrel.mjs, scripts/lanes/next/build-internals.mjs) with this file redirected: 208/208 passed, same pass list, 16 files redirected (2026-11-29)",
+        "differential test/lanes/next/gsplat-leaves.differential.mjs: 14,898 entries identical (bits/bytes), perturbation detected"
+      ]
     },
     "src/scene/gsplat-unified/gsplat-alloc-id.js": {
       "bytes": 366,
@@ -298,18 +313,30 @@
     },
     "src/scene/gsplat-unified/gsplat-interval-data.js": {
       "bytes": 2248,
-      "status": "todo",
-      "evidence": []
+      "status": "converted",
+      "evidence": [
+        "native src/next/gsplat/interval-data.lil (internal)",
+        "upstream: gsplat tests against the internals build (test-output/next-barrel.mjs, scripts/lanes/next/build-internals.mjs) with this file redirected: 208/208 passed, same pass list, 16 files redirected (2026-11-29)",
+        "differential test/lanes/next/gsplat-leaves.differential.mjs: 14,898 entries identical (bits/bytes), perturbation detected"
+      ]
     },
     "src/scene/gsplat-unified/gsplat-lod-colors.js": {
       "bytes": 2004,
-      "status": "todo",
-      "evidence": []
+      "status": "converted",
+      "evidence": [
+        "native src/next/gsplat/lod-colors.lil (internal)",
+        "upstream: gsplat tests against the internals build (test-output/next-barrel.mjs, scripts/lanes/next/build-internals.mjs) with this file redirected: 208/208 passed, same pass list, 16 files redirected (2026-11-29)",
+        "differential test/lanes/next/gsplat-leaves.differential.mjs: 14,898 entries identical (bits/bytes), perturbation detected"
+      ]
     },
     "src/scene/gsplat-unified/gsplat-lod-tree.js": {
       "bytes": 7742,
-      "status": "todo",
-      "evidence": []
+      "status": "converted",
+      "evidence": [
+        "native src/next/gsplat/lod-tree.lil (internal; flat per-entry typed tables)",
+        "upstream: gsplat tests against the internals build (test-output/next-barrel.mjs, scripts/lanes/next/build-internals.mjs) with this file redirected: 208/208 passed, same pass list, 16 files redirected (2026-11-29)",
+        "differential test/lanes/next/gsplat-leaves.differential.mjs: 14,898 entries identical (bits/bytes), perturbation detected (300 random manifests)"
+      ]
     },
     "src/scene/gsplat-unified/gsplat-manager.js": {
       "bytes": 41935,
@@ -323,8 +350,12 @@
     },
     "src/scene/gsplat-unified/gsplat-octree-node.js": {
       "bytes": 1674,
-      "status": "todo",
-      "evidence": []
+      "status": "converted",
+      "evidence": [
+        "native src/next/gsplat/octree-node.lil (internal)",
+        "upstream: gsplat tests against the internals build (test-output/next-barrel.mjs, scripts/lanes/next/build-internals.mjs) with this file redirected: 208/208 passed, same pass list, 16 files redirected (2026-11-29)",
+        "differential test/lanes/next/gsplat-leaves.differential.mjs: 14,898 entries identical (bits/bytes), perturbation detected"
+      ]
     },
     "src/scene/gsplat-unified/gsplat-octree.js": {
       "bytes": 29674,
@@ -343,8 +374,12 @@
     },
     "src/scene/gsplat-unified/gsplat-placement-state-tracker.js": {
       "bytes": 2858,
-      "status": "todo",
-      "evidence": []
+      "status": "converted",
+      "evidence": [
+        "native src/next/gsplat/placement-state-tracker.lil (internal)",
+        "upstream: gsplat tests against the internals build (test-output/next-barrel.mjs, scripts/lanes/next/build-internals.mjs) with this file redirected: 208/208 passed, same pass list, 16 files redirected (2026-11-29)",
+        "differential test/lanes/next/gsplat-leaves.differential.mjs: 14,898 entries identical (bits/bytes), perturbation detected"
+      ]
     },
     "src/scene/gsplat-unified/gsplat-placement.js": {
       "bytes": 10928,
@@ -378,10 +413,12 @@
     },
     "src/scene/gsplat-unified/gsplat-sort-bin-weights.js": {
       "bytes": 5706,
-      "status": "todo",
+      "status": "converted",
       "evidence": [
-        "native src/next/gsplat/sort-bin-weights.lil, exercised bit-exact by the unified-sorter differential (binned keys)",
-        "not redirected: the hybrid projector (main thread) still imports upstream's class"
+        "native src/next/gsplat/sort-bin-weights-api.lil over the kernel shared with the unified sort worker (internal)",
+        "upstream: gsplat tests against the internals build (test-output/next-barrel.mjs, scripts/lanes/next/build-internals.mjs) with this file redirected: 208/208 passed, same pass list, 16 files redirected (2026-11-29)",
+        "differential test/lanes/next/gsplat-leaves.differential.mjs: 14,898 entries identical (bits/bytes), perturbation detected",
+        "unified-sorter differential still 480 sorts identical after the kernel split"
       ]
     },
     "src/scene/gsplat-unified/gsplat-unified-sort-worker.js": {

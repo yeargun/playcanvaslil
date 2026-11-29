@@ -1,0 +1,300 @@
+// Port of src/scene/gsplat-unified/gsplat-lod-tree.js (playcanvas v2.24.3): reorganizes a streamed GSplat
+// manifest whose octree holds its data in the leaves only - each leaf holding every LOD level of its region -
+// into the hierarchical tree a hierarchical GSplatOctree is created from, where every node holds a single level
+// and is replaced by its children for more detail. No splat data is changed or moved: a node refers to existing
+// ranges of the existing files.
+//
+// Each level is held by the highest node whose whole region holds no more than `nodeSplats` splats in it and in
+// every coarser level, and whose leaves' data for it is one contiguous range of one file. So coarse levels are
+// held by few nodes covering large regions, and fine levels by many small ones, the leaves holding the levels no
+// node above them holds. A node holding several levels becomes a chain of nodes with the same bounds, one per
+// level. A level is rendered as the data holds it: a leaf with no splats in a level renders nothing for its
+// region there.
+//
+// The manifest JSON is read once into flat per-entry arrays (an entry per manifest node, a node before its
+// subtree): per entry and level the range the level is held as (file, offset, count; file -1 when the leaves'
+// ranges are not one contiguous range of one file, count 0 for an empty level), the bounds as six floats, and
+// the children as a span of one child list. Only the output tree is JavaScript objects again.
+import { Object } from "../../host.lil";
+
+// The most splats a node of the tree takes over in a level from its leaves. A node is the smallest part of the
+// scene that changes level as one, so the budget is spent in about budget / this many pieces: the more there
+// are, the more closely the level follows distance. Refining a node near the camera also adds about this many
+// splats per level, so reaching full detail there costs about this many splats per level of the scene, which
+// has to fit the budget left over the scene at its coarsest.
+const float NODE_SPLATS = 4096.0;
+const float INFINITY = 1.0 / 0.0;
+const int INITIAL_ENTRIES = 64;
+
+Int32Array growInt32(Int32Array array, int length) {
+  Int32Array larger = new Int32Array(length);
+  larger.set(array);
+  return larger;
+}
+
+Float64Array growFloat64(Float64Array array, int length) {
+  Float64Array larger = new Float64Array(length);
+  larger.set(array);
+  return larger;
+}
+
+// The entries of one manifest while its tree is built.
+class TreeEntries {
+  int lodLevels;
+  int size = 0;
+  int capacity = INITIAL_ENTRIES;
+  // per entry * lodLevels + level
+  Int32Array file;
+  Float64Array offset;
+  Float64Array count;
+  // per entry * 6: min x, y, z, max x, y, z
+  Float64Array bounds = new Float64Array(INITIAL_ENTRIES * 6);
+  // per entry: the bounds object the output nodes share (a leaf's own manifest object)
+  JsValue[] boundObjects = [];
+  Int32Array childStart = new Int32Array(INITIAL_ENTRIES);
+  Int32Array childCount = new Int32Array(INITIAL_ENTRIES);
+  // the finest level from which on each level of the entry's region can be held by the entry itself
+  Int32Array finestHeld = new Int32Array(INITIAL_ENTRIES);
+  int[] childList = [];
+  // child indices of the entries being read, innermost last
+  int[] childStack = [];
+  // the children of one entry with splats in one level, ordered by offset
+  Int32Array parts = new Int32Array(8);
+
+  init(int lodLevels) {
+    this.lodLevels = lodLevels;
+    this.file = new Int32Array(INITIAL_ENTRIES * lodLevels);
+    this.offset = new Float64Array(INITIAL_ENTRIES * lodLevels);
+    this.count = new Float64Array(INITIAL_ENTRIES * lodLevels);
+  }
+
+  int add(JsValue bound) {
+    int index = this.size;
+    if (index == this.capacity) {
+      int capacity = index * 2;
+      int levels = this.lodLevels;
+      this.capacity = capacity;
+      this.file = growInt32(this.file, capacity * levels);
+      this.offset = growFloat64(this.offset, capacity * levels);
+      this.count = growFloat64(this.count, capacity * levels);
+      this.bounds = growFloat64(this.bounds, capacity * 6);
+      this.childStart = growInt32(this.childStart, capacity);
+      this.childCount = growInt32(this.childCount, capacity);
+      this.finestHeld = growInt32(this.finestHeld, capacity);
+    }
+    this.size = index + 1;
+    this.boundObjects.push(bound);
+    return index;
+  }
+}
+
+// Reads a leaf's levels.
+void readLeaf(TreeEntries t, int index, JsValue bound, JsValue lods) {
+  if (bound != null) {
+    JsValue min = bound.min;
+    JsValue max = bound.max;
+    Float64Array bounds = t.bounds;
+    int b = index * 6;
+    for (int axis = 0; axis < 3; axis++) {
+      bounds[b + axis] = min[axis] as float;
+      bounds[b + 3 + axis] = max[axis] as float;
+    }
+  }
+
+  int levels = t.lodLevels;
+  int row = index * levels;
+  for (int level = 0; level < levels; level++) {
+    JsValue lod = lods[level];
+    if (lod != null && lod.count > 0) {
+      t.file[row + level] = lod.file as int;
+      t.offset[row + level] = (lod.offset || 0) as float;
+      t.count[row + level] = lod.count as float;
+    }
+  }
+}
+
+// Reads a manifest node and its subtree into entries, a node before its subtree; returns the node's entry.
+int readEntry(TreeEntries t, JsValue node) {
+  JsValue lods = node.lods;
+  if (lods != null) {
+    JsValue bound = node.bound;
+    int leaf = t.add(bound);
+    readLeaf(t, leaf, bound, lods);
+    return leaf;
+  }
+
+  int index = t.add(null);
+  int[] stack = t.childStack;
+  int first = stack.length;
+  JsValue children = node.children;
+  if (children != null) {
+    for (int i = 0; i < children.length; i++) stack.push(readEntry(t, children[i]));
+  }
+
+  // the region's bounds are the union of its children's, so a child is never nearer the camera
+  int[] childList = t.childList;
+  int start = childList.length;
+  int n = stack.length - first;
+  t.childStart[index] = start;
+  t.childCount[index] = n;
+  for (int i = first; i < stack.length; i++) childList.push(stack[i]);
+  stack.length = first;
+
+  Float64Array bounds = t.bounds;
+  float minX = INFINITY;
+  float minY = INFINITY;
+  float minZ = INFINITY;
+  float maxX = -INFINITY;
+  float maxY = -INFINITY;
+  float maxZ = -INFINITY;
+  for (int i = 0; i < n; i++) {
+    int b = childList[start + i] * 6;
+    minX = minX.min(bounds[b]);
+    minY = minY.min(bounds[b + 1]);
+    minZ = minZ.min(bounds[b + 2]);
+    maxX = maxX.max(bounds[b + 3]);
+    maxY = maxY.max(bounds[b + 4]);
+    maxZ = maxZ.max(bounds[b + 5]);
+  }
+  int b = index * 6;
+  bounds[b] = minX;
+  bounds[b + 1] = minY;
+  bounds[b + 2] = minZ;
+  bounds[b + 3] = maxX;
+  bounds[b + 4] = maxY;
+  bounds[b + 5] = maxZ;
+  float[] minArray = [minX, minY, minZ];
+  float[] maxArray = [maxX, maxY, maxZ];
+  t.boundObjects[index] = object { min: minArray, max: maxArray };
+
+  joinLevels(t, index, start, n);
+  return index;
+}
+
+// Each level of an inner entry is its children's ranges joined, when they follow each other in one file.
+void joinLevels(TreeEntries t, int index, int start, int n) {
+  if (t.parts.length < n) t.parts = new Int32Array(n * 2);
+  Int32Array parts = t.parts;
+  Int32Array file = t.file;
+  Float64Array offset = t.offset;
+  Float64Array count = t.count;
+  int[] childList = t.childList;
+  int levels = t.lodLevels;
+  int row = index * levels;
+
+  for (int level = 0; level < levels; level++) {
+    int numParts = 0;
+    float total = 0.0;
+    bool spread = false;
+    for (int i = 0; i < n; i++) {
+      int at = childList[start + i] * levels + level;
+      if (count[at] > 0.0) {
+        parts[numParts] = at;
+        numParts++;
+        total += count[at];
+        if (file[at] < 0) spread = true;
+      }
+    }
+    count[row + level] = total;
+    if (total == 0.0) continue;
+
+    if (!spread) {
+      // stable insertion sort by offset (the parts usually come in order)
+      for (int i = 1; i < numParts; i++) {
+        int at = parts[i];
+        float key = offset[at];
+        int j = i;
+        while (j > 0 && offset[parts[j - 1]] - key > 0.0) {
+          parts[j] = parts[j - 1];
+          j--;
+        }
+        parts[j] = at;
+      }
+
+      int first = parts[0];
+      int fileIndex = file[first];
+      for (int i = 1; i < numParts && !spread; i++) {
+        int prev = parts[i - 1];
+        int at = parts[i];
+        spread = file[at] != fileIndex || offset[at] != offset[prev] + count[prev];
+      }
+      if (!spread) {
+        file[row + level] = fileIndex;
+        offset[row + level] = offset[first];
+        continue;
+      }
+    }
+    file[row + level] = -1;
+  }
+}
+
+// Appends to `out` the nodes holding the levels from `coarsest` down for the region of an entry: the entry's own
+// chain, the finest of which is replaced by the chains below it, or only the chains below it when it holds no
+// level.
+void emit(TreeEntries t, int index, int coarsest, JsValue[] out) {
+  if (coarsest < 0) return;
+  int n = t.childCount[index];
+  int start = t.childStart[index];
+  int[] childList = t.childList;
+  if (n == 0) {
+    out.push(chain(t, index, 0, coarsest, []));
+    return;
+  }
+
+  int held = t.finestHeld[index];
+  int finest = if (held < coarsest + 1) { held } else { coarsest + 1 };
+  if (finest > coarsest) {
+    for (int i = 0; i < n; i++) emit(t, childList[start + i], finest - 1, out);
+    return;
+  }
+  JsValue[] below = [];
+  for (int i = 0; i < n; i++) emit(t, childList[start + i], finest - 1, below);
+  out.push(chain(t, index, finest, coarsest, below));
+}
+
+// The chain of nodes holding levels `coarsest` down to `finest` of an entry, the finest one's children `below`.
+JsValue chain(TreeEntries t, int index, int finest, int coarsest, JsValue[] below) {
+  JsValue bound = t.boundObjects[index];
+  int row = index * t.lodLevels;
+  JsValue[] children = below;
+  for (int level = finest; level <= coarsest; level++) {
+    float count = t.count[row + level];
+    JsValue lods = object {};
+    if (count > 0.0) {
+      lods[level] = object { file: t.file[row + level], offset: t.offset[row + level], count: count };
+    }
+    JsValue node = object { bound: bound, level: level, lods: lods, children: children };
+    children = [node];
+  }
+  return children[0];
+}
+
+// Builds the hierarchical octree data from a parsed manifest (`lod-meta.json`). `nodeSplats` is the most splats
+// a node may hold in a level it takes over from its leaves.
+export JsValue buildLodTree(JsValue data, float nodeSplats = NODE_SPLATS) {
+  int levels = data.lodLevels as int;
+  TreeEntries t = new TreeEntries(levels);
+  readEntry(t, data.tree);
+
+  Float64Array count = t.count;
+  Int32Array file = t.file;
+  Int32Array finestHeld = t.finestHeld;
+  for (int e = 0; e < t.size; e++) {
+    int row = e * levels;
+    int finest = levels;
+    for (int level = levels - 1; level >= 0; level--) {
+      float c = count[row + level];
+      if (c > nodeSplats || (c > 0.0 && file[row + level] < 0)) break;
+      finest = level;
+    }
+    finestHeld[e] = finest;
+  }
+
+  JsValue[] children = [];
+  emit(t, 0, levels - 1, children);
+
+  JsValue result = Object.assign(object {}, data);
+  result.hierarchical = true;
+  result.tree = object { bound: t.boundObjects[0], children: children };
+  return result;
+}

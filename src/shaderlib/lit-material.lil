@@ -1,0 +1,77 @@
+// Port of upstream scene/materials/lit-material.js.
+import { DITHER_NONE, FRESNEL_SCHLICK, SPECOCC_AO } from "../constants/scene";
+import { ShaderProcessorOptions, getViewTextures } from "./upstream";
+import { Material } from "./material";
+import { LitMaterialOptions } from "./lit-material-options";
+import { updateLitMaterialOptions } from "./lit-material-options-builder";
+import { getProgramLibrary } from "./get-program-library";
+import { lit } from "./lit";
+import { getCoreDefines } from "./shader-utils";
+
+LitMaterialOptions sharedLitOptions = new LitMaterialOptions();
+
+export class LitMaterial extends Material {
+  JsValue usedUvs = [true] as JsValue;
+  JsValue shaderChunkGLSL = null;
+  JsValue shaderChunkWGSL = null;
+  bool useLighting = true;
+  bool useFog = true;
+  bool useTonemap = true;
+  bool useSkybox = true;
+  JsValue ambientSH = null;
+  bool pixelSnap = false;
+  JsValue nineSlicedMode = null;
+  bool twoSidedLighting = false;
+  bool occludeDirect = false;
+  int occludeSpecular = SPECOCC_AO;
+  float occludeSpecularIntensity = 1.0;
+  bool opacityFadesSpecular = true;
+  string opacityDither = DITHER_NONE;
+  string opacityShadowDither = DITHER_NONE;
+  bool shadowCatcher = false;
+  bool ggxSpecular = false;
+  int fresnelModel = FRESNEL_SCHLICK;
+  bool dynamicRefraction = false;
+  bool hasAo = false;
+  bool hasSpecular = false;
+  bool hasSpecularityFactor = false;
+  bool hasLighting = false;
+  bool dirLightMap = false;
+  bool hasHeights = false;
+  bool hasNormals = false;
+  bool hasSheen = false;
+  bool hasRefraction = false;
+  bool hasDispersion = false;
+  bool hasIridescence = false;
+  bool hasDiffuseTransmission = false;
+  bool hasMetalness = false;
+  bool hasClearCoat = false;
+  bool hasClearCoatNormals = false;
+
+  init() {
+    super();
+    this._usesViewTextures = true;
+  }
+
+  override void updateUniforms(JsValue device, JsValue scene) {
+    this._clearVariantsIfDirty();
+    this.setParameter("material_occludeDirect", if (this.occludeDirect) { 1 } else { 0 });
+    this.setParameter("material_twoSidedLighting", if (this.twoSidedLighting) { 1 } else { 0 });
+    this.setParameter("material_occludeSpecularIntensity", this.occludeSpecularIntensity);
+  }
+
+  override JsValue getShaderVariant(JsValue params) {
+    JsValue opts = sharedLitOptions as JsValue;
+    opts.usedUvs = this.usedUvs.slice();
+    opts.shaderChunkGLSL = this.shaderChunkGLSL;
+    opts.shaderChunkWGSL = this.shaderChunkWGSL;
+    opts.defines = getCoreDefines(this as JsValue, params);
+
+    updateLitMaterialOptions(opts.litOptions, this as JsValue, params.scene, params.cameraShaderParams, params.objDefs, params.pass as int, params.lightList);
+    JsValue processingOptions = new ShaderProcessorOptions(params.viewUniformFormat, params.vertexFormat, getViewTextures(params.viewUniformFormat));
+    JsValue library = getProgramLibrary(params.device);
+    library.register("lit", lit);
+    return library.getProgram("lit", opts, processingOptions, this.userId);
+  }
+}
+export constructor LitMaterial;

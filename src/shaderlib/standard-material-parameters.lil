@@ -1,0 +1,170 @@
+// Port of upstream scene/materials/standard-material-parameters.js.
+
+void addTexParam(JsValue out, string name, bool channel = true, bool vertexColor = true) {
+  out[`${name}Map`] = "texture";
+  out[`${name}MapTiling`] = "vec2";
+  out[`${name}MapOffset`] = "vec2";
+  out[`${name}MapRotation`] = "number";
+  out[`${name}MapUv`] = "number";
+  if (channel) {
+    out[`${name}MapChannel`] = "string";
+    if (vertexColor) {
+      out[`${name}VertexColor`] = "boolean";
+      out[`${name}VertexColorChannel`] = "string";
+    }
+  }
+}
+
+JsValue buildParameterTypes() {
+  JsValue t = object {
+    name: "string", chunks: "chunks", mappingFormat: "string", _engine: "boolean",
+    ambient: "rgb"
+  };
+  addTexParam(t, "ao");
+  addTexParam(t, "aoDetail", true, false);
+  t.aoDetailMode = "string";
+  t.aoIntensity = "number";
+  t.diffuse = "rgb";
+  addTexParam(t, "diffuse");
+  addTexParam(t, "diffuseDetail", true, false);
+  t.diffuseDetailMode = "string";
+  t.vertexColorGamma = "boolean";
+  t.specular = "rgb";
+  addTexParam(t, "specular");
+  t.occludeSpecular = "enum:occludeSpecular";
+  t.specularityFactor = "number";
+  addTexParam(t, "specularityFactor");
+  t.useMetalness = "boolean";
+  t.metalness = "number";
+  t.enableGGXSpecular = "boolean";
+  t.metalnessTint = "boolean";
+  addTexParam(t, "metalness");
+  t.useMetalnessSpecularColor = "boolean";
+  t.anisotropyIntensity = "number";
+  t.anisotropyRotation = "number";
+  addTexParam(t, "anisotropy");
+  t.shininess = "number";
+  t.gloss = "number";
+  t.glossInvert = "boolean";
+  addTexParam(t, "gloss");
+  t.clearCoat = "number";
+  addTexParam(t, "clearCoat");
+  t.clearCoatGloss = "number";
+  t.clearCoatGlossInvert = "boolean";
+  addTexParam(t, "clearCoatGloss");
+  t.clearCoatBumpiness = "number";
+  addTexParam(t, "clearCoatNormal", false);
+  t.useSheen = "boolean";
+  t.sheen = "rgb";
+  addTexParam(t, "sheen");
+  t.sheenGloss = "number";
+  t.sheenGlossInvert = "boolean";
+  addTexParam(t, "sheenGloss");
+  t.diffuseTransmission = "number";
+  addTexParam(t, "diffuseTransmission");
+  t.diffuseTransmissionColor = "rgb";
+  addTexParam(t, "diffuseTransmissionColor");
+  t.fresnelModel = "number";
+  t.emissive = "rgb";
+  addTexParam(t, "emissive");
+  t.emissiveIntensity = "number";
+  addTexParam(t, "normal", false);
+  t.bumpiness = "number";
+  addTexParam(t, "normalDetail", false);
+  t.normalDetailMapBumpiness = "number";
+  addTexParam(t, "height", true, false);
+  t.heightMapFactor = "number";
+  t.heightMapBase = "number";
+  t.parallaxMode = "string";
+  t.parallaxSamples = "number";
+  t.parallaxShadowSamples = "number";
+  t.alphaToCoverage = "boolean";
+  t.alphaTest = "number";
+  t.alphaFade = "number";
+  t.alphaDither = "number";
+  t.opacity = "number";
+  addTexParam(t, "opacity");
+  t.opacityFadesSpecular = "boolean";
+  t.opacityDither = "string";
+  t.opacityShadowDither = "string";
+  t.reflectivity = "number";
+  t.refraction = "number";
+  t.refractionTint = "boolean";
+  addTexParam(t, "refraction");
+  t.refractionIndex = "number";
+  t.dispersion = "number";
+  t.thickness = "number";
+  t.thicknessTint = "boolean";
+  addTexParam(t, "thickness");
+  t.attenuation = "rgb";
+  t.attenuationDistance = "number";
+  t.useDynamicRefraction = "boolean";
+  t.sphereMap = "texture";
+  t.cubeMap = "cubemap";
+  t.cubeMapProjection = "number";
+  t.cubeMapProjectionBox = "boundingbox";
+  t.useIridescence = "boolean";
+  t.iridescence = "number";
+  t.iridescenceTint = "boolean";
+  addTexParam(t, "iridescence");
+  t.iridescenceThicknessTint = "boolean";
+  t.iridescenceThicknessMin = "number";
+  t.iridescenceThicknessMax = "number";
+  t.iridescenceRefractionIndex = "number";
+  addTexParam(t, "iridescenceThickness");
+  addTexParam(t, "light");
+  t.depthTest = "boolean";
+  t.depthFunc = "enum:depthFunc";
+  t.depthWrite = "boolean";
+  t.depthBias = "number";
+  t.slopeDepthBias = "number";
+  t.cull = "enum:cull";
+  t.blendType = "enum:blendType";
+  t.useFog = "boolean";
+  t.useLighting = "boolean";
+  t.useSkybox = "boolean";
+  t.useTonemap = "boolean";
+  t.envAtlas = "texture";
+  t.twoSidedLighting = "boolean";
+  t.flatShading = "boolean";
+  t.shadowCatcher = "boolean";
+  return t;
+}
+
+export JsValue standardMaterialParameterTypes = buildParameterTypes();
+
+string[] collectOfType(string kind) {
+  string[] out = [];
+  for (string key in standardMaterialParameterTypes) {
+    if (standardMaterialParameterTypes[key] === kind) out.push(key);
+  }
+  return out;
+}
+
+export string[] standardMaterialTextureParameters = collectOfType("texture");
+export string[] standardMaterialCubemapParameters = collectOfType("cubemap");
+
+export JsValue standardMaterialRemovedParameters = object {
+  aoMapVertexColor: "boolean",
+  diffuseMapTint: "boolean",
+  diffuseMapVertexColor: "boolean",
+  emissiveMapTint: "boolean",
+  emissiveMapVertexColor: "boolean",
+  glossMapVertexColor: "boolean",
+  metalnessMapVertexColor: "boolean",
+  opacityMapVertexColor: "boolean",
+  specularAntialias: "boolean",
+  specularMapTint: "boolean",
+  specularMapVertexColor: "boolean",
+  ambientTint: "boolean",
+  emissiveTint: "boolean",
+  diffuseTint: "boolean",
+  specularTint: "boolean",
+  sheenTint: "boolean",
+  conserveEnergy: "boolean",
+  useGamma: "boolean",
+  useGammaTonemap: "boolean",
+  sheenGlossTint: "boolean",
+  specularityFactorTint: "boolean",
+  anisotropy: "boolean"
+};

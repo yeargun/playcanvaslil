@@ -1,0 +1,90 @@
+// Port of upstream scene/materials/shader-material.js.
+import { defAccessor } from "../host";
+import { Debug } from "../core/debug";
+import { SHADERLANGUAGE_GLSL, SHADERLANGUAGE_WGSL } from "../constants/graphics";
+import {
+  SHADERDEF_CLIP, SHADERDEF_INSTANCING, SHADERDEF_MORPH_NORMAL, SHADERDEF_MORPH_POSITION,
+  SHADERDEF_MORPH_TEXTURE_BASED_INT, SHADERDEF_SKIN
+} from "../constants/scene";
+import { ShaderProcessorOptions } from "./upstream";
+import { getProgramLibrary } from "./get-program-library";
+import { shaderGeneratorShader } from "./shader-generator-shader";
+import { getCoreDefines } from "./shader-utils";
+import { shaderPassOf, ShaderPassInfo } from "./shader-pass";
+import { Material, materialCopy } from "./material";
+
+export class ShaderMaterial extends Material {
+  JsValue _shaderDesc = undefined;
+
+  init(JsValue shaderDesc = undefined) {
+    super();
+    this._sceneTexturesWrite = false;
+    setShaderDesc(this, shaderDesc);
+  }
+
+  override Material copy(JsValue source) {
+    materialCopy(this, source);
+    setShaderDesc(this, source.shaderDesc);
+    return this;
+  }
+
+  override JsValue getShaderVariant(JsValue params) {
+    int objDefs = params.objDefs as int;
+    ShaderPassInfo shaderPassInfo = shaderPassOf(params.device).getByIndex(params.pass as int);
+    JsValue options = object {
+      defines: getCoreDefines(this as JsValue, params),
+      skin: (objDefs & SHADERDEF_SKIN) != 0,
+      useInstancing: (objDefs & SHADERDEF_INSTANCING) != 0,
+      useMorphPosition: (objDefs & SHADERDEF_MORPH_POSITION) != 0,
+      useMorphNormal: (objDefs & SHADERDEF_MORPH_NORMAL) != 0,
+      useMorphTextureBasedInt: (objDefs & SHADERDEF_MORPH_TEXTURE_BASED_INT) != 0,
+      useClipPlanes: (objDefs & SHADERDEF_CLIP) != 0,
+      pass: params.pass,
+      gamma: params.cameraShaderParams.shaderOutputGamma,
+      toneMapping: params.cameraShaderParams.toneMapping,
+      fog: params.cameraShaderParams.fog,
+      useDualSourceBlending: shaderPassInfo.isForward && bool(this._blendState.usesDualSourceBlending),
+      shaderDesc: this._shaderDesc,
+      shaderChunks: this._ensureShaderChunks()
+    };
+
+    JsValue processingOptions = new ShaderProcessorOptions(params.viewUniformFormat, params.vertexFormat);
+    JsValue library = getProgramLibrary(params.device);
+    library.register("shader-material", shaderGeneratorShader);
+    return library.getProgram("shader-material", options, processingOptions, this.userId);
+  }
+}
+export constructor ShaderMaterial;
+
+void setShaderDesc(ShaderMaterial self, JsValue value) {
+  self._shaderDesc = undefined;
+  if (bool(value)) {
+    JsValue desc = object {
+      uniqueName: value.uniqueName,
+      attributes: value.attributes,
+      fragmentOutputTypes: value.fragmentOutputTypes,
+      vertexGLSL: value.vertexGLSL,
+      fragmentGLSL: value.fragmentGLSL,
+      vertexWGSL: value.vertexWGSL,
+      fragmentWGSL: value.fragmentWGSL
+    };
+    self._shaderDesc = desc;
+
+    if (bool(value.vertexCode) || bool(value.fragmentCode) || bool(value.shaderLanguage)) {
+      (Debug as JsValue).deprecated(`ShaderMaterial [${value.uniqueName as string}]: vertexCode, fragmentCode and shaderLanguage properties of ShaderDesc is deprecated. Use vertexGLSL, fragmentGLSL, vertexWGSL or fragmentWGSL instead.`);
+      string language = if (value.shaderLanguage == null) { SHADERLANGUAGE_GLSL } else { value.shaderLanguage as string };
+      if (language == SHADERLANGUAGE_GLSL) {
+        desc.vertexGLSL = value.vertexCode;
+        desc.fragmentGLSL = value.fragmentCode;
+      } else if (language == SHADERLANGUAGE_WGSL) {
+        desc.vertexWGSL = value.vertexCode;
+        desc.fragmentWGSL = value.fragmentCode;
+      }
+    }
+  }
+  self.clearVariants();
+}
+
+defAccessor((ShaderMaterial as JsValue).prototype, "shaderDesc",
+  (this ShaderMaterial self) => self._shaderDesc,
+  (this ShaderMaterial self, JsValue v) => setShaderDesc(self, v));
