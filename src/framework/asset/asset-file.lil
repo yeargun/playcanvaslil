@@ -1,0 +1,31 @@
+// Port of src/framework/asset/asset-file.js: one source of asset data. `hash`, `size`, `opt` and `contents`
+// come from user data unchanged (strings, numbers, objects or null), so they stay host values.
+export class AssetFile {
+    string? url;
+    string? filename;
+    JsValue hash;
+    JsValue size;
+    JsValue opt;
+    JsValue contents;
+
+    init(JsValue url = "", JsValue filename = "", JsValue hash = null, JsValue size = null, JsValue opt = null,
+         JsValue contents = null) {
+        this.url = url as string?;
+        this.filename = filename as string?;
+        this.hash = hash;
+        this.size = size;
+        this.opt = opt;
+        this.contents = contents;
+    }
+
+    // True when `other` wraps the same data.
+    bool equals(AssetFile other) {
+        return this.url == other.url &&
+            this.filename == other.filename &&
+            this.hash === other.hash &&
+            this.size === other.size &&
+            this.opt === other.opt &&
+            this.contents === other.contents;
+    }
+}
+export constructor AssetFile;

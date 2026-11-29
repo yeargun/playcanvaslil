@@ -1,0 +1,62 @@
+// Port of src/scene/compress/decompress.js (playcanvas v2.24.3).
+import { Object } from "../../host.lil";
+import { oneCharToKey, multCharToKey } from "./compress-utils.lil";
+
+export class Decompress {
+  JsValue _node;
+  JsValue _data;
+  JsValue _result = undefined;
+
+  init(JsValue node, JsValue data) {
+    this._node = node;
+    this._data = data;
+  }
+
+  JsValue run() {
+    string kind = Object.prototype.toString.call(this._node) as string;
+    if (kind == "[object Object]") {
+      this._handleMap();
+    } else if (kind == "[object Array]") {
+      this._handleArray();
+    } else {
+      this._result = this._node;
+    }
+    return this._result;
+  }
+
+  void _handleMap() {
+    this._result = object {};
+    JsValue keys = Object.keys(this._node);
+    int len = keys["length"] as int;
+    for (int i = 0; i < len; i++) {
+      this._handleKey(keys[i] as string);
+    }
+  }
+
+  void _handleKey(string origKey) {
+    JsValue newKey = origKey as JsValue;
+    int len = origKey.length;
+    if (len == 1) {
+      newKey = oneCharToKey(origKey, this._data);
+    } else if (len == 2) {
+      newKey = multCharToKey(origKey, this._data);
+    }
+    this._result[newKey] = new Decompress(this._node[origKey], this._data).run();
+  }
+
+  void _handleArray() {
+    JsValue arr = [];
+    this._result = arr;
+    JsValue src = this._node;
+    int len = src["length"] as int;
+    for (int i = 0; i < len; i++) {
+      this._handleArElt(src[i]);
+    }
+  }
+
+  void _handleArElt(JsValue elt) {
+    JsValue v = new Decompress(elt, this._data).run();
+    this._result.push(v);
+  }
+}
+export constructor Decompress;

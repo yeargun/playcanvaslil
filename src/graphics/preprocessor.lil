@@ -13,10 +13,9 @@
 // Upstream dereferences a failed match in a few malformed-directive cases; those throw the same
 // TypeError here. Debug-only assertions and traces are not part of the release build and are omitted.
 
+import { console, TypeError, globalThis } from "../host.lil";
+
 extern float parseFloat(string text);
-extern JsValue console;
-extern JsValue TypeError;
-extern JsValue RegExp;
 
 // Options of `Preprocessor.run`, as `Shader` passes them.
 shape PreprocessorOptions {
@@ -113,32 +112,32 @@ bool isLineTerminator(int c) {
 }
 
 int codeAt(string s, int index) {
-  return if (index < s.length) { s.charCodeAt(index) } else { -1 };
+  return if (index < s.length) { s.codeUnitAt(index) } else { -1 };
 }
 
 bool hasAt(string s, int index, string word) {
   if (index < 0 || index + word.length > s.length) return false;
   for (int i = 0; i < word.length; i++) {
-    if (s.charCodeAt(index + i) != word.charCodeAt(i)) return false;
+    if (s.codeUnitAt(index + i) != word.codeUnitAt(i)) return false;
   }
   return true;
 }
 
 int skipBlanks(string s, int index) {
   int i = index;
-  while (i < s.length && isBlank(s.charCodeAt(i))) i++;
+  while (i < s.length && isBlank(s.codeUnitAt(i))) i++;
   return i;
 }
 
 int skipSpaces(string s, int index) {
   int i = index;
-  while (i < s.length && isSpace(s.charCodeAt(i))) i++;
+  while (i < s.length && isSpace(s.codeUnitAt(i))) i++;
   return i;
 }
 
 int skipIdentifier(string s, int index) {
   int i = index;
-  while (i < s.length && isIdentifier(s.charCodeAt(i))) i++;
+  while (i < s.length && isIdentifier(s.codeUnitAt(i))) i++;
   return i;
 }
 
@@ -215,7 +214,7 @@ KeywordMatch findKeyword(string s, int from) {
     Directive? directive = directiveAt(s, hash + 1);
     if (directive != null) {
       int start = hash;
-      while (start > from && isBlank(s.charCodeAt(start - 1))) start--;
+      while (start > from && isBlank(s.codeUnitAt(start - 1))) start--;
       return KeywordMatch{start, hash + 1 + directiveLength(directive), directive};
     }
     hash = s.indexOf("#", hash + 1);
@@ -246,7 +245,7 @@ Found findIf(string s, int from) {
   int at = s.indexOf("if", from);
   while (at >= 0) {
     int lineEnd = at + 2;
-    while (lineEnd < s.length && s.charCodeAt(lineEnd) != 10 && s.charCodeAt(lineEnd) != 13) lineEnd++;
+    while (lineEnd < s.length && s.codeUnitAt(lineEnd) != 10 && s.codeUnitAt(lineEnd) != 13) lineEnd++;
     int end = -1;
     if (codeAt(s, lineEnd) == 10) end = lineEnd + 1;
     else if (codeAt(s, lineEnd) == 13 && codeAt(s, lineEnd + 1) == 10) end = lineEnd + 2;
@@ -276,7 +275,7 @@ Found matchEndif(string s, KeywordMatch keyword) {
   if (isBlank(codeAt(s, pos))) {
     capture = skipBlanks(s, pos);
     pos = capture;
-    while (pos < s.length && s.charCodeAt(pos) != 10 && s.charCodeAt(pos) != 13) pos++;
+    while (pos < s.length && s.codeUnitAt(pos) != 10 && s.codeUnitAt(pos) != 13) pos++;
     captureEnd = pos;
   }
   if (codeAt(s, pos) == 13) pos++;
@@ -329,7 +328,7 @@ Found findInclude(string s, int from) {
 // IDENTIFIER = /\{?[\w-]+\}?/ (not anchored): the first `{name}`, `{name`, `name}` or `name`.
 string? findDefineName(string expression) {
   for (int p = 0; p < expression.length; p++) {
-    int c = expression.charCodeAt(p);
+    int c = expression.codeUnitAt(p);
     int name = p;
     if (c == 123 && isIdentifier(codeAt(expression, p + 1))) name = p + 1;
     else if (!isIdentifier(c)) continue;
@@ -347,7 +346,7 @@ string? findDefineName(string expression) {
 bool isSupportedExpression(string expression) {
   if (invalidLastIndex <= expression.length) {
     for (int i = invalidLastIndex; i < expression.length; i++) {
-      int c = expression.charCodeAt(i);
+      int c = expression.codeUnitAt(i);
       if (c == 43 || c == 45) {
         invalidLastIndex = i + 1;
         return false;
@@ -373,12 +372,12 @@ bool hasParenOutsideDefined(string s) {
   int i = 0;
   while (i < s.length) {
     int end = -1;
-    if (s.charCodeAt(i) == 33) end = definedCallEnd(s, i + 1);
+    if (s.codeUnitAt(i) == 33) end = definedCallEnd(s, i + 1);
     if (end < 0) end = definedCallEnd(s, i);
     if (end >= 0) {
       i = end;
     } else {
-      if (s.charCodeAt(i) == 40) return true;
+      if (s.codeUnitAt(i) == 40) return true;
       i++;
     }
   }
@@ -388,20 +387,20 @@ bool hasParenOutsideDefined(string s) {
 // DEFINED_BEFORE_PAREN = /!?defined\s*$/ tested on `s.substring(0, index)`.
 bool endsWithDefined(string s, int index) {
   int end = index;
-  while (end > 0 && isSpace(s.charCodeAt(end - 1))) end--;
+  while (end > 0 && isSpace(s.codeUnitAt(end - 1))) end--;
   return end >= 7 && hasAt(s, end - 7, "defined");
 }
 
 // NUMERIC_LITERAL = /^\d+(?:\.\d+)?$/
 bool isNumericLiteral(string s) {
   int i = 0;
-  while (i < s.length && isDigit(s.charCodeAt(i))) i++;
+  while (i < s.length && isDigit(s.codeUnitAt(i))) i++;
   if (i == 0) return false;
   if (i == s.length) return true;
-  if (s.charCodeAt(i) != 46) return false;
+  if (s.codeUnitAt(i) != 46) return false;
   int fraction = i + 1;
   i = fraction;
-  while (i < s.length && isDigit(s.charCodeAt(i))) i++;
+  while (i < s.length && isDigit(s.codeUnitAt(i))) i++;
   return i > fraction && i == s.length;
 }
 
@@ -448,17 +447,17 @@ Comparison[] comparisonOrder = [Comparison.Equal, Comparison.NotEqual, Compariso
 // COMPARISON = /([a-z_]\w*)\s*(==|!=|<|<=|>|>=)\s*([\w"']+)/i, first match; null when none.
 bool? evaluateComparison(string s, Map<string, string> defines) {
   for (int p = 0; p < s.length; p++) {
-    int c = s.charCodeAt(p);
+    int c = s.codeUnitAt(p);
     if (!(c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122))) continue;
     int leftEnd = p + 1;
-    while (leftEnd < s.length && isWord(s.charCodeAt(leftEnd))) leftEnd++;
+    while (leftEnd < s.length && isWord(s.codeUnitAt(leftEnd))) leftEnd++;
     int operatorAt = skipSpaces(s, leftEnd);
     for (Comparison comparison of comparisonOrder) {
       if (!hasComparisonAt(s, operatorAt, comparison)) continue;
       int right = skipSpaces(s, operatorAt + comparisonLength(comparison));
       if (!isComparisonOperand(codeAt(s, right))) continue;
       int rightEnd = right + 1;
-      while (rightEnd < s.length && isComparisonOperand(s.charCodeAt(rightEnd))) rightEnd++;
+      while (rightEnd < s.length && isComparisonOperand(s.codeUnitAt(rightEnd))) rightEnd++;
       string leftName = s.slice(p, leftEnd);
       string rightName = s.slice(right, rightEnd);
       return compare(defines.get(leftName) ?? leftName, defines.get(rightName) ?? rightName, comparison);
@@ -470,7 +469,7 @@ bool? evaluateComparison(string s, Map<string, string> defines) {
 // DEFINED = /(!|\s)?defined\(([\w-]+)\)/, first match; null when none.
 bool? evaluateDefined(string s, Map<string, string> defines) {
   for (int p = 0; p < s.length; p++) {
-    int c = s.charCodeAt(p);
+    int c = s.codeUnitAt(p);
     int call = p;
     if (c == 33 || isSpace(c)) call = p + 1;
     if (!hasAt(s, call, "defined(")) continue;
@@ -506,7 +505,7 @@ Reduced reduceParentheses(string expression, Map<string, string> defines) {
     int depth = 0;
     bool wrapsEntire = true;
     for (int i = 0; i < processed.length - 1; i++) {
-      int c = processed.charCodeAt(i);
+      int c = processed.codeUnitAt(i);
       if (c == 40) {
         depth++;
       } else if (c == 41) {
@@ -528,7 +527,7 @@ Reduced reduceParentheses(string expression, Map<string, string> defines) {
     int deepestEnd = -1;
     int inDefinedParen = 0;
     for (int i = 0; i < processed.length; i++) {
-      int c = processed.charCodeAt(i);
+      int c = processed.codeUnitAt(i);
       if (c == 40) {
         if (endsWithDefined(processed, i)) {
           inDefinedParen++;
@@ -631,7 +630,7 @@ string withLoopIndex(string source, string index) {
 
 // Upstream's _preprocess. Returns null when a directive fails to resolve.
 string? resolveDirectives(string input, Map<string, string> defines, Map<string, string> injected,
-  Map<string, string> includes, bool stripDefines) {
+  Map<string, string> includes, bool stripDefines, Map<string, string>? fallbackIncludes = null) {
   string original = input;
   string source = input;
   blockDepth = 0;
@@ -750,6 +749,7 @@ string? resolveDirectives(string input, Map<string, string> defines, Map<string,
       string identifier = source.slice(include.capture, include.captureEnd);
       if (keep) {
         string? included = includes.get(identifier);
+        if (included == null && fallbackIncludes != null) included = fallbackIncludes.get(identifier);
         if (included == null) {
           console.error("Include \"" + identifier + "\" not resolved while preprocessing " + sourceNameText,
             object { originalSource: original, source: source });
@@ -795,7 +795,7 @@ string? resolveDirectives(string input, Map<string, string> defines, Map<string,
 // The end of the line a line comment starting at `index` runs to (`.*$` with the `m` flag).
 int lineEnd(string s, int index) {
   int end = index;
-  while (end < s.length && !isLineTerminator(s.charCodeAt(end))) end++;
+  while (end < s.length && !isLineTerminator(s.codeUnitAt(end))) end++;
   return end;
 }
 
@@ -813,7 +813,7 @@ export string stripComments(string source) {
     bool doubleSlash = codeAt(source, slash + 1) == 47;
     int kept = -1;
     int end = -1;
-    if (doubleSlash && slash > scan && source.charCodeAt(slash - 1) != 92 && source.charCodeAt(slash - 1) != 58) {
+    if (doubleSlash && slash > scan && source.codeUnitAt(slash - 1) != 92 && source.codeUnitAt(slash - 1) != 58) {
       // `([^\\:])//` one code unit before the slash.
       kept = slash;
       end = lineEnd(source, slash + 2);
@@ -830,7 +830,7 @@ export string stripComments(string source) {
       // `([^\\:])//` with the slash itself as the kept character.
       kept = slash + 1;
       end = lineEnd(source, slash + 3);
-    } else if (end < 0 && doubleSlash && (slash == 0 || isLineTerminator(source.charCodeAt(slash - 1)))) {
+    } else if (end < 0 && doubleSlash && (slash == 0 || isLineTerminator(source.codeUnitAt(slash - 1)))) {
       kept = slash;
       end = lineEnd(source, slash + 2);
     }
@@ -866,7 +866,7 @@ string substitution(string replacement, string subject, int position, string mat
   string out = "";
   int i = 0;
   while (i < replacement.length) {
-    int c = replacement.charCodeAt(i);
+    int c = replacement.codeUnitAt(i);
     int next = codeAt(replacement, i + 1);
     if (c == 36 && next == 36) {
       out += "$";
@@ -906,7 +906,7 @@ string replaceLiteral(string subject, string literal, string replacement) {
 bool isBracedQuantifier(string key) {
   if (key.length < 3) return false;
   for (int i = 1; i < key.length - 1; i++) {
-    if (!isDigit(key.charCodeAt(i))) return false;
+    if (!isDigit(key.codeUnitAt(i))) return false;
   }
   return true;
 }
@@ -916,7 +916,10 @@ string injectDefines(string source, Map<string, string> injected) {
   if (injected.size == 0) return source;
   string[] lines = source.split("\n");
   for (string key, string value of injected) {
-    if (isBracedQuantifier(key)) new RegExp(key, "g");
+    if (isBracedQuantifier(key)) {
+      JsValue regExpCtor = globalThis.RegExp;
+      new regExpCtor(key, "g");
+    }
     for (int i = 0; i < lines.length; i++) {
       if (!lines[i].includes("#")) lines[i] = replaceLiteral(lines[i], key, value);
     }
@@ -983,7 +986,7 @@ string removeEmptyLines(string source) {
   while (true) {
     int newline = source.indexOf("\n", start);
     int lineEnd = if (newline < 0) { source.length } else { newline };
-    if (newline > start && source.charCodeAt(newline - 1) == 13) lineEnd = newline - 1;
+    if (newline > start && source.codeUnitAt(newline - 1) == 13) lineEnd = newline - 1;
     string line = source.slice(start, lineEnd);
     if (line.trim() != "") joined += line;
     if (newline < 0) break;
@@ -995,7 +998,7 @@ string removeEmptyLines(string source) {
   int at = joined.indexOf("\n\n\n\n\n\n");
   while (at >= 0) {
     int runEnd = at;
-    while (runEnd < joined.length && joined.charCodeAt(runEnd) == 10) runEnd++;
+    while (runEnd < joined.length && joined.codeUnitAt(runEnd) == 10) runEnd++;
     out += joined.slice(copied, at) + "\n\n";
     if ((runEnd - at) % 2 == 1) out += "\n";
     copied = runEnd;
@@ -1026,6 +1029,21 @@ string? run(string source, Map<string, string>? includes = null, PreprocessorOpt
   Map<string, string> defines = new Map<string, string>();
   Map<string, string> injected = new Map<string, string>();
   string? resolved = resolveDirectives(trimLineEnds(stripComments(source)), defines, injected, includes ?? new Map<string, string>(), stripDefines);
+  if (resolved == null) return null;
+  string text = injectDefines(stripComments(resolved), injected);
+  if (stripColorAttachments) text = stripUnusedColorAttachments(text);
+  return processArraySize(removeEmptyLines(text), defines);
+}
+
+// Dual-map helper for shaderlib R1 (checks userIncludes before engineIncludes without merging Maps).
+export string? runPreprocessorWith(string source, Map<string, string>? userIncludes, Map<string, string>? engineIncludes,
+  bool stripColorAttachments = false, bool stripDefines = false, string? sourceName = null) {
+  sourceNameText = sourceName ?? "undefined";
+  Map<string, string> defines = new Map<string, string>();
+  Map<string, string> injected = new Map<string, string>();
+  Map<string, string> primary = userIncludes ?? engineIncludes ?? new Map<string, string>();
+  Map<string, string>? fallback = if (userIncludes != null) { engineIncludes } else { null };
+  string? resolved = resolveDirectives(trimLineEnds(stripComments(source)), defines, injected, primary, stripDefines, fallback);
   if (resolved == null) return null;
   string text = injectDefines(stripComments(resolved), injected);
   if (stripColorAttachments) text = stripUnusedColorAttachments(text);

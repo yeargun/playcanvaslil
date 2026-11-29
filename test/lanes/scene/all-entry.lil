@@ -1,0 +1,21 @@
+// Internal scene modules (not exported by `playcanvas`) that upstream tests import directly.
+// scripts/lanes/scene/test-entry.mjs appends this to the package entry for the lane's test build, so those
+// tests run against the port; `src/scene/index.lil` stays strictly the public API.
+import { NumericIds } from "../../../src/core/numeric-ids.lil";
+import { PickerId } from "../../../src/scene/picker-id.lil";
+import { lightMaskToShaderDefs, shaderDefsToLightMask } from "../../../src/scene/light-mask.lil";
+import { CompressUtils } from "../../../src/scene/compress/compress-utils.lil";
+import { Decompress } from "../../../src/scene/compress/decompress.lil";
+import { ClipPlanes, MAX_CLIP_PLANES } from "../../../src/scene/clip-planes.lil";
+import { LineWriter } from "../../../src/scene/immediate/line-writer.lil";
+
+export {
+  NumericIds, PickerId, lightMaskToShaderDefs, shaderDefsToLightMask,
+  CompressUtils, Decompress, ClipPlanes, MAX_CLIP_PLANES, LineWriter
+};
+// PickerId is a NumericIds instance: its methods exist only when the class is exported.
+export constructor NumericIds;
+export constructor CompressUtils;
+export constructor Decompress;
+export constructor ClipPlanes;
+export constructor LineWriter;

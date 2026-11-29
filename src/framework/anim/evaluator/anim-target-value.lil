@@ -36,8 +36,9 @@ export class AnimTargetValue {
         this.layerCounter = 0;
         this.valueType = type;
         this.dirty = true;
-        this._quat = type === TYPE_QUAT;
-        this.value = if (this._quat) { [0.0, 0.0, 0.0, 1.0] } else { [0.0, 0.0, 0.0] };
+        bool quat = type === TYPE_QUAT;
+        this._quat = quat;
+        this.value = if (quat) { [0.0, 0.0, 0.0, 1.0] } else { [0.0, 0.0, 0.0] };
         this.baseValue = null;
         this.setter = null;
         this.path = undefined;

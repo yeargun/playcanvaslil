@@ -1,0 +1,34 @@
+// Port of src/platform/graphics/device-cache.js (playcanvas v2.24.3).
+export class DeviceCache {
+  Map<JsValue, JsValue> _cache = new Map<JsValue, JsValue>();
+
+  init() {}
+
+  JsValue get(JsValue device, JsValue onCreate = undefined) {
+    if (!this._cache.has(device)) {
+      this._cache.set(device, onCreate());
+
+      device.on("destroy", () => {
+        this.remove(device);
+      });
+
+      device.on("devicelost", () => {
+        JsValue entry = this._cache.get(device);
+        if (entry.truthy() && entry.loseContext.truthy()) {
+          entry.loseContext(device);
+        }
+      });
+    }
+
+    return this._cache.get(device);
+  }
+
+  void remove(JsValue device) {
+    JsValue entry = this._cache.get(device);
+    if (entry.truthy() && entry.destroy.truthy()) {
+      entry.destroy(device);
+    }
+    this._cache.delete(device);
+  }
+}
+export constructor DeviceCache;

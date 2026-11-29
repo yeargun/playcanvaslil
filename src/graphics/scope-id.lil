@@ -1,0 +1,27 @@
+// Port of src/platform/graphics/scope-id.js (playcanvas v2.24.3).
+import { VersionedObject } from "./versioned-object.lil";
+
+export class ScopeId {
+  string name;
+  JsValue value = null;
+  VersionedObject versionObject;
+
+  init(string name) {
+    this.name = name;
+    this.versionObject = new VersionedObject();
+  }
+
+  JsValue toJSON(JsValue key) {
+    return undefined;
+  }
+
+  void setValue(JsValue value) {
+    this.value = value;
+    this.versionObject.increment();
+  }
+
+  JsValue getValue() {
+    return this.value;
+  }
+}
+export constructor ScopeId;

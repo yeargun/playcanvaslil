@@ -1,0 +1,15 @@
+// Port of src/platform/graphics/webgl/webgl-uniform-buffer.js (playcanvas v2.24.3).
+import { BUFFER_DYNAMIC } from "../../constants/graphics.lil";
+import { WebglBuffer } from "./webgl-buffer.lil";
+
+export class WebglUniformBuffer extends WebglBuffer {
+  init() {
+    super();
+  }
+
+  void unlock(JsValue uniformBuffer) {
+    JsValue device = uniformBuffer.device;
+    this.unlockBuffer(device, BUFFER_DYNAMIC, device.gl.UNIFORM_BUFFER as int, uniformBuffer.storageInt32);
+  }
+}
+export constructor WebglUniformBuffer;
