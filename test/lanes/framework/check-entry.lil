@@ -1,0 +1,7 @@
+// Type-check entry for the whole lane, including native modules not yet in the barrel (Asset, I18n):
+//   lilc test/lanes/framework/check-entry.lil --config lilscript.toml --target js-module --check --diagnostics json
+import "../../../src/externs.lil";
+import { AnimController } from "../../../src/framework/index.lil";
+import { Asset } from "../../../src/framework/asset/asset.lil";
+import { I18n } from "../../../src/framework/i18n/i18n.lil";
+export { AnimController, Asset, I18n };
