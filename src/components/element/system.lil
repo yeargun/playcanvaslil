@@ -8,7 +8,8 @@ import { Vec4 } from "../../core/math/vec4.lil";
 import { ElementType } from "../../constants/components/element.lil";
 import { GraphNode } from "../../scene/graph-node.lil";
 import { baseInitComponentData, baseDestroySystem } from "../system.lil";
-import { ElementSystemBase, ImageElementHost } from "./element-base.lil";
+import { ElementSystemBase } from "./element-base.lil";
+import { ImageElement, updateImageMesh } from "./image-element.lil";
 import { ElementComponent } from "./component.lil";
 
 JsValue onAddComponent = (this ElementComponentSystem self, JsValue entity, JsValue component) => {
@@ -157,9 +158,9 @@ export class ElementComponentSystem extends ElementSystemBase {
 
     element._beingInitialized = false;
 
-    ImageElementHost? image = element._image;
+    ImageElement? image = element._image;
     if (element._type == ElementType.Image && image != null && image._meshDirty) {
-      image._updateMesh(image.mesh);
+      updateImageMesh(image, image._renderable.mesh);
     }
   }
 
