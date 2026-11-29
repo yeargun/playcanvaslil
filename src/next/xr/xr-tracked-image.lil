@@ -1,0 +1,97 @@
+// Port of src/framework/xr/xr-tracked-image.js (playcanvas v2.24.3).
+// One image of XrImageTracking with its tracking state. The image and its bitmap are host objects (canvas, image,
+// video, Blob, ImageData or ImageBitmap); the pose is the XRPose of the last frame it was seen in.
+import { EventHandler } from "../../core/event-handler.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { defAccessor } from "../../host.lil";
+
+extern JsValue createImageBitmap(JsValue image);
+
+// The WebXR edge: the part of XRPose a tracked image reads.
+extern class XrImagePoint {
+  float x;
+  float y;
+  float z;
+  float w;
+}
+
+extern class XrImageTransform {
+  XrImagePoint position;
+  XrImagePoint orientation;
+}
+
+export extern class XrImagePose {
+  XrImageTransform transform;
+}
+
+export class XrTrackedImage extends EventHandler {
+  JsValue _image;
+  float _width;
+  JsValue _bitmap = null;
+  float _measuredWidth = 0.0;
+  bool _trackable = false;
+  bool _tracking = false;
+  bool _emulated = false;
+  XrImagePose? _pose = null;
+  Vec3 _position = new Vec3();
+  Quat _rotation = new Quat();
+
+  init(JsValue image, float width) {
+    super();
+    this._image = image;
+    this._width = width;
+  }
+
+  // The image as an XRTrackedImageInit: synchronously once the bitmap exists, else a promise of it.
+  JsValue prepare() {
+    if (this._bitmap.truthy()) {
+      return object { image: this._bitmap, widthInMeters: this._width };
+    }
+
+    return createImageBitmap(this._image).then((JsValue bitmap) => {
+      this._bitmap = bitmap;
+      return object { image: this._bitmap, widthInMeters: this._width };
+    });
+  }
+
+  void destroy() {
+    this._image = null;
+    this._pose = null;
+
+    if (this._bitmap.truthy()) {
+      this._bitmap.close();
+      this._bitmap = null;
+    }
+  }
+
+  Vec3 getPosition() {
+    XrImagePose? pose = this._pose;
+    if (pose != null) {
+      XrImagePoint p = pose.transform.position;
+      this._position.set(p.x, p.y, p.z);
+    }
+    return this._position;
+  }
+
+  Quat getRotation() {
+    XrImagePose? pose = this._pose;
+    if (pose != null) {
+      XrImagePoint q = pose.transform.orientation;
+      this._rotation.set(q.x, q.y, q.z, q.w);
+    }
+    return this._rotation;
+  }
+}
+export constructor XrTrackedImage;
+
+(XrTrackedImage as JsValue).EVENT_TRACKED = "tracked";
+(XrTrackedImage as JsValue).EVENT_UNTRACKED = "untracked";
+
+JsValue imageProto = (XrTrackedImage as JsValue).prototype;
+defAccessor(imageProto, "image", (this XrTrackedImage self) => self._image);
+defAccessor(imageProto, "width", (this XrTrackedImage self) => self._width,
+  (this XrTrackedImage self, float value) => { self._width = value; });
+defAccessor(imageProto, "trackable", (this XrTrackedImage self) => self._trackable);
+defAccessor(imageProto, "tracking", (this XrTrackedImage self) => self._tracking);
+defAccessor(imageProto, "emulated", (this XrTrackedImage self) => self._emulated);

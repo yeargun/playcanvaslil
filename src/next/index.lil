@@ -1,2 +1,54 @@
 // Lane barrel of `next`: every public name this lane exports. scripts/lane-entry.mjs re-exports them from the
 // package entry. Add `import { ... } from "./..."; export { ... }; export constructor X;` here, nowhere else.
+
+// xr group C begin
+import { XrPlane } from "./xr/xr-plane.lil";
+import { XrPlaneDetection } from "./xr/xr-plane-detection.lil";
+import { XrMesh } from "./xr/xr-mesh.lil";
+import { XrMeshDetection } from "./xr/xr-mesh-detection.lil";
+import { XrTrackedImage } from "./xr/xr-tracked-image.lil";
+import { XrImageTracking } from "./xr/xr-image-tracking.lil";
+export { XrPlane, XrPlaneDetection, XrMesh, XrMeshDetection, XrTrackedImage, XrImageTracking };
+export constructor XrPlane;
+export constructor XrPlaneDetection;
+export constructor XrMesh;
+export constructor XrMeshDetection;
+export constructor XrTrackedImage;
+export constructor XrImageTracking;
+// xr group C end
+
+// xr group A begin
+import { XrJoint } from "./xr/xr-joint.lil";
+import { XrFinger } from "./xr/xr-finger.lil";
+// XrHand (xr-hand.lil) stays internal until src/constants/xr.lil renames its enum `XrHand` (lane doc, request 6).
+import { XrInputSource } from "./xr/xr-input-source.lil";
+import { XrInput } from "./xr/xr-input.lil";
+export { XrJoint, XrFinger, XrInputSource, XrInput };
+export constructor XrJoint;
+export constructor XrFinger;
+export constructor XrInputSource;
+export constructor XrInput;
+// xr group A end
+
+// xr group B begin
+import { XrHitTestSource } from "./xr/xr-hit-test-source.lil";
+import { XrHitTest } from "./xr/xr-hit-test.lil";
+import { XrAnchor } from "./xr/xr-anchor.lil";
+import { XrAnchors } from "./xr/xr-anchors.lil";
+import { XrDomOverlay } from "./xr/xr-dom-overlay.lil";
+import { XrLightEstimation } from "./xr/xr-light-estimation.lil";
+export { XrHitTestSource, XrHitTest, XrAnchor, XrAnchors, XrDomOverlay, XrLightEstimation };
+export constructor XrHitTestSource;
+export constructor XrHitTest;
+export constructor XrAnchor;
+export constructor XrAnchors;
+export constructor XrDomOverlay;
+export constructor XrLightEstimation;
+// xr group B end
+
+// gsplat begin
+// Internal upstream class (gsplat-manager.js creates it); exported so the redirect can serve it (request 7).
+import { GSplatBudgetBalancer } from "./gsplat/budget-balancer.lil";
+export { GSplatBudgetBalancer };
+export constructor GSplatBudgetBalancer;
+// gsplat end
