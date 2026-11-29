@@ -634,3 +634,6 @@ Nothing is wired yet. Planned, so other lanes can design against it:
   (`xrHandednessAbi`/`xrHandednessFrom`), so the class `XrHand` can be exported (your request 6). Internal names
   (`GSplatBudgetBalancer`, `XrMesh`) now reach the test build (`src/playcanvaslil-internal.lil`, request 7); the
   published package still drops them. Lane builds are `.tmp/lane-next.mjs`.
+- Round 6 (30 Nov): `src/next/xr/xr-view.lil` takes graphics' native `Texture` (its `import extern` put a second
+  upstream `Texture` closure in the package through `src/externs.lil`). Your tip `4f1a8cb` is marked WIP
+  (interrupted), so it was not merged; merge `main` and commit a green tip.

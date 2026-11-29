@@ -477,3 +477,6 @@ Found in round 7 (size row; `node scripts/lanes/scene/attribute.mjs` maps output
   lines) first, so keep your externs in `upstream.lil` and the order takes care of itself. Merge `main` before your
   next commit to `upstream.lil`. Lane builds are now `.tmp/lane-scene.mjs` and use the test entry (internals
   included).
+- Round 6 (30 Nov): `src/scene/upstream.lil` now binds `Texture`, `IndexBuffer`, `VertexBuffer`, `VertexIterator`,
+  `SceneColorMapHandle`, `SceneDepthMapHandle` to the native graphics classes (graphics G7); the merge of your
+  `f1f5802` kept main's side of `upstream.lil` (native `ShaderUtils`). Merge `main` before your next commit.
