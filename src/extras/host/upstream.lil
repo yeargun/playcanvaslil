@@ -1,0 +1,8 @@
+// Upstream modules of other lanes this lane still calls, imported from upstream itself until their owner converts
+// them. Only what the lane uses: scripts/lane-entry.mjs collects every `import extern` into the package.
+
+// scene/graphics/quad-render-utils.js (scene lane): the exporters render a texture into a readable target.
+// Its closure is debug.js, vec4.js and render-pass-shader-quad.js, which the scene lane's bridge already loads.
+import extern { drawQuadWithShader } from "../../../upstream/engine/src/scene/graphics/quad-render-utils.js";
+
+export extern void drawQuadWithShader(JsValue device, JsValue target, JsValue shader, JsValue rect, JsValue scissorRect, JsValue name);
