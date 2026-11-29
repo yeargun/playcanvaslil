@@ -1,0 +1,710 @@
+// Port of src/extras/renderers/wire-renderer.js (playcanvas v2.24.3): one-pixel wireframe shapes for a single
+// frame, submitted as line segments to the scene's immediate batches.
+//
+// Each shape asks `scene.immediate.allocateLines` for exactly the vertices it writes, then fills them through the
+// returned line writer: `segment`/`vertex` calls for the few segments of boxes, planes and the like, and direct
+// writes of the writer's position and color arrays for arcs, which carry nearly all of the segments. The immediate
+// renderer and its writer are still upstream scene classes (and may be patched, as upstream's tests do), so they
+// are reached as `JsValue`. Every point keeps upstream's float operation order, so the written vertices are
+// bit-exact.
+import { globalThis } from "../../host.lil";
+import { debugAssert } from "../../core/debug.lil";
+import { Color } from "../../core/math/color.lil";
+import { Mat4 } from "../../core/math/mat4.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { VIEW_CENTER } from "../../constants/scene.lil";
+
+const float PI = 3.141592653589793;
+const float TWO_PI = PI * 2.0;
+const float DEG_TO_RAD = PI / 180.0;
+
+Vec3 VEC3_ONE = (Vec3 as JsValue).ONE as Vec3;
+Vec3 AXIS_X = new Vec3(1.0, 0.0, 0.0);
+Vec3 AXIS_Y = new Vec3(0.0, 1.0, 0.0);
+Vec3 AXIS_Z = new Vec3(0.0, 0.0, 1.0);
+
+// Scratch values of the shapes. `basisU`/`basisV` are the tangents `buildBasis` derives from `dir`.
+Vec3 basisU = new Vec3(0.0, 0.0, 0.0);
+Vec3 basisV = new Vec3(0.0, 0.0, 0.0);
+Vec3 dir = new Vec3(0.0, 0.0, 0.0);
+Vec3 pos = new Vec3(0.0, 0.0, 0.0);
+Vec3 head = new Vec3(0.0, 0.0, 0.0);
+Vec3 lightDir = new Vec3(0.0, 0.0, 0.0);
+Vec3 boxMin = new Vec3(0.0, 0.0, 0.0);
+Vec3 boxMax = new Vec3(0.0, 0.0, 0.0);
+Mat4 mat = new Mat4();
+Mat4 view = new Mat4();
+Mat4 proj = new Mat4();
+Color vertexColor = new Color(0.0, 0.0, 0.0, 1.0);
+
+// The 8 corners of a frustum in normalized device coordinates, near plane first, and the index pairs of its 12
+// edges.
+const float[] NDC_CORNERS = [
+  -1.0, -1.0, -1.0, 1.0, -1.0, -1.0, 1.0, 1.0, -1.0, -1.0, 1.0, -1.0,
+  -1.0, -1.0, 1.0, 1.0, -1.0, 1.0, 1.0, 1.0, 1.0, -1.0, 1.0, 1.0
+];
+const int[] FRUSTUM_EDGES = [
+  0, 1, 1, 2, 2, 3, 3, 0,
+  4, 5, 5, 6, 6, 7, 7, 4,
+  0, 4, 1, 5, 2, 6, 3, 7
+];
+// The unprojected frustum corners, xyz each.
+Float64Array corners = new Float64Array(24);
+
+// The shapes `light` draws, from the light component's public `type` string.
+enum LightShape: int { None = 0, Omni = 1, Spot = 2, Directional = 3 }
+
+LightShape lightShapeOf(string type) {
+  return match (type) {
+    "omni" => LightShape.Omni,
+    "spot" => LightShape.Spot,
+    "directional" => LightShape.Directional,
+    _ => LightShape.None
+  };
+}
+
+// An orthonormal basis perpendicular to the normalized `direction`, in `basisU` and `basisV`. The basis swings as
+// `direction.x` crosses the threshold, which only `plane` (the one shape not symmetric about its axis) shows.
+void buildBasis(Vec3 direction) {
+  // the world axis least aligned with the direction keeps the cross product well conditioned
+  if (direction.x.abs() < 0.5) {
+    basisU.set(1.0, 0.0, 0.0);
+  } else {
+    basisU.set(0.0, 1.0, 0.0);
+  }
+  basisV.cross(direction, basisU).normalize();
+  basisU.cross(basisV, direction).normalize();
+}
+
+debug void checkApp(JsValue app) {
+  debugAssert(app, "WireRenderer requires an application.");
+}
+
+debug void checkArcRoom(int cursor, int steps, JsValue writer) {
+  debugAssert((cursor + steps * 2 <= (writer.end as int)) as JsValue,
+    "WireRenderer#_arc would write past the end of its allocation.");
+}
+
+debug void checkPointColors(Vec3[] positions, Color[]? colors) {
+  int count = positions.length;
+  JsValue colorCount = if (colors != null) { colors.length as JsValue } else { undefined };
+  debugAssert((colors == null || colors.length == count) as JsValue,
+    "WireRenderer: expected " + count + " colors to match the supplied positions, got " + colorCount + ".");
+}
+
+// `Array.isArray` (the `isArray` method name resolves to the array intrinsic on a member chain of `globalThis`).
+bool isArray(JsValue value) {
+  JsValue arrayClass = globalThis.Array;
+  return arrayClass["isArray"](value).truthy();
+}
+
+debug void checkColorArray(Color[]? colors, string method) {
+  JsValue value = colors as JsValue;
+  debugAssert((value === undefined || isArray(value)) as JsValue,
+    "WireRenderer#" + method + " colors must be an array of Color, or undefined to use the renderer color.");
+}
+
+debug void checkLines(Vec3[] positions, Color[]? colors) {
+  debugAssert((positions.length % 2 == 0) as JsValue, "WireRenderer#lines requires an even number of positions.");
+  checkColorArray(colors, "lines");
+}
+
+debug void checkLinesPacked(JsValue positions, JsValue colors) {
+  float length = positions.length;
+  debugAssert((length % 6.0 == 0.0) as JsValue,
+    "WireRenderer#linesPacked requires three values per position and two positions per segment, so the length must be a multiple of six.");
+  debugAssert((colors === undefined || colors.length == (length / 3.0) * 4.0) as JsValue,
+    "WireRenderer#linesPacked colors must hold four values per position, or be undefined.");
+}
+
+
+// The circle segment count, clamped to a usable range.
+int circleSteps(WireRenderer self) {
+  return self.segments.floor().max(3.0).toInt();
+}
+
+
+
+
+// Writes a list of points: consecutive points connected when `strip` (and the last back to the first when
+// `closed`), else as pairs. `colors` holds one color per point, or is absent for the renderer color.
+void writePoints(WireRenderer self, Vec3[] positions, Color[]? colors, bool strip, bool closed) {
+  int count = positions.length;
+  checkPointColors(positions, colors);
+
+  int segments = if (closed) { count } else { count - 1 };
+  self._begin(if (strip) { segments * 2 } else { count });
+
+  if (colors != null) {
+    // one color per point, so each end of a segment is written on its own
+    if (strip) {
+      for (int i = 0; i < segments; i++) {
+        int next = (i + 1) % count;
+        self._vertex(positions[i].x, positions[i].y, positions[i].z, colors[i]);
+        self._vertex(positions[next].x, positions[next].y, positions[next].z, colors[next]);
+      }
+    } else {
+      for (int i = 0; i < count; i++) {
+        self._vertex(positions[i].x, positions[i].y, positions[i].z, colors[i]);
+      }
+    }
+  } else if (strip) {
+    for (int i = 0; i < segments; i++) {
+      Vec3 a = positions[i];
+      Vec3 b = positions[(i + 1) % count];
+      self._segment(a.x, a.y, a.z, b.x, b.y, b.z);
+    }
+  } else {
+    for (int i = 0; i < count; i += 2) {
+      Vec3 a = positions[i];
+      Vec3 b = positions[i + 1];
+      self._segment(a.x, a.y, a.z, b.x, b.y, b.z);
+    }
+  }
+}
+
+// The four longitudinal lines joining two rings of the basis in `basisU` and `basisV`.
+void sideLines(WireRenderer self, Vec3 start, Vec3 end, float radius) {
+  for (int i = 0; i < 4; i++) {
+    Vec3 t = if ((i & 1) != 0) { basisV } else { basisU };
+    float s = if (i < 2) { radius } else { -radius };
+    self._segment(start.x + t.x * s, start.y + t.y * s, start.z + t.z * s,
+      end.x + t.x * s, end.y + t.y * s, end.z + t.z * s
+    );
+  }
+}
+
+// The four lines from `apex` to a ring of the basis around `base`.
+void apexLines(WireRenderer self, Vec3 apex, Vec3 base, float radius) {
+  for (int i = 0; i < 4; i++) {
+    Vec3 t = if ((i & 1) != 0) { basisV } else { basisU };
+    float s = if (i < 2) { radius } else { -radius };
+    self._segment(apex.x, apex.y, apex.z,
+      base.x + t.x * s, base.y + t.y * s, base.z + t.z * s
+    );
+  }
+}
+
+export class WireRenderer {
+  // The color of the shapes, in sRGB, alpha respected.
+  Color color = new Color(1.0, 1.0, 1.0, 1.0);
+  // The layer the shapes render into, or null for the scene's default draw layer (LAYERID_IMMEDIATE).
+  JsValue layer = null;
+  bool depthTest = true;
+  // The number of segments approximating a full circle.
+  float segments = 20.0;
+  // Applied to every point of every shape, or null.
+  Mat4? transform = null;
+  JsValue app = null;
+  JsValue _scene = null;
+  JsValue _immediate = null;
+  // The writer of the shape being written, valid during one call.
+  JsValue _writer = null;
+
+  init(JsValue app) {
+    checkApp(app);
+    this.app = app;
+    this._scene = app.scene;
+    this._immediate = app.scene.immediate;
+  }
+
+  // The writers every shape shares stay methods under upstream's names: as module functions taking the renderer,
+  // V8 ran boxMinMax and sphere 6-15% slower than upstream (measured with the lane benchmark).
+
+  // Allocates room for a shape and points the writer at it; the shape writes exactly `vertexCount` vertices.
+  void _begin(float vertexCount) {
+    this._writer = this._immediate.allocateLines(vertexCount, this.color, this.depthTest,
+      if (this.layer == null) { this._scene.defaultDrawLayer } else { this.layer });
+  }
+
+  // Writes a circular arc of `steps` segments in the plane of the normalized tangents `u` and `v`, from the angle
+  // `start` over `sweep` radians. The hot path of every round shape: it writes the writer's arrays itself, with the
+  // transform test, the color and the vectors hoisted out of the loop.
+  void _arc(Vec3 center, Vec3 u, Vec3 v, float radius, int steps, float start, float sweep) {
+    JsValue writer = this._writer;
+    Float32Array positions = writer.positions as Float32Array;
+    Float32Array colors = writer.colors as Float32Array;
+    int k = writer.cursor as int;
+    checkArcRoom(k, steps, writer);
+
+    Color color = this.color;
+    float r = color.r;
+    float g = color.g;
+    float b = color.b;
+    float a = color.a;
+    Mat4? m = this.transform;
+    Float32Array? d = if (m != null) { m.data } else { null };
+
+    float cx = center.x;
+    float cy = center.y;
+    float cz = center.z;
+    float ux = u.x;
+    float uy = u.y;
+    float uz = u.z;
+    float vx = v.x;
+    float vy = v.y;
+    float vz = v.z;
+
+    float step = sweep / steps;
+    float angle = start;
+    float c0 = angle.cos() * radius;
+    float s0 = angle.sin() * radius;
+
+    for (int i = 0; i < steps; i++) {
+      angle += step;
+      float c1 = angle.cos() * radius;
+      float s1 = angle.sin() * radius;
+
+      float x0 = cx + ux * c0 + vx * s0;
+      float y0 = cy + uy * c0 + vy * s0;
+      float z0 = cz + uz * c0 + vz * s0;
+      float x1 = cx + ux * c1 + vx * s1;
+      float y1 = cy + uy * c1 + vy * s1;
+      float z1 = cz + uz * c1 + vz * s1;
+
+      if (d != null) {
+        float ax = x0;
+        float ay = y0;
+        float az = z0;
+        float bx = x1;
+        float by = y1;
+        float bz = z1;
+        x0 = d[0] * ax + d[4] * ay + d[8] * az + d[12];
+        y0 = d[1] * ax + d[5] * ay + d[9] * az + d[13];
+        z0 = d[2] * ax + d[6] * ay + d[10] * az + d[14];
+        x1 = d[0] * bx + d[4] * by + d[8] * bz + d[12];
+        y1 = d[1] * bx + d[5] * by + d[9] * bz + d[13];
+        z1 = d[2] * bx + d[6] * by + d[10] * bz + d[14];
+      }
+
+      int p = k * 3;
+      positions[p] = x0;
+      positions[p + 1] = y0;
+      positions[p + 2] = z0;
+      positions[p + 3] = x1;
+      positions[p + 4] = y1;
+      positions[p + 5] = z1;
+
+      int c = k * 4;
+      colors[c] = r;
+      colors[c + 1] = g;
+      colors[c + 2] = b;
+      colors[c + 3] = a;
+      colors[c + 4] = r;
+      colors[c + 5] = g;
+      colors[c + 6] = b;
+      colors[c + 7] = a;
+
+      k += 2;
+      c0 = c1;
+      s0 = s1;
+    }
+
+    writer.cursor = k;
+  }
+
+  // Writes one segment in the renderer color, through `transform`.
+  void _segment(float x0, float y0, float z0, float x1, float y1, float z1) {
+    Mat4? m = this.transform;
+    if (m != null) {
+      Float32Array d = m.data;
+      this._writer.segment(
+        d[0] * x0 + d[4] * y0 + d[8] * z0 + d[12],
+        d[1] * x0 + d[5] * y0 + d[9] * z0 + d[13],
+        d[2] * x0 + d[6] * y0 + d[10] * z0 + d[14],
+        d[0] * x1 + d[4] * y1 + d[8] * z1 + d[12],
+        d[1] * x1 + d[5] * y1 + d[9] * z1 + d[13],
+        d[2] * x1 + d[6] * y1 + d[10] * z1 + d[14]
+      );
+    } else {
+      this._writer.segment(x0, y0, z0, x1, y1, z1);
+    }
+  }
+
+  // Writes one vertex in its own color, through `transform`.
+  void _vertex(float x, float y, float z, Color color) {
+    Mat4? m = this.transform;
+    if (m != null) {
+      Float32Array d = m.data;
+      this._writer.vertex(
+        d[0] * x + d[4] * y + d[8] * z + d[12],
+        d[1] * x + d[5] * y + d[9] * z + d[13],
+        d[2] * x + d[6] * y + d[10] * z + d[14],
+        color.r, color.g, color.b, color.a
+      );
+    } else {
+      this._writer.vertex(x, y, z, color.r, color.g, color.b, color.a);
+    }
+  }
+
+  void line(Vec3 start, Vec3 end) {
+    this._begin(2.0);
+    this._segment(start.x, start.y, start.z, end.x, end.y, end.z);
+  }
+
+  // Discrete segments between consecutive pairs of points, with one color per point or the renderer color.
+  void lines(Vec3[] positions, Color[]? colors) {
+    checkLines(positions, colors);
+
+    // user data goes straight through when it needs no transform
+    if (this.transform == null) {
+      JsValue pointColors = if (colors != null) { colors as JsValue } else { this.color as JsValue };
+      JsValue layer = if (this.layer == null) { undefined } else { this.layer };
+      this.app.drawLines(positions, pointColors, this.depthTest, layer);
+      return;
+    }
+
+    writePoints(this, positions, colors, false, false);
+  }
+
+  // Discrete segments from packed xyz positions (pairs of points) and optional packed rgba colors per point.
+  void linesPacked(JsValue positions, JsValue colors) {
+    checkLinesPacked(positions, colors);
+
+    if (this.transform == null) {
+      JsValue pointColors = if (colors == null) { this.color as JsValue } else { colors };
+      JsValue layer = if (this.layer == null) { undefined } else { this.layer };
+      this.app.drawLineArrays(positions, pointColors, this.depthTest, layer);
+      return;
+    }
+
+    float count = (positions.length) / 3.0;
+    this._begin(count);
+
+    if (colors.truthy()) {
+      int p = 0;
+      int c = 0;
+      for (int i = 0; i < count; i++) {
+        vertexColor.set(colors[c] as float, colors[c + 1] as float, colors[c + 2] as float, colors[c + 3] as float);
+        this._vertex(positions[p] as float, positions[p + 1] as float, positions[p + 2] as float, vertexColor);
+        p += 3;
+        c += 4;
+      }
+    } else {
+      int p = 0;
+      for (int i = 0; i < count; i += 2) {
+        this._segment(positions[p] as float, positions[p + 1] as float, positions[p + 2] as float,
+          positions[p + 3] as float, positions[p + 4] as float, positions[p + 5] as float
+        );
+        p += 6;
+      }
+    }
+  }
+
+  // An open strip of connected segments.
+  void polyline(Vec3[] positions, Color[]? colors) {
+    checkColorArray(colors, "polyline");
+    if (positions.length < 2) {
+      return;
+    }
+    writePoints(this, positions, colors, true, false);
+  }
+
+  // A closed strip, the last point joined back to the first.
+  void loop(Vec3[] positions, Color[]? colors) {
+    checkColorArray(colors, "loop");
+    if (positions.length < 2) {
+      return;
+    }
+    writePoints(this, positions, colors, true, true);
+  }
+
+  // The edges of the box between two corners.
+  void boxMinMax(Vec3 min, Vec3 max) {
+    this._begin(24.0);
+
+    float ax = min.x;
+    float ay = min.y;
+    float az = min.z;
+    float bx = max.x;
+    float by = max.y;
+    float bz = max.z;
+
+    // near face
+    this._segment(ax, ay, az, bx, ay, az);
+    this._segment(bx, ay, az, bx, by, az);
+    this._segment(bx, by, az, ax, by, az);
+    this._segment(ax, by, az, ax, ay, az);
+
+    // far face
+    this._segment(ax, ay, bz, bx, ay, bz);
+    this._segment(bx, ay, bz, bx, by, bz);
+    this._segment(bx, by, bz, ax, by, bz);
+    this._segment(ax, by, bz, ax, ay, bz);
+
+    // connecting edges
+    this._segment(ax, ay, az, ax, ay, bz);
+    this._segment(bx, ay, az, bx, ay, bz);
+    this._segment(bx, by, az, bx, by, bz);
+    this._segment(ax, by, az, ax, by, bz);
+  }
+
+  // The edges of a BoundingBox, or of an OrientedBox in its own orientation composed with `transform`. Upstream
+  // tells them apart by the presence of `worldTransform`, and so does this.
+  void box(JsValue box) {
+    JsValue orientation = box.worldTransform;
+
+    if (orientation.truthy()) {
+      // an oriented box is a unit-centered box in the space of its own transform
+      Mat4? outer = this.transform;
+      Mat4 inner = orientation as Mat4;
+      this.transform = if (outer != null) { mat.mul2(outer, inner) } else { inner };
+
+      Vec3 he = box.halfExtents as Vec3;
+      boxMin.set(-he.x, -he.y, -he.z);
+      boxMax.set(he.x, he.y, he.z);
+      (this as JsValue).boxMinMax(boxMin, boxMax);
+
+      this.transform = outer;
+      return;
+    }
+
+    (this as JsValue).boxMinMax(box.getMin(), box.getMax());
+  }
+
+  // Three great circles, one in each primary plane.
+  void sphere(Vec3 center, float radius) {
+    int steps = circleSteps(this);
+    this._begin(steps * 3 * 2);
+    this._arc(center, AXIS_X, AXIS_Y, radius, steps, 0.0, TWO_PI);
+    this._arc(center, AXIS_X, AXIS_Z, radius, steps, 0.0, TWO_PI);
+    this._arc(center, AXIS_Y, AXIS_Z, radius, steps, 0.0, TWO_PI);
+  }
+
+  // A circle in the plane of a normal, which need not be normalized.
+  void circle(Vec3 center, Vec3 normal, float radius) {
+    int steps = circleSteps(this);
+    this._begin(steps * 2);
+
+    dir.copy(normal).normalize();
+    buildBasis(dir);
+    this._arc(center, basisU, basisV, radius, steps, 0.0, TWO_PI);
+  }
+
+  // A ring at each end joined by four side lines.
+  void cylinder(Vec3 start, Vec3 end, float radius) {
+    dir.sub2(end, start);
+    if (dir.length() < 1e-6) {
+      return;
+    }
+    dir.normalize();
+    buildBasis(dir);
+
+    int steps = circleSteps(this);
+    this._begin((steps * 2 + 4) * 2);
+
+    this._arc(start, basisU, basisV, radius, steps, 0.0, TWO_PI);
+    this._arc(end, basisU, basisV, radius, steps, 0.0, TWO_PI);
+    sideLines(this, start, end, radius);
+  }
+
+  // A cylinder whose ends are capped by two half circles bending away from the body; a sphere when the ends meet.
+  void capsule(Vec3 start, Vec3 end, float radius) {
+    dir.sub2(end, start);
+    if (dir.length() < 1e-6) {
+      (this as JsValue).sphere(start, radius);
+      return;
+    }
+    dir.normalize();
+    buildBasis(dir);
+
+    int steps = circleSteps(this);
+    int half = if (steps >> 1 > 2) { steps >> 1 } else { 2 };
+    this._begin((steps * 2 + 4 + half * 4) * 2);
+
+    this._arc(start, basisU, basisV, radius, steps, 0.0, TWO_PI);
+    this._arc(end, basisU, basisV, radius, steps, 0.0, TWO_PI);
+    sideLines(this, start, end, radius);
+
+    this._arc(end, basisU, dir, radius, half, 0.0, PI);
+    this._arc(end, basisV, dir, radius, half, 0.0, PI);
+    this._arc(start, basisU, dir, radius, half, PI, PI);
+    this._arc(start, basisV, dir, radius, half, PI, PI);
+  }
+
+  // A base ring joined to the apex by four lines; `angle` is the half-angle in degrees (as a spot light's).
+  void cone(Vec3 apex, Vec3 direction, float angle, float length) {
+    dir.copy(direction);
+    if (dir.length() < 1e-6) {
+      return;
+    }
+    dir.normalize();
+    buildBasis(dir);
+
+    float radius = length * (angle.min(89.9) * DEG_TO_RAD).tan();
+    pos.copy(dir).mulScalar(length).add(apex);
+
+    int steps = circleSteps(this);
+    this._begin((steps + 4) * 2);
+
+    this._arc(pos, basisU, basisV, radius, steps, 0.0, TWO_PI);
+    apexLines(this, apex, pos, radius);
+  }
+
+  // A square of side `size` in the plane of a normal, with a stub along the normal. Its rotation in the plane is
+  // derived from the normal (see `buildBasis`).
+  void plane(Vec3 center, Vec3 normal, float size) {
+    this._begin(10.0);
+
+    dir.copy(normal).normalize();
+    buildBasis(dir);
+
+    float h = size * 0.5;
+    float ax = basisU.x * h;
+    float ay = basisU.y * h;
+    float az = basisU.z * h;
+    float bx = basisV.x * h;
+    float by = basisV.y * h;
+    float bz = basisV.z * h;
+
+    this._segment(center.x - ax - bx, center.y - ay - by, center.z - az - bz,
+      center.x + ax - bx, center.y + ay - by, center.z + az - bz
+    );
+    this._segment(center.x + ax - bx, center.y + ay - by, center.z + az - bz,
+      center.x + ax + bx, center.y + ay + by, center.z + az + bz
+    );
+    this._segment(center.x + ax + bx, center.y + ay + by, center.z + az + bz,
+      center.x - ax + bx, center.y - ay + by, center.z - az + bz
+    );
+    this._segment(center.x - ax + bx, center.y - ay + by, center.z - az + bz,
+      center.x - ax - bx, center.y - ay - by, center.z - az - bz
+    );
+
+    this._segment(center.x, center.y, center.z,
+      center.x + dir.x * h, center.y + dir.y * h, center.z + dir.z * h
+    );
+  }
+
+  // An axis-aligned cross of arms `size` long.
+  void point(Vec3 position, float size) {
+    this._begin(6.0);
+
+    float h = size * 0.5;
+    float x = position.x;
+    float y = position.y;
+    float z = position.z;
+
+    this._segment(x - h, y, z, x + h, y, z);
+    this._segment(x, y - h, z, x, y + h, z);
+    this._segment(x, y, z - h, x, y, z + h);
+  }
+
+  // A shaft with a small cone at its tip, which still reads as an arrow at a distance.
+  void arrow(Vec3 from, Vec3 to) {
+    dir.sub2(to, from);
+    float length = dir.length();
+    if (length < 1e-6) {
+      return;
+    }
+    dir.mulScalar(1.0 / length);
+    buildBasis(dir);
+
+    int steps = circleSteps(this);
+    this._begin((steps + 5) * 2);
+
+    this._segment(from.x, from.y, from.z, to.x, to.y, to.z);
+
+    // `to` may be the `pos` scratch (from `light`), so the head has its own
+    float headLength = length * 0.2;
+    float headRadius = headLength * 0.5;
+    head.copy(dir).mulScalar(-headLength).add(to);
+
+    this._arc(head, basisU, basisV, headRadius, steps, 0.0, TWO_PI);
+    apexLines(this, to, head, headRadius);
+  }
+
+  // The axes of a matrix, red, green and blue, ignoring `color`.
+  void axes(Mat4 matrix, float size) {
+    this._begin(6.0);
+
+    Float32Array d = matrix.data;
+    float ox = d[12];
+    float oy = d[13];
+    float oz = d[14];
+
+    for (int i = 0; i < 3; i++) {
+      int c = i * 4;
+
+      // both ends of an axis share its color, so it reads as a solid line
+      vertexColor.set(if (i == 0) { 1.0 } else { 0.0 }, if (i == 1) { 1.0 } else { 0.0 },
+        if (i == 2) { 1.0 } else { 0.0 }, 1.0);
+      this._vertex(ox, oy, oz, vertexColor);
+      this._vertex(ox + d[c] * size, oy + d[c + 1] * size, oz + d[c + 2] * size, vertexColor);
+    }
+  }
+
+  // The edges of the view frustum of a camera component (enabled or not), or of a view-projection matrix.
+  void frustum(JsValue source) {
+    // a Component also has a `data` property, so a camera is told apart by its camera API
+    JsValue camera = source;
+    if (camera.projectionMatrix.truthy()) {
+      // Both matrices are built the way the renderer builds them, so the volume drawn is the one the camera would
+      // render: a scale-free view transform, with calculateProjection and calculateTransform honored. The camera's
+      // viewMatrix is only refreshed while it renders, so it is not used.
+      Mat4 projection = proj.copy(camera.projectionMatrix as Mat4);
+      JsValue calculateProjection = camera.calculateProjection;
+      if (calculateProjection != null) {
+        calculateProjection.call(camera, projection, VIEW_CENTER);
+      }
+
+      if (camera.calculateTransform.truthy()) {
+        camera.calculateTransform(view, VIEW_CENTER);
+      } else {
+        JsValue node = camera.entity;
+        view.setTRS(node.getPosition() as Vec3, node.getRotation() as Quat, VEC3_ONE);
+      }
+      view.invert();
+
+      mat.mul2(projection, view);
+    } else {
+      mat.copy(source as Mat4);
+    }
+    mat.invert();
+
+    this._begin(24.0);
+
+    // a perspective matrix needs the w divide, so this cannot use transformPoint
+    Float32Array d = mat.data;
+    for (int i = 0; i < 8; i++) {
+      float x = NDC_CORNERS[i * 3];
+      float y = NDC_CORNERS[i * 3 + 1];
+      float z = NDC_CORNERS[i * 3 + 2];
+      float iw = 1.0 / (d[3] * x + d[7] * y + d[11] * z + d[15]);
+      corners[i * 3] = (d[0] * x + d[4] * y + d[8] * z + d[12]) * iw;
+      corners[i * 3 + 1] = (d[1] * x + d[5] * y + d[9] * z + d[13]) * iw;
+      corners[i * 3 + 2] = (d[2] * x + d[6] * y + d[10] * z + d[14]) * iw;
+    }
+
+    for (int i = 0; i < FRUSTUM_EDGES.length; i += 2) {
+      int a = FRUSTUM_EDGES[i] * 3;
+      int b = FRUSTUM_EDGES[i + 1] * 3;
+      this._segment(corners[a], corners[a + 1], corners[a + 2], corners[b], corners[b + 1], corners[b + 2]);
+    }
+  }
+
+  // The shape and extent of a light in its own color: an omni light as the sphere of its range, a spot light as
+  // its cone, a directional light as an arrow `size` long. A light shines along the negative y-axis of its entity.
+  void light(JsValue light, float size = 1.0) {
+    JsValue entity = light.entity;
+    JsValue position = entity.getPosition();
+    Vec3 direction = lightDir.copy(entity.up as Vec3).mulScalar(-1.0);
+
+    // the shapes submit in the renderer color, so it is swapped for the light's own
+    Color outer = this.color;
+    this.color = light.color as Color;
+
+    LightShape shape = lightShapeOf(light.type as string);
+    if (shape == LightShape.Omni) {
+      (this as JsValue).sphere(position, light.range);
+    } else if (shape == LightShape.Spot) {
+      (this as JsValue).cone(position, direction, light.outerConeAngle, light.range);
+    } else if (shape == LightShape.Directional) {
+      pos.copy(direction).mulScalar(size).add(position as Vec3);
+      (this as JsValue).arrow(position, pos);
+    }
+
+    this.color = outer;
+  }
+}
+export constructor WireRenderer;

@@ -1,0 +1,276 @@
+// Port of src/extras/renderers/wide-line.js (playcanvas v2.24.3): a connected, variable-width line drawn by a
+// WideLineRenderer. Points are packed in Float32Arrays (xyz positions, rgb colors, widths), each either one entry
+// per point or, for colors and widths, a single uniform entry.
+//
+// The owning renderer reads the fields directly (`_positions`, `_colors`, `_widths`, `_join`, `_cap`, `_closed`,
+// `_dashLength`, `_gapLength`, `_dashOffset`) and assigns `_renderer` / `_rendererIndex` when the line is added, so
+// those keep upstream's names and numeric values. The join and cap styles are int enums whose ABI values are the
+// public LINEJOIN_* / LINECAP_* constants.
+import { defAccessor } from "../../host.lil";
+import { Color } from "../../core/math/color.lil";
+
+extern JsValue RangeError;
+
+export enum LineCap: int { Butt = 0, Square = 1, Round = 2 }
+export enum LineJoin: int { Miter = 0, Bevel = 1, Round = 2 }
+
+// Butt line caps stop exactly at the first and last points.
+export const int LINECAP_BUTT = LineCap.Butt.abi;
+// Square line caps extend past the first and last points by half the line width.
+export const int LINECAP_SQUARE = LineCap.Square.abi;
+// Round line caps extend past line and dash ends by half the line width.
+export const int LINECAP_ROUND = LineCap.Round.abi;
+// Miter joins extend edges until they intersect.
+export const int LINEJOIN_MITER = LineJoin.Miter.abi;
+// Bevel joins connect segment edges directly.
+export const int LINEJOIN_BEVEL = LineJoin.Bevel.abi;
+// Round joins connect segments using a circular edge.
+export const int LINEJOIN_ROUND = LineJoin.Round.abi;
+
+JsValue WHITE = (Color as JsValue).WHITE;
+
+// `Number.isFinite`: a number that is neither NaN nor infinite.
+bool isFiniteNumber(JsValue value) {
+  if (typeof value !== "number") {
+    return false;
+  }
+  float f = value as float;
+  return f - f == 0.0;
+}
+
+// `Number.isInteger`.
+bool isInteger(JsValue value) {
+  return isFiniteNumber(value) && (value as float).floor() == (value as float);
+}
+
+void validateStyle(JsValue value, int min, int max, string name) {
+  if (!isInteger(value) || (value as float) < min || (value as float) > max) {
+    throw new RangeError(name + " must be an integer between " + min + " and " + max + ".");
+  }
+}
+
+void validateNumber(JsValue value, int min, string name) {
+  if (!isFiniteNumber(value) || (value as float) < min) {
+    throw new RangeError(name + " must be a finite number greater than or equal to " + min + ".");
+  }
+}
+
+// `value?.length`.
+JsValue lengthOf(JsValue value) {
+  return if (value == null) { undefined } else { value["length"] };
+}
+
+// The number of points of packed xyz positions: at least two, and exactly `expectedPointCount` unless it is zero.
+int validatePositions(JsValue positions, int expectedPointCount) {
+  JsValue length = lengthOf(positions);
+  if (!isInteger(length) || (length as float) % 3.0 != 0.0 || (length as float) < 6.0) {
+    throw new RangeError("positions must contain packed xyz values for at least two points.");
+  }
+  int pointCount = (length as float / 3.0).toInt();
+  if (expectedPointCount != 0 && pointCount != expectedPointCount) {
+    throw new RangeError("positions must contain exactly " + expectedPointCount * 3 + " values.");
+  }
+  return pointCount;
+}
+
+void validateColors(JsValue colors, int pointCount) {
+  if (colors instanceof (Color as JsValue)) {
+    return;
+  }
+  if (lengthOf(colors) !== (pointCount * 3) as JsValue) {
+    throw new RangeError("colors must contain exactly " + pointCount * 3 + " values.");
+  }
+}
+
+void validateWidths(JsValue widths, int pointCount) {
+  if (typeof widths === "number") {
+    validateNumber(widths, 0, "width");
+    return;
+  }
+  if (lengthOf(widths) !== pointCount as JsValue) {
+    throw new RangeError("widths must contain exactly " + pointCount + " values.");
+  }
+  for (int i = 0; i < pointCount; i++) {
+    validateNumber(widths[i], 0, "widths[" + i + "]");
+  }
+}
+
+// `target` when it has `length` entries, else new storage of that size.
+Float32Array storageOf(Float32Array target, int length) {
+  return if (target.length == length) { target } else { new Float32Array(length) };
+}
+
+// A copy of `values` (array-like, `length` entries) in `target` or new storage.
+Float32Array copyPacked(JsValue values, int length, Float32Array target) {
+  Float32Array result = storageOf(target, length);
+  (result as JsValue).set(values);
+  return result;
+}
+
+Float32Array copyPositions(JsValue positions, int expectedPointCount, Float32Array target) {
+  int pointCount = validatePositions(positions, expectedPointCount);
+  return copyPacked(positions, pointCount * 3, target);
+}
+
+Float32Array copyColors(JsValue colors, int pointCount, Float32Array target) {
+  validateColors(colors, pointCount);
+  if (colors instanceof (Color as JsValue)) {
+    Color color = colors as Color;
+    Float32Array result = storageOf(target, 3);
+    result[0] = color.r;
+    result[1] = color.g;
+    result[2] = color.b;
+    return result;
+  }
+  return copyPacked(colors, pointCount * 3, target);
+}
+
+Float32Array copyWidths(JsValue widths, int pointCount, Float32Array target) {
+  validateWidths(widths, pointCount);
+  if (typeof widths === "number") {
+    Float32Array result = storageOf(target, 1);
+    result[0] = widths as float;
+    return result;
+  }
+  return copyPacked(widths, pointCount, target);
+}
+
+Float32Array white() {
+  return new Float32Array(3).fill(1.0);
+}
+
+Float32Array unitWidth() {
+  return new Float32Array(1).fill(1.0);
+}
+
+// Tells the owning renderer that the line has to be written again.
+void changed(WideLine line) {
+  JsValue renderer = line._renderer;
+  if (renderer != null) {
+    renderer._lineChanged(line);
+  }
+}
+
+export class WideLine {
+  Float32Array _positions = new Float32Array(0);
+  Float32Array _colors = white();
+  Float32Array _widths = unitWidth();
+  // The WideLineRenderer owning the line (an upstream class until that file is ported), and the line's index in it.
+  JsValue _renderer = null;
+  int _rendererIndex = -1;
+  LineJoin _join = LineJoin.Miter;
+  LineCap _cap = LineCap.Butt;
+  bool _closed = false;
+  float _dashLength = 0.0;
+  float _gapLength = 0.0;
+  float _dashOffset = 0.0;
+
+  init() {}
+
+  // Replaces all point data at once, the only way to change the number of points. `colors` is packed rgb per point
+  // or one Color (its alpha is ignored); `widths` is one width per point or a single width.
+  WideLine set(JsValue positions, JsValue colors = WHITE, JsValue widths = 1.0) {
+    int pointCount = validatePositions(positions, 0);
+    validateColors(colors, pointCount);
+    validateWidths(widths, pointCount);
+
+    Float32Array packedPositions = copyPositions(positions, 0, this._positions);
+    Float32Array packedColors = copyColors(colors, pointCount, this._colors);
+    Float32Array packedWidths = copyWidths(widths, pointCount, this._widths);
+
+    this._positions = packedPositions;
+    this._colors = packedColors;
+    this._widths = packedWidths;
+    changed(this);
+    return this;
+  }
+
+  // The setters below keep the number of points.
+  WideLine setPositions(JsValue positions) {
+    this._positions = copyPositions(positions, pointCountOf(this), this._positions);
+    changed(this);
+    return this;
+  }
+
+  WideLine setColors(JsValue colors) {
+    this._colors = copyColors(colors, pointCountOf(this), this._colors);
+    changed(this);
+    return this;
+  }
+
+  WideLine setWidths(JsValue widths) {
+    this._widths = copyWidths(widths, pointCountOf(this), this._widths);
+    changed(this);
+    return this;
+  }
+}
+export constructor WideLine;
+
+int pointCountOf(WideLine line) {
+  return line._positions.length / 3;
+}
+
+JsValue proto = (WideLine as JsValue).prototype;
+defAccessor(proto, "pointCount", (this WideLine self) => pointCountOf(self));
+defAccessor(proto, "renderer", (this WideLine self) => self._renderer);
+defAccessor(proto, "join",
+  (this WideLine self) => self._join.abi,
+  (this WideLine self, JsValue value) => {
+    validateStyle(value, LINEJOIN_MITER, LINEJOIN_ROUND, "join");
+    LineJoin join = LineJoin.from(value as int) ?? LineJoin.Miter;
+    if (self._join != join) {
+      self._join = join;
+      changed(self);
+    }
+  });
+defAccessor(proto, "cap",
+  (this WideLine self) => self._cap.abi,
+  (this WideLine self, JsValue value) => {
+    validateStyle(value, LINECAP_BUTT, LINECAP_ROUND, "cap");
+    LineCap cap = LineCap.from(value as int) ?? LineCap.Butt;
+    if (self._cap != cap) {
+      self._cap = cap;
+      changed(self);
+    }
+  });
+defAccessor(proto, "closed",
+  (this WideLine self) => self._closed,
+  (this WideLine self, JsValue value) => {
+    bool closed = value.truthy();
+    if (self._closed != closed) {
+      self._closed = closed;
+      changed(self);
+    }
+  });
+defAccessor(proto, "dashLength",
+  (this WideLine self) => self._dashLength,
+  (this WideLine self, JsValue value) => {
+    validateNumber(value, 0, "dashLength");
+    float length = value as float;
+    if (self._dashLength != length) {
+      self._dashLength = length;
+      changed(self);
+    }
+  });
+defAccessor(proto, "gapLength",
+  (this WideLine self) => self._gapLength,
+  (this WideLine self, JsValue value) => {
+    validateNumber(value, 0, "gapLength");
+    float length = value as float;
+    if (self._gapLength != length) {
+      self._gapLength = length;
+      changed(self);
+    }
+  });
+defAccessor(proto, "dashOffset",
+  (this WideLine self) => self._dashOffset,
+  (this WideLine self, JsValue value) => {
+    if (!isFiniteNumber(value)) {
+      throw new RangeError("dashOffset must be a finite number.");
+    }
+    float offset = value as float;
+    if (self._dashOffset != offset) {
+      self._dashOffset = offset;
+      changed(self);
+    }
+  });

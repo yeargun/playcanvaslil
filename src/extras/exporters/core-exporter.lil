@@ -1,0 +1,212 @@
+// Port of src/extras/exporters/core-exporter.js (playcanvas v2.24.3): the base class of the exporters, which turns
+// textures into canvases. A DOM image is drawn to a canvas; any other source (a compressed texture, a float texture)
+// is rendered into a render target and read back.
+//
+// The methods are the exporters' override points: subclasses replace them and users patch them on an instance
+// (`readTexturePixels`, `pixelsToCanvas`), so the methods call each other through the instance, as upstream does.
+// Textures, canvases and pixel arrays are host objects and stay `JsValue`.
+import { Texture } from "../../graphics/texture.lil";
+import { RenderTarget } from "../../graphics/render-target.lil";
+import { BlendState } from "../../graphics/blend-state.lil";
+import { createUniqueShader } from "../../shaderlib/shader-utils.lil";
+import {
+  ADDRESS_CLAMP_TO_EDGE, FILTER_LINEAR, PIXELFORMAT_RGBA8, SEMANTIC_POSITION, isCompressedPixelFormat
+} from "../../constants/graphics.lil";
+import { globalThis } from "../../host.lil";
+import { Promise } from "../host/dom.lil";
+import { drawQuadWithShader } from "../host/upstream.lil";
+
+// Whether the global constructor `name` exists and `value` is one of its instances.
+bool isHostInstance(JsValue value, string name) {
+  JsValue ctor = globalThis[name];
+  return ctor !== undefined && value instanceof ctor;
+}
+
+// The image sources a 2D canvas can draw directly.
+bool isDrawableImage(JsValue image) {
+  return isHostInstance(image, "HTMLImageElement") || isHostInstance(image, "HTMLCanvasElement") ||
+    isHostInstance(image, "OffscreenCanvas") || isHostInstance(image, "ImageBitmap");
+}
+
+JsValue createCanvas(JsValue width, JsValue height) {
+  JsValue canvas = globalThis.document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
+}
+
+// Multiplies the RGB of the canvas pixels by a color, in place.
+void tintCanvas(JsValue context, JsValue width, JsValue height, JsValue color) {
+  float r = color.r as float;
+  float g = color.g as float;
+  float b = color.b as float;
+  JsValue imageData = context.getImageData(0, 0, width, height);
+  // stored through the host array, which rounds and clamps each product as upstream's store does
+  JsValue data = imageData.data;
+  int length = data.length as JsValue as int;
+  for (int i = 0; i < length; i += 4) {
+    data[i] = (data[i] as float) * r;
+    data[i + 1] = (data[i + 1] as float) * g;
+    data[i + 2] = (data[i + 2] as float) * b;
+  }
+  context.putImageData(imageData, 0, 0);
+}
+
+// The quad places the first row of the texture at the bottom of the render target, in normalized device
+// coordinates. That is the first row a read returns on WebGL, and the last on WebGPU, so the rows of a WebGPU read
+// are reversed in place. `pixels` is any typed array the read returns.
+void flipRows(JsValue pixels, int height) {
+  int rowLength = (pixels.length as JsValue as int) / height;
+  JsValue row = pixels.slice(0, rowLength);
+  int top = 0;
+  int bottom = height - 1;
+  while (top < bottom) {
+    int topStart = top * rowLength;
+    int bottomStart = bottom * rowLength;
+    row.set(pixels.subarray(topStart, topStart + rowLength));
+    pixels.copyWithin(topStart, bottomStart, bottomStart + rowLength);
+    pixels.set(row, bottomStart);
+    top++;
+    bottom--;
+  }
+}
+
+// The texture and target a pixel read renders into. Freeing them goes through the device, so it has to happen while
+// the device is still usable: the device's destroy event fires before the backend is torn down for exactly this, and
+// the read settling is the other way it can come about. Whichever happens first releases them, once.
+class ReadbackTarget {
+  JsValue device;
+  Texture texture;
+  RenderTarget target;
+  bool released = false;
+  func()->void release = () => {};
+
+  init(JsValue device, Texture texture, RenderTarget target) {
+    this.device = device;
+    this.texture = texture;
+    this.target = target;
+    this.release = () => { releaseReadback(this); };
+    device.on("destroy", this.release);
+  }
+}
+
+void releaseReadback(ReadbackTarget readback) {
+  if (readback.released) {
+    return;
+  }
+  readback.released = true;
+  readback.device.off("destroy", readback.release);
+  readback.texture.destroy();
+  readback.target.destroy();
+}
+
+/** The base class of the exporters, implementing shared functionality. */
+export class CoreExporter {
+  init() {}
+
+  // Converts a texture to a canvas, resized to `options.maxTextureSize` and tinted by `options.color`. Resolves to
+  // undefined when no 2D context is available.
+  JsValue textureToCanvas(JsValue texture, JsValue options = object {}) {
+    JsValue self = this as JsValue;
+    JsValue image = texture.getSource();
+
+    if (isDrawableImage(image)) {
+      JsValue size = self.calcTextureSize(image.width, image.height, options.maxTextureSize);
+      JsValue width = size.width;
+      JsValue height = size.height;
+
+      JsValue canvas = createCanvas(width, height);
+      JsValue context = canvas.getContext("2d");
+      if (context === null) {
+        return Promise.resolve(undefined);
+      }
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+      JsValue color = options.color;
+      if (bool(color)) {
+        tintCanvas(context, width, height, color);
+      }
+      return Promise.resolve(canvas);
+    }
+
+    // other sources, for example compressed textures, are rendered to a render target and read back
+    JsValue size = self.calcTextureSize(texture.width, texture.height, options.maxTextureSize);
+    JsValue width = size.width;
+    JsValue height = size.height;
+    JsValue format = if (isCompressedPixelFormat(texture.format as int)) { PIXELFORMAT_RGBA8 as JsValue } else { texture.format };
+
+    return self.readTexturePixels(texture, width, height, format).then((JsValue textureData) => {
+      Uint8ClampedArray pixels = new Uint8ClampedArray((width as int) * (height as int) * 4);
+      (pixels as JsValue).set(textureData);
+      return self.pixelsToCanvas(pixels, width, height);
+    });
+  }
+
+  // Reads the pixels of a texture by rendering it to a render target of `format`. The texture is sampled into the
+  // target, so a target of a linear format reads the values a shader samples, decoded from sRGB, and not
+  // premultiplied by alpha as the pixels of a canvas are. Resolves to the typed array of the pixels.
+  JsValue readTexturePixels(JsValue texture, JsValue width, JsValue height, JsValue format) {
+    JsValue device = texture.device;
+    Texture dstTexture = new Texture(device, object {
+      name: "ExtractedTexture",
+      width: width,
+      height: height,
+      format: format,
+      cubemap: false,
+      mipmaps: false,
+      minFilter: FILTER_LINEAR,
+      magFilter: FILTER_LINEAR,
+      addressU: ADDRESS_CLAMP_TO_EDGE,
+      addressV: ADDRESS_CLAMP_TO_EDGE
+    });
+    RenderTarget renderTarget = new RenderTarget(object { colorBuffer: dstTexture as JsValue, depth: false });
+
+    JsValue shader = createUniqueShader(device, object {
+      uniqueName: "ShaderCoreExporterBlit",
+      attributes: object { vertex_position: SEMANTIC_POSITION },
+      vertexChunk: "fullscreenQuadVS",
+      fragmentChunk: "outputTex2DPS"
+    });
+
+    ReadbackTarget readback = new ReadbackTarget(device, dstTexture, renderTarget);
+
+    device.scope.resolve("source").setValue(texture);
+    device.setBlendState((BlendState as JsValue).NOBLEND);
+    drawQuadWithShader(device, renderTarget as JsValue, shader, undefined, undefined, "ExportTexture");
+
+    // released as soon as the read settles, before the pixels are copied out and turned into a canvas: holding
+    // them for that would raise the peak cost of a large export for nothing
+    int rows = height as int;
+    JsValue read = dstTexture.read(0, 0, width as int, rows, object { renderTarget: renderTarget as JsValue, immediate: true });
+    return read.finally(readback.release).then((JsValue pixels) => {
+      if (bool(device.isWebGPU)) {
+        flipRows(pixels, rows);
+      }
+      return pixels;
+    });
+  }
+
+  // Copies RGBA8 pixels to a canvas; undefined when no 2D context is available.
+  JsValue pixelsToCanvas(JsValue pixels, JsValue width, JsValue height) {
+    JsValue ImageData = globalThis.ImageData;
+    JsValue newImage = new ImageData(pixels, width, height);
+    JsValue canvas = createCanvas(width, height);
+    JsValue newContext = canvas.getContext("2d");
+    if (!bool(newContext)) {
+      return undefined;
+    }
+    newContext.putImageData(newImage, 0, 0);
+    return canvas;
+  }
+
+  // The size a texture is exported at: scaled down to fit `maxTextureSize`, when given.
+  JsValue calcTextureSize(float width, float height, JsValue maxTextureSize) {
+    if (bool(maxTextureSize)) {
+      float scale = ((maxTextureSize as float) / width.max(height)).min(1.0);
+      width = (width * scale).round();
+      height = (height * scale).round();
+    }
+    return object { width: width, height: height };
+  }
+}
+export constructor CoreExporter;

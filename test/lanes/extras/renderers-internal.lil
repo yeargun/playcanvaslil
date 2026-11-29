@@ -1,0 +1,26 @@
+// Test-only entry for renderers-diff.mjs and benchmarks/lanes/extras/wire-renderer.mjs: the renderers barrel and
+// the lane's core math and shape classes the shapes take, so the test can drive both builds with the same inputs.
+// Built by the test into .tmp/lanes/renderers-internal/.
+import {
+  WideLine, WireRenderer,
+  LINECAP_BUTT, LINECAP_ROUND, LINECAP_SQUARE, LINEJOIN_BEVEL, LINEJOIN_MITER, LINEJOIN_ROUND
+} from "../../../src/extras/renderers/index.lil";
+import { Color } from "../../../src/core/math/color.lil";
+import { Mat4 } from "../../../src/core/math/mat4.lil";
+import { Quat } from "../../../src/core/math/quat.lil";
+import { Vec3 } from "../../../src/core/math/vec3.lil";
+import { BoundingBox } from "../../../src/core/shape/bounding-box.lil";
+import { OrientedBox } from "../../../src/core/shape/oriented-box.lil";
+export {
+  WideLine, WireRenderer,
+  LINECAP_BUTT, LINECAP_ROUND, LINECAP_SQUARE, LINEJOIN_BEVEL, LINEJOIN_MITER, LINEJOIN_ROUND,
+  Color, Mat4, Quat, Vec3, BoundingBox, OrientedBox
+};
+export constructor WideLine;
+export constructor WireRenderer;
+export constructor Color;
+export constructor Mat4;
+export constructor Quat;
+export constructor Vec3;
+export constructor BoundingBox;
+export constructor OrientedBox;
