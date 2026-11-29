@@ -5,28 +5,18 @@
 // information only when it appears or the depth texture is resized. The CPU depth upload views the depth
 // buffer once per buffer, not once per frame.
 //
-// Edges this lane does not own: RenderView (scene lane) is the upstream class, extended through the global
-// set by xr-view.host.js (docs/compiler-issues.md, issue 10), and Texture is graphics' native class (integrator, round 6),
-// used as a dynamic constructor. The manager is upstream's XrManager or a record standing in for it (upstream tests pass
-// `{ app, views: { supportedColor, ... } }`), so it and its `views` are read as host objects.
-import extern "./xr-view.host.js";
-import { Texture as NativeTexture } from "../../graphics/texture.lil";
+// RenderView is the scene lane's native class. Texture is graphics' native class, as a dynamic
+// constructor through the scene lane's bridge (scene/upstream.lil). The manager is upstream's
+// XrManager or a record standing in for it (upstream tests pass `{ app, views: { supportedColor, ... } }`), so it
+// and its `views` are read as host objects.
+import { RenderView } from "../../scene/render-view.lil";
+import { Texture } from "../../scene/upstream.lil";
+import { emit } from "../../core/event-handler.lil";
 import { Mat4 } from "../../core/math/mat4.lil";
 import { Object, defAccessor } from "../../host.lil";
 import {
   ADDRESS_CLAMP_TO_EDGE, FILTER_LINEAR, FILTER_NEAREST, PIXELFORMAT_RGB8, PIXELFORMAT_R32F
 } from "../../constants/graphics.lil";
-
-// The constructor stays dynamic until this file types its texture use against the native class.
-JsValue Texture = NativeTexture as JsValue;
-
-// Upstream RenderView, as far as XrView uses it (the viewport, matrices and its EventHandler `fire`).
-extern class PcUpstreamRenderView {
-  init();
-  void setViewport(float x, float y, float width, float height);
-  void setView(Float32Array projMat, Float32Array viewInvMat, Float32Array viewMat);
-  JsValue fire(string name, int width, int height);
-}
 
 // XRCamera.
 export extern class XrViewCamera {
@@ -147,7 +137,7 @@ JsValue textureOptions(JsValue format, int arrayLength, int filter, int width, i
   return options;
 }
 
-export class XrView extends PcUpstreamRenderView {
+export class XrView extends RenderView {
   XrViewManager _manager;
   XrViewSource _xrView;
   XrViewCamera? _xrCamera = null;
@@ -216,7 +206,7 @@ export class XrView extends PcUpstreamRenderView {
     // matrices: WebXR provides both the view-to-world (transform.matrix) and world-to-view
     // (transform.inverse.matrix) matrices, so both are passed to avoid recomputing the inverse
     XrViewTransform transform = xrView.transform;
-    this.setView(xrView.projectionMatrix, transform.matrix, transform.inverse.matrix);
+    this.setView(xrView.projectionMatrix as JsValue, transform.matrix as JsValue, transform.inverse.matrix as JsValue);
 
     this._updateTextureColor();
     this._updateDepth(frame);
@@ -300,7 +290,7 @@ export class XrView extends PcUpstreamRenderView {
       textureDepth.upload();
     }
 
-    if (resized) this.fire("depth:resize", width, height);
+    if (resized) emit(this, "depth:resize", width as JsValue, height as JsValue);
   }
 
   void _onDeviceLost() {

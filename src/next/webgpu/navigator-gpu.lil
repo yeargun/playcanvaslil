@@ -1,0 +1,22 @@
+// Port of src/platform/graphics/webgpu/navigator-gpu.js (playcanvas v2.24.3).
+import { globalThis } from "../../host.lil";
+
+JsValue gpuOf(JsValue navigator) {
+  return if (navigator == null) { undefined } else { navigator.gpu };
+}
+
+// The WebGPU entry point of the browsing context that owns the canvas. A device that configures a canvas must come
+// from the canvas's own context (WebKit terminates the page otherwise), so a canvas with a window gets that
+// window's `navigator.gpu`, even when it is undefined. A canvas without one (an OffscreenCanvas in a worker, a
+// canvas of `createHTMLDocument()`, a headless host's) uses the current window, or the global scope.
+export JsValue getCanvasNavigatorGpu(JsValue canvas) {
+  if (canvas != null) {
+    JsValue document = canvas.ownerDocument;
+    if (document != null) {
+      JsValue view = document.defaultView;
+      if (view.truthy()) return gpuOf(view.navigator);
+    }
+  }
+  JsValue window = globalThis.window;
+  return gpuOf((if (window === undefined) { globalThis } else { window }).navigator);
+}

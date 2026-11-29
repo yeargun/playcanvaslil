@@ -20,10 +20,11 @@ export constructor XrImageTracking;
 // xr group A begin
 import { XrJoint } from "./xr/xr-joint.lil";
 import { XrFinger } from "./xr/xr-finger.lil";
-// XrHand (xr-hand.lil) stays internal until src/constants/xr.lil renames its enum `XrHand` (lane doc, request 6).
+import { XrHand } from "./xr/xr-hand.lil";
 import { XrInputSource } from "./xr/xr-input-source.lil";
 import { XrInput } from "./xr/xr-input.lil";
-export { XrJoint, XrFinger, XrInputSource, XrInput };
+export { XrJoint, XrFinger, XrHand, XrInputSource, XrInput };
+export constructor XrHand;
 export constructor XrJoint;
 export constructor XrFinger;
 export constructor XrInputSource;
@@ -81,7 +82,31 @@ export constructor GSplatPlacementStateTracker;
 // gsplat unified leaves end
 
 // xr views begin
-// xr-view.lil / xr-views.lil are written but not wired: XrView extends upstream RenderView and creates upstream
-// Textures, and a foreign import reached after a source initializer fails single-file delivery
-// (docs/compiler-issues.md 18; lane doc, request 9).
+// XrView extends the native RenderView; its upstream Texture comes through src/scene/upstream.lil, whose extern the
+// generated src/externs.lil orders first (compiler issue 18).
+import { XrView } from "./xr/xr-view.lil";
+import { XrViews } from "./xr/xr-views.lil";
+export { XrView, XrViews };
+export constructor XrView;
+export constructor XrViews;
 // xr views end
+
+// webgpu leaves begin
+import { WebgpuUtils } from "./webgpu/utils.lil";
+import { getCanvasNavigatorGpu } from "./webgpu/navigator-gpu.lil";
+import { WebgpuDebug } from "./webgpu/debug.lil";
+import { WebgpuQuerySet } from "./webgpu/query-set.lil";
+import { WebgpuDrawCommands } from "./webgpu/draw-commands.lil";
+import { WebgpuUploadStream } from "./webgpu/upload-stream.lil";
+import { WebgpuVertexBufferLayout } from "./webgpu/vertex-buffer-layout.lil";
+import { WebgpuBindGroupFormat } from "./webgpu/bind-group-format.lil";
+export { WebgpuUtils, getCanvasNavigatorGpu, WebgpuDebug, WebgpuQuerySet, WebgpuDrawCommands, WebgpuUploadStream,
+  WebgpuVertexBufferLayout, WebgpuBindGroupFormat };
+export constructor WebgpuUtils;
+export constructor WebgpuDebug;
+export constructor WebgpuQuerySet;
+export constructor WebgpuDrawCommands;
+export constructor WebgpuUploadStream;
+export constructor WebgpuVertexBufferLayout;
+export constructor WebgpuBindGroupFormat;
+// webgpu leaves end
