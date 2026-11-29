@@ -1,0 +1,13 @@
+// Port of src/framework/anim/controller/anim-blend-tree-2d-cartesian.js: a blend tree over two independent parameters.
+// Its weights are computed in anim-node.lil (NodeKind.Cartesian2D).
+import { AnimNode, AnimBlendTree, NodeKind } from "./anim-node.lil";
+import { AnimState } from "./anim-state.lil";
+
+export class AnimBlendTreeCartesian2D extends AnimBlendTree {
+    init(AnimState state, AnimNode? parent, string name, JsValue point, string[] parameters, JsValue children,
+         JsValue syncAnimations, JsValue createTree, JsValue findParameter) {
+        super(state, parent, name, point, parameters, children, syncAnimations, createTree, findParameter);
+        this._kind = NodeKind.Cartesian2D;
+    }
+}
+export constructor AnimBlendTreeCartesian2D;

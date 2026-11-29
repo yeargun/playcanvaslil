@@ -9,14 +9,15 @@ Answers to the lanes' "Requests to the integrator". Lane docs stay lane-owned; t
   the package entry (`src/playcanvaslil.lil`) from the barrels (`scripts/lane-entry.mjs`; LilScript has no
   `export *`). Never edit the entry. A merge conflict in that block is resolved by re-running the script.
 - **Your build:** `LILSCRIPT_COMPILER=~/eddocu-work/playcanvaslil/lilc node scripts/build.mjs --lane <lane>`
-  (`npm run build:lane -- <lane>`). It builds the whole package entry (core + every barrel in your checkout) in
-  development mode into `.tmp/lanes/<lane>.mjs`; add `--release` for the effort-16 published settings. One
+  (`npm run build:lane -- <lane>`). It builds the test entry (the package plus internals, see below; core + every
+  barrel in your checkout) in development mode into `.tmp/lane-<lane>.mjs` (round 4: one level below the root, so
+  the bundle's `../upstream/engine/...` externals resolve; components request 6); add `--release` for the effort-16 published settings. One
   parametrized build instead of `config/lanes/*.toml`: lanes build the same entry and settings as `main`, so one copy
   of every converted class exists. build.mjs does not take the compiler lock itself when `lilc` is the compiler
   (`lilc` takes it per call); with the real compiler it takes the same lock as `with-lock`.
 - **Your tests:** `node scripts/test-upstream.mjs --lane <lane>` (`npm run test:lane -- <lane>`). It redirects the
   integrator's converted files (`PORT_STATUS.md`) plus the files your `docs/lanes/<lane>.status.json` marks
-  `converted`/`verified` to `.tmp/lanes/<lane>.mjs`. Exit code 0 = the same pass/fail list as the upstream baseline
+  `converted`/`verified` to `.tmp/lane-<lane>.mjs`. Exit code 0 = the same pass/fail list as the upstream baseline
   (one exit code, as scene asked). `--also a.js,b.js` adds work-in-progress files; extra args filter test files by
   substring (then only the selected tests are compared). Every run holds a machine-wide **test lock**, so the fixed
   port 3210 of upstream `test/fixtures.mjs` no longer collides between lanes.
@@ -26,6 +27,18 @@ Answers to the lanes' "Requests to the integrator". Lane docs stay lane-owned; t
   the files `scripts/lib/lanes.mjs` says you own. Every `constants.js` except `webgpu/constants.js` is the
   integrator's.
 - **Shared constants:** `src/constants/*.lil` (see below).
+
+## Internal names: the test entry (round 4)
+
+Answers graphics 5/6, components 7, framework 8, extras 6, next 7. `scripts/lane-entry.mjs` writes two entries:
+- `src/playcanvaslil.lil`, the **published package**: exactly upstream's public names (`test/upstream-exports.json`).
+- `src/playcanvaslil-internal.lil`, the **test entry** (generated, never edit): the package plus every name your
+  barrel exports (internals included) and core's internals under their upstream names (`Debug`, `DebugHelper`,
+  `StringIds`, `RefCountedKeyCache`, `TagsCache`, `ObjectPool`, ...). `npm run build` also writes
+  `dist/playcanvaslil-internal.mjs`; `npm run test:upstream` and every lane build/test use the test entry, so a
+  converted internal is served from the build instead of falling back to the upstream copy.
+So: export internals from your barrel freely (they never reach the package), and import `Debug` from
+`src/core/debug.lil` rather than re-exporting it (graphics: drop the `Debug` line from your barrel when convenient).
 
 ## Shared constants (`src/constants/`)
 
@@ -53,6 +66,13 @@ Every upstream `constants.js` (except `platform/graphics/webgpu/constants.js`, l
   source now (`scripts/gen-constants.mjs --check` only reports upstream drift).
 
 ## Unconverted dependencies
+
+- **Externs order (round 4):** keep `import extern` lines in your lane's `upstream.lil`. `scripts/lane-entry.mjs`
+  collects every lane's externs into `src/externs.lil`, which the entry imports first (compiler issue 18). Never
+  mix native imports into the same module ahead of externs yourself; the generated module handles the order.
+- **External closures:** an external's own imports load as upstream originals. `npm run external-closure` lists
+  the converted modules each external drags in a second copy of. Never import, as an external, an upstream file
+  whose closure reaches a converted module with identity (registries, caches, `instanceof` classes).
 
 - **Core is native:** `Vec2/3/4`, `Quat`, `Mat3/4`, `Color`, `Curve`, `CurveSet`, `math`, `FloatPacking`, `Kernel`,
   `EventHandler`, `EventHandle`, `Tags` live in `src/core/**`. Import and extend those directly

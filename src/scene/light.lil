@@ -26,7 +26,8 @@ import {
 import { Camera } from "./camera.lil";
 import { GraphNode } from "./graph-node.lil";
 import { createLightCamera } from "./renderer/light-camera.lil";
-import { DepthState, UpstreamDebug } from "./upstream.lil";
+import { UpstreamDebug } from "./upstream.lil";
+import { DepthState } from "../graphics/depth-state.lil";
 
 const float DEG_TO_RAD = 3.141592653589793 / 180.0;
 const float PI = 3.141592653589793;
@@ -168,6 +169,14 @@ defAccessor((LightRenderData as JsValue).prototype, "shadowBuffer", (this LightR
   return null;
 });
 
+// Sets both biases the way upstream's two setters do: a key update after each.
+void setDepthBias(DepthState state, float bias, float slope) {
+  state._depthBias = bias;
+  state.updateKey();
+  state._depthBiasSlope = slope;
+  state.updateKey();
+}
+
 // A light.
 export class Light {
   // The Layers the light is on.
@@ -177,7 +186,7 @@ export class Light {
   bool clusteredLighting;
 
   // The depth state used when rendering the shadow map.
-  JsValue shadowDepthState = DepthState.DEFAULT.clone();
+  DepthState shadowDepthState = new DepthState();
 
   // A multiplier of the light's contribution to the volumetric fog (omni and spot lights).
   float volumetricScattering = 1.0;
@@ -572,14 +581,12 @@ export class Light {
   void _updateShadowBias() {
     // No hardware depth bias (polygon offset) for non-clustered omni lights (they store distance, not depth), or
     // for PCSS shadows of any light type (PCSS applies its bias in the shader).
-    JsValue depthState = this.shadowDepthState;
+    DepthState depthState = this.shadowDepthState;
     if ((this._type == LightType.Omni && !this.clusteredLighting) || this._isPcss) {
-      depthState.depthBias = 0;
-      depthState.depthBiasSlope = 0;
+      setDepthBias(depthState, 0.0, 0.0);
     } else {
       float bias = this._shadowBias * -1000.0;
-      depthState.depthBias = bias;
-      depthState.depthBiasSlope = bias;
+      setDepthBias(depthState, bias, bias);
     }
   }
 

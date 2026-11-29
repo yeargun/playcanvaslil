@@ -1,44 +1,35 @@
 // Unconverted upstream modules used by the `scene` lane (one copy of every class).
 // Replaced with native `src/graphics/**`, `src/shaderlib/**`, `src/framework/**` imports once those lanes merge.
 
-// upstream tests stub `Debug.assert` with sinon; scene asserts call it until core/debug.js joins the package
-import extern { Debug as UpstreamDebug } from "../../upstream/engine/src/core/debug.js";
 import extern { Texture } from "../../upstream/engine/src/platform/graphics/texture.js";
-import extern { DeviceCache } from "../../upstream/engine/src/platform/graphics/device-cache.js";
 import extern { IndexBuffer } from "../../upstream/engine/src/platform/graphics/index-buffer.js";
 import extern { VertexBuffer } from "../../upstream/engine/src/platform/graphics/vertex-buffer.js";
-import extern { VertexFormat } from "../../upstream/engine/src/platform/graphics/vertex-format.js";
 import extern { VertexIterator } from "../../upstream/engine/src/platform/graphics/vertex-iterator.js";
 import extern { SceneColorMapHandle } from "../../upstream/engine/src/platform/graphics/scene-color-map-handle.js";
 import extern { SceneDepthMapHandle } from "../../upstream/engine/src/platform/graphics/scene-depth-map-handle.js";
 // the grab passes extend graphics' FramePass, which LilScript cannot extend yet (extras lane issue C1)
 import extern { FramePassColorGrab } from "../../upstream/engine/src/scene/graphics/frame-pass-color-grab.js";
 import extern { FramePassDepthGrab } from "../../upstream/engine/src/scene/graphics/frame-pass-depth-grab.js";
-// light.lil: the shadow depth state
-import extern { DepthState } from "../../upstream/engine/src/platform/graphics/depth-state.js";
-
-// morph-instance.lil: the morph blend pass and its render targets; ShaderUtils stays upstream's (the package
-// still exports upstream's, whose program library the app registers)
+// morph-instance.lil: the morph blend pass (extends graphics' RenderPass, issue C1); ShaderUtils stays upstream's
+// (the package still exports upstream's, whose program library the app registers)
 import extern { RenderPassShaderQuad } from "../../upstream/engine/src/scene/graphics/render-pass-shader-quad.js";
-import extern { RenderTarget } from "../../upstream/engine/src/platform/graphics/render-target.js";
-import extern { BlendState } from "../../upstream/engine/src/platform/graphics/blend-state.js";
-import extern { DebugGraphics } from "../../upstream/engine/src/platform/graphics/debug-graphics.js";
 import extern { ShaderUtils } from "../../upstream/engine/src/scene/shader-lib/shader-utils.js";
 
-export extern JsValue UpstreamDebug;
 export extern JsValue Texture;
-export extern JsValue DeviceCache;
 export extern JsValue IndexBuffer;
 export extern JsValue VertexBuffer;
-export extern JsValue VertexFormat;
 export extern JsValue VertexIterator;
 export extern JsValue SceneColorMapHandle;
 export extern JsValue SceneDepthMapHandle;
 export extern JsValue FramePassColorGrab;
 export extern JsValue FramePassDepthGrab;
-export extern JsValue DepthState;
 export extern JsValue RenderPassShaderQuad;
-export extern JsValue RenderTarget;
-export extern JsValue BlendState;
-export extern JsValue DebugGraphics;
 export extern JsValue ShaderUtils;
+
+// Converted on main (round 4 integration): the native classes, as the dynamic values the lane's code still uses.
+import { Debug } from "../core/debug.lil";
+import { DeviceCache as NativeDeviceCache } from "../graphics/device-cache.lil";
+import { VertexFormat as NativeVertexFormat } from "../graphics/vertex-format.lil";
+export JsValue UpstreamDebug = Debug as JsValue;
+export JsValue DeviceCache = NativeDeviceCache as JsValue;
+export JsValue VertexFormat = NativeVertexFormat as JsValue;

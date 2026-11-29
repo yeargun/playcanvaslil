@@ -1,5 +1,5 @@
 // Port of src/framework/components/audio-listener/system.js (playcanvas v2.24.3).
-import { upstreamDebug } from "../upstream.lil";
+import { debugAssert } from "../../core/debug.lil";
 import { ComponentSystem, baseDestroySystem } from "../system.lil";
 import { AudioListenerComponent } from "./component.lil";
 
@@ -12,7 +12,7 @@ export class AudioListenerComponentSystem extends ComponentSystem {
     this.id = "audiolistener";
     this.ComponentType = AudioListenerComponent as JsValue;
     this.manager = app.soundManager;
-    upstreamDebug().assert(this.manager, "AudioListenerComponentSystem cannot be created without sound manager");
+    debugAssert(this.manager, "AudioListenerComponentSystem cannot be created without sound manager");
     this.app.systems.on("update", (this as JsValue).onUpdate, this as JsValue);
   }
 

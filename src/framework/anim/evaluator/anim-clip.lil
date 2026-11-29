@@ -196,6 +196,21 @@ JsValue nextEvent(AnimClip clip) {
     return clip._track._animEvents._events.get(clip._eventCursor) ?? undefined;
 }
 
+// The `time` setter: moves the play cursor and realigns the event cursor to it.
+export void setClipTime(AnimClip clip, float time) {
+    clip._time = time;
+    clip.alignCursorToCurrentTime();
+}
+
+// The `speed` setter: a change of direction realigns the event cursor.
+export void setClipSpeed(AnimClip clip, float speed) {
+    bool changed = signDiffers(speed, clip._speed);
+    clip._speed = speed;
+    if (changed) {
+        clip.alignCursorToCurrentTime();
+    }
+}
+
 // JavaScript's `x || 0` for a number: NaN and -0 become 0.
 float orZero(float x) {
     return if (x != 0.0 && x == x) { x } else { 0.0 };
@@ -224,19 +239,10 @@ accessor(AnimClip as JsValue, "track",
 getter(AnimClip as JsValue, "snapshot", (this AnimClip self) => self._snapshot);
 accessor(AnimClip as JsValue, "time",
     (this AnimClip self) => self._time,
-    (this AnimClip self, float time) => {
-        self._time = time;
-        self.alignCursorToCurrentTime();
-    });
+    (this AnimClip self, float time) => { setClipTime(self, time); });
 accessor(AnimClip as JsValue, "speed",
     (this AnimClip self) => self._speed,
-    (this AnimClip self, float speed) => {
-        bool changed = signDiffers(speed, self._speed);
-        self._speed = speed;
-        if (changed) {
-            self.alignCursorToCurrentTime();
-        }
-    });
+    (this AnimClip self, float speed) => { setClipSpeed(self, speed); });
 accessor(AnimClip as JsValue, "loop",
     (this AnimClip self) => self._loop,
     (this AnimClip self, bool loop) => { self._loop = loop; });

@@ -1,0 +1,15 @@
+// Upstream sound classes the sound slot constructs (platform/sound, another lane's files). Resolved once through
+// the lane bridge; replace with native imports when that lane converts them.
+import { loadUpstream } from "../upstream.lil";
+
+JsValue _SoundInstance = null;
+export JsValue upstreamSoundInstance() {
+  if (_SoundInstance === null) _SoundInstance = loadUpstream("./platform/sound/instance.js", "SoundInstance");
+  return _SoundInstance;
+}
+
+JsValue _SoundInstance3d = null;
+export JsValue upstreamSoundInstance3d() {
+  if (_SoundInstance3d === null) _SoundInstance3d = loadUpstream("./platform/sound/instance3d.js", "SoundInstance3d");
+  return _SoundInstance3d;
+}
