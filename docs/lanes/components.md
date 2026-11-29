@@ -550,3 +550,12 @@ Stable once slice A lands. Everything here is also reachable as upstream's JS su
   `process.getBuiltinModule('module').createRequire`, which works only in Node: in a browser every getter returns
   `undefined`. Replace each getter with the owning lane's native import as they land (scene's `GraphNode` is on
   `main` now).
+- Round 7 (merged `d2eea45`): the merged package failed 2,440 upstream tests until the bridges used native
+  classes. Main switched these getters (merge `main` before your next edit to them): `default-material` (render and
+  model systems call shaderlib's `getDefaultMaterial` directly), `upstreamAsset` (framework's native `Asset`),
+  `upstreamDebug` (core `Debug`), render's `upstreamGraphNode`/`upstreamMorphInstance`/`upstreamSkinInstanceCache`
+  (scene), and the scroll bridge's `GraphNode` and `ElementDragHelper`. With them the four scroll files pass, so
+  `test/redirect-hold.json` is empty. Still on `loadUpstream` (Node-only; browsers get `undefined`): `Texture`
+  (camera, element, sprite), `StandardMaterial` (element, sprite), `Light`, `SoundInstance(3d)`: all converted by
+  their owners, so switch them next. Rule of thumb: a getter whose upstream file is `converted`/`verified` in
+  `PORT_STATUS.md` must return the native class.

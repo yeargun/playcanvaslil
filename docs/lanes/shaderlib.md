@@ -480,3 +480,5 @@ Workarounds for C3–C5 are in the converted leaves; each goes away when the lan
 - Round 6 (30 Nov): `src/shaderlib/upstream.lil` now binds `UniformBufferFormat`, `UniformFormat`, `BindGroup`,
   `UniformBuffer`, `Texture` to the native graphics classes. Still upstream: `Shader`, `ShaderProcessorOptions`,
   `BindGroupFormat` (+ texture/uniform-buffer formats), `view-textures.js`. Merge `main`.
+- Round 7 (merged `9729179`): `src/shaderlib/upstream.lil` now takes `Shader`, `ShaderProcessorOptions` and the
+  bind-group formats from the native graphics modules (no more `import extern` of those three upstream files).

@@ -165,3 +165,8 @@ key, as JavaScript's own NamedEvaluation does for class members.
     pool it, so it needs the package's pool size. Reproduce: `node scripts/build.mjs --engine --codec raw`, then
     `node -e 'import("./dist/playcanvaslil.raw.mjs")'`. Cost: no loadable raw-objective build, so the speed rows
     (which must run on raw) can't be measured; round 6 ran them on the brotli build and labelled them so.
+
+    Round 7: worked around in `scripts/build.mjs`: the raw objective builds with `[mangle] pool_strings = false`
+    (literals stay inline, which is also the speed-first choice), and `dist/playcanvaslil.raw.mjs` loads (907,560 B,
+    1,141 exports). The compiler issue stands for the pooled objectives: the pool's declaration can land after a
+    module initializer that reads it.
