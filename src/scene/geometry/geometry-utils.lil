@@ -5,7 +5,6 @@
 // The vector math of upstream's Vec2/Vec3 temporaries is written out on
 // scalars with the same operation order, so results are bit-identical.
 
-import { Math } from "../math-host.lil";
 
 export float[] calculateNormals(float[] positions, int[] indices) {
   float triangleCount = indices.length / 3.0;
@@ -37,7 +36,7 @@ export float[] calculateNormals(float[] positions, int[] indices) {
     float nz = ax * by - bx * ay;
     float lengthSq = nx * nx + ny * ny + nz * nz;
     if (lengthSq > 0.0) {
-      float invLength = 1.0 / Math.sqrt(lengthSq);
+      float invLength = 1.0 / lengthSq.sqrt();
       nx = nx * invLength;
       ny = ny * invLength;
       nz = nz * invLength;
@@ -61,7 +60,7 @@ export float[] calculateNormals(float[] positions, int[] indices) {
     float ny = normals[p + 1];
     float nz = normals[p + 2];
     float lengthSq = nx * nx + ny * ny + nz * nz;
-    float invLength = if (lengthSq > 0.0) { 1.0 / Math.sqrt(lengthSq) } else { 0.0 };
+    float invLength = if (lengthSq > 0.0) { 1.0 / lengthSq.sqrt() } else { 0.0 };
     normals[p] *= invLength;
     normals[p + 1] *= invLength;
     normals[p + 2] *= invLength;
@@ -166,7 +165,7 @@ export float[] calculateTangents(float[] positions, float[] normals, float[] uvs
     float gz = az - nz * ndott;
     float lengthSq = gx * gx + gy * gy + gz * gz;
     if (lengthSq > 0.0) {
-      float invLength = 1.0 / Math.sqrt(lengthSq);
+      float invLength = 1.0 / lengthSq.sqrt();
       gx = gx * invLength;
       gy = gy * invLength;
       gz = gz * invLength;

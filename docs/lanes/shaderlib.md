@@ -336,4 +336,8 @@ Workarounds for C3–C5 are in the converted leaves; each goes away when the lan
 
 ## Integrator notes
 
-(none yet)
+- **29 Nov, round 3: merged `8eedfac`.** Two integration fixes on `main`: `lilscript.toml` now has
+  `[host.javascript] HostMap = "Map"` (C6 workaround), and the entry imports `./shaderlib/upstream.lil` first,
+  because single-file delivery hoists foreign imports and refused them after source initializers. The test loader
+  now resolves what the bundle's upstream externals import to the upstream originals (they otherwise cycle back
+  into the half-evaluated bundle: TDZ on `SEMANTIC_POSITION`). Full suite green with 93 files redirected.

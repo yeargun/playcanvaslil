@@ -19,7 +19,7 @@ Public symbols from this scope (`src/index.js`):
 | Area | Files | Converted | Verified | Notes |
 | --- | --- | --- | --- | --- |
 | WebGPU | 30 | 0 | 0 | design below |
-| gsplat (scene, unified, framework, component) | 53 | 2 | 0 | both sort workers converted (kernels + message edges bit-exact, below) |
+| gsplat (scene, unified, framework, component) | 53 | 3 | 0 | both sort workers and the budget balancer converted (bit-exact, below) |
 | XR | 21 | 0 | 0 | design below |
 
 Main has no lane scaffolding yet (no `src/next/index.lil`, no shared constant enums, no lane config), so nothing
@@ -128,6 +128,37 @@ the sign bit).
   Effort-16 build: 5,545 B vs 5,557 B at effort 4, same ratios within noise. Losses to work on: radial at 175k
   is a tie, binned is only at parity (its loop is the same arithmetic as upstream's; next try is a per-placement
   fast path when the placement's AABB provably bounds its keys, so no select is needed).
+
+### Budget balancer (`src/next/gsplat/budget-balancer.lil`), converted in round 4
+
+Native rewrite of upstream `GSplatBudgetBalancer` (`scene/gsplat-unified/gsplat-budget-balancer.js`): the
+splat-budget cut through the octree instances' LOD trees, a min-heap of refinements keyed by switch point on the
+`ln s` axis. The public class has one field (`state`) and one method (`balance`); the heap (parallel
+`Float64Array` keys, `Int32Array` instance indices and nodes) and the instance list live in a module-private
+`CutState`, and visit/schedule/refine are module functions, so the compiler may mangle and inline all of it.
+The octree instances are still upstream's classes; the kernel sees them through `extern class` declarations of
+exactly the fields it reads and writes (`LodOctreeInstance`, `LodOctree`, `LodPlacement`): typed arrays,
+ints and floats, no `JsValue` but the map key. Float operations keep upstream's order.
+
+- Upstream tests: 27 gsplat test files (incl. `gsplat-budget-balancer.test.mjs` and the hierarchical/
+  streaming octree tests that run the cut), baseline vs this file redirected together with both sort workers:
+  **308/308 pass both, same pass list**.
+- Differential (`test/lanes/next/budget-balancer.differential.mjs`): 60 random scenes (1–3 instances of nested
+  leaf manifests with 2–6 levels, empty levels, spread files, random LOD ranges, base distances, multipliers,
+  FOV scale and behind-camera penalty), 12 camera frames each with Infinity/0/random/1e12 budgets in both
+  modes, through upstream's `GSplatOctree`/`GSplatOctreeInstance`: **1,596 cuts identical** (189,705
+  refinements; positions compared as float64 bits, stamps, stop, axis). Mutating the limit clamp or the heap
+  growth in the built module makes it fail.
+- Size (effort 16, `.tmp/lane-next/kernel16.toml`): **1,976 / 987 / 870 B** (raw / gzip / brotli) vs upstream
+  esbuild-minified 2,027 / 949 / 874: wins raw and brotli, loses gzip by 38 B.
+- Benchmark (`benchmarks/lanes/next/budget-balancer.bench.mjs`, 8k–34k-node octrees, camera orbiting, median of
+  rounds): **unresolved**. The machine ran at load average 20–40 this round and the same build measured 0.59× to
+  1.34× upstream between runs, with upstream's own time moving 2×. Most of a balance is upstream's
+  `measureTreeNode`, shared by both sides; the kernel's own loop is the same arithmetic, so parity is expected.
+  Re-measure on a quiet machine before calling it either way.
+- The first version returned early from `scheduleNode`; the compiler then turned the function into a `?:`
+  chain and inlined `push` as an IIFE inside it, a closure allocated per push (issue below). Written as one
+  `if` block with a `delta` local, `push` inlines as a statement and the build is 6 B smaller.
 
 ## Design rules for this lane
 
@@ -438,7 +469,10 @@ Nothing is wired yet. Planned, so other lanes can design against it:
 5. **`test-upstream` lane option.** Until `scripts/test-upstream.mjs` can redirect one lane's files, the lane runs
    `scripts/lanes/next/test-upstream-lane.mjs` (baseline vs redirected, gsplat tests). Note for the option:
    upstream's `test/fixtures.mjs` listens on port 3210, so two lanes running mocha at once fail with
-   `EADDRINUSE` (seen this round); the runner needs a lock like the compiler's.
+   `EADDRINUSE` (seen this round); the runner needs a lock like the compiler's. Round 4: the graphics lane's
+   mocha held the port, mocha wrote no report and the lane runner read the previous run's stale report. The
+   lane runner now deletes each report first, waits for the port to be free, and fails without a report;
+   `scripts/test-upstream.mjs` should do the same.
 
 ## Compiler issues
 
@@ -479,6 +513,22 @@ Nothing is wired yet. Planned, so other lanes can design against it:
   plain.
 - **Codegen: `x + 0` index offsets are kept**: with `const int PARAM_DIR_X = 0;`, `params[o + PARAM_DIR_X]`
   emits `b[n+0]`.
+
+- **Codegen: a single-use method inlined into a `?:` chain becomes an IIFE** (a closure allocated per call on a
+  hot path). Repro (`kernel.toml`, effort 4 and 16): `class H { int n = 0; Int32Array a = new Int32Array(4);
+  void push(int v) { int i = this.n; this.n = i + 1; while (i > 0) { if (this.a[i - 1] <= v) break;
+  this.a[i] = this.a[i - 1]; i--; } this.a[i] = v; } } float schedule(H h, int x) { if (x == 0) return 0.0;
+  if (x > 5) return 1.0; h.push(x); return 0.0; }` emits `b>5?1:(((a,b)=>{let c=a.n;…})(a,b),0)`. It should
+  stay a statement `if` chain (or call a hoisted function). Worked around in `budget-balancer.lil`.
+- **Codegen: `for (K k, V v of map)` with an unused key emits a dead `d[0];`** and iterates entries
+  (`for(let d of a){d[0];b=b+d[1]}`); with the key unused it could iterate `m.values()`. Repro:
+  `float total(Map<JsValue, float> m) { float t = 0.0; for (JsValue k, float v of m) t += v; return t; }`.
+- **Arrays have no `clear()`, maps no `values()`**: `instances.clear()` fails with "array has no member
+  `clear`"; `m.values()` with "map has no member `values`". `instances.length = 0` works. `docs/language.md`
+  §8 spells map iteration `for (k, v of map)`, but the checker requires typed names `for (K k, V v of map)`.
+- **Mangling: a dissolved private class's fields stay long property names** (`this.state={instances:[],
+  heapKey:…,heapSize:0}` with `[mangle] properties = true`): `CutState` is module-private and never escapes,
+  yet `heapKey`/`heapInst`/`heapNode`/`heapSize`/`instances` keep their names (≈60 raw bytes here).
 
 ## Integrator notes
 
