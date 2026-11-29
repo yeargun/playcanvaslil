@@ -2,16 +2,33 @@
 // package entry. Add `import { ... } from "./..."; export { ... }; export constructor X;` here, nowhere else.
 //
 // Only upstream's public names belong here. The lane's internal modules (camera-shader-params,
-// get-program-library, shader-generator, lit-options-utils, ShaderPassInfo) are imported directly by
-// the modules that use them; test/lanes/shaderlib/leaves.entry.lil exports them for the lane test.
+// get-program-library, shader-generator, lit-options-utils, ShaderPassInfo, option builders) are imported
+// directly by the modules that use them; test/lanes/shaderlib/leaves.entry.lil exports them for the lane test.
 
 import { ChunkUtils } from "./chunk-utils";
 import { ShaderChunks } from "./shader-chunks";
 import { ShaderPass } from "./shader-pass";
 import { LitShaderOptions } from "./lit-shader-options";
+import { ProgramLibrary } from "./program-library";
+import { ShaderUtils, createShader, createShaderFromCode } from "./shader-utils";
+import { StandardMaterialOptions } from "./standard-material-options";
+import { Material } from "./material";
+import { ShaderMaterial } from "./shader-material";
+import { LitMaterial } from "./lit-material";
+import { StandardMaterial } from "./standard-material";
 
-export { ChunkUtils, ShaderChunks, ShaderPass, LitShaderOptions };
+export {
+  ChunkUtils, ShaderChunks, ShaderPass, LitShaderOptions, ProgramLibrary, ShaderUtils, createShader,
+  createShaderFromCode, StandardMaterialOptions, Material, ShaderMaterial, LitMaterial, StandardMaterial
+};
 export constructor ChunkUtils;
 export constructor ShaderChunks;
 export constructor ShaderPass;
 export constructor LitShaderOptions;
+export constructor ProgramLibrary;
+export constructor ShaderUtils;
+export constructor StandardMaterialOptions;
+export constructor Material;
+export constructor ShaderMaterial;
+export constructor LitMaterial;
+export constructor StandardMaterial;
