@@ -1,0 +1,174 @@
+// Port of src/framework/anim/controller/anim-state.js: one state of an anim controller layer, holding
+// its animation nodes (a single AnimNode, or a blend tree built from the state graph's data).
+import { truthy, getter, accessor } from "../../host.lil";
+import { Anim, animFrom, ANIM_CONTROL_STATES } from "../../../constants/anim-controller.lil";
+import { AnimTrack } from "../evaluator/anim-track.lil";
+import { AnimNode, AnimBlendTree, nodePath, nodeTrack } from "./anim-node.lil";
+import { AnimBlendTree1D } from "./anim-blend-tree-1d.lil";
+import { AnimBlendTreeCartesian2D } from "./anim-blend-tree-2d-cartesian.lil";
+import { AnimBlendTreeDirectional2D } from "./anim-blend-tree-2d-directional.lil";
+import { AnimBlendTreeDirect } from "./anim-blend-tree-direct.lil";
+
+export class AnimState {
+    JsValue _controller;        // the AnimController, or an object with its `findParameter` and `animEvaluator`
+    string _name;
+    float _speed;
+    bool _loop;
+    bool _hasAnimations;
+    AnimNode? _blendTree;       // absent when the state graph names an unknown blend type
+    AnimNode[] _animationList;  // the nodes that have a track assigned
+
+    // `blendTree` is the state graph's blend tree data, or absent for a state with one animation.
+    init(JsValue controller, string name, float speed = 1.0, bool loop = true, JsValue blendTree = undefined) {
+        this._controller = controller;
+        this._name = name;
+        this._speed = speed;
+        this._loop = loop;
+        this._hasAnimations = false;
+        this._blendTree = null;
+        this._animationList = [];
+        if (truthy(blendTree)) {
+            this._blendTree = createBlendTree(string(blendTree.type), this, null, name, 1.0, treeParameters(blendTree),
+                blendTree.children, blendTree.syncAnimations, undefined, controller.findParameter);
+        } else {
+            this._blendTree = new AnimNode(this, null, name, 1.0, speed);
+        }
+    }
+
+    AnimBlendTree? _createTree(string type, AnimState state, AnimNode? parent, string name, JsValue point,
+                               string[] parameters, JsValue children, JsValue syncAnimations, JsValue createTree,
+                               JsValue findParameter) {
+        return createBlendTree(type, state, parent, name, point, parameters, children, syncAnimations, createTree,
+            findParameter);
+    }
+
+    AnimNode? _getNodeFromPath(string[] path) {
+        AnimNode? currNode = this._blendTree;
+        for (int i = 1; i < path.length; ++i) {
+            currNode = (currNode as JsValue as AnimBlendTree).getChild(path[i]);
+        }
+        return currNode;
+    }
+
+    void addAnimation(string[] path, AnimTrack animTrack) {
+        string pathString = path.join(".");
+        int indexOfAnimation = this._animationList.findIndex((AnimNode animation) => nodePath(animation) == pathString);
+        if (indexOfAnimation >= 0) {
+            this._animationList[indexOfAnimation]._animTrack = animTrack;
+        } else {
+            AnimNode node = this._getNodeFromPath(path) as JsValue as AnimNode;
+            node._animTrack = animTrack;
+            this._animationList.push(node);
+        }
+        this._updateHasAnimations();
+    }
+
+    void _updateHasAnimations() {
+        this._hasAnimations = this._animationList.length > 0 && this._animationList.every((AnimNode animation) => {
+            AnimTrack? track = animation._animTrack;
+            return track != null && (track as JsValue) !== (AnimTrack as JsValue).EMPTY;
+        });
+    }
+}
+export constructor AnimState;
+
+// Sums the `weight` of each animation. The public `animations` setter takes any objects with a weight,
+// so the weight is read through the property.
+export float totalWeight(AnimState state) {
+    float sum = 0.0;
+    for (AnimNode animation of state._animationList) {
+        sum += (animation as JsValue).weight as float;
+    }
+    return sum;
+}
+
+export float timelineDuration(AnimState state) {
+    float duration = 0.0;
+    for (AnimNode animation of state._animationList) {
+        float trackDuration = nodeTrack(animation)._duration;
+        if (trackDuration > duration) {
+            duration = trackDuration;
+        }
+    }
+    return duration;
+}
+
+int nodeCount(AnimState state) {
+    AnimNode? blendTree = state._blendTree;
+    if (blendTree == null || isLeaf(blendTree)) return 1;
+    return (blendTree as JsValue as AnimBlendTree).getNodeCount();
+}
+
+export bool isPlayable(AnimState state) {
+    return ANIM_CONTROL_STATES.indexOf(state._name) != -1 || state._animationList.length == nodeCount(state);
+}
+
+// The tree for a state graph blend type; absent for an unknown type.
+export AnimBlendTree? createBlendTree(string type, AnimState state, AnimNode? parent, string name, JsValue point,
+                                      string[] parameters, JsValue children, JsValue syncAnimations,
+                                      JsValue createTree, JsValue findParameter) {
+    Anim? blendType = animFrom(type);
+    if (blendType == null) return null;
+    return match (blendType) {
+        Anim.Blend1d => new AnimBlendTree1D(state, parent, name, point, parameters, children, syncAnimations,
+            createTree, findParameter),
+        Anim.Blend2dCartesian => new AnimBlendTreeCartesian2D(state, parent, name, point, parameters, children,
+            syncAnimations, createTree, findParameter),
+        Anim.Blend2dDirectional => new AnimBlendTreeDirectional2D(state, parent, name, point, parameters, children,
+            syncAnimations, createTree, findParameter),
+        Anim.BlendDirect => new AnimBlendTreeDirect(state, parent, name, point, parameters, children,
+            syncAnimations, createTree, findParameter),
+        _ => null
+    };
+}
+
+// The parameter names of blend tree data: its single `parameter`, or its `parameters`.
+export string[] treeParameters(JsValue blendTree) {
+    JsValue parameters = if (truthy(blendTree.parameter)) { [blendTree.parameter] } else { blendTree.parameters };
+    return parameters as string[];
+}
+
+// A plain AnimNode (upstream's `constructor === AnimNode`), as opposed to a blend tree.
+export bool isLeaf(AnimNode node) {
+    return (node as JsValue).constructor === (AnimNode as JsValue);
+}
+
+getter(AnimState as JsValue, "name", (this AnimState self) => self._name);
+accessor(AnimState as JsValue, "animations",
+    (this AnimState self) => self._animationList,
+    (this AnimState self, AnimNode[] animations) => {
+        self._animationList = animations;
+        self._updateHasAnimations();
+    });
+getter(AnimState as JsValue, "hasAnimations", (this AnimState self) => self._hasAnimations);
+accessor(AnimState as JsValue, "speed",
+    (this AnimState self) => self._speed,
+    (this AnimState self, float speed) => { self._speed = speed; });
+accessor(AnimState as JsValue, "loop",
+    (this AnimState self) => self._loop,
+    (this AnimState self, bool loop) => { self._loop = loop; });
+getter(AnimState as JsValue, "nodeCount", (this AnimState self) => nodeCount(self));
+getter(AnimState as JsValue, "playable", (this AnimState self) => isPlayable(self));
+getter(AnimState as JsValue, "looping", (this AnimState self) => looping(self));
+getter(AnimState as JsValue, "totalWeight", (this AnimState self) => totalWeight(self));
+getter(AnimState as JsValue, "timelineDuration", (this AnimState self) => timelineDuration(self));
+
+// Whether the clip of the state's first animation loops; false without one.
+bool looping(AnimState state) {
+    if (state._animationList.length > 0) {
+        AnimTrack track = nodeTrack(state._animationList[0]);
+        JsValue trackClip = state._controller.animEvaluator.findClip(`${state._name}.${track._name}`);
+        if (truthy(trackClip)) {
+            return trackClip.loop as bool;
+        }
+    }
+    return false;
+}
+
+// Installed here, not in anim-node.lil, so that the base class module imports no state code.
+export float normalizedWeight(AnimNode node) {
+    float stateWeight = totalWeight(node._state);
+    if (stateWeight == 0.0) return 0.0;
+    return node._resolvedWeight() / stateWeight;
+}
+getter(AnimNode as JsValue, "normalizedWeight", (this AnimNode self) => normalizedWeight(self));
