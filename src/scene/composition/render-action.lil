@@ -1,0 +1,34 @@
+// Port of src/scene/composition/render-action.js (playcanvas v2.24.3).
+// An entry in the final order of rendering cameras and layers, filled by LayerComposition. The upstream
+// composition, forward renderer and frame graph read and write every field, so they stay plain fields.
+
+export class RenderAction {
+  // the CameraComponent, or null
+  JsValue camera = null;
+  // the Layer, or null
+  JsValue layer = null;
+  // whether this renders the transparent sublayer (the opaque one otherwise)
+  bool transparent = false;
+  // the RenderTarget this renders to, or null
+  JsValue renderTarget = null;
+  bool clearColor = false;
+  bool clearDepth = false;
+  bool clearStencil = false;
+  // whether this triggers the camera's postprocessing callback
+  bool triggerPostprocess = false;
+  // whether this is the first / last render action using its camera
+  bool firstCameraUse = false;
+  bool lastCameraUse = false;
+  // whether the camera renders with the render passes it specifies
+  bool useCameraPasses = false;
+
+  init() {}
+
+  void setupClears(JsValue camera, JsValue layer) {
+    bool hasCamera = camera != null;
+    this.clearColor = (hasCamera && camera.clearColorBuffer.truthy()) || layer.clearColorBuffer.truthy();
+    this.clearDepth = (hasCamera && camera.clearDepthBuffer.truthy()) || layer.clearDepthBuffer.truthy();
+    this.clearStencil = (hasCamera && camera.clearStencilBuffer.truthy()) || layer.clearStencilBuffer.truthy();
+  }
+}
+export constructor RenderAction;

@@ -1,12 +1,11 @@
 // The application's sound manager: owns the lazily created AudioContext, the listener, the master volume and the
 // user suspend state, and unlocks a context the browser starts suspended on the first user input.
-import { EventHandler } from "../host/core.lil";
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { debugWarnOnce, debugError } from "../../core/debug.lil";
 import { window } from "../host/dom.lil";
 import { Listener } from "./listener.lil";
-import { AudioContext, ManagerView } from "./web-audio.lil";
-
-extern JsValue Object;
-extern JsValue globalThis;
+import { AudioBufferSourceNode, AudioContext, ManagerView } from "./web-audio.lil";
+import { globalThis, defAccessor } from "../../host.lil";
 
 const string CONTEXT_STATE_RUNNING = "running";
 
@@ -16,7 +15,7 @@ const string[] USER_INPUT_EVENTS = ["click", "touchstart", "mousedown"];
 void ignoreEvent(JsValue event) {}
 
 export class SoundManager extends EventHandler {
-  JsValue _context;
+  AudioContext? _context;
   func(JsValue)->void _unlockHandlerFunc = ignoreEvent;
   bool _userSuspended;
   Listener listener;
@@ -25,10 +24,12 @@ export class SoundManager extends EventHandler {
   init() {
     super();
     this._context = null;
-    this._unlockHandlerFunc = (JsValue event) => unlockHandler(this);
     this._userSuspended = false;
-    this.listener = new Listener(this as JsValue as ManagerView);
+    // The listener's manager is bound once every field is set (`this` cannot be observed before).
+    this.listener = new Listener(null);
     this._volume = 1.0;
+    this._unlockHandlerFunc = (JsValue event) => unlockHandler(this);
+    this.listener._manager = this as JsValue as ManagerView;
   }
 
   void suspend() {
@@ -36,7 +37,8 @@ export class SoundManager extends EventHandler {
       return;
     }
     this._userSuspended = true;
-    if (bool(this._context) && (this._context as AudioContext).state === CONTEXT_STATE_RUNNING) {
+    AudioContext? context = this._context;
+    if (context != null && context.state == CONTEXT_STATE_RUNNING) {
       suspendContext(this);
     }
   }
@@ -46,73 +48,94 @@ export class SoundManager extends EventHandler {
       return;
     }
     this._userSuspended = false;
-    if (bool(this._context) && (this._context as AudioContext).state !== CONTEXT_STATE_RUNNING) {
+    AudioContext? context = this._context;
+    if (context != null && context.state != CONTEXT_STATE_RUNNING) {
       resumeContext(this);
     }
   }
 
   void destroy() {
-    this.fire("destroy", undefined);
-    JsValue context = this._context;
-    if (bool(context)) {
+    emit(this, "destroy");
+    AudioContext? context = this._context;
+    if (context != null) {
       removeUnlockListeners(this);
-      (context as AudioContext).close();
+      context.close();
       this._context = null;
     }
   }
 }
 export constructor SoundManager;
 
-// The context, created on first use; null where the environment has no Web Audio API.
-JsValue managerContext(SoundManager manager) {
-  if (!bool(manager._context)) {
-    JsValue ctor = globalThis.AudioContext || globalThis.webkitAudioContext;
-    if (!bool(ctor)) {
-      return null;
-    }
-    manager._context = new ctor();
-    if ((manager._context as AudioContext).state !== CONTEXT_STATE_RUNNING) {
-      registerUnlockListeners(manager);
-    }
+// Upstream's `math.clamp(value, 0, 1)`: comparisons only, so a NaN passes through unchanged.
+export float clamp01(float value) {
+  if (value >= 1.0) {
+    return 1.0;
   }
-  return manager._context;
+  if (value <= 0.0) {
+    return 0.0;
+  }
+  return value;
+}
+
+// The context, created on first use; null where the environment has no Web Audio API.
+AudioContext? managerContext(SoundManager manager) {
+  AudioContext? existing = manager._context;
+  if (existing != null) {
+    return existing;
+  }
+  JsValue ctor = globalThis.AudioContext || globalThis.webkitAudioContext;
+  if (!bool(ctor)) {
+    debugWarnOnce("No support for Web Audio API found");
+    return null;
+  }
+  AudioContext context = new ctor() as AudioContext;
+  manager._context = context;
+  if (context.state != CONTEXT_STATE_RUNNING) {
+    registerUnlockListeners(manager);
+  }
+  return context;
 }
 
 void resumeContext(SoundManager manager) {
-  JsValue current = manager._context;
-  if (!bool(current)) {
+  AudioContext? context = manager._context;
+  if (context == null) {
     return;
   }
-  AudioContext context = current as AudioContext;
-  JsValue resumed = context.resume();
-  resumed.then((JsValue result) => {
+  context.resume().then((JsValue result) => {
     // Some platforms (mostly iOS) need one more sound played; its `ended` also proves the context runs.
-    JsValue source = context.createBufferSource() as JsValue;
+    AudioBufferSourceNode source = context.createBufferSource();
     source.buffer = context.createBuffer(1, 1, context.sampleRate);
     source.connect(context.destination);
     source.start(0);
     source.onended = (JsValue event) => {
-      source.disconnect(0);
-      manager.fire("resume", undefined);
+      source.disconnect(0 as JsValue);
+      emit(manager, "resume");
     };
-  }, ignoreEvent).catch(ignoreEvent);
+  }, (JsValue e) => {
+    debugError(`Attempted to resume the AudioContext on SoundManager.resume(), but it was rejected ${e}`);
+  }).catch((JsValue e) => {
+    debugError(`Attempted to resume the AudioContext on SoundManager.resume(), but threw an exception ${e}`);
+  });
 }
 
 void suspendContext(SoundManager manager) {
-  JsValue current = manager._context;
-  if (!bool(current)) {
+  AudioContext? context = manager._context;
+  if (context == null) {
     return;
   }
-  JsValue suspended = (current as AudioContext).suspend();
-  suspended.then((JsValue result) => {
-    manager.fire("suspend", undefined);
-  }, ignoreEvent).catch(ignoreEvent);
+  context.suspend().then((JsValue result) => {
+    emit(manager, "suspend");
+  }, (JsValue e) => {
+    debugError(`Attempted to suspend the AudioContext on SoundManager.suspend(), but it was rejected ${e}`);
+  }).catch((JsValue e) => {
+    debugError(`Attempted to suspend the AudioContext on SoundManager.suspend(), but threw an exception ${e}`);
+  });
 }
 
 void unlockHandler(SoundManager manager) {
   removeUnlockListeners(manager);
-  if (!manager._userSuspended && bool(manager._context) &&
-      (manager._context as AudioContext).state !== CONTEXT_STATE_RUNNING) {
+  AudioContext? context = manager._context;
+  if (!manager._userSuspended && context != null && context.state != CONTEXT_STATE_RUNNING) {
     resumeContext(manager);
   }
 }
@@ -129,31 +152,13 @@ void removeUnlockListeners(SoundManager manager) {
   }
 }
 
-float clamp01(float value) {
-  if (value >= 1.0) {
-    return 1.0;
-  }
-  if (value <= 0.0) {
-    return 0.0;
-  }
-  return value;
-}
-
 JsValue prototype = (SoundManager as JsValue).prototype;
-Object.defineProperty(prototype, "volume", object {
-  get: (this SoundManager self) => self._volume,
-  set: (this SoundManager self, float volume) => {
+defAccessor(prototype, "volume",
+  (this SoundManager self) => self._volume,
+  (this SoundManager self, float volume) => {
     float clamped = clamp01(volume);
     self._volume = clamped;
-    self.fire("volumechange", clamped);
-  },
-  configurable: true
-});
-Object.defineProperty(prototype, "suspended", object {
-  get: (this SoundManager self) => self._userSuspended,
-  configurable: true
-});
-Object.defineProperty(prototype, "context", object {
-  get: (this SoundManager self) => managerContext(self),
-  configurable: true
-});
+    emit(self, "volumechange", clamped);
+  });
+defAccessor(prototype, "suspended", (this SoundManager self) => self._userSuspended);
+defAccessor(prototype, "context", (this SoundManager self) => managerContext(self));

@@ -27,7 +27,19 @@ slice B, written in the interrupted round: `sound/slot`, `camera/post-effect-que
 `anim/component-binder.lil` is written but stays `todo`: it is internal, so the package (public names only)
 cannot carry it until `anim/component.js` is converted.
 
-Converted: 26 / 70 files (244,320 B of 1,256,235 B by the status file's byte count).
+Round 6 (29 Nov): slice C, written in the interrupted round 5b and finished here: `anim/component` + `system`
+(which makes `anim/component-binder` count: the native AnimComponent uses it), `camera/component` + `system`,
+`sound/component` + `system`, `scroll-view/component` + `system`, `scrollbar/component` + `system` (11 files,
+200 KB). Fixes on the way: the base `Component`'s dense-index field is now `_denseSlot` (it collided with
+upstream's public `SoundComponent#slot(name)`); camera priority order is a stable insertion sort over the typed
+list (L8); `endXr` reads `xr?.camera` once like upstream.
+
+Round 6 evidence: `node scripts/test-upstream.mjs --lane components --build .lane-out/components.mjs`, 312 files,
+4,818 tests, 4,774 passed, 44 pending, same list as upstream, 90 files redirected. No differentials for slice C
+yet (next round). Native audit, lane (47 files, 8,142 lines): jsvalue 1,526, stringCmp 62, optionals 254. The
+JsValue count grew with the four big components (public `slots`, `layers`, scroll-view entity options).
+
+Converted: 37 / 70 files (444,402 B of 1,256,235 B by the status file's byte count).
 
 Round 5 evidence (lane build `node scripts/build.mjs --lane components --out .lane-out/components.mjs`, see
 request 6 for why the out path is one level deep):
@@ -452,11 +464,29 @@ Stable once slice A lands. Everything here is also reachable as upstream's JS su
 - **L5. Single-file delivery refuses an `import extern` of a module that must run after source initializers**
   (here upstream `asset.js`, which extends the redirected EventHandler). Workaround: `[delivery] mode = "split"`
   for lane test builds. Cost: one extra request in lane builds only.
+- **L6. No narrowing after an early exit.** `T? x = f(); if (x == null) continue; x.field` is refused
+  ("`T?` has no member"); `if (x == null) return; ...` likewise. Workaround: `if (x != null) { ... }` or a helper
+  taking `T`. Cost: none.
+- **L7. `NaN` and `Number` are unknown identifiers** in lane sources (the catalog lists them as globals).
+  Workaround: `0.0 / 0.0`. Cost: none (folded).
+- **L8. Typed arrays `T[]` have no `sort`** ("array has no member `sort`"); `sort` exists only on `JsValue`
+  arrays. Workaround: a stable insertion sort (camera priorities; same order as `Array#sort` for a consistent
+  comparator). Cost: a few bytes; faster for upstream's insert-one-then-sort use.
+- **L9. `x as T` on a `T?` is refused** ("view it as JsValue first"); there is no checked unwrap for an optional
+  that upstream dereferences unconditionally (e.g. `app.xr.start(...)` throwing when `xr` is null). Workaround:
+  `x as JsValue as T`, which adds a JsValue hop to the audit count.
 - **Noted, no repro needed yet:** before the `_setFrame` rewrite, a 3-parameter `clamp` helper was inlined as an
   immediately-called arrow (`((a,b)=>a>=b?b:a<=0?0:a)(v, n-1)`), which allocates per call unless V8 removes it.
 
 ## Integrator notes
 
+- **Round 5 (integrator), merged `dcaf40a`.** Resolved `anim/upstream-anim.lil` and `camera/upstream-camera.lil`
+  to native classes where main has them: `AnimEvaluator`, `AnimStateGraph`, `AnimController` (framework lane),
+  `Camera` (scene), `ShaderPass` (shaderlib); `DefaultAnimBinder` and `Entity` still go through `loadUpstream`.
+  **Held upstream** (`test/redirect-hold.json`): the four scrollbar/scroll-view component+system files. Redirected
+  together in the merged package they fail 29 tests (`scrollbar/component.test.mjs` 15: `handleEntity` reads back
+  null, track sizes 0; `scroll-view/component.test.mjs` 14). Reproduce: `node scripts/test-upstream.mjs --no-hold
+  scrollbar scroll-view` on `main`. Remove the entries from the hold file when they pass.
 - **29 Nov, round 4: merged `35af40a`.** Integration fix on `main`: `system.lil` and `audio-listener/system.lil`
   called `upstreamDebug()` (the upstream `Debug` loaded through `createRequire`). With the new test entry
   (`docs/lanes/README.md`, "Internal names") upstream tests get the native `Debug`, so the test clearing

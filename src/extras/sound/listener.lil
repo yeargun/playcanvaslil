@@ -1,17 +1,18 @@
 // The audio listener (internal upstream): mirrors its position and orientation onto the context's AudioListener.
-import { Vec3, Mat4 } from "../host/core.lil";
-import { ManagerView } from "./web-audio.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Mat4 } from "../../core/math/mat4.lil";
+import { AudioContext, AudioListener, ManagerView } from "./web-audio.lil";
+import { defAccessor } from "../../host.lil";
 
-extern JsValue Object;
 
 export class Listener {
   ManagerView _manager;
   Vec3 position;
   Mat4 orientation;
 
-  init(ManagerView manager) {
-    this._manager = manager;
-    this.position = new Vec3(0.0, 0.0, 0.0);
+  init(JsValue manager) {
+    this._manager = manager as ManagerView;
+    this.position = new Vec3();
     this.orientation = new Mat4();
   }
 
@@ -21,15 +22,15 @@ export class Listener {
 
   void setPosition(Vec3 position) {
     this.position.copy(position);
-    JsValue listener = audioListener(this);
-    if (!bool(listener)) {
+    AudioListener? listener = audioListener(this);
+    if (listener == null) {
       return;
     }
-    if ("positionX" in listener) {
+    if ("positionX" in (listener as JsValue)) {
       listener.positionX.value = position.x;
       listener.positionY.value = position.y;
       listener.positionZ.value = position.z;
-    } else if (bool(listener.setPosition)) {
+    } else if (bool((listener as JsValue).setPosition)) {
       // Firefox and legacy browsers.
       listener.setPosition(position.x, position.y, position.z);
     }
@@ -37,19 +38,19 @@ export class Listener {
 
   void setOrientation(Mat4 orientation) {
     this.orientation.copy(orientation);
-    JsValue listener = audioListener(this);
-    if (!bool(listener)) {
+    AudioListener? listener = audioListener(this);
+    if (listener == null) {
       return;
     }
     Float32Array m = orientation.data;
-    if ("forwardX" in listener) {
+    if ("forwardX" in (listener as JsValue)) {
       listener.forwardX.value = -m[8];
       listener.forwardY.value = -m[9];
       listener.forwardZ.value = -m[10];
       listener.upX.value = m[4];
       listener.upY.value = m[5];
       listener.upZ.value = m[6];
-    } else if (bool(listener.setOrientation)) {
+    } else if (bool((listener as JsValue).setOrientation)) {
       // Firefox and legacy browsers.
       listener.setOrientation(-m[8], -m[9], -m[10], m[4], m[5], m[6]);
     }
@@ -62,12 +63,9 @@ export class Listener {
 export constructor Listener;
 
 // The context's AudioListener, or null without a context. Reading `context` may create it.
-JsValue audioListener(Listener listener) {
-  JsValue context = listener._manager.context;
-  return if (bool(context)) { context.listener } else { null };
+AudioListener? audioListener(Listener listener) {
+  AudioContext? context = listener._manager.context;
+  return if (context == null) { null } else { context.listener };
 }
 
-Object.defineProperty((Listener as JsValue).prototype, "listener", object {
-  get: (this Listener self) => audioListener(self),
-  configurable: true
-});
+defAccessor((Listener as JsValue).prototype, "listener", (this Listener self) => audioListener(self));

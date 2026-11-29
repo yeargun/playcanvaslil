@@ -1,0 +1,11 @@
+// Port of src/framework/script/script-types.js: the script classes created so far, in creation order.
+export class ScriptTypes {}
+export constructor ScriptTypes;
+
+JsValue[] scriptTypes = [];
+
+JsValue scriptTypesCtor = ScriptTypes as JsValue;
+scriptTypesCtor._types = scriptTypes as JsValue;
+scriptTypesCtor.push = ((JsValue type) => {
+    scriptTypes.push(type);
+}) as JsValue;

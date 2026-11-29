@@ -1,0 +1,9 @@
+{
+  "note": "Converted files that fail upstream tests in the merged package. scripts/test-upstream.mjs keeps them upstream in the redirect until their lane fixes them (--no-hold redirects them anyway). Each entry: lane, failing tests, round.",
+  "files": {
+    "src/framework/components/scrollbar/component.js": { "lane": "components", "round": 5, "fails": "scrollbar/component.test.mjs (15), scroll-view/component.test.mjs (14) when the four scroll files are redirected together: handle entity reads back null, track sizes 0" },
+    "src/framework/components/scrollbar/system.js": { "lane": "components", "round": 5, "fails": "see scrollbar/component.js" },
+    "src/framework/components/scroll-view/component.js": { "lane": "components", "round": 5, "fails": "see scrollbar/component.js" },
+    "src/framework/components/scroll-view/system.js": { "lane": "components", "round": 5, "fails": "see scrollbar/component.js" }
+  }
+}

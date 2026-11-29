@@ -1,0 +1,181 @@
+// Port of src/platform/graphics/uniform-buffer-format.js (playcanvas v2.24.3).
+// The 32-bit component counts are a flat table indexed by UniformType; arrays map to their *ARRAY
+// update type through one match.
+import { defAccessor } from "../host.lil";
+import { debugAssert, debugError } from "../core/debug.lil";
+import { UniformType, uniformTypeToName } from "../constants/graphics.lil";
+import { ScopeId } from "./scope-id.lil";
+import { ScopeSpace } from "./scope-space.lil";
+
+// Number of 32-bit components per UniformType, 0 where a uniform buffer cannot hold the type.
+int numComponentsOf(UniformType type) {
+  return match (type) {
+    UniformType.Float => 1, UniformType.Vec2 => 2, UniformType.Vec3 => 3, UniformType.Vec4 => 4,
+    UniformType.Int => 1, UniformType.Ivec2 => 2, UniformType.Ivec3 => 3, UniformType.Ivec4 => 4,
+    UniformType.Bool => 1, UniformType.Bvec2 => 2, UniformType.Bvec3 => 3, UniformType.Bvec4 => 4,
+    UniformType.Mat2 => 8, UniformType.Mat3 => 12, UniformType.Mat4 => 16,
+    UniformType.Uint => 1, UniformType.Uvec2 => 2, UniformType.Uvec3 => 3, UniformType.Uvec4 => 4,
+    _ => 0
+  };
+}
+
+// The update type of an array of `type`, or null when arrays of it are not supported.
+UniformType? arrayTypeOf(UniformType type) {
+  return match (type) {
+    UniformType.Float => UniformType.Floatarray, UniformType.Int => UniformType.Intarray,
+    UniformType.Uint => UniformType.Uintarray, UniformType.Bool => UniformType.Boolarray,
+    UniformType.Vec2 => UniformType.Vec2array, UniformType.Ivec2 => UniformType.Ivec2array,
+    UniformType.Uvec2 => UniformType.Uvec2array, UniformType.Bvec2 => UniformType.Bvec2array,
+    UniformType.Vec3 => UniformType.Vec3array, UniformType.Ivec3 => UniformType.Ivec3array,
+    UniformType.Uvec3 => UniformType.Uvec3array, UniformType.Bvec3 => UniformType.Bvec3array,
+    UniformType.Vec4 => UniformType.Vec4array, UniformType.Ivec4 => UniformType.Ivec4array,
+    UniformType.Uvec4 => UniformType.Uvec4array, UniformType.Bvec4 => UniformType.Bvec4array,
+    UniformType.Mat4 => UniformType.Mat4array,
+    _ => null
+  };
+}
+
+int roundUp(int value, int multiple) {
+  return ((value + multiple - 1) / multiple) * multiple;
+}
+
+export class UniformFormat {
+  string shortName = "";
+  string name = "";
+  int type = 0;
+  int numComponents = 0;
+  int updateType = 0;
+  bool invalid = false;
+  int count = 0;
+  int byteSize = 0;
+  // Index of the uniform in an array of 32-bit values (Float32Array and similar).
+  int offset = 0;
+  ScopeId? scopeId = null;
+
+  init(string name, int type, float count = 0.0) {
+    this.shortName = name;
+
+    // NaN (an array size the shader processor could not parse) is an invalid uniform
+    bool sized = count == count;
+    int n = if (sized) { count.toInt() } else { 0 };
+    this.name = if (n != 0) { name + "[0]" } else { name };
+    this.type = type;
+
+    UniformType? kind = UniformType.from(type);
+    this.numComponents = if (kind != null) { numComponentsOf(kind) } else { 0 };
+    debugAssert(this.numComponents != 0, "Unhandled uniform format " + type + " used for " + name);
+
+    this.updateType = type;
+    if (n > 0) {
+      UniformType? arrayType = if (kind != null) { arrayTypeOf(kind) } else { null };
+      if (arrayType != null) {
+        this.updateType = arrayType.abi;
+      } else {
+        debugError("Uniform array of type " + uniformTypeToName[type] + " is not supported when processing uniform '" + name + "'.");
+        this.invalid = true;
+      }
+    }
+
+    this.count = n;
+    debugAssert(sized, "Unsupported uniform: " + name + "[" + count + "]");
+    if (!sized) this.invalid = true;
+
+    // component size for arrays is aligned up to vec4
+    int componentSize = if (n != 0) { roundUp(this.numComponents, 4) } else { this.numComponents };
+    this.byteSize = if (n != 0) { componentSize * 4 * n } else { componentSize * 4 };
+    debugAssert(this.byteSize != 0, "Unknown byte size for uniform format " + type + " used for " + name);
+  }
+
+  // std140 rules: https://registry.khronos.org/OpenGL/specs/gl/glspec45.core.pdf#page=159
+  // A limited subset: arrays of structs are not supported.
+  void calculateOffset(int offset) {
+    // vec3 has the alignment of vec4, arrays are vec4 aligned
+    int alignment = if (this.count == 0 && this.byteSize <= 8) { this.byteSize } else { 16 };
+    this.offset = roundUp(offset, alignment) / 4;
+  }
+}
+export constructor UniformFormat;
+
+JsValue ufProto = (UniformFormat as JsValue).prototype;
+defAccessor(ufProto, "isArrayType", (this UniformFormat self) => self.count > 0);
+
+// Orders uniforms to minimize std140 padding: whole 16-byte rows first (vec4, matrices, arrays),
+// then each vec3 followed by a scalar completing its row, then vec2s and the remaining scalars.
+// Uniforms of the same kind keep their relative order.
+UniformFormat[] packUniforms(UniformFormat[] uniforms) {
+  UniformFormat[] packed = [];
+  UniformFormat[] vec3s = [];
+  UniformFormat[] vec2s = [];
+  UniformFormat[] scalars = [];
+  for (UniformFormat uniform of uniforms) {
+    int byteSize = uniform.byteSize;
+    if (uniform.count != 0 || byteSize >= 16) {
+      packed.push(uniform);
+    } else if (byteSize == 12) {
+      vec3s.push(uniform);
+    } else if (byteSize == 8) {
+      vec2s.push(uniform);
+    } else {
+      scalars.push(uniform);
+    }
+  }
+
+  int nextScalar = 0;
+  for (UniformFormat vec3 of vec3s) {
+    packed.push(vec3);
+    if (nextScalar < scalars.length) {
+      packed.push(scalars[nextScalar]);
+      nextScalar++;
+    }
+  }
+  for (UniformFormat vec2 of vec2s) packed.push(vec2);
+  for (; nextScalar < scalars.length; nextScalar++) packed.push(scalars[nextScalar]);
+  return packed;
+}
+
+export class UniformBufferFormat {
+  int byteSize = 0;
+  Map<string, UniformFormat> map = new Map<string, UniformFormat>();
+  // The names, types and array sizes of the uniforms in layout order; keys shader caches.
+  string key = "";
+  ScopeSpace scope;
+  UniformFormat[] uniforms;
+
+  init(JsValue graphicsDevice, UniformFormat[] uniforms, JsValue options = undefined) {
+    this.scope = graphicsDevice.scope as ScopeSpace;
+
+    bool pack = options !== undefined && options !== null && options.pack.truthy();
+    UniformFormat[] layout = if (pack) { packUniforms(uniforms) } else { uniforms };
+    this.uniforms = layout;
+
+    int offset = 0;
+    string key = "";
+    for (int i = 0; i < layout.length; i++) {
+      UniformFormat uniform = layout[i];
+      uniform.calculateOffset(offset);
+      offset = uniform.offset * 4 + uniform.byteSize;
+
+      uniform.scopeId = this.scope.resolve(uniform.name);
+
+      // an array is found by its scope name `name[0]` and by its declared name, which is what the
+      // shader processors look up
+      this.map.set(uniform.name, uniform);
+      if (uniform.count != 0) {
+        this.map.set(uniform.shortName, uniform);
+      }
+
+      if (i > 0) key += ",";
+      key += uniform.name + ":" + uniform.type + ":" + uniform.count;
+    }
+
+    this.byteSize = roundUp(offset, 16);
+    this.key = key;
+  }
+
+  // Public lookup: `undefined` for an unknown name, as upstream's Map read (native code reads `map`).
+  JsValue get(string name) {
+    UniformFormat? uniform = this.map.get(name);
+    return if (uniform == null) { undefined } else { uniform as JsValue };
+  }
+}
+export constructor UniformBufferFormat;

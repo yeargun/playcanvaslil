@@ -1,0 +1,120 @@
+// Port of src/platform/graphics/dynamic-buffers.js (playcanvas v2.24.3).
+// The base bump allocator over pooled GPU + staging buffer pairs. Upstream WebGPU subclasses it
+// (`createBuffer`, `submit`) and reads its pools and the used-buffer records by name, so those stay
+// upstream-shaped: the pools hold the backend's buffer objects and each used record is a plain
+// `{ gpuBuffer, stagingBuffer, offset, size }` object.
+import { defAccessor } from "../host.lil";
+import { debugAssert } from "../core/debug.lil";
+import { roundUp } from "../core/math/math.lil";
+
+export class DynamicBufferAllocation {
+  // the buffer whose storage views the allocation writes through, and the int32 offset into them
+  JsValue storageBuffer = undefined;
+  int storageOffset = 0;
+  // the buffer bound for rendering, and the byte offset in it
+  JsValue gpuBuffer = undefined;
+  int offset = 0;
+
+  init() {}
+}
+export constructor DynamicBufferAllocation;
+
+export sealed class DynamicBuffers {
+  JsValue device = null;
+  int bufferSize = 0;
+  int bufferAlignment = 0;
+  JsValue[]? gpuBuffers = null;
+  JsValue[]? stagingBuffers = null;
+  JsValue[]? usedBuffers = null;
+  JsValue activeBuffer = null;
+
+  init(JsValue device, int bufferSize, int bufferAlignment) {
+    this.device = device;
+    this.bufferSize = bufferSize;
+    this.bufferAlignment = bufferAlignment;
+    JsValue[] gpuBuffers = [];
+    JsValue[] stagingBuffers = [];
+    JsValue[] usedBuffers = [];
+    this.gpuBuffers = gpuBuffers;
+    this.stagingBuffers = stagingBuffers;
+    this.usedBuffers = usedBuffers;
+  }
+
+  virtual void destroy() {
+    JsValue device = this.device;
+    JsValue[]? gpuBuffers = this.gpuBuffers;
+    if (gpuBuffers != null) {
+      for (JsValue gpuBuffer of gpuBuffers) gpuBuffer.destroy(device);
+    }
+    this.gpuBuffers = null;
+
+    JsValue[]? stagingBuffers = this.stagingBuffers;
+    if (stagingBuffers != null) {
+      for (JsValue stagingBuffer of stagingBuffers) stagingBuffer.destroy(device);
+    }
+    this.stagingBuffers = null;
+
+    this.usedBuffers = null;
+    this.activeBuffer = null;
+  }
+
+  virtual void alloc(DynamicBufferAllocation allocation, int size) {
+    // an active buffer without enough space is done: schedule it for submit
+    if (this.activeBuffer.truthy()) {
+      int alignedStart = roundUp(this.activeBuffer.size as float, float(this.bufferAlignment)).toInt();
+      int space = this.bufferSize - alignedStart;
+      if (space < size) {
+        this.scheduleSubmit();
+      }
+    }
+
+    if (!this.activeBuffer.truthy()) {
+      // `createBuffer` is the backend subclass's (upstream WebgpuDynamicBuffers)
+      JsValue self = this as JsValue;
+      JsValue[]? gpuBuffers = this.gpuBuffers;
+      JsValue gpuBuffer = if (gpuBuffers != null && gpuBuffers.length > 0) { gpuBuffers.pop() as JsValue } else { undefined };
+      if (!gpuBuffer.truthy()) {
+        gpuBuffer = self.createBuffer(this.device, this.bufferSize, false);
+      }
+
+      JsValue[]? stagingBuffers = this.stagingBuffers;
+      JsValue stagingBuffer = if (stagingBuffers != null && stagingBuffers.length > 0) { stagingBuffers.pop() as JsValue } else { undefined };
+      if (!stagingBuffer.truthy()) {
+        stagingBuffer = self.createBuffer(this.device, this.bufferSize, true);
+      }
+
+      this.activeBuffer = object { gpuBuffer: gpuBuffer, stagingBuffer: stagingBuffer, offset: 0, size: 0 };
+    }
+
+    JsValue activeBuffer = this.activeBuffer;
+    int alignedStart = roundUp(activeBuffer.size as float, float(this.bufferAlignment)).toInt();
+    debugAssert(alignedStart + size <= this.bufferSize, "The allocation size of " + size + " is larger than the buffer size of " + this.bufferSize);
+
+    allocation.gpuBuffer = activeBuffer.gpuBuffer;
+    allocation.offset = alignedStart;
+    allocation.storageBuffer = activeBuffer.stagingBuffer;
+    allocation.storageOffset = alignedStart / 4;
+
+    activeBuffer.size = alignedStart + size;
+  }
+
+  void scheduleSubmit() {
+    JsValue[]? usedBuffers = this.usedBuffers;
+    if (this.activeBuffer.truthy() && usedBuffers != null) {
+      usedBuffers.push(this.activeBuffer);
+      this.activeBuffer = null;
+    }
+  }
+
+  virtual void submit() {
+    this.scheduleSubmit();
+  }
+}
+export constructor DynamicBuffers;
+
+int lengthOf(JsValue[]? list) {
+  return if (list == null) { 0 } else { list.length };
+}
+
+defAccessor((DynamicBuffers as JsValue).prototype, "bufferCount", (this DynamicBuffers self) =>
+  lengthOf(self.gpuBuffers) + lengthOf(self.usedBuffers) + (if (self.activeBuffer.truthy()) { 1 } else { 0 }));

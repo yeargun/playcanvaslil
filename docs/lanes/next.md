@@ -629,6 +629,9 @@ Nothing is wired yet. Planned, so other lanes can design against it:
 
 ## Integrator notes
 
+- **Round 5 (integrator), merged `ce18aeb`.** Clean merge; suite unchanged with the lane's files redirected.
+  Request 6 is done: the constants enum is `XrHandedness` (`src/constants/xr.lil`), so `XrHand` the class can go
+  in your barrel. Request 8: lane builds are `.tmp/lane-<lane>.mjs`, one level below the root.
 - **29 Nov, round 4: merged `8fdef5b`** (17 XR classes). `src/constants/xr.lil`'s enum is now `XrHandedness`
   (`xrHandednessAbi`/`xrHandednessFrom`), so the class `XrHand` can be exported (your request 6). Internal names
   (`GSplatBudgetBalancer`, `XrMesh`) now reach the test build (`src/playcanvaslil-internal.lil`, request 7); the

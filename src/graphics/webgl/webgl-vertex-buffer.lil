@@ -1,0 +1,120 @@
+// Port of src/platform/graphics/webgl/webgl-vertex-buffer.js (playcanvas v2.24.3).
+import { WebglBuffer } from "./webgl-buffer.lil";
+
+// A node of the vertex array cache for draws with several vertex buffers: the map of the first buffer's impl
+// is keyed by the second buffer's impl, whose entry's `next` map is keyed by the third, and so on.
+export class WebglVertexArrayEntry {
+  JsValue vao = null;
+  Map<WebglVertexBuffer, WebglVertexArrayEntry>? next = null;
+
+  init() {}
+}
+export constructor WebglVertexArrayEntry;
+
+void deleteEntries(JsValue gl, Map<WebglVertexBuffer, WebglVertexArrayEntry> map) {
+  for (WebglVertexBuffer buffer, WebglVertexArrayEntry entry of map) {
+    Set<Map<WebglVertexBuffer, WebglVertexArrayEntry>>? maps = buffer.vaoEntryMaps;
+    if (maps != null) {
+      maps.delete(map);
+    }
+    if (entry.vao.truthy()) {
+      gl.deleteVertexArray(entry.vao);
+    }
+    Map<WebglVertexBuffer, WebglVertexArrayEntry>? next = entry.next;
+    if (next != null) {
+      deleteEntries(gl, next);
+    }
+  }
+  map.clear();
+}
+
+export class WebglVertexBuffer extends WebglBuffer {
+  // vertex array object for draws using only this vertex buffer
+  JsValue vao = null;
+  // draws using this buffer first, keyed by the following buffers
+  Map<WebglVertexBuffer, WebglVertexArrayEntry>? vaoEntries = null;
+  // the maps of other buffers' entries in which this buffer is a key
+  Set<Map<WebglVertexBuffer, WebglVertexArrayEntry>>? vaoEntryMaps = null;
+
+  init(JsValue vertexBuffer = undefined, JsValue format = undefined) {
+    super();
+  }
+
+  override void destroy(JsValue device) {
+    // the device must not keep a deleted vertex array bound
+    device.unbindVertexArray();
+    this.deleteVertexArrays(device.gl);
+    super.destroy(device);
+  }
+
+  override void loseContext() {
+    super.loseContext();
+    this.vao = null;
+    this.vaoEntries = null;
+    this.vaoEntryMaps = null;
+  }
+
+  void unlock(JsValue vertexBuffer, JsValue byteOffset = undefined, JsValue byteLength = undefined) {
+    JsValue device = vertexBuffer.device;
+    this.unlockBuffer(device, vertexBuffer.usage as int, device.gl.ARRAY_BUFFER as int, vertexBuffer.storage, byteOffset, byteLength);
+  }
+
+  WebglVertexArrayEntry? getVertexArrayEntry(JsValue vertexBuffers) {
+    Map<WebglVertexBuffer, WebglVertexArrayEntry> map = this.vaoEntries ?? new Map<WebglVertexBuffer, WebglVertexArrayEntry>();
+    this.vaoEntries = map;
+    WebglVertexArrayEntry? entry = null;
+    int count = vertexBuffers["length"] as int;
+    for (int i = 1; i < count; i++) {
+      if (entry != null) {
+        Map<WebglVertexBuffer, WebglVertexArrayEntry> next = entry.next ?? new Map<WebglVertexBuffer, WebglVertexArrayEntry>();
+        entry.next = next;
+        map = next;
+      }
+      WebglVertexBuffer buffer = vertexBuffers[i].impl as WebglVertexBuffer;
+      entry = map.get(buffer);
+      if (entry == null) {
+        WebglVertexArrayEntry created = new WebglVertexArrayEntry();
+        map.set(buffer, created);
+        Set<Map<WebglVertexBuffer, WebglVertexArrayEntry>> maps = buffer.vaoEntryMaps ?? new Set<Map<WebglVertexBuffer, WebglVertexArrayEntry>>();
+        buffer.vaoEntryMaps = maps;
+        maps.add(map);
+        entry = created;
+      }
+    }
+    return entry;
+  }
+
+  void deleteVertexArrays(JsValue gl) {
+    if (this.vao.truthy()) {
+      gl.deleteVertexArray(this.vao);
+      this.vao = null;
+    }
+
+    // draws using this buffer first
+    Map<WebglVertexBuffer, WebglVertexArrayEntry>? entries = this.vaoEntries;
+    if (entries != null) {
+      deleteEntries(gl, entries);
+      this.vaoEntries = null;
+    }
+
+    // draws using this buffer after others, cached on those
+    Set<Map<WebglVertexBuffer, WebglVertexArrayEntry>>? maps = this.vaoEntryMaps;
+    if (maps != null) {
+      for (Map<WebglVertexBuffer, WebglVertexArrayEntry> map of maps) {
+        WebglVertexArrayEntry? entry = map.get(this);
+        if (entry != null) {
+          map.delete(this);
+          if (entry.vao.truthy()) {
+            gl.deleteVertexArray(entry.vao);
+          }
+          Map<WebglVertexBuffer, WebglVertexArrayEntry>? next = entry.next;
+          if (next != null) {
+            deleteEntries(gl, next);
+          }
+        }
+      }
+      this.vaoEntryMaps = null;
+    }
+  }
+}
+export constructor WebglVertexBuffer;
