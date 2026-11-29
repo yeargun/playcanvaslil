@@ -1,0 +1,703 @@
+// Port of upstream scene/materials/material.js.
+import { Object, defAccessor } from "../host";
+import { Debug } from "../core/debug";
+import {
+  BLENDMODE_ZERO, BLENDMODE_ONE, BLENDMODE_SRC_COLOR,
+  BLENDMODE_DST_COLOR, BLENDMODE_ONE_MINUS_DST_COLOR, BLENDMODE_SRC_ALPHA,
+  BLENDMODE_ONE_MINUS_SRC_ALPHA,
+  BLENDEQUATION_ADD, BLENDEQUATION_REVERSE_SUBTRACT,
+  BLENDEQUATION_MIN, BLENDEQUATION_MAX,
+  CULLFACE_BACK, SHADERLANGUAGE_GLSL, FRONTFACE_CCW
+} from "../constants/graphics";
+import {
+  BLEND_ADDITIVE, BLEND_NORMAL, BLEND_NONE, BLEND_PREMULTIPLIED,
+  BLEND_MULTIPLICATIVE, BLEND_ADDITIVEALPHA, BLEND_MULTIPLICATIVE2X, BLEND_SCREEN,
+  BLEND_MIN, BLEND_MAX, BLEND_SUBTRACTIVE
+} from "../constants/scene";
+import { BlendState, DepthState, BindGroup, UniformBuffer, isViewTexture } from "./upstream";
+import { getMaterialLayout, MaterialUniformBufferLayout } from "./material-uniform-buffer-layout";
+import { MaterialProperty } from "./material-property";
+import {
+  getUnappliedMaterialProperties, initMaterialDebug, recordMaterialChange, warnUnappliedMaterialProperties
+} from "./material-debug";
+import { getDefaultMaterial } from "./default-material";
+import { ShaderChunks } from "./shader-chunks";
+import { sortNames } from "./sort";
+
+// Flat blend mode tables indexed by BLEND_* (0..10): src, dst, op, alphaSrc (-1 = same as src).
+Int8Array blendSrc = new Int8Array(11);
+Int8Array blendDst = new Int8Array(11);
+Int8Array blendOp = new Int8Array(11);
+Int8Array blendAlphaSrc = new Int8Array(11);
+
+void initBlendTable() {
+  for (int i = 0; i < 11; i++) blendAlphaSrc[i] = -1;
+  // BLEND_SUBTRACTIVE = 0
+  blendSrc[BLEND_SUBTRACTIVE] = BLENDMODE_ONE; blendDst[BLEND_SUBTRACTIVE] = BLENDMODE_ONE; blendOp[BLEND_SUBTRACTIVE] = BLENDEQUATION_REVERSE_SUBTRACT;
+  // BLEND_ADDITIVE = 1
+  blendSrc[BLEND_ADDITIVE] = BLENDMODE_ONE; blendDst[BLEND_ADDITIVE] = BLENDMODE_ONE; blendOp[BLEND_ADDITIVE] = BLENDEQUATION_ADD;
+  // BLEND_NORMAL = 2
+  blendSrc[BLEND_NORMAL] = BLENDMODE_SRC_ALPHA; blendDst[BLEND_NORMAL] = BLENDMODE_ONE_MINUS_SRC_ALPHA; blendOp[BLEND_NORMAL] = BLENDEQUATION_ADD; blendAlphaSrc[BLEND_NORMAL] = BLENDMODE_ONE;
+  // BLEND_NONE = 3
+  blendSrc[BLEND_NONE] = BLENDMODE_ONE; blendDst[BLEND_NONE] = BLENDMODE_ZERO; blendOp[BLEND_NONE] = BLENDEQUATION_ADD;
+  // BLEND_PREMULTIPLIED = 4
+  blendSrc[BLEND_PREMULTIPLIED] = BLENDMODE_ONE; blendDst[BLEND_PREMULTIPLIED] = BLENDMODE_ONE_MINUS_SRC_ALPHA; blendOp[BLEND_PREMULTIPLIED] = BLENDEQUATION_ADD;
+  // BLEND_MULTIPLICATIVE = 5
+  blendSrc[BLEND_MULTIPLICATIVE] = BLENDMODE_DST_COLOR; blendDst[BLEND_MULTIPLICATIVE] = BLENDMODE_ZERO; blendOp[BLEND_MULTIPLICATIVE] = BLENDEQUATION_ADD;
+  // BLEND_ADDITIVEALPHA = 6
+  blendSrc[BLEND_ADDITIVEALPHA] = BLENDMODE_SRC_ALPHA; blendDst[BLEND_ADDITIVEALPHA] = BLENDMODE_ONE; blendOp[BLEND_ADDITIVEALPHA] = BLENDEQUATION_ADD;
+  // BLEND_MULTIPLICATIVE2X = 7
+  blendSrc[BLEND_MULTIPLICATIVE2X] = BLENDMODE_DST_COLOR; blendDst[BLEND_MULTIPLICATIVE2X] = BLENDMODE_SRC_COLOR; blendOp[BLEND_MULTIPLICATIVE2X] = BLENDEQUATION_ADD;
+  // BLEND_SCREEN = 8
+  blendSrc[BLEND_SCREEN] = BLENDMODE_ONE_MINUS_DST_COLOR; blendDst[BLEND_SCREEN] = BLENDMODE_ONE; blendOp[BLEND_SCREEN] = BLENDEQUATION_ADD;
+  // BLEND_MIN = 9
+  blendSrc[BLEND_MIN] = BLENDMODE_ONE; blendDst[BLEND_MIN] = BLENDMODE_ONE; blendOp[BLEND_MIN] = BLENDEQUATION_MIN;
+  // BLEND_MAX = 10
+  blendSrc[BLEND_MAX] = BLENDMODE_ONE; blendDst[BLEND_MAX] = BLENDMODE_ONE; blendOp[BLEND_MAX] = BLENDEQUATION_MAX;
+}
+initBlendTable();
+
+int nextMaterialId = 0;
+
+debug void debugInitMaterial(Material m) {
+  initMaterialDebug(m as JsValue);
+}
+
+debug void debugRecordChange(Material m) {
+  recordMaterialChange(m as JsValue);
+}
+
+debug void debugWarnUnapplied(Material m) {
+  JsValue mj = m as JsValue;
+  if (!bool(mj._debugWarnedUnapplied)) {
+    string[] names = getUnappliedMaterialProperties(mj);
+    if (names.length > 0) {
+      mj._debugWarnedUnapplied = true;
+      warnUnappliedMaterialProperties(mj, names);
+    }
+  }
+}
+
+debug void debugResetWarned(Material m) {
+  (m as JsValue)._debugWarnedUnapplied = false;
+}
+
+debug void debugWarnSetParamSimple(Material m, string name, JsValue data) {
+  if (data === undefined) {
+    (Debug as JsValue).warnOnce(`Material#setParameter: Attempting to set undefined data for parameter "${name}", this is likely not expected.`, m);
+  }
+}
+
+debug void debugWarnSetParam(Material m, string name) {
+  if (bool((m as JsValue).getUniformBufferProperty(name))) {
+    (Debug as JsValue).warnOnce(`Material#setParameter: '${name}' is the uniform of a typed material property, stored in the material uniform buffer, and is ignored as a parameter. Set the material property instead.`, m);
+  }
+  if (m._usesViewTextures && isViewTexture(name)) {
+    (Debug as JsValue).warnOnce(`Material#setParameter: '${name}' is a texture the renderer supplies once per pass, and a value set per material is ignored on WebGPU.`, m);
+  }
+}
+
+// Sealed with virtual override points: LilScript subclasses (ShaderMaterial, LitMaterial) and JS subclasses
+// (StandardMaterial, user materials) replace these, everything else dispatches statically.
+export sealed class Material {
+  Set<JsValue> meshInstances = new Set<JsValue>();
+  string name = "Untitled";
+  string userId = "";
+  int id;
+  Map<JsValue, JsValue> variants = new Map<JsValue, JsValue>();
+  Map<string, JsValue> defines = new Map<string, JsValue>();
+  bool _definesDirty = false;
+  string? _definesKey = null;
+  JsValue parameters = object {};
+  float _alphaTest = 0.0;
+  bool alphaToCoverage = false;
+  JsValue _blendState;
+  JsValue _sceneTexturesWrite = undefined;
+  JsValue _depthState;
+  int cull = CULLFACE_BACK;
+  int frontFace = FRONTFACE_CCW;
+  JsValue stencilFront = null;
+  JsValue stencilBack = null;
+  ShaderChunks? _shaderChunks = null;
+  JsValue _oldChunks = object {};
+  bool _dirtyShader = true;
+  bool _usesViewTextures = false;
+  int _shaderVersion = 0;
+  JsValue _scene = null;
+  int _updateVersion = 0;
+  int _preparedVersion = -1;
+  Set<JsValue>? _modifiedProperties = null;
+  Map<JsValue, JsValue>? _mutableProperties = null;
+  JsValue _uniformBuffer = null;
+  JsValue _uniformBufferBindGroup = null;
+  MaterialUniformBufferLayout? _layout = null;
+  int _textureAssignmentVersion = 0;
+  int _resolvedTextureVersion = -1;
+  int _uniformDataVersion = 0;
+  int _uniformUploadedVersion = -1;
+  int _layoutVersion = 0;
+  bool _layoutDirty = false;
+
+  init() {
+    this.id = nextMaterialId++;
+    this._blendState = new BlendState();
+    this._depthState = new DepthState();
+    if ((this as JsValue).constructor === (Material as JsValue)) {
+      (Debug as JsValue).error("Material class cannot be instantiated, use ShaderMaterial instead");
+    }
+    debugInitMaterial(this);
+  }
+
+  ShaderChunks _ensureShaderChunks() {
+    ShaderChunks? existing = this._shaderChunks;
+    if (existing != null) return existing;
+    ShaderChunks created = new ShaderChunks();
+    this._shaderChunks = created;
+    return created;
+  }
+
+  JsValue getShaderChunks(string shaderLanguage = SHADERLANGUAGE_GLSL) {
+    ShaderChunks chunks = this._ensureShaderChunks();
+    return if (shaderLanguage == SHADERLANGUAGE_GLSL) { chunks.glsl } else { chunks.wgsl };
+  }
+
+  virtual JsValue getUniformBufferProperty(string name) {
+    return null;
+  }
+
+  JsValue getTextureDescriptors(JsValue device) {
+    if (bool(device.usesMeshBindGroups)) return (this as JsValue).textureDescriptors;
+    return [] as JsValue;
+  }
+
+  int getTextureSlot(string name) {
+    JsValue bg = this._uniformBufferBindGroup;
+    if (!bool(bg)) return -1;
+    JsValue slot = bg.format.textureFormatsMap.get(name);
+    return if (slot === undefined) { -1 } else { slot as int };
+  }
+
+  void _markLayoutDirty() {
+    this._layoutDirty = true;
+  }
+
+  void _updateTransparency() {
+    bool tr = bool(this._blendState.blend);
+    (this.meshInstances as JsValue).forEach((JsValue meshInstance) => {
+      meshInstance.transparent = tr;
+    });
+  }
+
+  virtual Material copy(JsValue source) {
+    return materialCopy(this, source);
+  }
+
+  JsValue clone() {
+    JsValue cstr = (this as JsValue).constructor;
+    return new cstr().copy(this);
+  }
+
+  void _updateMeshInstanceKeys() {
+    (this.meshInstances as JsValue).forEach((JsValue meshInstance) => {
+      meshInstance.updateKey();
+    });
+  }
+
+  void _clearVariantsIfDirty() {
+    if (this._dirtyShader) {
+      this.clearVariants();
+      this._dirtyShader = false;
+    }
+  }
+
+  virtual void updateUniforms(JsValue device, JsValue scene) {
+    this._clearVariantsIfDirty();
+  }
+
+  void _markPropertyModified(JsValue property) {
+    Set<JsValue> mod = this._modifiedProperties ?? new Set<JsValue>();
+    this._modifiedProperties = mod;
+    mod.add(property);
+    debugRecordChange(this);
+  }
+
+  void _markPropertyMutable(JsValue property, JsValue value) {
+    Map<JsValue, JsValue> mut = this._mutableProperties ?? new Map<JsValue, JsValue>();
+    this._mutableProperties = mut;
+    if (!mut.has(property)) {
+      mut.set(property, value.clone());
+    }
+    debugRecordChange(this);
+  }
+
+  void _updateProperties() {
+    Map<JsValue, JsValue>? mutable = this._mutableProperties;
+    if (mutable != null) {
+      JsValue selfJs = this as JsValue;
+      (mutable as JsValue).forEach((JsValue snapshot, JsValue property) => {
+        JsValue value = selfJs[property.backingName];
+        if (!bool(snapshot.equals(value))) {
+          snapshot.copy(value);
+          this._markPropertyModified(property);
+        }
+      });
+    }
+
+    Set<JsValue>? modified = this._modifiedProperties;
+    JsValue uniformBuffer = this._uniformBuffer;
+    if (modified != null && ((modified as JsValue).size as int) > 0 && bool(uniformBuffer)) {
+      JsValue storage = uniformBuffer.storageFloat32;
+      JsValue format = uniformBuffer.format;
+      JsValue selfJs = this as JsValue;
+      (modified as JsValue).forEach((JsValue property) => {
+        JsValue uniform = format.get(property.uniformName);
+        if (bool(uniform)) {
+          property.convert(selfJs[property.backingName], storage, uniform.offset, this);
+        }
+      });
+      modified.clear();
+      this._uniformDataVersion++;
+    }
+  }
+
+  void _prepareUniformBuffer(JsValue device) {
+    JsValue properties = (this as JsValue).propertyDescriptors;
+    if (!bool(properties)) return;
+
+    if (this._resolvedTextureVersion != this._textureAssignmentVersion) {
+      this._resolvedTextureVersion = this._textureAssignmentVersion;
+      this._layoutDirty = true;
+    }
+
+    JsValue uniformBuffer = this._uniformBuffer;
+    if (!bool(uniformBuffer) || this._layoutDirty) {
+      this._layoutDirty = false;
+      MaterialUniformBufferLayout layout = getMaterialLayout(device, properties as MaterialProperty[], (this as JsValue).getTextureDescriptors(device));
+      this._layout = layout;
+
+      JsValue curBg = this._uniformBufferBindGroup;
+      bool slotsChanged = bool(curBg) && curBg.format !== layout.bindGroupFormat;
+
+      bool ubMismatch = !bool(uniformBuffer) || uniformBuffer.format !== layout.uniformBufferFormat;
+      bool bgMismatch = !bool(curBg) || curBg.format !== layout.bindGroupFormat;
+      if (ubMismatch || bgMismatch) {
+        if (bool(curBg)) curBg.destroy();
+        if (bool(uniformBuffer)) uniformBuffer.destroy();
+
+        uniformBuffer = new UniformBuffer(device, layout.uniformBufferFormat, true);
+        this._uniformBuffer = uniformBuffer;
+        this._uniformBufferBindGroup = new BindGroup(device, layout.bindGroupFormat, uniformBuffer);
+
+        this._layoutVersion++;
+
+        Set<JsValue> mod = this._modifiedProperties ?? new Set<JsValue>();
+        this._modifiedProperties = mod;
+        float pLen = properties.length;
+        for (int i = 0; i < pLen; i++) {
+          mod.add(properties[i]);
+        }
+        this._updateProperties();
+        this._uniformUploadedVersion = -1;
+
+        if (slotsChanged) {
+          this.clearVariants();
+        }
+      }
+    }
+
+    if (this._uniformUploadedVersion != this._uniformDataVersion) {
+      uniformBuffer.upload();
+      this._uniformUploadedVersion = this._uniformDataVersion;
+    }
+
+    MaterialUniformBufferLayout? layoutOpt = this._layout;
+    if (layoutOpt != null) {
+      JsValue textures = layoutOpt.textures;
+      float tLen = textures.length;
+      JsValue selfJs = this as JsValue;
+      JsValue bg = this._uniformBufferBindGroup;
+      for (int i = 0; i < tLen; i++) {
+        JsValue tex = selfJs[textures[i].mapName];
+        bg.setTextureAt(i, if (tex == null) { device.builtInTextures.white } else { tex });
+      }
+      bg.commit();
+    }
+  }
+
+  void prepareForRender(JsValue device, JsValue scene) {
+    int version = this._updateVersion;
+    if (this._preparedVersion != version) {
+      (this as JsValue).updateUniforms(device, scene);
+      this._preparedVersion = version;
+    }
+    this._prepareUniformBuffer(device);
+    debugWarnUnapplied(this);
+  }
+
+  virtual JsValue getShaderVariant(JsValue params) {
+    (Debug as JsValue).assert(false, "Not implemented");
+    return undefined;
+  }
+
+  virtual void update() {
+    materialUpdate(this);
+  }
+
+  void clearParameters() {
+    this.parameters = object {};
+  }
+
+  JsValue getParameters() {
+    return this.parameters;
+  }
+
+  void clearVariants() {
+    this.variants.clear();
+    (this.meshInstances as JsValue).forEach((JsValue meshInstance) => {
+      meshInstance.clearShaders();
+    });
+  }
+
+  JsValue getParameter(string name) {
+    return this.parameters[name];
+  }
+
+  void _setParameterSimple(string name, JsValue data) {
+    debugWarnSetParamSimple(this, name, data);
+    JsValue param = this.parameters[name];
+    if (bool(param)) {
+      param.data = data;
+    } else {
+      this.parameters[name] = object {
+        scopeId: null,
+        data: data
+      };
+    }
+  }
+
+  void setParameter(JsValue name, JsValue data = undefined) {
+    if (data === undefined && typeof name === "object") {
+      JsValue uniformObject = name;
+      if (bool(uniformObject["length"])) {
+        float len = uniformObject.length;
+        for (int i = 0; i < len; i++) {
+          this.setParameter(uniformObject[i]);
+        }
+        return;
+      }
+      name = uniformObject.name;
+      data = uniformObject.value;
+    }
+    string key = name as string;
+    debugWarnSetParam(this, key);
+    this._setParameterSimple(key, data);
+  }
+
+  void deleteParameter(string name) {
+    if (bool(this.parameters[name])) {
+      delete this.parameters[name];
+    }
+  }
+
+  void setParameters(JsValue device, JsValue restore = undefined) {
+    JsValue parameters = this.parameters;
+    if (bool(restore)) {
+      float len = restore.length;
+      for (int i = 0; i < len; i++) {
+        string rName = restore[i].name as string;
+        JsValue parameter = parameters[rName];
+        if (bool(parameter)) {
+          this._setScopeParameter(device, parameter, rName);
+        }
+      }
+    } else {
+      for (string paramName in parameters) {
+        this._setScopeParameter(device, parameters[paramName], paramName);
+      }
+    }
+  }
+
+  void _setScopeParameter(JsValue device, JsValue parameter, string name) {
+    if (!bool(parameter.scopeId)) {
+      parameter.scopeId = device.scope.resolve(name);
+    }
+    parameter.scopeId.setValue(parameter.data);
+  }
+
+  void setDefine(string name, JsValue value) {
+    bool modified = false;
+    Map<string, JsValue> defs = this.defines;
+    if (value !== undefined && value !== false) {
+      modified = !defs.has(name) || defs.get(name) !== value;
+      defs.set(name, value);
+    } else {
+      modified = defs.has(name);
+      defs.delete(name);
+    }
+    if (modified) {
+      this._definesDirty = true;
+      this._definesKey = null;
+    }
+  }
+
+  bool getDefine(string name) {
+    return this.defines.has(name);
+  }
+
+  virtual void destroy() {
+    materialDestroy(this);
+  }
+
+  void addMeshInstanceRef(JsValue meshInstance) {
+    this.meshInstances.add(meshInstance);
+  }
+
+  void removeMeshInstanceRef(JsValue meshInstance) {
+    this.meshInstances.delete(meshInstance);
+  }
+}
+export constructor Material;
+
+export Material materialCopy(Material dst, JsValue source) {
+  dst.name = source.name as string;
+  (dst as JsValue).alphaTest = source.alphaTest;
+  dst.alphaToCoverage = bool(source.alphaToCoverage);
+  dst._blendState.copy(source._blendState);
+  dst._depthState.copy(source._depthState);
+  dst._sceneTexturesWrite = source._sceneTexturesWrite;
+  dst.cull = source.cull as int;
+  dst.frontFace = source.frontFace as int;
+
+  JsValue sf = source.stencilFront;
+  dst.stencilFront = if (bool(sf)) { sf.clone() } else { undefined };
+  JsValue sb = source.stencilBack;
+  if (bool(sb)) {
+    dst.stencilBack = if (sf === sb) { dst.stencilFront } else { sb.clone() };
+  }
+
+  dst.clearParameters();
+  JsValue srcParams = source.parameters;
+  for (string name in srcParams) {
+    if (bool(srcParams.hasOwnProperty(name))) {
+      dst._setParameterSimple(name, srcParams[name].data);
+    }
+  }
+
+  dst.defines.clear();
+  source.defines.forEach((JsValue value, string key) => {
+    dst.defines.set(key, value);
+  });
+  dst._definesKey = null;
+
+  if (bool(source.hasShaderChunks)) {
+    ShaderChunks sc = new ShaderChunks();
+    sc.copy(source._shaderChunks as ShaderChunks);
+    dst._shaderChunks = sc;
+  } else {
+    dst._shaderChunks = null;
+  }
+  return dst;
+}
+
+export void materialUpdate(Material self) {
+  JsValue oldChunks = self._oldChunks;
+  string[] oldKeys = Object.keys(oldChunks) as string[];
+  if (oldKeys.length > 0) {
+    ShaderChunks sc = self._ensureShaderChunks();
+    for (int i = 0; i < oldKeys.length; i++) {
+      string k = oldKeys[i];
+      sc.glsl.set(k, oldChunks[k]);
+      delete oldChunks[k];
+    }
+  }
+
+  ShaderChunks? scOpt = self._shaderChunks;
+  if (self._definesDirty || (scOpt != null && bool(scOpt.isDirty()))) {
+    self._definesDirty = false;
+    if (scOpt != null) scOpt.resetDirty();
+    self._dirtyShader = true;
+  }
+
+  self._clearVariantsIfDirty();
+  self._updateProperties();
+  self._updateVersion++;
+  debugResetWarned(self);
+}
+
+export void materialDestroy(Material self) {
+  self.variants.clear();
+  if (bool(self._uniformBufferBindGroup)) self._uniformBufferBindGroup.destroy();
+  self._uniformBufferBindGroup = null;
+  if (bool(self._uniformBuffer)) self._uniformBuffer.destroy();
+  self._uniformBuffer = null;
+
+  (self.meshInstances as JsValue).forEach((JsValue meshInstance) => {
+    meshInstance.clearShaders();
+    meshInstance._material = null;
+    if (bool(meshInstance.mesh)) {
+      JsValue defaultMaterial = getDefaultMaterial(meshInstance.mesh.device);
+      if ((self as JsValue) !== defaultMaterial) {
+        meshInstance.material = defaultMaterial;
+      }
+    } else {
+      (Debug as JsValue).warn("Material: MeshInstance.mesh is null, default material cannot be assigned to the MeshInstance");
+    }
+  });
+  self.meshInstances.clear();
+}
+
+string computeDefinesKey(Material self) {
+  string? existing = self._definesKey;
+  if (existing != null) return existing;
+  string[] keys = [];
+  (self.defines as JsValue).forEach((JsValue _v, string k) => {
+    keys.push(k);
+  });
+  sortNames(keys);
+  string out = "";
+  for (int i = 0; i < keys.length; i++) {
+    if (i > 0) out += ",";
+    string k = keys[i];
+    JsValue v = (self.defines as JsValue).get(k);
+    out += `${k}=${v}`;
+  }
+  self._definesKey = out;
+  return out;
+}
+
+void setBlendType(Material self, int type) {
+  JsValue bs = self._blendState;
+  bool wasDualSource = bool(bs.usesDualSourceBlending);
+  int src = blendSrc[type];
+  int dst = blendDst[type];
+  int op = blendOp[type];
+  int aSrc = blendAlphaSrc[type];
+  if (aSrc < 0) aSrc = src;
+  bs.setColorBlend(op, src, dst);
+  bs.setAlphaBlend(op, aSrc, dst);
+  bool blend = type != BLEND_NONE;
+  if (bool(bs.blend) != blend) {
+    bs.blend = blend;
+    self._updateTransparency();
+  }
+  self._updateMeshInstanceKeys();
+  if (wasDualSource != bool(bs.usesDualSourceBlending)) {
+    self.clearVariants();
+  }
+}
+
+int getBlendType(Material self) {
+  JsValue bs = self._blendState;
+  if (!bool(bs.blend)) return BLEND_NONE;
+  int colorOp = bs.colorOp as int;
+  int colorSrc = bs.colorSrcFactor as int;
+  int colorDst = bs.colorDstFactor as int;
+  int alphaOp = bs.alphaOp as int;
+  int alphaSrc = bs.alphaSrcFactor as int;
+  int alphaDst = bs.alphaDstFactor as int;
+  for (int i = 0; i < 11; i++) {
+    int s = blendSrc[i];
+    int d = blendDst[i];
+    int o = blendOp[i];
+    if (s == colorSrc && d == colorDst && o == colorOp &&
+        s == alphaSrc && d == alphaDst && o == alphaOp) {
+      return i;
+    }
+  }
+  return BLEND_NORMAL;
+}
+
+void installMaterialAccessors() {
+  JsValue proto = (Material as JsValue).prototype;
+  defAccessor(proto, "flatShading",
+    (this Material self) => self.defines.has("FLAT_SHADING"),
+    (this Material self, JsValue v) => self.setDefine("FLAT_SHADING", v));
+  Object.defineProperty(proto, "hasShaderChunks", object { get: (this Material self) => self._shaderChunks != null, configurable: true });
+  Object.defineProperty(proto, "shaderChunks", object { get: (this Material self) => self._ensureShaderChunks(), configurable: true });
+  defAccessor(proto, "shaderChunksVersion",
+    (this Material self) => self._ensureShaderChunks().version,
+    (this Material self, string v) => { self._ensureShaderChunks().version = v; });
+  defAccessor(proto, "chunks",
+    (this Material self) => {
+      (Debug as JsValue).deprecated("Material.chunks has been removed, please use Material.getShaderChunks instead. For example: material.getShaderChunks(SHADERLANGUAGE_GLSL).set(\"chunkName\", \"chunkCode\")");
+      Object.assign(self._oldChunks, Object.fromEntries(self._ensureShaderChunks().glsl));
+      return self._oldChunks;
+    },
+    (this Material self, JsValue v) => {
+      (Debug as JsValue).deprecated("Material.chunks has been removed, please use Material.getShaderChunks instead. For example: material.getShaderChunks(SHADERLANGUAGE_GLSL).set(\"chunkName\", \"chunkCode\")");
+      self._oldChunks = v;
+    });
+  defAccessor(proto, "alphaTest",
+    (this Material self) => self._alphaTest,
+    (this Material self, float v) => { self._alphaTest = v; });
+  defAccessor(proto, "depthBias",
+    (this Material self) => self._depthState.depthBias,
+    (this Material self, float v) => { self._depthState.depthBias = v; });
+  defAccessor(proto, "slopeDepthBias",
+    (this Material self) => self._depthState.depthBiasSlope,
+    (this Material self, float v) => { self._depthState.depthBiasSlope = v; });
+  Object.defineProperty(proto, "updateVersion", object { get: (this Material self) => self._updateVersion, configurable: true });
+  Object.defineProperty(proto, "propertyDescriptors", object { get: (this Material self) => null, configurable: true });
+  Object.defineProperty(proto, "textureDescriptors", object { get: (this Material self) => [] as JsValue, configurable: true });
+  Object.defineProperty(proto, "layoutVersion", object { get: (this Material self) => self._layoutVersion, configurable: true });
+  Object.defineProperty(proto, "uniformBufferBindGroup", object { get: (this Material self) => self._uniformBufferBindGroup, configurable: true });
+  Object.defineProperty(proto, "uniformBuffer", object { get: (this Material self) => self._uniformBuffer, configurable: true });
+  Object.defineProperty(proto, "uniformDataVersion", object { get: (this Material self) => self._uniformDataVersion, configurable: true });
+  Object.defineProperty(proto, "dirty", object {
+    get: (this Material self) => {
+      (Debug as JsValue).removed("Material#dirty has been removed. Call Material#update() after modifying material properties.");
+      return undefined;
+    },
+    configurable: true
+  });
+  defAccessor(proto, "redWrite",
+    (this Material self) => self._blendState.redWrite,
+    (this Material self, bool v) => { self._blendState.redWrite = v; });
+  defAccessor(proto, "greenWrite",
+    (this Material self) => self._blendState.greenWrite,
+    (this Material self, bool v) => { self._blendState.greenWrite = v; });
+  defAccessor(proto, "blueWrite",
+    (this Material self) => self._blendState.blueWrite,
+    (this Material self, bool v) => { self._blendState.blueWrite = v; });
+  defAccessor(proto, "alphaWrite",
+    (this Material self) => self._blendState.alphaWrite,
+    (this Material self, bool v) => { self._blendState.alphaWrite = v; });
+  Object.defineProperty(proto, "transparent", object { get: (this Material self) => self._blendState.blend, configurable: true });
+  defAccessor(proto, "sceneTexturesWrite",
+    (this Material self) => if (self._sceneTexturesWrite == null) { !bool(self._blendState.blend) } else { bool(self._sceneTexturesWrite) },
+    (this Material self, JsValue v) => { self._sceneTexturesWrite = v; });
+  defAccessor(proto, "blendState",
+    (this Material self) => self._blendState,
+    (this Material self, JsValue v) => {
+      bool wasDual = bool(self._blendState.usesDualSourceBlending);
+      self._blendState.copy(v);
+      self._updateTransparency();
+      if (wasDual != bool(self._blendState.usesDualSourceBlending)) self.clearVariants();
+    });
+  defAccessor(proto, "blendType",
+    (this Material self) => getBlendType(self),
+    (this Material self, int type) => setBlendType(self, type));
+  defAccessor(proto, "depthState",
+    (this Material self) => self._depthState,
+    (this Material self, JsValue v) => { self._depthState.copy(v); });
+  defAccessor(proto, "depthTest",
+    (this Material self) => self._depthState.test,
+    (this Material self, bool v) => { self._depthState.test = v; });
+  defAccessor(proto, "depthFunc",
+    (this Material self) => self._depthState.func,
+    (this Material self, int v) => { self._depthState.func = v; });
+  defAccessor(proto, "depthWrite",
+    (this Material self) => self._depthState.write,
+    (this Material self, bool v) => { self._depthState.write = v; });
+  Object.defineProperty(proto, "definesKey", object { get: (this Material self) => computeDefinesKey(self), configurable: true });
+  defAccessor(proto, "shader",
+    (this Material self) => { (Debug as JsValue).removed("Material#shader was removed. Use ShaderMaterial instead."); return null; },
+    (this Material self, JsValue _v) => { (Debug as JsValue).removed("Material#shader was removed. Use ShaderMaterial instead."); });
+  defAccessor(proto, "blend",
+    (this Material self) => self._blendState.blend,
+    (this Material self, bool v) => {
+      (Debug as JsValue).deprecated("Material#blend is deprecated, use Material.blendState.");
+      self._blendState.blend = v;
+    });
+}
+installMaterialAccessors();

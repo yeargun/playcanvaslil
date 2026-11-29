@@ -23,6 +23,8 @@ const effortArg = process.argv.indexOf('--effort');
 const profile = effortArg > 0 ? ['--effort', process.argv[effortArg + 1]] : ['--profile', 'dev'];
 
 export const REDIRECTED = [
+    'src/core/debug.js',
+    'src/core/tracing.js',
     'src/scene/shader-lib/shader-chunks.js',
     'src/scene/shader-lib/get-program-library.js',
     'src/scene/shader-lib/programs/shader-generator.js',
@@ -37,7 +39,24 @@ export const REDIRECTED = [
     'src/scene/materials/standard-material-options.js',
     'src/scene/materials/lit-material-options.js',
     'src/scene/materials/material-property.js',
-    'src/scene/materials/material-uniform-buffer-layout.js'
+    'src/scene/materials/material-uniform-buffer-layout.js',
+    'src/scene/shader-lib/shader-chunk-map.js',
+    'src/scene/shader-lib/chunk-validation.js',
+    'src/scene/shader-lib/programs/lit-shader.js',
+    'src/scene/shader-lib/programs/lit.js',
+    'src/scene/shader-lib/programs/particle.js',
+    'src/scene/shader-lib/programs/standard.js',
+    'src/scene/materials/default-material.js',
+    'src/scene/materials/material-debug.js',
+    'src/scene/materials/material.js',
+    'src/scene/materials/shader-material.js',
+    'src/scene/materials/lit-material.js',
+    'src/scene/materials/lit-material-options-builder.js',
+    'src/scene/materials/standard-material-map-transforms.js',
+    'src/scene/materials/standard-material-options-builder.js',
+    'src/scene/materials/standard-material-parameters.js',
+    'src/scene/materials/standard-material-textures.js',
+    'src/scene/materials/standard-material-validator.js'
 ];
 
 // The entry's external imports are rebased to its directory, so the build sits at the same depth.

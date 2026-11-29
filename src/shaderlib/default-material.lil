@@ -1,0 +1,12 @@
+// Port of upstream scene/materials/default-material.js.
+import { DeviceCache } from "./upstream";
+
+JsValue defaultMaterialDeviceCache = new DeviceCache();
+
+export JsValue getDefaultMaterial(JsValue device) {
+  return defaultMaterialDeviceCache.get(device);
+}
+
+export void setDefaultMaterial(JsValue device, JsValue material) {
+  defaultMaterialDeviceCache.get(device, () => material);
+}
