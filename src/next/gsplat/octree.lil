@@ -1,0 +1,608 @@
+// Port of src/scene/gsplat-unified/gsplat-octree.js (playcanvas v2.24.3): the octree of a streamed gsplat
+// asset. Nodes refer to ranges of the asset's files, one file per LOD level region; the octree keeps the
+// files' reference counts, cooldowns and loaded resources, and merges the file requests of its instances into
+// prioritized loads.
+//
+// The hierarchy is flat: per node its parent, child span, level, own and children splat counts and the count
+// of nodes below it with nothing left to load, children stored after their parent. The nodes holding each
+// file's data are one CSR list. Requests are kept per requester as dense per-file priorities plus the files in
+// request order; the files whose requests changed are an ordered list with a per-file position, so they are
+// visited in the order JavaScript's Set would visit them.
+import { pathGetDirectory, pathIsRelativePath, pathJoin } from "../../core/path.lil";
+import { Tracing } from "../../core/tracing.lil";
+import { debugAssert, debugTrace } from "../../core/debug.lil";
+import { TRACEID_OCTREE_RESOURCES } from "../../constants/core.lil";
+import { defAccessor } from "../../host.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { GSplatOctreeNode, OctreeNodeBound } from "./octree-node.lil";
+import { buildLodTree } from "./lod-tree.lil";
+
+// The loader the octree's files are streamed with (a GSplatAssetLoaderBase or any object with its methods).
+extern class OctreeAssetLoader {
+  void load(string url, float priority);
+  JsValue dequeue(string url);
+  void unload(string url);
+  JsValue getResource(string url);
+  void destroy();
+}
+
+// The requests of one requester (an octree instance): its priority per file, and the files in request order.
+class FileRequests {
+  JsValue requester;
+  int[] files = [];
+  Float64Array priority = new Float64Array(0);
+  Uint8Array wanted = new Uint8Array(0);
+
+  init(JsValue requester, int fileCount) {
+    this.requester = requester;
+    this.priority = new Float64Array(fileCount);
+    this.wanted = new Uint8Array(fileCount);
+  }
+
+  void clear() {
+    int[] files = this.files;
+    for (int i = 0; i < files.length; i++) this.wanted[files[i]] = 0;
+    files.length = 0;
+  }
+}
+
+// Scratch reused while ticking cooldowns and while ordering requests by priority.
+int[] expiredCooldowns = [];
+int[] requestOrder = [];
+Float64Array orderPriority = new Float64Array(0);
+
+// Highest priority first (JavaScript's stable sort, as upstream).
+float byPriorityDescending(int a, int b) { return orderPriority[b] - orderPriority[a]; }
+
+// Set by requestPriority: whether any requester wants the file.
+bool priorityFound = false;
+
+// Writes a node's bounds as min.xyz, max.xyz at `b`.
+void writeBounds(GSplatOctreeNode node, Float32Array out, int b) {
+  Vec3 mn = node.bounds.getMin();
+  Vec3 mx = node.bounds.getMax();
+  out[b] = mn.x;
+  out[b + 1] = mn.y;
+  out[b + 2] = mn.z;
+  out[b + 3] = mx.x;
+  out[b + 4] = mx.y;
+  out[b + 5] = mx.z;
+}
+
+debug void traceLodCounts(GSplatOctree octree) {
+  if (!((Tracing as JsValue).get(TRACEID_OCTREE_RESOURCES) as bool)) return;
+  Map<int, int> loadedCounts = new Map();
+  for (int fileIndex, JsValue res of octree.fileResources) {
+    int lod = octree.fileLodLevels[fileIndex];
+    loadedCounts.set(lod, (loadedCounts.get(lod) ?? 0) + 1);
+  }
+  int maxLod = if (octree.lodLevels - 1 > 0) { octree.lodLevels - 1 } else { 0 };
+  string summary = "";
+  for (int i = 0; i <= maxLod; i++) {
+    if (i > 0) summary += " / ";
+    summary += string(loadedCounts.get(i) ?? 0);
+  }
+  debugTrace(TRACEID_OCTREE_RESOURCES, octree.assetFileUrl + ": LOD resources in memory: " + summary);
+}
+
+class GSplatOctree {
+  GSplatOctreeNode[] nodes = [];
+  // min.xyz, max.xyz per node, for CPU hot paths
+  Float32Array nodeBoundsMinMax = new Float32Array(0);
+  Int32Array parentIndex = new Int32Array(0);
+  Int32Array childStart = new Int32Array(0);
+  Int32Array childCount = new Int32Array(0);
+  Int16Array nodeLevel = new Int16Array(0);
+  // splats of a node's own level, and of its children's levels
+  Float64Array nodeSplats = new Float64Array(0);
+  Float64Array childrenSplats = new Float64Array(0);
+  // nodes in a subtree (the node included) whose own level is loaded or has nothing to load
+  Int32Array loadedBelow = new Int32Array(0);
+  // `{ url, lodLevel }` per file
+  JsValue[] files = [];
+  int lodLevels;
+  string assetFileUrl;
+  Map<int, JsValue> fileResources = new Map();
+  Int32Array fileRefCounts = new Int32Array(0);
+  // file index -> ticks left before it is unloaded
+  Map<int, int> cooldowns = new Map();
+  JsValue environmentUrl = null;
+  JsValue environmentResource = null;
+  int environmentRefCount = 0;
+  OctreeAssetLoader? assetLoader = null;
+  bool destroyed = false;
+  int cooldownTicks = 100;
+
+  // Per file: its full URL and LOD level, and the nodes holding it (CSR: fileNodeStart[f] .. [f + 1]).
+  string[] fileUrls = [];
+  Int32Array fileLodLevels = new Int32Array(0);
+  Int32Array fileNodeStart = new Int32Array(0);
+  Int32Array fileNodeList = new Int32Array(0);
+  // Per node, the file of its own level (-1 when it has nothing to load).
+  Int32Array ownFile = new Int32Array(0);
+  FileRequests[] requesters = [];
+  // The files whose requests changed, in first-change order (-1 for removed ones), and per file its index + 1.
+  int[] changedFiles = [];
+  Int32Array changedSlot = new Int32Array(0);
+  int changedCount = 0;
+  // Priorities of the files ordered by flushRequests.
+  Float64Array requestPriorities = new Float64Array(0);
+  bool hasCooldownToken = false;
+  float cooldownToken = 0.0;
+  bool antiAliasEnabled = false;
+
+  init(string assetFileUrl, JsValue data) {
+    this.lodLevels = data.lodLevels as int;
+    this.assetFileUrl = assetFileUrl;
+
+    // expand all file paths to full URLs upfront
+    string baseDir = pathGetDirectory(assetFileUrl);
+    JsValue filenames = data.filenames;
+    int fileCount = filenames.length as JsValue as int;
+    for (int i = 0; i < fileCount; i++) {
+      string url = filenames[i] as string;
+      this.fileUrls.push(if (pathIsRelativePath(url)) { pathJoin(baseDir, url) } else { url });
+    }
+    this.fileRefCounts = new Int32Array(fileCount);
+    this.fileLodLevels = new Int32Array(fileCount).fill(-1);
+    this.changedSlot = new Int32Array(fileCount);
+    this.requestPriorities = new Float64Array(fileCount);
+
+    JsValue environment = data.environment;
+    if (environment.truthy()) {
+      string env = environment as string;
+      this.environmentUrl = if (pathIsRelativePath(env)) { pathJoin(baseDir, env) } else { env };
+    }
+
+    // a manifest holding its data in the leaves only is reorganized into a tree first
+    JsValue tree = (if (data.hierarchical.truthy()) { data } else { buildLodTree(data) }).tree;
+    JsValue[] nodesData = this.extractHierarchy(tree);
+    this.createNodes(nodesData);
+    for (int f = 0; f < fileCount; f++) {
+      this.files.push(object { url: this.fileUrls[f], lodLevel: this.fileLodLevels[f] });
+    }
+    this.initHierarchyCounts();
+  }
+
+  // Lists the nodes below the root breadth first, each node's children after it, and fills the hierarchy arrays.
+  JsValue[] extractHierarchy(JsValue tree) {
+    JsValue[] nodes = [];
+    int[] parents = [];
+    JsValue rootChildren = tree.children;
+    if (rootChildren != null) {
+      int n = rootChildren.length as JsValue as int;
+      for (int c = 0; c < n; c++) {
+        nodes.push(rootChildren[c]);
+        parents.push(-1);
+      }
+    }
+    int[] starts = [];
+    int[] counts = [];
+    float[] levels = [];
+    for (int i = 0; i < nodes.length; i++) {
+      JsValue node = nodes[i];
+      JsValue children = node.children;
+      int n = if (children != null) { children.length as JsValue as int } else { 0 };
+      starts.push(nodes.length);
+      counts.push(n);
+      levels.push(float(node.level));
+      for (int c = 0; c < n; c++) {
+        nodes.push(children[c]);
+        parents.push(i);
+      }
+    }
+
+    int count = nodes.length;
+    this.parentIndex = new Int32Array(count);
+    this.childStart = new Int32Array(count);
+    this.childCount = new Int32Array(count);
+    this.nodeLevel = new Int16Array(count);
+    for (int i = 0; i < count; i++) {
+      this.parentIndex[i] = parents[i];
+      this.childStart[i] = starts[i];
+      this.childCount[i] = counts[i];
+      this.nodeLevel[i] = levels[i].toInt();
+    }
+    return nodes;
+  }
+
+  // Creates the nodes with exactly `lodLevels` LOD entries each, and their flat bounds.
+  void createNodes(JsValue[] nodesData) {
+    int nodeCount = nodesData.length;
+    int lodLevels = this.lodLevels;
+    Float32Array boundsFlat = new Float32Array(nodeCount * 6);
+    Float64Array own = new Float64Array(nodeCount);
+    Int32Array ownFile = new Int32Array(nodeCount);
+    for (int n = 0; n < nodeCount; n++) {
+      JsValue nodeData = nodesData[n];
+      JsValue lodsData = nodeData.lods;
+      int level = this.nodeLevel[n];
+      JsValue[] lods = [];
+      ownFile[n] = -1;
+      for (int i = 0; i < lodLevels; i++) {
+        JsValue lodData = if (lodsData != null) { lodsData[string(i)] } else { undefined };
+        if (lodData.truthy()) {
+          int file = lodData.file as int;
+          JsValue countValue = lodData.count;
+          JsValue offsetValue = lodData.offset;
+          float count = if (countValue.truthy()) { countValue as float } else { 0.0 };
+          // A level listed with no splats has nothing to load: it gets no file, like a level the manifest omits.
+          int fileIndex = if (count > 0.0) { file } else { -1 };
+          lods.push(object {
+            file: this.fileUrls[file],
+            fileIndex: fileIndex,
+            offset: if (offsetValue.truthy()) { offsetValue as float } else { 0.0 },
+            count: count
+          });
+          this.fileLodLevels[file] = i;
+          if (i == level) {
+            own[n] = count;
+            ownFile[n] = fileIndex;
+          }
+        } else {
+          lods.push(object { file: "", fileIndex: -1, offset: 0, count: 0 });
+        }
+      }
+
+      GSplatOctreeNode node = new GSplatOctreeNode(lods as JsValue, nodeData.bound as OctreeNodeBound);
+      this.nodes.push(node);
+      writeBounds(node, boundsFlat, n * 6);
+    }
+    this.nodeBoundsMinMax = boundsFlat;
+    this.nodeSplats = own;
+    this.ownFile = ownFile;
+  }
+
+  void initHierarchyCounts() {
+    int nodeCount = this.nodes.length;
+    Int32Array parentIndex = this.parentIndex;
+    Int32Array childStart = this.childStart;
+    Int32Array childCount = this.childCount;
+    Float64Array own = this.nodeSplats;
+    Int32Array ownFile = this.ownFile;
+    Float64Array children = new Float64Array(nodeCount);
+    Int32Array loadedBelow = new Int32Array(nodeCount);
+
+    // the nodes holding each file, in node order
+    int fileCount = this.fileUrls.length;
+    Int32Array start = new Int32Array(fileCount + 1);
+    for (int n = 0; n < nodeCount; n++) {
+      if (ownFile[n] >= 0) start[ownFile[n] + 1]++;
+    }
+    for (int f = 0; f < fileCount; f++) start[f + 1] += start[f];
+    Int32Array list = new Int32Array(start[fileCount]);
+    Int32Array fill = start.slice(0, fileCount);
+    for (int n = 0; n < nodeCount; n++) {
+      int f = ownFile[n];
+      if (f >= 0) list[fill[f]++] = n;
+    }
+
+    // children are stored after their parent, so a reverse pass sees a subtree before its root
+    for (int n = nodeCount - 1; n >= 0; n--) {
+      int end = childStart[n] + childCount[n];
+      for (int c = childStart[n]; c < end; c++) children[n] += own[c];
+      // a node with no data needs nothing loaded to render
+      if (ownFile[n] < 0) loadedBelow[n]++;
+      int parent = parentIndex[n];
+      if (parent >= 0) loadedBelow[parent] += loadedBelow[n];
+    }
+
+    this.childrenSplats = children;
+    this.loadedBelow = loadedBelow;
+    this.fileNodeStart = start;
+    this.fileNodeList = list;
+  }
+
+  void updateLoadedBelow(int fileIndex, int delta) {
+    Int32Array parentIndex = this.parentIndex;
+    Int32Array loadedBelow = this.loadedBelow;
+    Int32Array list = this.fileNodeList;
+    int end = this.fileNodeStart[fileIndex + 1];
+    for (int i = this.fileNodeStart[fileIndex]; i < end; i++) {
+      for (int n = list[i]; n >= 0; n = parentIndex[n]) loadedBelow[n] += delta;
+    }
+  }
+
+  void destroy() {
+    // instances detect the forced cleanup through this
+    this.destroyed = true;
+    this.fileResources.clear();
+    this.cooldowns.clear();
+    this.requesters.length = 0;
+    this.clearChanged();
+    OctreeAssetLoader? loader = this.assetLoader;
+    if (loader != null) loader.destroy();
+    this.assetLoader = null;
+    this.environmentResource = null;
+  }
+
+  // undefined when absent, as upstream's Map.get (a typed map's get reads null)
+  JsValue getFileResource(int fileIndex) {
+    return if (this.fileResources.has(fileIndex)) { this.fileResources.get(fileIndex) } else { undefined };
+  }
+
+  void incRefCount(int fileIndex) {
+    debugAssert(fileIndex >= 0 && fileIndex < this.fileUrls.length);
+    this.fileRefCounts[fileIndex] = this.fileRefCounts[fileIndex] + 1;
+    // cancel any pending cooldown
+    this.cooldowns.delete(fileIndex);
+  }
+
+  void decRefCount(int fileIndex, int cooldownTicks) {
+    debugAssert(fileIndex >= 0 && fileIndex < this.fileUrls.length);
+    int count = this.fileRefCounts[fileIndex] - 1;
+    this.fileRefCounts[fileIndex] = count;
+    debugAssert(count >= 0);
+    if (count == 0) {
+      // zero ticks unloads immediately (e.g. on device loss)
+      if (cooldownTicks == 0) this.unloadResource(fileIndex);
+      else this.cooldowns.set(fileIndex, cooldownTicks);
+    }
+  }
+
+  void unloadResource(int fileIndex) {
+    debugAssert(fileIndex >= 0 && fileIndex < this.fileUrls.length);
+    OctreeAssetLoader? loader = this.assetLoader;
+    if (loader == null) return;
+    // unload handles loaded, loading and queued resources alike
+    loader.unload(this.fileUrls[fileIndex]);
+    if (this.fileResources.has(fileIndex)) {
+      this.fileResources.delete(fileIndex);
+      this.updateLoadedBelow(fileIndex, -1);
+      traceLodCounts(this);
+    }
+  }
+
+  // Ticks the cooldowns once; a repeated `token` (one per frame, shared by the worlds using this octree) is
+  // ignored.
+  void updateCooldownTick(int cooldownTicks, JsValue token = undefined) {
+    if (token !== undefined) {
+      float frame = token as float;
+      if (this.hasCooldownToken && frame == this.cooldownToken) return;
+      this.hasCooldownToken = true;
+      this.cooldownToken = frame;
+    }
+    this.cooldownTicks = cooldownTicks;
+    if (this.cooldowns.size == 0) return;
+
+    for (int fileIndex, int remaining of this.cooldowns) {
+      if (remaining <= 1) {
+        // a file re-referenced meanwhile stays loaded
+        if (this.fileRefCounts[fileIndex] == 0) this.unloadResource(fileIndex);
+        expiredCooldowns.push(fileIndex);
+      } else {
+        this.cooldowns.set(fileIndex, remaining - 1);
+      }
+    }
+    for (int i = 0; i < expiredCooldowns.length; i++) this.cooldowns.delete(expiredCooldowns[i]);
+    expiredCooldowns.length = 0;
+  }
+
+  void setAntiAlias(bool value) {
+    this.antiAliasEnabled = value;
+    for (int fileIndex, JsValue res of this.fileResources) res.antiAlias = value;
+    JsValue environment = this.environmentResource;
+    if (environment.truthy()) environment.antiAlias = value;
+  }
+
+  // Whether the file's resource is loaded, taking it from the loader when it has just finished.
+  bool pollFileResource(int fileIndex) {
+    debugAssert(fileIndex >= 0 && fileIndex < this.fileUrls.length);
+    if (this.fileResources.has(fileIndex)) return true;
+    OctreeAssetLoader? loader = this.assetLoader;
+    if (loader == null) return false;
+
+    JsValue res = loader.getResource(this.fileUrls[fileIndex]);
+    if (!res.truthy()) return false;
+    res.antiAlias = this.antiAliasEnabled;
+    this.fileResources.set(fileIndex, res);
+    this.updateLoadedBelow(fileIndex, 1);
+    // the octree re-creates its resources on device loss, so the textures' CPU-side sources are not needed
+    JsValue release = res.releaseTextureSources;
+    if (release != null) res.releaseTextureSources();
+    // loaded but no longer needed: cool down
+    if (this.fileRefCounts[fileIndex] == 0) this.cooldowns.set(fileIndex, this.cooldownTicks);
+    traceLodCounts(this);
+    return true;
+  }
+
+  void ensureFileResource(int fileIndex) {
+    if (!this.pollFileResource(fileIndex)) {
+      OctreeAssetLoader? loader = this.assetLoader;
+      // start or continue loading (the loader handles duplicates)
+      if (loader != null) (loader as JsValue).load(this.fileUrls[fileIndex]);
+    }
+  }
+
+  // Replaces the requests of `requester` (file index -> priority).
+  void submitRequests(JsValue requester, Map<int, float> requests) {
+    FileRequests? found = this.findRequests(requester);
+    FileRequests latest = if (found != null) { found } else { this.addRequester(requester) };
+    // both the files the requester dropped and the ones it keeps are reconsidered
+    int[] files = latest.files;
+    for (int i = 0; i < files.length; i++) this.addChanged(files[i]);
+    latest.clear();
+    for (int fileIndex, float priority of requests) {
+      if (latest.wanted[fileIndex] == 0) {
+        latest.wanted[fileIndex] = 1;
+        files.push(fileIndex);
+      }
+      latest.priority[fileIndex] = priority;
+      this.addChanged(fileIndex);
+    }
+  }
+
+  void removeRequests(JsValue requester, bool unloadNow) {
+    int index = this.requesterIndex(requester);
+    if (index < 0) return;
+    FileRequests latest = this.requesters[index];
+    this.requesters.splice(index, 1);
+    int[] files = latest.files;
+    for (int i = 0; i < files.length; i++) {
+      int fileIndex = files[i];
+      if (!this.fileResources.has(fileIndex)) {
+        float priority = this.requestPriority(fileIndex);
+        if (!priorityFound) {
+          this.deleteChanged(fileIndex);
+          this.withdrawRequest(fileIndex, unloadNow);
+        } else {
+          // still wanted by another requester, maybe at a lower priority: re-prioritizes a queued load
+          OctreeAssetLoader? loader = this.assetLoader;
+          if (loader != null) loader.load(this.fileUrls[fileIndex], priority);
+        }
+      }
+    }
+  }
+
+  // Issues the changed requests to the loader, highest priority first, and withdraws the ones nobody wants.
+  void flushRequests() {
+    if (this.changedCount == 0) return;
+    OctreeAssetLoader? loader = this.assetLoader;
+    if (loader != null) {
+      Float64Array priorities = this.requestPriorities;
+      int[] changed = this.changedFiles;
+      for (int i = 0; i < changed.length; i++) {
+        int fileIndex = changed[i];
+        if (fileIndex >= 0 && !this.fileResources.has(fileIndex)) {
+          float priority = this.requestPriority(fileIndex);
+          if (!priorityFound) {
+            this.withdrawRequest(fileIndex, false);
+          } else {
+            requestOrder.push(fileIndex);
+            priorities[fileIndex] = priority;
+          }
+        }
+      }
+
+      // a free download slot goes to the first request reaching it; the loader only orders queued ones
+      orderPriority = priorities;
+      (requestOrder as JsValue).sort(byPriorityDescending);
+      for (int i = 0; i < requestOrder.length; i++) {
+        int fileIndex = requestOrder[i];
+        // wanted again: cancel a cooldown a withdrawn request left behind
+        if (this.fileRefCounts[fileIndex] == 0) this.cooldowns.delete(fileIndex);
+        loader.load(this.fileUrls[fileIndex], priorities[fileIndex]);
+      }
+      requestOrder.length = 0;
+    }
+    this.clearChanged();
+  }
+
+  // The highest priority any requester gives the file (the first one on ties); priorityFound tells whether any
+  // does.
+  float requestPriority(int fileIndex) {
+    bool found = false;
+    float best = 0.0;
+    FileRequests[] requesters = this.requesters;
+    for (int i = 0; i < requesters.length; i++) {
+      FileRequests r = requesters[i];
+      if (r.wanted[fileIndex] != 0) {
+        float priority = r.priority[fileIndex];
+        if (!found || priority > best) {
+          best = priority;
+          found = true;
+        }
+      }
+    }
+    priorityFound = found;
+    return best;
+  }
+
+  void withdrawRequest(int fileIndex, bool unloadNow) {
+    OctreeAssetLoader? loader = this.assetLoader;
+    if (loader == null || loader.dequeue(this.fileUrls[fileIndex]).truthy()) return;
+    if (this.fileRefCounts[fileIndex] == 0) {
+      if (unloadNow) this.unloadResource(fileIndex);
+      else if (!this.cooldowns.has(fileIndex)) this.cooldowns.set(fileIndex, this.cooldownTicks);
+    }
+  }
+
+  int requesterIndex(JsValue requester) {
+    FileRequests[] requesters = this.requesters;
+    for (int i = 0; i < requesters.length; i++) {
+      if (requesters[i].requester === requester) return i;
+    }
+    return -1;
+  }
+
+  FileRequests? findRequests(JsValue requester) {
+    int index = this.requesterIndex(requester);
+    return if (index >= 0) { this.requesters[index] } else { null };
+  }
+
+  FileRequests addRequester(JsValue requester) {
+    FileRequests requests = new FileRequests(requester, this.fileUrls.length);
+    this.requesters.push(requests);
+    return requests;
+  }
+
+  void addChanged(int fileIndex) {
+    if (this.changedSlot[fileIndex] != 0) return;
+    this.changedFiles.push(fileIndex);
+    this.changedSlot[fileIndex] = this.changedFiles.length;
+    this.changedCount++;
+  }
+
+  void deleteChanged(int fileIndex) {
+    int slot = this.changedSlot[fileIndex];
+    if (slot == 0) return;
+    this.changedFiles[slot - 1] = -1;
+    this.changedSlot[fileIndex] = 0;
+    this.changedCount--;
+  }
+
+  void clearChanged() {
+    int[] changed = this.changedFiles;
+    for (int i = 0; i < changed.length; i++) {
+      if (changed[i] >= 0) this.changedSlot[changed[i]] = 0;
+    }
+    changed.length = 0;
+    this.changedCount = 0;
+  }
+
+  void incEnvironmentRefCount() {
+    this.environmentRefCount++;
+  }
+
+  void decEnvironmentRefCount() {
+    this.environmentRefCount--;
+    debugAssert(this.environmentRefCount >= 0);
+    // unload immediately when no longer referenced
+    if (this.environmentRefCount == 0) this.unloadEnvironmentResource();
+  }
+
+  void ensureEnvironmentResource() {
+    OctreeAssetLoader? loader = this.assetLoader;
+    if (loader == null) return;
+    JsValue url = this.environmentUrl;
+    if (!url.truthy() || this.environmentResource.truthy()) return;
+
+    JsValue res = loader.getResource(url as string);
+    if (res.truthy()) {
+      res.antiAlias = this.antiAliasEnabled;
+      this.environmentResource = res;
+      // loaded but not needed: unload right away
+      if (this.environmentRefCount == 0) this.unloadEnvironmentResource();
+      return;
+    }
+    // start or continue loading (the loader handles duplicates)
+    (loader as JsValue).load(url);
+  }
+
+  void unloadEnvironmentResource() {
+    OctreeAssetLoader? loader = this.assetLoader;
+    if (loader == null) return;
+    JsValue url = this.environmentUrl;
+    if (this.environmentResource.truthy() && url.truthy()) {
+      loader.unload(url as string);
+      this.environmentResource = null;
+    }
+  }
+}
+
+defAccessor((GSplatOctree as JsValue).prototype, "antiAlias",
+  (this GSplatOctree self) => self.antiAliasEnabled,
+  (this GSplatOctree self, bool value) => self.setAntiAlias(value));
+
+export { GSplatOctree };
+export constructor GSplatOctree;

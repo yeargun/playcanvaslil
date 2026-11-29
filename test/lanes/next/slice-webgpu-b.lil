@@ -1,0 +1,42 @@
+// Slice entry of the WebGPU backend's buffers, dynamic buffers, pipelines, bind group, profiler, clear renderer and
+// resolver, for webgpu-b.differential.mjs (node scripts/lanes/next/build-internals.mjs --entry
+// test/lanes/next/slice-webgpu-b.lil --name slice-webgpu-b). The foreign bridges go first (compiler issue 18).
+import "../../../src/externs.lil";
+import "../../../src/scene/upstream.lil";
+import "../../../src/shaderlib/upstream.lil";
+import { WebgpuBuffer } from "../../../src/next/webgpu/buffer.lil";
+import { WebgpuUniformBuffer } from "../../../src/next/webgpu/uniform-buffer.lil";
+import { WebgpuVertexBuffer } from "../../../src/next/webgpu/vertex-buffer.lil";
+import { WebgpuIndexBuffer } from "../../../src/next/webgpu/index-buffer.lil";
+import { WebgpuPipeline } from "../../../src/next/webgpu/pipeline.lil";
+import { WebgpuComputePipeline } from "../../../src/next/webgpu/compute-pipeline.lil";
+import { WebgpuGpuProfiler } from "../../../src/next/webgpu/gpu-profiler.lil";
+import { WebgpuBindGroup } from "../../../src/next/webgpu/bind-group.lil";
+import { WebgpuClearRenderer } from "../../../src/next/webgpu/clear-renderer.lil";
+import { WebgpuResolver } from "../../../src/next/webgpu/resolver.lil";
+import { WebgpuDynamicBuffer } from "../../../src/next/webgpu/dynamic-buffer.lil";
+import { WebgpuDynamicBuffers } from "../../../src/next/webgpu/dynamic-buffers.lil";
+import { ScopeSpace } from "../../../src/graphics/scope-space.lil";
+import { DynamicBufferAllocation } from "../../../src/graphics/dynamic-buffers.lil";
+import { TextureView } from "../../../src/graphics/texture-view.lil";
+import { StencilParameters } from "../../../src/graphics/stencil-parameters.lil";
+
+export { WebgpuBuffer, WebgpuUniformBuffer, WebgpuVertexBuffer, WebgpuIndexBuffer, WebgpuPipeline,
+  WebgpuComputePipeline, WebgpuGpuProfiler, WebgpuBindGroup, WebgpuClearRenderer, WebgpuResolver, TextureView,
+  StencilParameters, WebgpuDynamicBuffer, WebgpuDynamicBuffers, ScopeSpace, DynamicBufferAllocation };
+export constructor WebgpuBuffer;
+export constructor WebgpuUniformBuffer;
+export constructor WebgpuVertexBuffer;
+export constructor WebgpuIndexBuffer;
+export constructor WebgpuPipeline;
+export constructor WebgpuComputePipeline;
+export constructor WebgpuGpuProfiler;
+export constructor WebgpuBindGroup;
+export constructor WebgpuClearRenderer;
+export constructor WebgpuResolver;
+export constructor TextureView;
+export constructor StencilParameters;
+export constructor WebgpuDynamicBuffer;
+export constructor WebgpuDynamicBuffers;
+export constructor ScopeSpace;
+export constructor DynamicBufferAllocation;

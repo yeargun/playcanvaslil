@@ -1,0 +1,11 @@
+// Unconverted upstream modules used by the gsplat sorter and SOG data ports (one copy of every class; Texture,
+// RenderTarget and ShaderUtils are native, RenderPassShaderQuad comes from the scene lane's bridge).
+// Replaced with native imports once the graphics and scene lanes convert them.
+import extern { QuadRender } from "../../../upstream/engine/src/scene/graphics/quad-render.js";
+import extern { UploadStream } from "../../../upstream/engine/src/platform/graphics/upload-stream.js";
+// the sort worker has no native delivery yet (lane request 1): its source is posted to the Worker as text
+import extern { SortWorker } from "../../../upstream/engine/src/scene/gsplat/gsplat-sort-worker.js";
+
+export extern JsValue QuadRender;
+export extern JsValue UploadStream;
+export extern JsValue SortWorker;

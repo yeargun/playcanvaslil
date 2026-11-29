@@ -1,0 +1,49 @@
+// Port of src/platform/graphics/webgpu/webgpu-dynamic-buffer.js (playcanvas v2.24.3).
+// A GPU uniform buffer the dynamic buffers allocate from, or its mapped staging buffer whose storage views the
+// uniform buffers write through.
+import { DynamicBuffer } from "../../graphics/dynamic-buffer.lil";
+import { GPU_BUFFER_USAGE_COPY_DST, GPU_BUFFER_USAGE_COPY_SRC, GPU_BUFFER_USAGE_MAP_WRITE, GPU_BUFFER_USAGE_UNIFORM,
+  GpuBuffer, WebgpuDeviceHost, setGpuLabel } from "./gpu-host.lil";
+
+export class WebgpuDynamicBuffer extends DynamicBuffer {
+  GpuBuffer? buffer = null;
+  // the mapped memory of a staging buffer
+  ArrayBuffer? mappedRange = null;
+
+  init(WebgpuDeviceHost device, int size, bool isStaging) {
+    super(device as JsValue);
+    GpuBuffer buffer = device.wgpu.createBuffer(object {
+      size: size,
+      usage: if (isStaging) { GPU_BUFFER_USAGE_MAP_WRITE | GPU_BUFFER_USAGE_COPY_SRC } else {
+        GPU_BUFFER_USAGE_UNIFORM | GPU_BUFFER_USAGE_COPY_DST },
+      mappedAtCreation: isStaging
+    });
+    this.buffer = buffer;
+    if (isStaging) this.onAvailable();
+
+    // staging buffers are not in vram, but are counted for tracking
+    device._vram.ub += float(size);
+    setGpuLabel(buffer as JsValue, if (isStaging) { "DynamicBuffer-Staging" } else { "DynamicBuffer-Gpu" });
+  }
+
+  void destroy(WebgpuDeviceHost device) {
+    for (int size, JsValue bindGroup of this.bindGroupCache) bindGroup.destroy();
+    this.bindGroupCache.clear();
+    this.bindGroupFormat.destroy();
+    this.mappedRange = null;
+    this.setStorage(null);
+
+    GpuBuffer buffer = this.buffer as JsValue as GpuBuffer;
+    device._vram.ub -= float(buffer.size);
+    buffer.destroy();
+    this.buffer = null;
+  }
+
+  // Maps the whole buffer. Each mapping is new memory, so the storage views are made here, once per mapping.
+  void onAvailable() {
+    ArrayBuffer mappedRange = (this.buffer as JsValue as GpuBuffer).getMappedRange();
+    this.mappedRange = mappedRange;
+    this.setStorage(mappedRange as JsValue);
+  }
+}
+export constructor WebgpuDynamicBuffer;
