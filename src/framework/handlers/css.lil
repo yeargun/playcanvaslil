@@ -1,0 +1,16 @@
+// Port of src/framework/handlers/css.js: loads a stylesheet as a string (it is not applied to the page).
+import { TextParser } from "../parsers/text.lil";
+import { ResourceHandler } from "./handler.lil";
+import { decodeUtf8 } from "./text.lil";
+
+export sealed class CssHandler extends ResourceHandler {
+    init(JsValue app) {
+        super(app, "css");
+        this.addParser(new TextParser() as JsValue);
+    }
+
+    string openBinary(JsValue data) {
+        return decodeUtf8(data);
+    }
+}
+export constructor CssHandler;

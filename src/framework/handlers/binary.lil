@@ -1,0 +1,17 @@
+// Port of src/framework/handlers/binary.js: loads a file as an ArrayBuffer without interpreting it.
+import { BinaryParser } from "../parsers/binary.lil";
+import { ResourceHandler } from "./handler.lil";
+
+export sealed class BinaryHandler extends ResourceHandler {
+    init(JsValue app) {
+        super(app, "binary");
+        this.addParser(new BinaryParser() as JsValue);
+    }
+
+    // The bytes the view covers, as a new ArrayBuffer: the view can be a file inside a larger bundle buffer.
+    JsValue openBinary(JsValue data) {
+        JsValue start = data.byteOffset;
+        return data.buffer.slice(start, start + data.byteLength);
+    }
+}
+export constructor BinaryHandler;

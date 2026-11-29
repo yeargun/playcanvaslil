@@ -1,0 +1,172 @@
+// Port of src/framework/parsers/texture/dds.js: the legacy dds parser. The header is read from a Uint32Array
+// view, the pixel format is picked by FourCC, and every mip level (of every face) is a typed array view into the
+// file data.
+import { Http } from "../../../extras/net/http.lil";
+import { globalThis } from "../../../host.lil";
+import {
+    ADDRESS_CLAMP_TO_EDGE, ADDRESS_REPEAT,
+    PIXELFORMAT_DXT1, PIXELFORMAT_DXT5, PIXELFORMAT_ETC1,
+    PIXELFORMAT_PVRTC_2BPP_RGB_1, PIXELFORMAT_PVRTC_2BPP_RGBA_1,
+    PIXELFORMAT_PVRTC_4BPP_RGB_1, PIXELFORMAT_PVRTC_4BPP_RGBA_1,
+    PIXELFORMAT_RGB8, PIXELFORMAT_RGBA8, PIXELFORMAT_RGBA16F, PIXELFORMAT_RGBA32F,
+    TEXHINT_ASSET
+} from "../../../constants/graphics.lil";
+import { Texture } from "../../../graphics/texture.lil";
+import { TextureParser, parserError } from "./texture.lil";
+
+enum FourCc: int {
+    Dxt1 = 827611204,
+    Dxt5 = 894720068,
+    Rgba16f = 113,
+    Rgba32f = 116,
+    // non standard
+    Etc1 = 826496069,
+    Pvrtc2bppRgb1 = 825438800,
+    Pvrtc2bppRgba1 = 825504336,
+    Pvrtc4bppRgb1 = 825439312,
+    Pvrtc4bppRgba1 = 825504848
+}
+
+const int HEADER_BYTES = 128;
+const int CUBEMAP_CAPS = 65024;
+
+float max(float a, float b) {
+    return if (a > b) { a } else { b };
+}
+
+// The pixel format of a FourCC.
+int fourCcFormat(FourCc fcc) {
+    return match (fcc) {
+        FourCc.Dxt1 => PIXELFORMAT_DXT1,
+        FourCc.Dxt5 => PIXELFORMAT_DXT5,
+        FourCc.Rgba16f => PIXELFORMAT_RGBA16F,
+        FourCc.Rgba32f => PIXELFORMAT_RGBA32F,
+        FourCc.Etc1 => PIXELFORMAT_ETC1,
+        FourCc.Pvrtc2bppRgb1 => PIXELFORMAT_PVRTC_2BPP_RGB_1,
+        FourCc.Pvrtc2bppRgba1 => PIXELFORMAT_PVRTC_2BPP_RGBA_1,
+        FourCc.Pvrtc4bppRgb1 => PIXELFORMAT_PVRTC_4BPP_RGB_1,
+        FourCc.Pvrtc4bppRgba1 => PIXELFORMAT_PVRTC_4BPP_RGBA_1
+    };
+}
+
+// Bytes per element of the view a level is stored in: components of 2 or 4 bytes for the float formats.
+float componentSize(FourCc fcc) {
+    return match (fcc) {
+        FourCc.Rgba16f => 2.0,
+        FourCc.Rgba32f => 4.0,
+        _ => 1.0
+    };
+}
+
+// The size of a mip level in elements of its view.
+float mipSize(FourCc? fcc, int format, float width, float height) {
+    if (fcc == null) {
+        return width * height * 4.0;
+    }
+    return match (fcc) {
+        FourCc.Rgba16f => width * height * 4.0,
+        FourCc.Rgba32f => width * height * 4.0,
+        FourCc.Etc1 => ((width + 3.0) / 4.0).floor() * ((height + 3.0) / 4.0).floor() * 8.0,
+        FourCc.Pvrtc2bppRgb1 => max(width, 16.0) * max(height, 8.0) / 4.0,
+        FourCc.Pvrtc2bppRgba1 => max(width, 16.0) * max(height, 8.0) / 4.0,
+        FourCc.Pvrtc4bppRgb1 => max(width, 8.0) * max(height, 8.0) / 2.0,
+        FourCc.Pvrtc4bppRgba1 => max(width, 8.0) * max(height, 8.0) / 2.0,
+        FourCc.Dxt1 => ((width + 3.0) / 4.0).floor() * ((height + 3.0) / 4.0).floor() * 8.0,
+        FourCc.Dxt5 => ((width + 3.0) / 4.0).floor() * ((height + 3.0) / 4.0).floor() * 16.0
+    };
+}
+
+JsValue levelViewType(int format) {
+    if (format == PIXELFORMAT_RGBA32F) {
+        return globalThis.Float32Array;
+    }
+    return if (format == PIXELFORMAT_RGBA16F) { globalThis.Uint16Array } else { globalThis.Uint8Array };
+}
+
+export class DdsParser extends TextureParser {
+    init() {
+        super();
+    }
+
+    bool canParse(JsValue context) {
+        return context.ext === "dds";
+    }
+
+    override void load(JsValue url, JsValue callback, JsValue asset) {
+        this.handler.fetch(url, (Http as JsValue).ResponseType.ARRAY_BUFFER, callback, asset);
+    }
+
+    override JsValue open(string url, JsValue data, JsValue device, JsValue textureOptions = object {}) {
+        Uint32Array header = new globalThis.Uint32Array(data, 0, HEADER_BYTES / 4) as Uint32Array;
+
+        int width = header[4];
+        int height = header[3];
+        int mips = header[7];
+        if (mips < 1) mips = 1;
+        bool isFourCc = header[20] == 4;
+        int bpp = header[22];
+        bool isCubemap = header[28] == CUBEMAP_CAPS;
+
+        FourCc? fcc = if (isFourCc) { FourCc.from(header[21]) } else { null };
+        int format = 0;
+        if (fcc != null) {
+            format = fourCcFormat(fcc);
+        } else if (!isFourCc && bpp == 32) {
+            format = PIXELFORMAT_RGBA8;
+        }
+
+        if (format == 0) {
+            parserError(`This DDS pixel format is currently unsupported. Empty texture will be created instead of ${url}.`);
+            return new Texture(device, object {
+                width: 4,
+                height: 4,
+                format: PIXELFORMAT_RGB8 as JsValue,
+                name: "dds-legacy-empty"
+            }) as JsValue;
+        }
+
+        int address = if (isCubemap) { ADDRESS_CLAMP_TO_EDGE } else { ADDRESS_REPEAT };
+        JsValue options = object {
+            name: url,
+            profilerHint: TEXHINT_ASSET as JsValue,
+            addressU: address as JsValue,
+            addressV: address as JsValue,
+            width: width,
+            height: height,
+            format: format as JsValue,
+            cubemap: isCubemap,
+            mipmaps: mips > 1
+        };
+        globalThis.Object.assign(options, textureOptions);
+        Texture texture = new Texture(device, options);
+        JsValue levels = texture._levels;
+
+        JsValue viewType = levelViewType(format);
+        float elementBytes = if (fcc == null) { 1.0 } else { componentSize(fcc) };
+        float offset = float(HEADER_BYTES);
+        int faces = if (isCubemap) { 6 } else { 1 };
+        for (int face = 0; face < faces; face++) {
+            float mipWidth = float(width);
+            float mipHeight = float(height);
+            for (int i = 0; i < mips; i++) {
+                float size = mipSize(fcc, format, mipWidth, mipHeight);
+                JsValue view = new viewType(data, offset, size);
+
+                if (!isCubemap) {
+                    levels[i] = view;
+                } else {
+                    if (!levels[i].truthy()) levels[i] = [];
+                    levels[i][face] = view;
+                }
+                offset += size * elementBytes;
+                mipWidth = max(mipWidth * 0.5, 1.0);
+                mipHeight = max(mipHeight * 0.5, 1.0);
+            }
+        }
+
+        texture.upload();
+
+        return texture as JsValue;
+    }
+}
+export constructor DdsParser;

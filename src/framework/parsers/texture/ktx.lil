@@ -1,0 +1,197 @@
+// Port of src/framework/parsers/texture/ktx.js: the ktx (version 1) parser. The header is read from a
+// Uint32Array over the file, the GL internal format is mapped to a pixel format, and every level (and cubemap
+// face) is a typed array view into the file data. File format: https://www.khronos.org/opengles/sdk/tools/KTX/file_format_spec/
+import { Http } from "../../../extras/net/http.lil";
+import { globalThis } from "../../../host.lil";
+import {
+    ADDRESS_CLAMP_TO_EDGE, ADDRESS_REPEAT,
+    PIXELFORMAT_DXT1, PIXELFORMAT_DXT3, PIXELFORMAT_DXT5,
+    PIXELFORMAT_ETC1, PIXELFORMAT_ETC2_RGB, PIXELFORMAT_ETC2_RGBA,
+    PIXELFORMAT_PVRTC_2BPP_RGB_1, PIXELFORMAT_PVRTC_2BPP_RGBA_1,
+    PIXELFORMAT_PVRTC_4BPP_RGB_1, PIXELFORMAT_PVRTC_4BPP_RGBA_1,
+    PIXELFORMAT_RGB8, PIXELFORMAT_RGBA8, PIXELFORMAT_SRGB8, PIXELFORMAT_SRGBA8,
+    PIXELFORMAT_RG11B10F, PIXELFORMAT_RGB16F, PIXELFORMAT_RGBA16F,
+    TEXHINT_ASSET
+} from "../../../constants/graphics.lil";
+import { Texture } from "../../../graphics/texture.lil";
+import { warn } from "../../debug.lil";
+import { TextureParser } from "./texture.lil";
+
+// «KTX 11»\r\n\x1A\n
+const int IDENTIFIER_0 = 0x58544BAB;
+const int IDENTIFIER_1 = -1154404064;
+const int IDENTIFIER_2 = 0x0A1A0A0D;
+
+// GL internal formats
+enum GlFormat: int {
+    // compressed formats
+    Dxt1 = 0x83F0,
+    Dxt3 = 0x83F2,
+    Dxt5 = 0x83F3,
+    Etc1 = 0x8D64,
+    Etc2Rgb = 0x9274,
+    Etc2Rgba = 0x9278,
+    Pvrtc4bppRgb1 = 0x8C00,
+    Pvrtc2bppRgb1 = 0x8C01,
+    Pvrtc4bppRgba1 = 0x8C02,
+    Pvrtc2bppRgba1 = 0x8C03,
+    // uncompressed formats
+    Rgb8 = 0x8051,
+    Rgba8 = 0x8058,
+    Srgb8 = 0x8C41,
+    Srgb8Alpha8 = 0x8C43,
+    R11fG11fB10f = 0x8C3A,
+    Rgb16f = 0x881B,
+    Rgba16f = 0x881A
+}
+
+int glFormatPixelFormat(GlFormat format) {
+    return match (format) {
+        GlFormat.Dxt1 => PIXELFORMAT_DXT1,
+        GlFormat.Dxt3 => PIXELFORMAT_DXT3,
+        GlFormat.Dxt5 => PIXELFORMAT_DXT5,
+        GlFormat.Etc1 => PIXELFORMAT_ETC1,
+        GlFormat.Etc2Rgb => PIXELFORMAT_ETC2_RGB,
+        GlFormat.Etc2Rgba => PIXELFORMAT_ETC2_RGBA,
+        GlFormat.Pvrtc4bppRgb1 => PIXELFORMAT_PVRTC_4BPP_RGB_1,
+        GlFormat.Pvrtc2bppRgb1 => PIXELFORMAT_PVRTC_2BPP_RGB_1,
+        GlFormat.Pvrtc4bppRgba1 => PIXELFORMAT_PVRTC_4BPP_RGBA_1,
+        GlFormat.Pvrtc2bppRgba1 => PIXELFORMAT_PVRTC_2BPP_RGBA_1,
+        GlFormat.Rgb8 => PIXELFORMAT_RGB8,
+        GlFormat.Rgba8 => PIXELFORMAT_RGBA8,
+        GlFormat.Srgb8 => PIXELFORMAT_SRGB8,
+        GlFormat.Srgb8Alpha8 => PIXELFORMAT_SRGBA8,
+        GlFormat.R11fG11fB10f => PIXELFORMAT_RG11B10F,
+        GlFormat.Rgb16f => PIXELFORMAT_RGB16F,
+        GlFormat.Rgba16f => PIXELFORMAT_RGBA16F
+    };
+}
+
+JsValue createContainer(int pixelFormat, JsValue buffer, int byteOffset, int byteSize) {
+    if (pixelFormat == PIXELFORMAT_RG11B10F) {
+        return new globalThis.Uint32Array(buffer, byteOffset, byteSize >> 2);
+    }
+    return new globalThis.Uint8Array(buffer, byteOffset, byteSize);
+}
+
+// The decoded content of a ktx file; `levels` is [level] or, for a cubemap, [level][face].
+export struct KtxTexture {
+    int format;
+    int width;
+    int height;
+    JsValue levels;
+    bool cubemap;
+}
+
+export class KtxParser extends TextureParser {
+    init() {
+        super();
+    }
+
+    bool canParse(JsValue context) {
+        return context.ext === "ktx";
+    }
+
+    override void load(JsValue url, JsValue callback, JsValue asset) {
+        this.handler.fetch(url, (Http as JsValue).ResponseType.ARRAY_BUFFER, callback, asset);
+    }
+
+    override JsValue open(string url, JsValue data, JsValue device, JsValue textureOptions = object {}) {
+        KtxTexture? textureData = this.parse(data);
+
+        if (textureData == null) {
+            return null;
+        }
+
+        int address = if (textureData.cubemap) { ADDRESS_CLAMP_TO_EDGE } else { ADDRESS_REPEAT };
+        JsValue options = object {
+            name: url,
+            profilerHint: TEXHINT_ASSET as JsValue,
+            addressU: address as JsValue,
+            addressV: address as JsValue,
+            width: textureData.width,
+            height: textureData.height,
+            format: textureData.format as JsValue,
+            cubemap: textureData.cubemap,
+            levels: textureData.levels,
+
+            // derive mipmaps from the actual level count, so a single-level file isn't treated as an
+            // incomplete mip chain (which renders black); matches the dds parser
+            mipmaps: (textureData.levels["length"] as int) > 1
+        };
+        globalThis.Object.assign(options, textureOptions);
+        Texture texture = new Texture(device, options);
+
+        texture.upload();
+
+        return texture as JsValue;
+    }
+
+    KtxTexture? parse(JsValue data) {
+        Uint32Array dataU32 = new globalThis.Uint32Array(data) as Uint32Array;
+
+        // check magic bits
+        if (IDENTIFIER_0 != (dataU32[0] | 0) ||
+            IDENTIFIER_1 != (dataU32[1] | 0) ||
+            IDENTIFIER_2 != (dataU32[2] | 0)) {
+            warn("Invalid definition header found in KTX file. Expected 0xAB4B5458, 0x203131BB, 0x0D0A1A0A");
+            return null;
+        }
+
+        int glInternalFormat = dataU32[7];
+        int pixelWidth = dataU32[9];
+        int pixelHeight = dataU32[10];
+        int pixelDepth = dataU32[11];
+        int numberOfArrayElements = dataU32[12];
+        int numberOfFaces = dataU32[13];
+        int numberOfMipmapLevels = dataU32[14];
+        int bytesOfKeyValueData = dataU32[15];
+
+        // don't support volume textures
+        if (pixelDepth > 1) {
+            warn("More than 1 pixel depth not supported!");
+            return null;
+        }
+
+        // don't support texture arrays
+        if (numberOfArrayElements != 0) {
+            warn("Array texture not supported!");
+            return null;
+        }
+
+        GlFormat? glFormat = GlFormat.from(glInternalFormat);
+
+        // only support subset of pixel formats
+        if (glFormat == null) {
+            warn(`Unknown glInternalFormat: ${glInternalFormat}`);
+            return null;
+        }
+        int format = glFormatPixelFormat(glFormat);
+
+        // offset locating the first byte of texture level data
+        int offset = 16 + (bytesOfKeyValueData >> 2);
+
+        bool isCubemap = numberOfFaces > 1;
+        int faces = if (isCubemap) { 6 } else { 1 };
+        int mipLevels = if (numberOfMipmapLevels != 0) { numberOfMipmapLevels } else { 1 };
+        JsValue levels = [];
+        for (int mipmapLevel = 0; mipmapLevel < mipLevels; mipmapLevel++) {
+            int imageSizeInBytes = dataU32[offset];
+            offset++;
+
+            if (isCubemap) {
+                levels.push([]);
+            }
+
+            JsValue target = if (isCubemap) { levels[mipmapLevel] } else { levels };
+
+            for (int face = 0; face < faces; face++) {
+                target.push(createContainer(format, data, offset * 4, imageSizeInBytes));
+                offset += (imageSizeInBytes + 3) >> 2;
+            }
+        }
+
+        return KtxTexture{format, pixelWidth, pixelHeight, levels, isCubemap};
+    }
+}
+export constructor KtxParser;

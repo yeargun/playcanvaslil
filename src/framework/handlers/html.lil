@@ -1,0 +1,16 @@
+// Port of src/framework/handlers/html.js: loads an HTML file as a string.
+import { TextParser } from "../parsers/text.lil";
+import { ResourceHandler } from "./handler.lil";
+import { decodeUtf8 } from "./text.lil";
+
+export sealed class HtmlHandler extends ResourceHandler {
+    init(JsValue app) {
+        super(app, "html");
+        this.addParser(new TextParser() as JsValue);
+    }
+
+    string openBinary(JsValue data) {
+        return decodeUtf8(data);
+    }
+}
+export constructor HtmlHandler;

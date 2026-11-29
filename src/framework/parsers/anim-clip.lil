@@ -1,0 +1,54 @@
+// Port of src/framework/parsers/anim-clip.js: fetches the JSON of an animation clip and builds an AnimTrack.
+import { Http } from "../../extras/net/http.lil";
+import { AnimCurve } from "../anim/evaluator/anim-curve.lil";
+import { AnimData } from "../anim/evaluator/anim-data.lil";
+import { AnimTrack } from "../anim/evaluator/anim-track.lil";
+import { Interpolation } from "../../constants/anim.lil";
+
+export class AnimClipParser {
+    // Set by the resource handler's addParser; `fetch` is the handler's.
+    JsValue handler;
+
+    init() {
+        this.handler = undefined;
+    }
+
+    // json is the only built-in clip format, so it is the catch-all.
+    bool canParse() {
+        return true;
+    }
+
+    void load(JsValue url, JsValue callback, JsValue asset) {
+        JsValue original = if (typeof url === "string") { url } else { url.original };
+        this.handler.fetch(url, (Http as JsValue).ResponseType.JSON, ((JsValue err, JsValue response) => {
+            if (err.truthy()) {
+                callback(`Error loading animation clip resource: ${string(original)} [${string(err)}]`);
+            } else {
+                callback(null, response);
+            }
+        }) as JsValue, asset);
+    }
+
+    AnimTrack open(JsValue url, JsValue data) {
+        JsValue[] inputData = data.inputs as JsValue[];
+        AnimData[] inputs = [];
+        for (int i = 0; i < inputData.length; ++i) {
+            inputs.push(new AnimData(1, inputData[i] as float[]));
+        }
+        JsValue[] outputData = data.outputs as JsValue[];
+        AnimData[] outputs = [];
+        for (int i = 0; i < outputData.length; ++i) {
+            JsValue output = outputData[i];
+            outputs.push(new AnimData(output.components as int, output.data as float[]));
+        }
+        JsValue[] curveData = data.curves as JsValue[];
+        AnimCurve[] curves = [];
+        for (int i = 0; i < curveData.length; ++i) {
+            JsValue curve = curveData[i];
+            Interpolation interpolation = Interpolation.from(curve.interpolation as int) ?? Interpolation.Linear;
+            curves.push(new AnimCurve([curve.path], curve.inputIndex as int, curve.outputIndex as int, interpolation));
+        }
+        return new AnimTrack(data.name as string, data.duration as float, inputs, outputs, curves);
+    }
+}
+export constructor AnimClipParser;

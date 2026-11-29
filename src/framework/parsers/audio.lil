@@ -1,0 +1,53 @@
+// Port of src/framework/parsers/audio.js: fetches audio bytes and decodes them into a Sound with the Web Audio
+// context of the handler's sound manager.
+import { Http } from "../../extras/net/http.lil";
+import { Sound } from "../../extras/sound/sound.lil";
+import { console } from "../../host.lil";
+
+export class AudioParser {
+    // Set by the resource handler's addParser; `fetch` and `manager` are the handler's.
+    JsValue handler;
+
+    init() {
+        this.handler = undefined;
+    }
+
+    // Browser-decoded audio is the only built-in format family, so it is the catch-all.
+    bool canParse() {
+        return true;
+    }
+
+    void load(JsValue url, JsValue callback, JsValue asset) {
+        JsValue original = if (typeof url === "string") { url } else { url.original };
+
+        JsValue success = ((JsValue resource) => {
+            callback(null, new Sound(resource));
+        }) as JsValue;
+
+        JsValue error = ((JsValue err) => {
+            string msg = `Error loading audio url: ${string(original)}`;
+            if (err.truthy()) {
+                JsValue detail = err.message;
+                msg += `: ${string(if (detail.truthy()) { detail } else { err })}`;
+            }
+            console.warn(msg);
+            callback(msg);
+        }) as JsValue;
+
+        // the handler only asserts the manager in debug builds
+        JsValue manager = this.handler.manager;
+        if (!(manager.truthy() && manager.context.truthy())) {
+            error("Audio manager has no audio context");
+            return;
+        }
+
+        this.handler.fetch(url, (Http as JsValue).ResponseType.ARRAY_BUFFER, ((JsValue err, JsValue response) => {
+            if (err.truthy()) {
+                error(err);
+                return;
+            }
+            manager.context.decodeAudioData(response, success, error);
+        }) as JsValue, asset);
+    }
+}
+export constructor AudioParser;
