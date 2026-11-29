@@ -313,12 +313,13 @@ copies.
   suite still observe upstream's calls). The rest (~4 K: `Texture#...`, `BlendState#setAttachment`,
   `uSceneDepthMap`, `UniformBuffer#upload`) is graphics' code calling core's helpers, which are plain
   functions: request R12 makes them `debug` declarations for every lane.
-- Size (round 11): 1.190 / 1.247 / 1.189, ours +193,696 / 55,745 / 46,227 B vs terser +162,742 / 44,701 / 38,871
+- Size (round 11): 1.194 / 1.250 / 1.191, ours +194,368 / 55,859 / 46,299 B vs terser +162,742 / 44,701 / 38,871
   (round 10: +198,020 / 56,270 / 46,936). The lane now builds graphics' natives directly (`DeviceCache`, `Shader`,
   `ShaderProcessorOptions` through `processing-options.lil`, the uniform-buffer and bind-group formats in
   `material-uniform-buffer-layout.lil`, `UniformBuffer`/`BindGroup`/`BlendState` fields typed in `Material`), so
-  `upstream.lil` keeps only `ShaderDefinitionUtils` and `Texture` as dynamic values (G-NativeAPI). −4,324 / −525 /
-  −709 B. The remaining ~31 K raw is code; splitting it by lane is still open.
+  `upstream.lil` keeps only `ShaderDefinitionUtils` and `Texture` as dynamic values for this lane (G-NativeAPI), plus
+  `Shader`/`BindGroupFormat`/`BindUniformBufferFormat` for four graphics files that import them from here (672 B raw of
+  the row). −3,652 / −411 / −637 B. The remaining ~31 K raw is code; splitting it by lane is still open.
 - Materials API differential (round 11): `[material layout]` shows 901 of 4,019 checks differing, not 12: the same
   graphics difference (native `BindTextureFormat` own fields, G-Include), present unchanged on the round 10 commit
   rebuilt against this `main`, so round 10's count was taken before main's natives reached every layout.
