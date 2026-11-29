@@ -1,8 +1,8 @@
 // Port of src/framework/font/canvas-font.js: a bitmap font rendered from a CSS font into canvas atlases. The DOM
-// (canvas, 2d context, measuring elements) and the upstream Texture are host values; the glyph data is the public
+// (canvas, 2d context, measuring elements) and the atlas textures are host values; the glyph data is the public
 // font json that the text element reads, so it stays a host object. `renderCharacter` is a real override point
 // (tests and users replace it on the instance), so it is called through the host.
-import extern { Texture } from "../../../upstream/engine/src/platform/graphics/texture.js";
+import { Texture as NativeTexture } from "../../graphics/texture.lil";
 import { EventHandler, emit } from "../../core/event-handler.lil";
 import { Color } from "../../core/math/color.lil";
 import { clamp } from "../../core/math/math.lil";
@@ -12,7 +12,8 @@ import { ADDRESS_CLAMP_TO_EDGE, FILTER_LINEAR, FILTER_LINEAR_MIPMAP_LINEAR, PIXE
 import { globalThis, parseInt } from "../../host.lil";
 import { getter, accessor } from "../host.lil";
 
-extern JsValue Texture;
+// Built through the host: the options bag is the public texture descriptor.
+JsValue Texture = NativeTexture as JsValue;
 
 const int MAX_TEXTURE_SIZE = 4096;
 const int DEFAULT_TEXTURE_SIZE = 512;

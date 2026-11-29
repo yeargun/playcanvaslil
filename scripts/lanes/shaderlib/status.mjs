@@ -73,6 +73,31 @@ const ported = {
     'scene/materials/standard-material-validator.js': ['converted', `src/shaderlib/standard-material-validator.lil; ${suite}; program-source differential pending`]
 };
 
+// Who imports each upstream module by path, outside the collection files: other upstream src (still upstream or
+// owned by other lanes) and upstream tests. A chunk file nobody else imports is served, wherever tests reach it,
+// by the redirected collections, i.e. by our generated data.
+const engineRoot = path.dirname(src);
+const importersOf = new Map();
+const isCollection = f => /scene\/shader-lib\/(glsl|wgsl)\/collections\//.test(f);
+for (const dir of ['src', 'test']) {
+    const walkAll = (d, acc = []) => {
+        for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+            const p = path.join(d, e.name);
+            if (e.isDirectory()) walkAll(p, acc); else if (/\.m?js$/.test(p)) acc.push(p);
+        }
+        return acc;
+    };
+    for (const f of walkAll(path.join(engineRoot, dir))) {
+        if (isCollection(f)) continue;
+        for (const m of fs.readFileSync(f, 'utf8').matchAll(/from\s+['"](\.[^'"]+)['"]/g)) {
+            const target = path.normalize(path.join(path.dirname(f), m[1]));
+            if (!importersOf.has(target)) importersOf.set(target, []);
+            importersOf.get(target).push(path.relative(engineRoot, f));
+        }
+    }
+}
+const collectionEvidence = 'src/shaderlib/chunks/<lang>/collections.lil (name/code tables + chunk-collection.lil objects); redirected in leaves.test.mjs, suite matches baseline; collections.differential.mjs (keys in order, values, ShaderChunkMap#add) and programs.differential.mjs run on our collections (GLSL, clustered, WGSL), 0 differ';
+
 const out = {};
 for (const file of files) {
     const rel = path.relative(src, file).split(path.sep).join('/');
@@ -87,6 +112,16 @@ for (const file of files) {
     // a status recorded with more evidence (verified over converted) is never downgraded by the table
     const rank = { todo: 0, converted: 1, verified: 2 };
     if (ported[rel]) [entry.status, entry.evidence] = ported[rel];
+    if (isCollection(file)) [entry.status, entry.evidence] = ['verified', collectionEvidence.replace('<lang>', rel.split('/')[2])];
+    else if (generated.length) {
+        const others = importersOf.get(file) ?? [];
+        if (!others.length) {
+            entry.status = 'verified';
+            entry.evidence += '; imported only by the collections, which tests reach redirected (our data); collections.differential.mjs equal';
+        } else {
+            entry.evidence += `; still loaded upstream by ${others.join(', ')} (default export: R7b, or the owning lane imports the native const)`;
+        }
+    }
     if (kept && rank[kept.status] > rank[entry.status]) Object.assign(entry, { status: kept.status, evidence: kept.evidence });
     out[rel] = entry;
 }

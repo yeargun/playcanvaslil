@@ -1,0 +1,93 @@
+// Port of src/scene/gsplat/gsplat-compressed-resource.js (playcanvas v2.24.3).
+//
+// The resource of compressed PLY splat data: the packed vertex words and SH bytes upload as RGBA32U textures
+// unchanged, and the per-chunk bounds go to an RGBA32F chunk texture of five texels per chunk.
+import { Vec2 } from "../../core/math/vec2.lil";
+import { PIXELFORMAT_RGBA32F, PIXELFORMAT_RGBA32U } from "../../constants/graphics.lil";
+import { GSplatCompressedData } from "./gsplat-compressed-data.lil";
+import { GSplatFormat, streamDesc } from "./gsplat-format.lil";
+import { GSplatResourceBase, ResourceKind } from "./gsplat-resource-base.lil";
+
+const string READ_CODE = "#include \"gsplatCompressedVS\"";
+const int CHUNK_TEXELS = 5;
+const int CHUNK_STRIDE = 20;   // floats per chunk in the chunk texture
+
+JsValue[] compressedStreams(int shBands) {
+  JsValue[] streams = [streamDesc("packedTexture", PIXELFORMAT_RGBA32U)];
+  if (shBands > 0) {
+    streams.push(streamDesc("shTexture0", PIXELFORMAT_RGBA32U));
+    streams.push(streamDesc("shTexture1", PIXELFORMAT_RGBA32U));
+    streams.push(streamDesc("shTexture2", PIXELFORMAT_RGBA32U));
+  }
+  return streams;
+}
+
+// Uploads the bytes of `data` to the RGBA32U texture `texture`.
+void uploadWords(JsValue texture, Uint8Array? data) {
+  Uint32Array texels = texture.lock() as Uint32Array;
+  texels.set(new Uint32Array((data as JsValue).buffer as ArrayBuffer));
+  texture.unlock();
+}
+
+export class GSplatCompressedResource extends GSplatResourceBase {
+  Float32Array chunks = new Float32Array(0);
+
+  init(JsValue device, GSplatCompressedData gsplatData, JsValue options = undefined) {
+    super(device, gsplatData as JsValue, options);
+    this.kind = ResourceKind.Compressed;
+    int numSplats = gsplatData.numSplats;
+    int numChunks = (float(numSplats) / 256.0).ceil().toInt();
+    Float32Array chunkData = gsplatData.chunkData;
+    int chunkSize = chunkData.length / numChunks;
+    int shBands = gsplatData.shBands;
+
+    this.chunks = new Float32Array(numChunks * 6);
+    gsplatData.getChunks(this.chunks);
+
+    GSplatFormat format = new GSplatFormat(device, compressedStreams(shBands),
+      object { readGLSL: READ_CODE, readWGSL: READ_CODE });
+    this.splatFormat = format;
+    this.streams.setup(format, numSplats);
+
+    JsValue packedTexture = this.streams.getTexture("packedTexture");
+    Uint32Array packed = packedTexture.lock() as Uint32Array;
+    packed.set(gsplatData.vertexData);
+    packedTexture.unlock();
+
+    if (shBands > 0) {
+      JsValue shTexture0 = this.streams.getTexture("shTexture0");
+      JsValue shTexture1 = this.streams.getTexture("shTexture1");
+      JsValue shTexture2 = this.streams.getTexture("shTexture2");
+      uploadWords(shTexture0, gsplatData.shData0);
+      uploadWords(shTexture1, gsplatData.shData1);
+      uploadWords(shTexture2, gsplatData.shData2);
+    }
+
+    JsValue chunkTexture = this.streams.createTexture("chunkTexture", PIXELFORMAT_RGBA32F,
+      this.evalChunkTextureSize(numChunks));
+    this.streams.textures.set("chunkTexture", chunkTexture);
+    Float32Array texels = chunkTexture.lock() as Float32Array;
+    for (int i = 0; i < numChunks; ++i) {
+      for (int j = 0; j < chunkSize; ++j) {
+        texels[i * CHUNK_STRIDE + j] = chunkData[i * chunkSize + j];
+      }
+    }
+    // chunks without color bounds read a unit color scale
+    if (chunkSize == 12) {
+      for (int i = 0; i < numChunks; ++i) {
+        texels[i * CHUNK_STRIDE + 15] = 1.0;
+        texels[i * CHUNK_STRIDE + 16] = 1.0;
+        texels[i * CHUNK_STRIDE + 17] = 1.0;
+      }
+    }
+    chunkTexture.unlock();
+  }
+
+  // The chunk texture size: a near-square grid of chunks, five texels each.
+  Vec2 evalChunkTextureSize(int numChunks) {
+    float width = float(numChunks).sqrt().ceil();
+    float height = (float(numChunks) / width).ceil();
+    return new Vec2(width * float(CHUNK_TEXELS), height);
+  }
+}
+export constructor GSplatCompressedResource;

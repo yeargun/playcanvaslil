@@ -1,0 +1,159 @@
+// Port of src/scene/gsplat/gsplat-sorter.js (playcanvas v2.24.3): drives the sort worker of one splat resource.
+// The worker sorts back to front off the main thread and posts its order buffers back; the latest one is kept
+// for a deferred GPU upload, and its buffer is handed back to the worker for reuse.
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { platform } from "../../core/platform.lil";
+import { defMethod } from "../../host.lil";
+import { UploadStream, SortWorker } from "./upstream-octree.lil";
+
+extern JsValue Worker;
+extern JsValue URL;
+extern JsValue Blob;
+
+class GSplatSorter extends EventHandler {
+  JsValue worker = null;
+  // the order texture or storage buffer the sorted order is uploaded to
+  JsValue target = undefined;
+  // the ArrayBuffer of the latest order; the other one of the pair is with the worker
+  JsValue orderData = undefined;
+  // a copy of the splat centers, for remapping
+  Float32Array? centers = null;
+  JsValue scene = null;
+  JsValue uploadStream = null;
+  // the latest order not uploaded yet
+  Uint32Array? pendingOrder = null;
+  int pendingCount = 0;
+  // splats in the latest order
+  int count = 0;
+  JsValue deviceRestoredHandle = null;
+
+  init(JsValue device, JsValue scene = undefined) {
+    super();
+    this.scene = if (scene != null) { scene } else { null };
+    // single-buffer mode on WebGL: a single texImage2D beats PBO + texSubImage2D for multi-MB integer uploads on
+    // Chrome's renderer-to-GPU IPC; WebGPU keeps the staging path
+    this.uploadStream = new UploadStream(device, !device.isWebGPU.truthy());
+    this.deviceRestoredHandle = device.on("devicerestored", () => this.onDeviceRestored());
+
+    bool node = platform.environment === "node";
+    string workerPort = if (node) { "require(\"node:worker_threads\").parentPort" } else { "self" };
+    string workerSource = "(" + string(SortWorker.toString()) + ")(" + workerPort + ")";
+    JsValue messageHandler = (JsValue message) => this.onMessage(message);
+    if (node) {
+      this.worker = new Worker(workerSource, object { eval: true });
+      this.worker.on("message", messageHandler);
+    } else {
+      JsValue blob = new Blob([workerSource], object { type: "application/javascript" });
+      this.worker = new Worker(URL.createObjectURL(blob));
+      this.worker.addEventListener("message", messageHandler);
+    }
+  }
+
+  // Storage buffers lose their contents: re-upload the latest order even when the camera has not moved enough to
+  // request another sort.
+  void onDeviceRestored() {
+    if (this.orderData.truthy()) {
+      this.setPending(this.count, this.orderData);
+      emit(this, "updated");
+    }
+  }
+
+  void onMessage(JsValue message) {
+    JsValue data = message.data;
+    JsValue msgData = if (data != null) { data } else { message };
+    JsValue scene = this.scene;
+    if (scene.truthy() && msgData.sortTime !== undefined) scene.fire("gsplat:sorted", msgData.sortTime);
+
+    JsValue newOrder = msgData.order;
+    JsValue oldOrder = this.orderData;
+    // send the previous buffer back to the worker for reuse
+    this.worker.postMessage(object { order: oldOrder }, [oldOrder]);
+
+    // only the latest result is kept, so several results between frames upload once
+    this.orderData = newOrder;
+    this.count = msgData.count as int;
+    this.setPending(this.count, newOrder);
+    // notify right away so listeners can request a new frame
+    emit(this, "updated");
+  }
+
+  void setPending(int count, JsValue order) {
+    this.pendingCount = count;
+    this.pendingOrder = new Uint32Array(order as ArrayBuffer);
+  }
+
+  void destroy() {
+    this.deviceRestoredHandle.off();
+    this.worker.terminate();
+    this.worker = null;
+    this.uploadStream.destroy();
+    this.uploadStream = null;
+  }
+
+  // Upstream's `init` (installed below; `init` is the constructor here): starts sorting `numSplats` splats into
+  // `target`, the centers and the optional chunk data transferred to the worker.
+  void initSort(JsValue target, int numSplats, Float32Array centers, Float32Array? chunks) {
+    this.target = target;
+    this.centers = centers.slice(0);
+
+    Uint32Array orderBuffer = new Uint32Array(numSplats);
+    for (int i = 0; i < numSplats; ++i) orderBuffer[i] = i;
+    // second buffer for double-buffering with the worker
+    this.orderData = new ArrayBuffer(numSplats * 4) as JsValue;
+
+    JsValue orderTransfer = (orderBuffer as JsValue).buffer;
+    JsValue centersTransfer = (centers as JsValue).buffer;
+    JsValue chunksTransfer = if (chunks != null) { (chunks as JsValue).buffer } else { undefined };
+    JsValue[] transfer = [orderTransfer, centersTransfer];
+    if (chunks != null) transfer.push(chunksTransfer);
+    this.worker.postMessage(object { order: orderTransfer, centers: centersTransfer, chunks: chunksTransfer },
+      transfer);
+  }
+
+  // Uploads the latest order; returns its splat count, or -1 when there is none.
+  int applyPendingSorted() {
+    Uint32Array? order = this.pendingOrder;
+    if (order == null) return -1;
+    this.pendingOrder = null;
+    this.uploadStream.upload(order, this.target);
+    return this.pendingCount;
+  }
+
+  // Sorts only the splats in `mapping` (indices into the centers), or all of them when it is null.
+  void setMapping(Uint32Array? mapping) {
+    Float32Array? source = this.centers;
+    if (source == null) return;
+    if (mapping != null) {
+      Float32Array centers = new Float32Array(mapping.length * 3);
+      for (int i = 0; i < mapping.length; ++i) {
+        int src = mapping[i] * 3;
+        int dst = i * 3;
+        centers[dst] = source[src];
+        centers[dst + 1] = source[src + 1];
+        centers[dst + 2] = source[src + 2];
+      }
+      JsValue centersTransfer = (centers as JsValue).buffer;
+      JsValue mappingTransfer = (mapping as JsValue).buffer;
+      this.worker.postMessage(object { centers: centersTransfer, mapping: mappingTransfer },
+        [centersTransfer, mappingTransfer]);
+    } else {
+      JsValue centersTransfer = (source.slice(0) as JsValue).buffer;
+      this.worker.postMessage(object { centers: centersTransfer, mapping: null }, [centersTransfer]);
+    }
+  }
+
+  void setCamera(Vec3 pos, Vec3 dir) {
+    this.worker.postMessage(object {
+      cameraPosition: object { x: pos.x, y: pos.y, z: pos.z },
+      cameraDirection: object { x: dir.x, y: dir.y, z: dir.z }
+    });
+  }
+}
+
+defMethod((GSplatSorter as JsValue).prototype, "init",
+  (this GSplatSorter self, JsValue target, int numSplats, Float32Array centers, Float32Array? chunks) =>
+    self.initSort(target, numSplats, centers, chunks));
+
+export { GSplatSorter };
+export constructor GSplatSorter;

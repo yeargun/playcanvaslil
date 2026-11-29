@@ -1,0 +1,125 @@
+// Port of src/platform/graphics/webgpu/webgpu-compute-pipeline.js (playcanvas v2.24.3).
+// Compute pipelines cached by their key: the shader's compute key and the keys of up to two bind group formats
+// (the caller's group 0 and the reflected group), hashed with FNV-1a. Entries of one hash are told apart by the
+// three key words, kept as ints in the entry.
+import { TRACEID_COMPUTEPIPELINE_ALLOC } from "../../constants/core.lil";
+import { debugAssert, debugTrace } from "../../core/debug.lil";
+import { Math } from "../../host.lil";
+import { GpuComputePipeline, GpuPipelineLayout, ShaderHost, WebgpuDeviceHost, setGpuLabel } from "./gpu-host.lil";
+import { end, validate } from "./debug.lil";
+import { BindGroupFormatHost, BindGroupFormatImplHost, WebgpuPipeline } from "./pipeline.lil";
+
+const int FNV_OFFSET_BASIS = -2128831035; // 2166136261 as an int32
+const int FNV_PRIME = 16777619;
+
+int pipelineId = 0;
+
+debug void tracePipeline(int id, JsValue desc) {
+  debugTrace(TRACEID_COMPUTEPIPELINE_ALLOC, "Alloc: Id " + id, desc);
+}
+
+// FNV-1a of the three key words, as hash32Fnv1a of a Uint32Array of them (its int32 bit pattern).
+int hashKey(int shaderKey, int formatKey0, int formatKey1) {
+  int hash = Math.imul(FNV_OFFSET_BASIS ^ shaderKey, FNV_PRIME);
+  hash = Math.imul(hash ^ formatKey0, FNV_PRIME);
+  return Math.imul(hash ^ formatKey1, FNV_PRIME);
+}
+
+// The format at `index`, or null for a missing or falsy one, as upstream tests the entries by truthiness.
+BindGroupFormatHost? formatAt(BindGroupFormatHost[] formats, int index) {
+  JsValue format = formats[index] as JsValue;
+  return if (format.truthy()) { format as BindGroupFormatHost } else { null };
+}
+
+int formatKey(BindGroupFormatHost? format) {
+  return if (format == null) { 0 } else { format.impl.key };
+}
+
+class ComputeCacheEntry {
+  int shaderKey;
+  int formatKey0;
+  int formatKey1;
+  GpuComputePipeline pipeline;
+
+  init(int shaderKey, int formatKey0, int formatKey1, GpuComputePipeline pipeline) {
+    this.shaderKey = shaderKey;
+    this.formatKey0 = formatKey0;
+    this.formatKey1 = formatKey1;
+    this.pipeline = pipeline;
+  }
+}
+
+export class WebgpuComputePipeline extends WebgpuPipeline {
+  // Entries by key hash; the device reads the bucket sizes and clears the cache on context loss.
+  Map<int, ComputeCacheEntry[]> cache = new Map<int, ComputeCacheEntry[]>();
+
+  init(WebgpuDeviceHost device) {
+    super(device);
+  }
+
+  // The compute pipeline (GPUComputePipeline) of `shader` with `bindGroupFormats`, in bind group index order
+  // (at most 2; a missing one has key 0 and no layout).
+  GpuComputePipeline get(ShaderHost shader, BindGroupFormatHost[] bindGroupFormats) {
+    debugAssert(bindGroupFormats.length <= 2);
+    BindGroupFormatHost? format0 = formatAt(bindGroupFormats, 0);
+    BindGroupFormatHost? format1 = formatAt(bindGroupFormats, 1);
+
+    int shaderKey = shader.impl.computeKey;
+    int formatKey0 = formatKey(format0);
+    int formatKey1 = formatKey(format1);
+    int hash = hashKey(shaderKey, formatKey0, formatKey1);
+
+    ComputeCacheEntry[]? entries = this.cache.get(hash);
+    if (entries != null) {
+      for (int i = 0; i < entries.length; i++) {
+        ComputeCacheEntry entry = entries[i];
+        if (entry.shaderKey == shaderKey && entry.formatKey0 == formatKey0 && entry.formatKey1 == formatKey1) {
+          return entry.pipeline;
+        }
+      }
+    }
+
+    BindGroupFormatImplHost[] impls = [];
+    if (format0 != null) impls.push(format0.impl);
+    if (format1 != null) impls.push(format1.impl);
+    GpuPipelineLayout pipelineLayout = this.getPipelineLayout(impls);
+    GpuComputePipeline pipeline = this.create(shader, pipelineLayout);
+    ComputeCacheEntry entry = new ComputeCacheEntry(shaderKey, formatKey0, formatKey1, pipeline);
+
+    if (entries != null) {
+      entries.push(entry);
+    } else {
+      this.cache.set(hash, [entry]);
+    }
+    return pipeline;
+  }
+
+  GpuComputePipeline create(ShaderHost shader, GpuPipelineLayout pipelineLayout) {
+    auto webgpuShader = shader.impl;
+    JsValue desc = object {
+      compute: object {
+        module: webgpuShader.getComputeShaderModule() as JsValue,
+        entryPoint: webgpuShader.computeEntryPoint
+      },
+      // uniform / texture binding layout
+      layout: pipelineLayout as JsValue
+    };
+
+    auto device = this.device;
+    validate(device);
+
+    pipelineId++;
+    int id = pipelineId;
+    setGpuLabel(desc, "ComputePipelineDescr-" + id);
+
+    GpuComputePipeline pipeline = device.wgpu.createComputePipeline(desc);
+
+    setGpuLabel(pipeline as JsValue, "ComputePipeline-" + id);
+    tracePipeline(id, desc);
+
+    end(device, "ComputePipeline creation", object { computePipeline: this as JsValue, desc: desc, shader: shader as JsValue });
+
+    return pipeline;
+  }
+}
+export constructor WebgpuComputePipeline;

@@ -6,6 +6,8 @@ export const int GPU_BUFFER_USAGE_MAP_READ = 0x1;
 export const int GPU_BUFFER_USAGE_MAP_WRITE = 0x2;
 export const int GPU_BUFFER_USAGE_COPY_SRC = 0x4;
 export const int GPU_BUFFER_USAGE_COPY_DST = 0x8;
+export const int GPU_BUFFER_USAGE_INDEX = 0x10;
+export const int GPU_BUFFER_USAGE_VERTEX = 0x20;
 export const int GPU_BUFFER_USAGE_UNIFORM = 0x40;
 export const int GPU_BUFFER_USAGE_STORAGE = 0x80;
 export const int GPU_BUFFER_USAGE_QUERY_RESOLVE = 0x200;
@@ -17,8 +19,8 @@ export const int GPU_SHADER_STAGE_VERTEX = 0x1;
 export const int GPU_SHADER_STAGE_FRAGMENT = 0x2;
 export const int GPU_SHADER_STAGE_COMPUTE = 0x4;
 
-// Labels a GPU object for debugging tools; debug builds only, as upstream's DebugHelper.setLabel.
-export debug void setGpuLabel(JsValue gpuObject, string label) { gpuObject.label = label; }
+// Labels a GPU object for debugging tools, as upstream's DebugHelper.setLabel.
+export void setGpuLabel(JsValue gpuObject, string label) { if (gpuObject.truthy()) gpuObject.label = label; }
 
 // GPUBuffer.
 export extern class GpuBuffer {
@@ -39,10 +41,55 @@ export extern class GpuBindGroupLayout {
   string label;
 }
 
+// GPUQueue.
+export extern class GpuQueue {
+  void writeBuffer(GpuBuffer buffer, int bufferOffset, JsValue data, int dataOffset, int size);
+}
+
+// GPUTextureView, GPUSampler, GPUBindGroup, GPUPipelineLayout and GPUComputePipeline: handed back to the device.
+export extern class GpuTextureView {}
+
+export extern class GpuSampler {
+  string label;
+}
+
+export extern class GpuBindGroup {}
+
+export extern class GpuPipelineLayout {}
+
+export extern class GpuComputePipeline {}
+
+// GPURenderPipeline.
+export extern class GpuRenderPipeline {
+  GpuBindGroupLayout getBindGroupLayout(int index);
+}
+
+// GPUTexture.
+export extern class GpuTexture {
+  int sampleCount;
+  int depthOrArrayLayers;
+  // GPUTextureFormat
+  string format;
+  GpuTextureView createView(JsValue descriptor);
+}
+
+// GPURenderPassEncoder.
+export extern class GpuRenderPassEncoder {
+  void setPipeline(GpuRenderPipeline pipeline);
+  void setBindGroup(int index, GpuBindGroup bindGroup);
+  void draw(int vertexCount);
+  void end();
+}
+
+// GPUCommandBuffer.
+export extern class GpuCommandBuffer {}
+
 // GPUCommandEncoder.
 export extern class GpuCommandEncoder {
+  GpuCommandBuffer finish();
   void resolveQuerySet(GpuQuerySet querySet, int firstQuery, int queryCount, GpuBuffer destination, int offset);
   void copyBufferToBuffer(GpuBuffer source, int sourceOffset, GpuBuffer destination, int destinationOffset, int size);
+  GpuRenderPassEncoder beginRenderPass(JsValue descriptor);
 }
 
 // GPUError, as popErrorScope reports it.
@@ -69,7 +116,13 @@ export extern class GpuShaderModule {
 
 // GPUDevice. Descriptors are host dictionaries.
 export extern class GpuDevice {
+  GpuQueue queue;
+  GpuCommandEncoder createCommandEncoder();
   GpuBuffer createBuffer(JsValue descriptor);
+  GpuPipelineLayout createPipelineLayout(JsValue descriptor);
+  GpuComputePipeline createComputePipeline(JsValue descriptor);
+  GpuRenderPipeline createRenderPipeline(JsValue descriptor);
+  GpuBindGroup createBindGroup(JsValue descriptor);
   GpuQuerySet createQuerySet(JsValue descriptor);
   GpuBindGroupLayout createBindGroupLayout(JsValue descriptor);
   void pushErrorScope(string filter);
@@ -82,14 +135,55 @@ export extern class HostSet {
   bool delete(JsValue value);
 }
 
+// The upstream WebgpuShader: the shader modules and entry points of a compiled shader.
+export extern class WebgpuShaderHost {
+  int computeKey;
+  string vertexEntryPoint;
+  string fragmentEntryPoint;
+  string computeEntryPoint;
+  GpuShaderModule getVertexShaderModule();
+  GpuShaderModule getFragmentShaderModule();
+  GpuShaderModule getComputeShaderModule();
+}
+
+// The upstream Shader.
+export extern class ShaderHost {
+  WebgpuShaderHost impl;
+  void destroy();
+}
+
+// The device's memory statistics, in bytes.
+export extern class VramHost {
+  float ub;
+}
+
 // The upstream WebgpuGraphicsDevice, as far as these backend objects use it.
 export extern class WebgpuDeviceHost {
   GpuDevice wgpu;
   bool contextLost;
   int submitVersion;
+  int renderVersion;
+  bool supportsTimestampQuery;
+  bool textureFloatFilterable;
+  // the current render pipeline
+  GpuRenderPipeline? pipeline;
+  // the bind group of no resources
+  JsValue emptyBindGroup;
   HostSet _drawCommands;
   HostSet _bindGroupFormats;
+  HostSet _bindGroups;
+  VramHost _vram;
   GpuCommandEncoder getCommandEncoder();
   Task<bool> mapBufferAsync(GpuBuffer buffer, int mode);
   void deferDestroy(JsValue gpuObject);
+  // `first` schedules the command buffer before the ones already scheduled
+  void addCommandBuffer(GpuCommandBuffer commandBuffer, bool first);
+  JsValue readStorageBuffer(JsValue storageBuffer, JsValue offset, JsValue size, JsValue data, JsValue immediate);
+  void writeStorageBuffer(JsValue storageBuffer, JsValue bufferOffset, JsValue data, JsValue dataOffset, JsValue size);
+  void clearStorageBuffer(JsValue storageBuffer, JsValue offset, JsValue size);
+  void setBindGroup(int index, JsValue bindGroup, JsValue... dynamicOffsets);
+  void setShader(ShaderHost shader);
+  void draw(JsValue primitive);
+  void setDrawStates(JsValue blendState, JsValue depthState, int cullMode, int frontFace, JsValue stencilFront,
+                     JsValue stencilBack);
 }

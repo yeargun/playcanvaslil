@@ -49,6 +49,10 @@ export async function resolve(specifier, context, nextResolve) {
       }
       if (redirected.has(url)) return { url: `${SHIM}${url.slice(upstreamSrc.length)}`, shortCircuit: true };
     }
+    // User module scripts (script handler tests) import upstream files by absolute file: URL.
+    if (specifier.startsWith('file:') && context.parentURL !== buildUrl && !(context.parentURL ?? '').startsWith(upstreamSrc)) {
+      if (redirected.has(specifier)) return { url: `${SHIM}${specifier.slice(upstreamSrc.length)}`, shortCircuit: true };
+    }
   }
   return nextResolve(specifier, context);
 }

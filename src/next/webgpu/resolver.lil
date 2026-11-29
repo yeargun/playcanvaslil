@@ -1,0 +1,167 @@
+// Port of src/platform/graphics/webgpu/webgpu-resolver.js (playcanvas v2.24.3).
+// Resolves a multisampled depth texture to a single sampled one by rendering a full screen quad per layer, as
+// WebGPU cannot resolve depth in a render pass. The resolve keeps sample 0 or the min or max of all samples.
+import { DEPTHRESOLVE_MIN, DepthResolve, SHADERLANGUAGE_WGSL, depthResolveAbi, depthResolveFrom }
+  from "../../constants/graphics.lil";
+import { debugAssert } from "../../core/debug.lil";
+import { popGpuMarker, pushGpuMarker } from "../../graphics/debug-graphics.lil";
+import { webgpuDepthResolveFS } from "../../graphics/shader-chunks.lil";
+import { GpuCommandEncoder, GpuRenderPipeline, GpuTexture, ShaderHost, WebgpuDeviceHost, setGpuLabel }
+  from "./gpu-host.lil";
+import { end, validate } from "./debug.lil";
+import { Shader } from "../../shaderlib/upstream.lil";
+
+// A resolve pipeline: one per destination format (GPUTextureFormat) and mode.
+class ResolvePipeline {
+  string format;
+  DepthResolve mode;
+  GpuRenderPipeline pipeline;
+
+  init(string format, DepthResolve mode, GpuRenderPipeline pipeline) {
+    this.format = format;
+    this.mode = mode;
+    this.pipeline = pipeline;
+  }
+}
+
+debug void assertResolve(GpuTexture source, GpuTexture destination, int destinationLayer) {
+  debugAssert(source.sampleCount > 1);
+  debugAssert(destination.sampleCount == 1);
+  debugAssert(destinationLayer + source.depthOrArrayLayers <= destination.depthOrArrayLayers,
+    "Depth resolve of " + source.depthOrArrayLayers + " layers to layer " + destinationLayer +
+    " is out of range of the destination with " + destination.depthOrArrayLayers + " layers");
+}
+
+export class WebgpuResolver {
+  WebgpuDeviceHost device;
+  ResolvePipeline[] pipelines = [];
+  // the shaders of the modes, in creation order
+  DepthResolve[] shaderModes = [];
+  ShaderHost[] shaders = [];
+
+  init(WebgpuDeviceHost device) {
+    this.device = device;
+  }
+
+  void destroy() {
+    ShaderHost[] shaders = this.shaders;
+    for (int i = 0; i < shaders.length; i++) shaders[i].destroy();
+    this.shaders = [];
+    this.shaderModes = [];
+    this.pipelines = [];
+  }
+
+  ShaderHost getShader(DepthResolve mode) {
+    int index = this.shaderModes.indexOf(mode);
+    if (index >= 0) return this.shaders[index];
+
+    // the resolve mode is selected by a define, handled by the shader preprocessor
+    string name = depthResolveAbi(mode);
+    string code = "#define DEPTH_RESOLVE_" + name.toUpperCase() + "\n" + webgpuDepthResolveFS;
+    ShaderHost shader = new Shader(this.device, object {
+      name: "WebGPUResolverDepthShader-" + name,
+      shaderLanguage: SHADERLANGUAGE_WGSL,
+      vshader: code,
+      fshader: code
+    }) as ShaderHost;
+    this.shaderModes.push(mode);
+    this.shaders.push(shader);
+    return shader;
+  }
+
+  GpuRenderPipeline getPipeline(string format, DepthResolve mode) {
+    ResolvePipeline[] pipelines = this.pipelines;
+    for (int i = 0; i < pipelines.length; i++) {
+      ResolvePipeline entry = pipelines[i];
+      if (entry.mode == mode && entry.format == format) return entry.pipeline;
+    }
+    GpuRenderPipeline pipeline = this.createPipeline(format, mode);
+    pipelines.push(new ResolvePipeline(format, mode, pipeline));
+    return pipeline;
+  }
+
+  GpuRenderPipeline createPipeline(string format, DepthResolve mode) {
+    auto webgpuShader = this.getShader(mode).impl;
+    GpuRenderPipeline pipeline = this.device.wgpu.createRenderPipeline(object {
+      layout: "auto",
+      vertex: object {
+        module: webgpuShader.getVertexShaderModule() as JsValue,
+        entryPoint: webgpuShader.vertexEntryPoint
+      },
+      fragment: object {
+        module: webgpuShader.getFragmentShaderModule() as JsValue,
+        entryPoint: webgpuShader.fragmentEntryPoint,
+        targets: [object { format: format }]
+      },
+      primitive: object { topology: "triangle-strip" }
+    });
+    setGpuLabel(pipeline as JsValue, "RenderPipeline-DepthResolver-" + format + "-" + depthResolveAbi(mode));
+    return pipeline;
+  }
+
+  // Resolves every layer of `sourceTexture` into `destinationTexture` from `destinationLayer` on. `mode` is a
+  // DEPTHRESOLVE_* name; an unknown one is asserted and resolves sample 0, as its define selects no reduction.
+  void resolveDepth(GpuCommandEncoder commandEncoder, GpuTexture sourceTexture, GpuTexture destinationTexture,
+                    JsValue mode = undefined, int destinationLayer = 0) {
+    string modeName = if (mode === undefined) { DEPTHRESOLVE_MIN } else { mode as string };
+    DepthResolve? parsed = depthResolveFrom(modeName);
+    debugAssert(parsed != null, "Invalid depth resolve mode '" + modeName + "'");
+    DepthResolve resolveMode = parsed ?? DepthResolve.Sample0;
+    assertResolve(sourceTexture, destinationTexture, destinationLayer);
+
+    WebgpuDeviceHost device = this.device;
+    validate(device);
+
+    // the pipeline depends on the format and the resolve mode
+    GpuRenderPipeline pipeline = this.getPipeline(destinationTexture.format, resolveMode);
+
+    pushGpuMarker(device as JsValue, "DEPTH_RESOLVE-RENDERER");
+
+    int numFaces = sourceTexture.depthOrArrayLayers;
+    for (int face = 0; face < numFaces; face++) {
+      // depth only, not stencil
+      auto srcView = sourceTexture.createView(object {
+        dimension: "2d",
+        aspect: "depth-only",
+        baseMipLevel: 0,
+        mipLevelCount: 1,
+        baseArrayLayer: face
+      });
+      auto dstView = destinationTexture.createView(object {
+        dimension: "2d",
+        baseMipLevel: 0,
+        mipLevelCount: 1,
+        baseArrayLayer: destinationLayer + face
+      });
+
+      auto passEncoder = commandEncoder.beginRenderPass(object {
+        colorAttachments: [object { view: dstView as JsValue, loadOp: "clear", storeOp: "store" }]
+      });
+      setGpuLabel(passEncoder as JsValue, "DepthResolve-PassEncoder");
+
+      // textureLoad needs no sampler
+      auto bindGroup = device.wgpu.createBindGroup(object {
+        layout: pipeline.getBindGroupLayout(0) as JsValue,
+        entries: [object { binding: 0, resource: srcView as JsValue }]
+      });
+
+      passEncoder.setPipeline(pipeline);
+      passEncoder.setBindGroup(0, bindGroup);
+      passEncoder.draw(4);
+      passEncoder.end();
+    }
+
+    popGpuMarker(device as JsValue);
+
+    // clear the invalidated state
+    device.pipeline = null;
+
+    end(device, "Depth resolve", object {
+      sourceTexture: sourceTexture as JsValue,
+      destinationTexture: destinationTexture as JsValue,
+      mode: modeName,
+      destinationLayer: destinationLayer
+    });
+  }
+}
+export constructor WebgpuResolver;

@@ -1,9 +1,8 @@
-// Classes the scrollbar and scroll view share: scene's GraphNode and this lane's ElementDragHelper, both native
-// (one class for `instanceof`).
-
-import { globalThis } from "../../host.lil";
-import { GraphNode } from "../../scene/graph-node.lil";
+// Classes the scrollbar and scroll view use from elsewhere: scene's GraphNode and this lane's ElementDragHelper,
+// both native (one class for `instanceof`).
 import { ElementDragHelper } from "../element/element-drag-helper.lil";
+import { GraphNode } from "../../scene/graph-node.lil";
+import { globalThis } from "../../host.lil";
 
 export JsValue upstreamGraphNode() { return GraphNode as JsValue; }
 

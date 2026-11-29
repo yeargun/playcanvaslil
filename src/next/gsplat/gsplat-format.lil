@@ -1,0 +1,416 @@
+// Port of src/scene/gsplat/gsplat-format.js (playcanvas v2.24.3).
+//
+// A splat format: the texture streams a resource or work buffer holds and the shader code that reads them.
+// The constructor's descriptors and the extra streams are kept as parallel name/format/storage arrays (base
+// streams first), so the hash, the stream groups and every generated declaration read typed columns; the
+// descriptor objects themselves are kept only to be handed back where upstream hands them out (`streams`,
+// `extraStreams`, `resourceStreams`, `instanceStreams`, `getStream`). The shader templates are split once into
+// text and placeholder slots; a declaration is one concatenation (upstream: a chain of global regex replaces).
+import { defAccessor, defMethod, String } from "../../host.lil";
+import { debugAssert, debugError } from "../../core/debug.lil";
+import { hashCode } from "../../core/hash.lil";
+import { pixelFormatFlags, PIXELFORMAT_RGBA16F, PIXELFORMAT_RGBA32F, SAMPLETYPE_FLOAT, SAMPLETYPE_INT,
+  SAMPLETYPE_UINT, SHADERSTAGE_COMPUTE } from "../../constants/graphics.lil";
+import { GsplatData, GsplatStream, gsplatDataAbi, gsplatDataFrom } from "../../constants/scene.lil";
+import { BindTextureFormat } from "../../shaderlib/upstream.lil";
+import { glslStreamDecl, glslStreamOutput } from "../../shaderlib/chunks/glsl/gsplat-vert.lil";
+import { wgslStreamDecl, wgslStreamOutput, wgslComputeStreamDecl } from "../../shaderlib/chunks/wgsl/gsplat-vert.lil";
+import { gsplatContainerFloatReadVS as glslContainerFloatRead, glslContainerSimpleRead }
+  from "../../shaderlib/chunks/glsl/gsplat-vert-formats.lil";
+import { gsplatContainerFloatReadVS as wgslContainerFloatRead, wgslContainerSimpleRead }
+  from "../../shaderlib/chunks/wgsl/gsplat-vert-formats.lil";
+
+// A shader chunk with `{key}` placeholders, split once into literal text around the placeholder slots.
+export class ChunkTemplate {
+  string[] text = [];
+  int[] slots = [];
+
+  init(string source, string[] keys) {
+    int from = 0;
+    while (true) {
+      int at = -1;
+      int key = -1;
+      for (int k = 0; k < keys.length; k++) {
+        int found = source.indexOf("{" + keys[k] + "}", from);
+        if (found >= 0 && (at < 0 || found < at)) {
+          at = found;
+          key = k;
+        }
+      }
+      if (key < 0) break;
+      this.text.push(source.slice(from, at));
+      this.slots.push(key);
+      from = at + keys[key].length + 2;
+    }
+    this.text.push(source.slice(from));
+  }
+
+  // The chunk with every placeholder replaced by `values[key index]`.
+  string fill(string[] values) {
+    string out = this.text[0];
+    for (int i = 0; i < this.slots.length; i++) {
+      out += values[this.slots[i]] + this.text[i + 1];
+    }
+    return out;
+  }
+}
+
+// The placeholders of the stream templates, in the order of their values.
+enum Slot: int { Name, Sampler, TextureType, ReturnType, FuncName, Binding, Index, ColorSlot, DefineGuard }
+const string[] slotKeys = ["name", "sampler", "textureType", "returnType", "funcName", "binding", "index",
+  "colorSlot", "defineGuard"];
+
+ChunkTemplate glslDecl = new ChunkTemplate(glslStreamDecl, slotKeys);
+ChunkTemplate wgslDecl = new ChunkTemplate(wgslStreamDecl, slotKeys);
+ChunkTemplate wgslComputeDecl = new ChunkTemplate(wgslComputeStreamDecl, slotKeys);
+ChunkTemplate glslOutput = new ChunkTemplate(glslStreamOutput, slotKeys);
+ChunkTemplate wgslOutput = new ChunkTemplate(wgslStreamOutput, slotKeys);
+
+// The texel type a pixel format reads as in a shader (upstream getGlslShaderType / getWgslShaderType).
+enum TexelKind: int { Float, Uint, Int }
+const string[] glslSamplers = ["sampler2D", "usampler2D", "isampler2D"];
+const string[] glslReturnTypes = ["vec4", "uvec4", "ivec4"];
+const string[] wgslTextureTypes = ["texture_2d<f32>", "texture_2d<u32>", "texture_2d<i32>"];
+const string[] wgslReturnTypes = ["vec4f", "vec4u", "vec4i"];
+const int[] sampleTypes = [SAMPLETYPE_FLOAT, SAMPLETYPE_UINT, SAMPLETYPE_INT];
+
+TexelKind texelKind(int format) {
+  int flags = if (format >= 0 && format < pixelFormatFlags.length) { pixelFormatFlags[format] } else { 0 };
+  return if ((flags & 8) != 0) { TexelKind.Uint } else { if ((flags & 4) != 0) { TexelKind.Int } else { TexelKind.Float } };
+}
+
+// RGBA32F streams are declared unfilterable under WebGPU.
+string wgslTextureType(int format, TexelKind kind) {
+  return if (format == PIXELFORMAT_RGBA32F) { "texture_2d<uff>" } else { wgslTextureTypes[kind.abi] };
+}
+
+// The stream name with its first character upper-cased (`load{funcName}`, `write{funcName}`).
+string funcName(string name) {
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+string[] slotValues() {
+  return ["", "", "", "", "", "", "", "", ""];
+}
+
+// Bumped by every format and every extra-stream change, so a version is never reused across formats.
+int versionCounter = 0;
+
+int nextVersion() {
+  versionCounter++;
+  return versionCounter;
+}
+
+const int STORAGE_UNSET = -1;
+
+// A `{ name, format }` stream descriptor.
+export JsValue streamDesc(string name, int format) {
+  return object { name: name, format: format };
+}
+
+export class GSplatFormat {
+  JsValue[] streams = [];             // public: the constructor's descriptors
+  bool allowStreamRemoval = false;    // public: work buffer formats may remove extra streams
+  GsplatData? dataKind = null;     // public as `dataFormat`, upstream's GSPLATDATA_* string
+  bool webgpu = false;
+  JsValue read = undefined;           // the user's shader code for the device's language, as given
+  JsValue write = undefined;
+  JsValue[] extraDescs = [];          // public as `extraStreams`
+  // base streams then extra streams; STORAGE_UNSET for a base stream without `storage`
+  string[] names = [];
+  int[] formats = [];
+  int[] storages = [];
+  int baseCount = 0;
+  int version = nextVersion();
+  int cachedHash = 0;
+  bool hashValid = false;
+  JsValue[]? resourceGroup = null;
+  JsValue[]? instanceGroup = null;
+
+  init(JsValue device, JsValue streams, JsValue options) {
+    for (JsValue s of streams) {
+      this.streams.push(s);
+      this.names.push(s.name as string);
+      this.formats.push(s.format as int);
+      JsValue storage = s.storage;
+      this.storages.push(if (storage === undefined) { STORAGE_UNSET } else { storage as int });
+    }
+    this.baseCount = this.streams.length;
+    bool webgpu = device.isWebGPU.truthy();
+    this.webgpu = webgpu;
+    JsValue read = if (webgpu) { options.readWGSL } else { options.readGLSL };
+    this.read = read;
+    debugAssert(read, "GSplatFormat: " + (if (webgpu) { "readWGSL" } else { "readGLSL" }) + " is required");
+  }
+
+  int hashValue() {
+    if (!this.hashValid) {
+      this.cachedHash = hashCode(this.serialize(0, this.baseCount) + this.serialize(this.baseCount, this.names.length) +
+        (String(this.read) as string));
+      this.hashValid = true;
+    }
+    return this.cachedHash;
+  }
+
+  // `name:format:storage` of streams [start, end), comma separated.
+  string serialize(int start, int end) {
+    string out = "";
+    for (int i = start; i < end; i++) {
+      if (i > start) out += ",";
+      int storage = this.storages[i];
+      out += this.names[i] + ":" + this.formats[i] + ":" +
+        (if (storage == STORAGE_UNSET) { "undefined" } else { storage.toString() });
+    }
+    return out;
+  }
+
+  JsValue descriptor(int i) {
+    return if (i < this.baseCount) { this.streams[i] } else { this.extraDescs[i - this.baseCount] };
+  }
+
+  bool isInstanceStream(int i) {
+    return this.storages[i] == GsplatStream.Instance.abi;
+  }
+
+  // Every stream not stored per instance (upstream getter `resourceStreams`).
+  JsValue[] resourceDescs() {
+    JsValue[]? cached = this.resourceGroup;
+    if (cached != null) return cached;
+    JsValue[] group = [];
+    for (int i = 0; i < this.names.length; i++) {
+      if (!this.isInstanceStream(i)) group.push(this.descriptor(i));
+    }
+    this.resourceGroup = group;
+    return group;
+  }
+
+  // The extra streams stored per instance (upstream getter `instanceStreams`).
+  JsValue[] instanceDescs() {
+    JsValue[]? cached = this.instanceGroup;
+    if (cached != null) return cached;
+    JsValue[] group = [];
+    for (int i = this.baseCount; i < this.names.length; i++) {
+      if (this.isInstanceStream(i)) group.push(this.extraDescs[i - this.baseCount]);
+    }
+    this.instanceGroup = group;
+    return group;
+  }
+
+  void addExtraStreams(JsValue streams) {
+    if (!streams.truthy() || streams.length.toInt() == 0) return;
+    bool added = false;
+    for (JsValue s of streams) {
+      string name = s.name as string;
+      if (this.names.includes(name)) {
+        debugError("GSplatFormat: Stream '" + name + "' already exists, ignoring.");
+        continue;
+      }
+      int format = s.format as int;
+      JsValue storage = s.storage;
+      int storageValue = if (storage == null) { GsplatStream.Resource.abi } else { storage as int };
+      this.extraDescs.push(object { name: name, format: format, storage: storageValue });
+      this.names.push(name);
+      this.formats.push(format);
+      this.storages.push(storageValue);
+      added = true;
+    }
+    if (added) this.changed();
+  }
+
+  void removeExtraStreams(JsValue names) {
+    if (!this.allowStreamRemoval) {
+      debugAssert(false, "GSplatFormat.removeExtraStreams: only supported on work buffer formats");
+      return;
+    }
+    bool removed = false;
+    for (JsValue nameValue of names) {
+      string name = nameValue as string;
+      int at = this.extraIndex(name);
+      if (at >= 0) {
+        this.extraDescs.splice(at - this.baseCount, 1);
+        this.names.splice(at, 1);
+        this.formats.splice(at, 1);
+        this.storages.splice(at, 1);
+        removed = true;
+      }
+    }
+    if (removed) this.changed();
+  }
+
+  // The stream index of the extra stream `name`, or -1.
+  int extraIndex(string name) {
+    for (int i = this.baseCount; i < this.names.length; i++) {
+      if (this.names[i] == name) return i;
+    }
+    return -1;
+  }
+
+  void changed() {
+    this.version = nextVersion();
+    this.hashValid = false;
+    this.resourceGroup = null;
+    this.instanceGroup = null;
+  }
+
+  // Whether stream `i` passes the optional `streamNames` filter of the declaration methods.
+  bool selected(int i, string[]? filter) {
+    return filter == null || filter.includes(this.names[i]);
+  }
+
+  string getInputDeclarations(JsValue streamNames = undefined) {
+    string[]? filter = nameFilter(streamNames);
+    ChunkTemplate template = if (this.webgpu) { wgslDecl } else { glslDecl };
+    string[] values = slotValues();
+    string out = "";
+    bool first = true;
+    for (int i = 0; i < this.names.length; i++) {
+      if (!this.selected(i, filter)) continue;
+      int format = this.formats[i];
+      TexelKind kind = texelKind(format);
+      values[Slot.Name.abi] = this.names[i];
+      if (this.webgpu) {
+        values[Slot.TextureType.abi] = wgslTextureType(format, kind);
+        values[Slot.ReturnType.abi] = wgslReturnTypes[kind.abi];
+      } else {
+        values[Slot.Sampler.abi] = glslSamplers[kind.abi];
+        values[Slot.ReturnType.abi] = glslReturnTypes[kind.abi];
+      }
+      values[Slot.FuncName.abi] = funcName(this.names[i]);
+      if (!first) out += "\n";
+      out += template.fill(values);
+      first = false;
+    }
+    return out;
+  }
+
+  JsValue getReadCode() {
+    return this.read;
+  }
+
+  string getComputeInputDeclarations(int startBinding, JsValue streamNames = undefined) {
+    string[]? filter = nameFilter(streamNames);
+    string[] values = slotValues();
+    string out = "";
+    int binding = startBinding;
+    for (int i = 0; i < this.names.length; i++) {
+      if (!this.selected(i, filter)) continue;
+      int format = this.formats[i];
+      TexelKind kind = texelKind(format);
+      values[Slot.Binding.abi] = binding.toString();
+      values[Slot.Name.abi] = this.names[i];
+      values[Slot.TextureType.abi] = wgslTextureType(format, kind);
+      values[Slot.ReturnType.abi] = wgslReturnTypes[kind.abi];
+      values[Slot.FuncName.abi] = funcName(this.names[i]);
+      if (binding > startBinding) out += "\n";
+      out += wgslComputeDecl.fill(values);
+      binding++;
+    }
+    return out;
+  }
+
+  JsValue[] getComputeBindFormats(JsValue streamNames = undefined) {
+    string[]? filter = nameFilter(streamNames);
+    JsValue[] formats = [];
+    for (int i = 0; i < this.names.length; i++) {
+      if (!this.selected(i, filter)) continue;
+      int sampleType = sampleTypes[texelKind(this.formats[i]).abi];
+      formats.push(new BindTextureFormat(this.names[i], SHADERSTAGE_COMPUTE, undefined, sampleType, false));
+    }
+    return formats;
+  }
+
+  void setWriteCode(JsValue writeGLSL, JsValue writeWGSL = undefined) {
+    this.write = if (this.webgpu) { writeWGSL } else { writeGLSL };
+  }
+
+  JsValue getWriteCode() {
+    return this.write;
+  }
+
+  // Write functions for the given `{ name, format }` streams, one per render target in order.
+  string getOutputDeclarations(JsValue outputStreams) {
+    ChunkTemplate template = if (this.webgpu) { wgslOutput } else { glslOutput };
+    string[] values = slotValues();
+    values[Slot.DefineGuard.abi] = "1";
+    string out = "";
+    int n = outputStreams.length.toInt();
+    for (int i = 0; i < n; i++) {
+      JsValue stream = outputStreams[i];
+      this.outputValues(values, stream.name as string, stream.format as int);
+      values[Slot.Index.abi] = i.toString();
+      values[Slot.ColorSlot.abi] = if (i == 0) { "color" } else { "color" + i };
+      if (i > 0) out += "\n";
+      out += template.fill(values);
+    }
+    return out;
+  }
+
+  // No-op write functions for streams the shader does not output; `{index}` and `{colorSlot}` stay unfilled.
+  string getOutputStubs(JsValue streams) {
+    ChunkTemplate template = if (this.webgpu) { wgslOutput } else { glslOutput };
+    string[] values = slotValues();
+    values[Slot.Index.abi] = "{index}";
+    values[Slot.ColorSlot.abi] = "{colorSlot}";
+    values[Slot.DefineGuard.abi] = "0";
+    string out = "";
+    bool first = true;
+    for (JsValue stream of streams) {
+      this.outputValues(values, stream.name as string, stream.format as int);
+      if (!first) out += "\n";
+      out += template.fill(values);
+      first = false;
+    }
+    return out;
+  }
+
+  void outputValues(string[] values, string name, int format) {
+    TexelKind kind = texelKind(format);
+    values[Slot.FuncName.abi] = funcName(name);
+    values[Slot.ReturnType.abi] = if (this.webgpu) { wgslReturnTypes[kind.abi] } else { glslReturnTypes[kind.abi] };
+  }
+
+  JsValue getStream(string name) {
+    for (int i = 0; i < this.names.length; i++) {
+      if (this.names[i] == name) return this.descriptor(i);
+    }
+    return undefined;
+  }
+}
+export constructor GSplatFormat;
+
+// The optional stream-name filter of the declaration methods.
+string[]? nameFilter(JsValue streamNames) {
+  return if (streamNames.truthy()) { streamNames as string[] } else { null };
+}
+
+export GSplatFormat createDefaultFormat(JsValue device) {
+  return new GSplatFormat(device, [
+    streamDesc("dataColor", PIXELFORMAT_RGBA16F),
+    streamDesc("dataCenter", PIXELFORMAT_RGBA32F),
+    streamDesc("dataScale", PIXELFORMAT_RGBA16F),
+    streamDesc("dataRotation", PIXELFORMAT_RGBA16F)
+  ], object { readGLSL: glslContainerFloatRead, readWGSL: wgslContainerFloatRead });
+}
+
+export GSplatFormat createSimpleFormat(JsValue device) {
+  return new GSplatFormat(device, [
+    streamDesc("dataCenter", PIXELFORMAT_RGBA32F),
+    streamDesc("dataColor", PIXELFORMAT_RGBA16F)
+  ], object { readGLSL: glslContainerSimpleRead, readWGSL: wgslContainerSimpleRead });
+}
+
+JsValue formatCtor = GSplatFormat as JsValue;
+JsValue formatProto = formatCtor.prototype;
+defMethod(formatCtor, "createDefaultFormat", createDefaultFormat);
+defMethod(formatCtor, "createSimpleFormat", createSimpleFormat);
+defAccessor(formatProto, "hash", (this GSplatFormat self) => self.hashValue());
+defAccessor(formatProto, "extraStreamsVersion", (this GSplatFormat self) => self.version);
+defAccessor(formatProto, "extraStreams", (this GSplatFormat self) => self.extraDescs);
+defAccessor(formatProto, "resourceStreams", (this GSplatFormat self) => self.resourceDescs());
+defAccessor(formatProto, "instanceStreams", (this GSplatFormat self) => self.instanceDescs());
+defAccessor(formatProto, "dataFormat", (this GSplatFormat self) => dataFormatAbi(self.dataKind),
+  (this GSplatFormat self, JsValue value) => { self.dataKind = if (value == null) { null } else { gsplatDataFrom(value as string) }; });
+
+JsValue dataFormatAbi(GsplatData? value) {
+  return if (value != null) { gsplatDataAbi(value) as JsValue } else { null };
+}

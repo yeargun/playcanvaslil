@@ -9,7 +9,8 @@
 // scene and cookie asset listeners are the prototype methods, read from the instance as upstream does, so `off`
 // finds what `on` registered.
 
-import { loadUpstream, upstreamAsset } from "../upstream.lil";
+import { Light } from "../../scene/light.lil";
+import { upstreamAsset } from "../upstream.lil";
 import { defAccessor } from "../../host.lil";
 import { clamp } from "../../core/math/math.lil";
 import { Color } from "../../core/math/color.lil";
@@ -120,12 +121,6 @@ extern class SceneLightHost {
   void destroy();
 }
 
-JsValue _Light = null;
-JsValue upstreamLight() {
-  if (_Light === null) _Light = loadUpstream("./scene/light.js", "Light");
-  return _Light;
-}
-
 // The `type` spellings the component accepts, in `LightTypeOption` order. `point` is upstream's alias of `omni`:
 // the scene light gets the same type, the getter returns what was set.
 enum LightTypeOption: int { Directional = 0, Omni = 1, Point = 2, Spot = 3, Unknown = 4 }
@@ -184,8 +179,8 @@ export class LightComponent extends Component {
   init(JsValue system, JsValue entity) {
     super(system, entity);
     AppHost app = (system as LightSystemHost).app;
-    JsValue Light = upstreamLight();
-    this._light = new Light(app.graphicsDevice, app.scene.clusteredLightingEnabled) as SceneLightHost;
+    // The scene lane's native Light, held through the SceneLightHost view of the members the component drives.
+    this._light = new Light(app.graphicsDevice as JsValue, app.scene.clusteredLightingEnabled) as JsValue as SceneLightHost;
     this._light._node = entity;
 
     // Light defaults to a sRGB color of (0.8, 0.8, 0.8); the LightComponent default is (1, 1, 1)
