@@ -352,4 +352,7 @@ Found in round 3 (GraphNode):
 
 ## Integrator notes
 
-(none yet)
+- **29 Nov, round 4.** Size attribution (`reports/size-groups.json`, increment over core/math, 24 public
+  names): ours +54,170 / 16,683 / 14,001 vs best original +38,455 / 11,205 / 9,685 (ratio 1.409 / 1.489 / 1.446): the second worst row of the package. Fix it before converting more:
+  `node scripts/size-groups.mjs lane-scene` rebuilds the row; look for accessor installs, statics kept alive and
+  object bags.
