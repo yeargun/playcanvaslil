@@ -444,4 +444,14 @@ console.log(m.hits); // 0: expected 0.5
 
 ## Integrator notes
 
-(none yet)
+- **29 Nov, round 4.** Merge fix on `main` in `src/framework/i18n/utils.lil`: the `extern class NumberHost` /
+  `extern NumberHost Number` pair conflicted with other lanes' `extern JsValue Number` (one contract per global).
+  `Number.isInteger(n)` is now the native `isInteger(n)` (`n % 1.0 == 0.0`, false for NaN and ±Infinity, as
+  upstream). Merge `main` before your next commit to that file.
+  Size (round 4 attribution, `reports/size-groups.json`, increment over core/math): ours +13,814 / 4,500 / 3,941 vs best original +12,369 / 3,632 / 3,337 (ratio 1.117 / 1.239 / 1.181):
+  a loss; find the bytes (`node scripts/size-groups.mjs lane-framework` rebuilds just that row) before converting more.
+- **29 Nov, round 4: merged `8670d14`.** Conflict in `i18n/utils.lil` resolved to `main`'s native `isInteger`
+  (no `Number` host import there). `framework/host.lil` still declares `extern NumberHost Number`; the extras lane
+  declares `extern JsValue Number` (one contract per global), so when extras merges one of you renames. Prefer
+  native code over `Number.*`. Internal names now reach the test build (request 8); lane builds are
+  `.tmp/lane-framework.mjs`.

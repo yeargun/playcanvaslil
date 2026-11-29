@@ -1,0 +1,92 @@
+// Port of src/scene/clip-planes.js (playcanvas v2.24.3).
+import { Plane } from "../core/shape/plane.lil";
+import { Vec3 } from "../core/math/vec3.lil";
+
+export const int MAX_CLIP_PLANES = 8;
+
+Plane[] _values = [];
+
+export class ClipPlanes {
+  Plane[] assigned = [];
+  Plane[] returned = [];
+  bool intersection = false;
+  Float32Array? planesData = null;
+  Float32Array? paramsData = null;
+  Plane[] _assignedPlanes = [];
+  Plane[] _returnedPlanes = [];
+  Vec3[] _returnedNormals = [];
+
+  init() {}
+
+  void set(JsValue planes, int maxCount = MAX_CLIP_PLANES) {
+    int count = 0;
+    if (planes !== null && planes !== undefined) {
+      int len = planes["length"] as int;
+      count = if (len < maxCount) { len } else { maxCount };
+    }
+    for (int i = 0; i < count; i++) {
+      if (i >= _values.length) _values.push(new Plane());
+      _values[i].copy(planes[i] as Plane);
+    }
+
+    Plane[] assigned = this.assigned;
+    Plane[] returned = this.returned;
+    Plane[] assignedPlanes = this._assignedPlanes;
+    Plane[] returnedPlanes = this._returnedPlanes;
+    Vec3[] returnedNormals = this._returnedNormals;
+
+    for (int i = 0; i < count; i++) {
+      if (i >= assignedPlanes.length) assignedPlanes.push(new Plane());
+      Plane ap = assignedPlanes[i];
+      ap.copy(_values[i]);
+      if (i < assigned.length) assigned[i] = ap;
+      else assigned.push(ap);
+
+      if (i >= returnedPlanes.length) {
+        Plane rp = new Plane();
+        returnedPlanes.push(rp);
+        returnedNormals.push(rp.normal);
+      }
+      Plane plane = returnedPlanes[i];
+      plane.normal = returnedNormals[i];
+      plane.copy(_values[i]);
+      if (i < returned.length) returned[i] = plane;
+      else returned.push(plane);
+    }
+    while (assigned.length > count) assigned.pop();
+    while (returned.length > count) returned.pop();
+  }
+
+  ClipPlanes copy(ClipPlanes? other) {
+    if (other != null) {
+      this.set(other.assigned as JsValue, MAX_CLIP_PLANES);
+      this.intersection = other.intersection;
+    } else {
+      this.set(null, MAX_CLIP_PLANES);
+      this.intersection = false;
+    }
+    return this;
+  }
+
+  void updateUniforms() {
+    Plane[] planes = this.assigned;
+    Float32Array data = this.planesData ?? new Float32Array(MAX_CLIP_PLANES * 4);
+    this.planesData = data;
+    int len = planes.length;
+    for (int i = 0; i < len; i++) {
+      Plane pl = planes[i];
+      Vec3 normal = pl.normal;
+      int base = i * 4;
+      data[base] = normal.x;
+      data[base + 1] = normal.y;
+      data[base + 2] = normal.z;
+      data[base + 3] = pl.distance;
+    }
+
+    Float32Array params = this.paramsData ?? new Float32Array(2);
+    this.paramsData = params;
+    params[0] = float(len);
+    params[1] = if (this.intersection) { 1.0 } else { 0.0 };
+  }
+}
+export constructor ClipPlanes;

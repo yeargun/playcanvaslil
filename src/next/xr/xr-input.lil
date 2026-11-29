@@ -1,0 +1,184 @@
+// Port of src/framework/xr/xr-input.js (playcanvas v2.24.3).
+// The input sources of the XR session. Session events reach the XrInputSource first, then XrInput, as upstream.
+// The upstream XrManager calls `new XrInput(manager)` and `update(frame)`; XrHitTestSource calls
+// `_getByInputSource`.
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { platform } from "../../core/platform.lil";
+import { globalThis, defAccessor } from "../../host.lil";
+import { XrInputSource, XrInputSourceHost } from "./xr-input-source.lil";
+import { XrManagerHost, XrSessionHost, XrFrameHost } from "./xr-joint.lil";
+
+JsValue host = globalThis;
+
+// Whether the browser's XRPose reports linear velocities.
+bool detectVelocities() {
+  if (!platform.browser.truthy()) return false;
+  JsValue pose = host.window.XRPose;
+  if (pose === null || pose === undefined) return false;
+  JsValue proto = pose.prototype;
+  if (proto === null || proto === undefined) return false;
+  return proto.hasOwnProperty("linearVelocity").truthy();
+}
+
+void ignoreEvent(JsValue evt) {}
+
+export class XrInput extends EventHandler {
+  XrManagerHost manager;
+  XrInputSource[] _inputSources = [];
+  func(JsValue)->void _onInputSourcesChangeEvt = ignoreEvent;
+  bool velocitiesSupported = false;
+
+  init(XrManagerHost manager) {
+    super();
+    this.manager = manager;
+    this.velocitiesSupported = detectVelocities();
+    this._onInputSourcesChangeEvt = (JsValue evt) => onInputSourcesChange(this, evt);
+    manager.on("start", () => onSessionStart(this), this as JsValue);
+    manager.on("end", () => onSessionEnd(this), this as JsValue);
+  }
+
+  XrInputSource? _getByInputSource(JsValue xrInputSource) {
+    for (int i = 0; i < this._inputSources.length; i++) {
+      XrInputSource source = this._inputSources[i];
+      if (source._xrInputSource as JsValue === xrInputSource) return source;
+    }
+    return null;
+  }
+
+  void update(XrFrameHost frame) {
+    for (int i = 0; i < this._inputSources.length; i++) {
+      this._inputSources[i].update(frame);
+    }
+  }
+}
+export constructor XrInput;
+
+// The input source of a session event, brought up to the event's frame.
+XrInputSource? eventSource(XrInput input, JsValue evt) {
+  XrInputSource? source = input._getByInputSource(evt.inputSource);
+  if (source != null) source.update(evt.frame as XrFrameHost);
+  return source;
+}
+
+void relay(XrInput input, XrInputSource source, string name, JsValue evt) {
+  emit(source, name, evt);
+  emit(input, name, source as JsValue, evt);
+}
+
+void onSessionStart(XrInput input) {
+  XrSessionHost session = input.manager.session;
+  session.addEventListener("inputsourceschange", input._onInputSourcesChangeEvt);
+
+  session.addEventListener("select", (JsValue evt) => {
+    XrInputSource? source = eventSource(input, evt);
+    if (source == null) return;
+    relay(input, source, "select", evt);
+  });
+  session.addEventListener("selectstart", (JsValue evt) => {
+    XrInputSource? source = eventSource(input, evt);
+    if (source == null) return;
+    source._selecting = true;
+    relay(input, source, "selectstart", evt);
+  });
+  session.addEventListener("selectend", (JsValue evt) => {
+    XrInputSource? source = eventSource(input, evt);
+    if (source == null) return;
+    source._selecting = false;
+    relay(input, source, "selectend", evt);
+  });
+
+  session.addEventListener("squeeze", (JsValue evt) => {
+    XrInputSource? source = eventSource(input, evt);
+    if (source == null) return;
+    relay(input, source, "squeeze", evt);
+  });
+  session.addEventListener("squeezestart", (JsValue evt) => {
+    XrInputSource? source = eventSource(input, evt);
+    if (source == null) return;
+    source._squeezing = true;
+    relay(input, source, "squeezestart", evt);
+  });
+  session.addEventListener("squeezeend", (JsValue evt) => {
+    XrInputSource? source = eventSource(input, evt);
+    if (source == null) return;
+    source._squeezing = false;
+    relay(input, source, "squeezeend", evt);
+  });
+
+  // add input sources
+  JsValue inputSources = session.inputSources;
+  int n = inputSources["length"] as int;
+  for (int i = 0; i < n; i++) {
+    addInputSource(input, inputSources[i]);
+  }
+}
+
+void onSessionEnd(XrInput input) {
+  XrInputSource[] sources = input._inputSources;
+  int i = sources.length;
+  while (i > 0) {
+    i--;
+    XrInputSource source = sources[i];
+    sources.splice(i, 1);
+    emit(source, "remove");
+    emit(input, "remove", source as JsValue);
+  }
+
+  input.manager.session.removeEventListener("inputsourceschange", input._onInputSourcesChangeEvt);
+}
+
+void onInputSourcesChange(XrInput input, JsValue evt) {
+  // remove
+  JsValue removed = evt.removed;
+  int removedCount = removed["length"] as int;
+  for (int i = 0; i < removedCount; i++) {
+    removeInputSource(input, removed[i]);
+  }
+
+  // add
+  JsValue added = evt.added;
+  int addedCount = added["length"] as int;
+  for (int i = 0; i < addedCount; i++) {
+    addInputSource(input, added[i]);
+  }
+}
+
+void addInputSource(XrInput input, JsValue xrInputSource) {
+  if (input._getByInputSource(xrInputSource) != null) return;
+
+  XrInputSource source = new XrInputSource(input.manager, xrInputSource as XrInputSourceHost);
+  input._inputSources.push(source);
+  emit(input, "add", source as JsValue);
+}
+
+void removeInputSource(XrInput input, JsValue xrInputSource) {
+  XrInputSource[] sources = input._inputSources;
+  for (int i = 0; i < sources.length; i++) {
+    XrInputSource source = sources[i];
+    if (source._xrInputSource as JsValue !== xrInputSource) continue;
+
+    sources.splice(i, 1);
+
+    int h = source._hitTestSources.length;
+    while (h > 0) {
+      h--;
+      source._hitTestSources[h].remove();
+    }
+
+    emit(source, "remove");
+    emit(input, "remove", source as JsValue);
+    return;
+  }
+}
+
+JsValue inputCtor = XrInput as JsValue;
+inputCtor.EVENT_ADD = "add";
+inputCtor.EVENT_REMOVE = "remove";
+inputCtor.EVENT_SELECT = "select";
+inputCtor.EVENT_SELECTSTART = "selectstart";
+inputCtor.EVENT_SELECTEND = "selectend";
+inputCtor.EVENT_SQUEEZE = "squeeze";
+inputCtor.EVENT_SQUEEZESTART = "squeezestart";
+inputCtor.EVENT_SQUEEZEEND = "squeezeend";
+
+defAccessor(inputCtor.prototype, "inputSources", (this XrInput self) => self._inputSources);

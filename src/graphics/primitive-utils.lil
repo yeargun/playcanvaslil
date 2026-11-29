@@ -1,0 +1,15 @@
+// Port of src/platform/graphics/primitive-utils.js (playcanvas v2.24.3).
+import {
+  PRIMITIVE_POINTS, PRIMITIVE_LINES, PRIMITIVE_LINELOOP, PRIMITIVE_LINESTRIP,
+  PRIMITIVE_TRIANGLES, PRIMITIVE_TRISTRIP, PRIMITIVE_TRIFAN
+} from "../constants/graphics.lil";
+
+export int getPrimitiveCount(int type, int count) {
+  if (type == PRIMITIVE_POINTS) return count;
+  if (type == PRIMITIVE_LINES) return count / 2;
+  if (type == PRIMITIVE_LINELOOP) return if (count > 1) { count } else { 0 };
+  if (type == PRIMITIVE_LINESTRIP) return if (count > 1) { count - 1 } else { 0 };
+  if (type == PRIMITIVE_TRIANGLES) return count / 3;
+  if (type == PRIMITIVE_TRISTRIP || type == PRIMITIVE_TRIFAN) return if (count > 2) { count - 2 } else { 0 };
+  return 0;
+}

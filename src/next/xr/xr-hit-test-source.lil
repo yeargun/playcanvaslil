@@ -1,0 +1,156 @@
+// Port of src/framework/xr/xr-hit-test-source.js (playcanvas v2.24.3).
+// The WebXR objects a hit test touches are typed extern views of the host objects; the manager stays upstream's
+// XrManager (JavaScript) until this lane converts it, so it is an extern view of the members read here.
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { XrHitTest } from "./xr-hit-test.lil";
+
+// DOMPointReadOnly.
+export extern class XrPoint {
+  float x;
+  float y;
+  float z;
+  float w;
+}
+
+// XRRigidTransform and XRPose, as far as a pose is read.
+export extern class XrTransform {
+  XrPoint position;
+  XrPoint orientation;
+}
+
+export extern class XrPose {
+  XrTransform transform;
+}
+
+// XRHitTestSource and XRTransientInputHitTestSource.
+export extern class XrHitTestSourceHandle {
+  void cancel();
+}
+
+// XRHitTestResult and XRTransientInputHitTestResult.
+extern class XrHitTestResultHandle {
+  XrPose? getPose(JsValue baseSpace);
+}
+
+extern class XrTransientResult {
+  XrHitTestResultHandle[] results;
+  JsValue inputSource;
+}
+
+// XRFrame, as far as hit testing reads it.
+export extern class XrHitTestFrame {
+  XrTransientResult[] getHitTestResultsForTransientInput(XrHitTestSourceHandle? source);
+  XrHitTestResultHandle[] getHitTestResults(XrHitTestSourceHandle? source);
+}
+
+// XRSession, as far as hit testing reads it. Requests answer host promises.
+export extern class XrHitTestSession {
+  string[]? enabledFeatures;
+  JsValue requestReferenceSpace(JsValue type);
+  JsValue requestHitTestSource(JsValue options);
+  JsValue requestHitTestSourceForTransientInput(JsValue options);
+}
+
+// Upstream's XrInput.
+extern class XrInputHandle {
+  JsValue _getByInputSource(JsValue xrInputSource);
+}
+
+// Upstream's XrManager (an EventHandler), as far as hit testing reads it.
+export extern class XrHitTestManager {
+  XrHitTest hitTest;
+  XrInputHandle input;
+  XrHitTestSession? session;
+  bool active;
+  JsValue _referenceSpace;
+  JsValue on(string name, JsValue callback, JsValue scope);
+}
+
+// Result vectors are lent to the handlers of one dispatch and taken back after it, as upstream.
+Vec3[] poolVec3 = [];
+Quat[] poolQuat = [];
+
+export class XrHitTestSource extends EventHandler {
+  XrHitTestManager manager;
+  XrHitTestSourceHandle? _xrHitTestSource;
+  bool _transient;
+  JsValue _inputSource;
+
+  init(XrHitTestManager manager, XrHitTestSourceHandle xrHitTestSource, bool transient, JsValue inputSource = null) {
+    super();
+    this.manager = manager;
+    this._xrHitTestSource = xrHitTestSource;
+    this._transient = transient;
+    this._inputSource = inputSource;
+  }
+
+  void remove() {
+    if (this._xrHitTestSource == null) return;
+    XrHitTestSource[] sources = this.manager.hitTest.sources;
+    int ind = sources.indexOf(this);
+    if (ind != -1) sources.splice(ind, 1);
+    this.onStop();
+  }
+
+  void onStop() {
+    XrHitTestSourceHandle? source = this._xrHitTestSource;
+    if (source != null) source.cancel();
+    this._xrHitTestSource = null;
+    emit(this, "remove");
+    emit(this.manager.hitTest, "remove", this);
+  }
+
+  void update(XrHitTestFrame frame) {
+    if (this._transient) {
+      XrTransientResult[] transientResults = frame.getHitTestResultsForTransientInput(this._xrHitTestSource);
+      for (int i = 0; i < transientResults.length; i++) {
+        XrTransientResult transientResult = transientResults[i];
+        if (transientResult.results.length == 0) continue;
+        JsValue inputSource = undefined;
+        if (transientResult.inputSource.truthy()) {
+          inputSource = this.manager.input._getByInputSource(transientResult.inputSource);
+        }
+        this.updateHitResults(transientResult.results, inputSource);
+      }
+    } else {
+      XrHitTestResultHandle[] results = frame.getHitTestResults(this._xrHitTestSource);
+      if (results.length == 0) return;
+      this.updateHitResults(results, undefined);
+    }
+  }
+
+  void updateHitResults(XrHitTestResultHandle[] results, JsValue inputSource) {
+    if (this._inputSource.truthy() && this._inputSource !== inputSource) return;
+
+    // the results are sorted by their distance along the ray, so the nearest is the first to have a pose
+    XrPose? found = null;
+    JsValue hitTestResult = null;
+    for (int i = 0; i < results.length && found == null; i++) {
+      found = results[i].getPose(this.manager._referenceSpace);
+      hitTestResult = results[i];
+    }
+    if (found == null) return;
+    XrTransform transform = found.transform;
+
+    Vec3 position = if (poolVec3.length > 0) { poolVec3.pop() } else { new Vec3() };
+    Quat rotation = if (poolQuat.length > 0) { poolQuat.pop() } else { new Quat() };
+    XrPoint p = transform.position;
+    position.set(p.x, p.y, p.z);
+    XrPoint q = transform.orientation;
+    rotation.set(q.x, q.y, q.z, q.w);
+
+    JsValue source = inputSource || this._inputSource;
+    emit(this, "result", position, rotation, source, hitTestResult);
+    this.manager.hitTest.fire("result", this, position, rotation, source, hitTestResult, undefined, undefined, undefined);
+
+    poolVec3.push(position);
+    poolQuat.push(rotation);
+  }
+}
+export constructor XrHitTestSource;
+
+JsValue hitTestSourceCtor = XrHitTestSource as JsValue;
+hitTestSourceCtor.EVENT_REMOVE = "remove";
+hitTestSourceCtor.EVENT_RESULT = "result";

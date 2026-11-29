@@ -1,0 +1,34 @@
+// Port of src/platform/graphics/debug-graphics.js (playcanvas v2.24.3).
+import { defMethod } from "../host.lil";
+
+string[] markers = [];
+
+export class DebugGraphics {}
+export constructor DebugGraphics;
+
+export void clearGpuMarkers() {
+  markers.length = 0;
+}
+
+export void pushGpuMarker(JsValue device, string name) {
+  markers.push(name);
+  device.pushMarker(name);
+}
+
+export void popGpuMarker(JsValue device) {
+  if (markers.length > 0) {
+    markers.pop();
+  }
+  device.popMarker();
+}
+
+export string debugGraphicsToString() {
+  return markers.join(" | ");
+}
+
+JsValue dgCtor = DebugGraphics as JsValue;
+dgCtor.markers = markers;
+defMethod(dgCtor, "clearGpuMarkers", clearGpuMarkers);
+defMethod(dgCtor, "pushGpuMarker", pushGpuMarker);
+defMethod(dgCtor, "popGpuMarker", popGpuMarker);
+defMethod(dgCtor, "toString", debugGraphicsToString);

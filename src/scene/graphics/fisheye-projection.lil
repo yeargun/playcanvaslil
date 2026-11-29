@@ -1,0 +1,72 @@
+// Port of src/scene/graphics/fisheye-projection.js (playcanvas v2.24.3).
+// Caches the fisheye projection values derived from a slider value, the camera FOV and its projection matrix,
+// with the generalized model g(θ) = k·tan(θ/k) (k = 1 is rectilinear, lower k bends more).
+import { Math } from "../../host.lil";
+import { Mat4 } from "../../core/math/mat4.lil";
+
+const float SQRT2 = 1.4142135623730951;
+
+export class FisheyeProjection {
+  bool enabled = false;
+  float k = 1.0;
+  float invK = 1.0;
+  float cornerScale = 1.0;
+  float projMat00 = 1.0;
+  float projMat11 = 1.0;
+  float maxTheta = Math.PI;
+
+  // inputs of the last update, to skip unchanged ones
+  float _lastT = -1.0;
+  float _lastFov = -1.0;
+  float _lastP00 = 0.0;
+  float _lastP11 = 0.0;
+
+  init() {}
+
+  void update(float t, float fov, Mat4 projMatrix) {
+    Float32Array m = projMatrix.data;
+    // fisheye only applies to perspective projections
+    if (m[15] == 1.0) t = 0.0;
+
+    float p00 = m[0];
+    float p11 = m[5];
+    if (t == this._lastT && fov == this._lastFov && p00 == this._lastP00 && p11 == this._lastP11) return;
+    this._lastT = t;
+    this._lastFov = fov;
+    this._lastP00 = p00;
+    this._lastP11 = p11;
+
+    if (t <= 0.0) {
+      this.enabled = false;
+      this.k = 1.0;
+      this.invK = 1.0;
+      this.cornerScale = 1.0;
+      this.maxTheta = Math.PI;
+      return;
+    }
+
+    this.enabled = true;
+
+    // log-space interpolation of k; kMin keeps clear of the singularity at θ = k·π/2
+    float kMin = fov / 180.0 + 0.15;
+    float kStart = (1.0).max(fov / 180.0 + 0.05);
+    float k = kStart * Math.pow(kMin / kStart, t);
+
+    this.k = k;
+    this.invK = 1.0 / k;
+    this.cornerScale = 1.0 + (SQRT2 - 1.0) * t;
+
+    // X and Y scales separately: no 0/0 at a 180° FOV, and right for non-square aspect ratios
+    float maxTheta = (k * Math.PI / 2.0).min(3.13);
+    float cs = this.cornerScale;
+
+    float effHalfFovX = (1.0).atan2(p00).min(maxTheta - 0.01);
+    this.projMat00 = cs / (k * (effHalfFovX / k).tan());
+
+    float effHalfFovY = (1.0).atan2(p11).min(maxTheta - 0.01);
+    this.projMat11 = cs / (k * (effHalfFovY / k).tan());
+
+    this.maxTheta = maxTheta;
+  }
+}
+export constructor FisheyeProjection;

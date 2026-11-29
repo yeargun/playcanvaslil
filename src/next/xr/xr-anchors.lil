@@ -1,0 +1,311 @@
+// Port of src/framework/xr/xr-anchors.js (playcanvas v2.24.3).
+// Anchors are kept in creation order in `_list`; `_index` maps the XRAnchor (the only identity WebXR gives) to
+// its XrAnchor. Pending creations are typed requests; user callbacks stay JsValue.
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { platform } from "../../core/platform.lil";
+import { Error, globalThis, defAccessor } from "../../host.lil";
+import { XrAnchor, XrAnchorHandle, XrAnchorFrame, isUuid } from "./xr-anchor.lil";
+
+extern JsValue XRRigidTransform;
+extern JsValue XRHitTestResult;
+
+// XRSession, as far as anchors read it. Requests answer host promises.
+extern class XrAnchorSession {
+  JsValue enabledFeatures;
+  JsValue persistentAnchors;
+  JsValue restorePersistentAnchor(string uuid);
+  JsValue deletePersistentAnchor(string uuid);
+}
+
+// Upstream's XrManager (an EventHandler), as far as anchors read it.
+extern class XrAnchorManager {
+  XrAnchorSession? session;
+  bool active;
+  JsValue _referenceSpace;
+  JsValue on(string name, JsValue callback, JsValue scope);
+}
+
+// An anchor to create from a pose on the next frame.
+class AnchorRequest {
+  JsValue transform;
+  JsValue callback;
+
+  init(JsValue transform, JsValue callback) {
+    this.transform = transform;
+    this.callback = callback;
+  }
+}
+
+void ignoreRejection(JsValue reason) {}
+
+void callBack(JsValue callback, JsValue err, JsValue value) {
+  if (callback != null) callback(err, value);
+}
+
+bool anchorsSupported() {
+  return platform.browser.truthy() && globalThis.window.XRAnchor.truthy();
+}
+
+bool persistenceSupported() {
+  if (!platform.browser.truthy()) return false;
+  JsValue win = globalThis.window;
+  if (win == null) return false;
+  JsValue session = win.XRSession;
+  return session != null && session.prototype.restorePersistentAnchor.truthy();
+}
+
+export class XrAnchors extends EventHandler {
+  XrAnchorManager manager;
+  bool _supported;
+  bool _available = false;
+  bool _checkingAvailability = false;
+  bool _persistence;
+  AnchorRequest[] _creationQueue = [];
+  Map<JsValue, XrAnchor> _index = new Map();
+  Map<string, XrAnchor> _indexByUuid = new Map();
+  XrAnchor[] _list = [];
+  // Creation callbacks by XRAnchor, called once the anchor is tracked for the first time.
+  Map<JsValue, JsValue> _callbacksAnchors = new Map();
+
+  init(XrAnchorManager manager) {
+    super();
+    this._supported = anchorsSupported();
+    this._persistence = persistenceSupported();
+    this.manager = manager;
+    if (this._supported) {
+      manager.on("start", () => this._onSessionStart(), this);
+      manager.on("end", () => this._onSessionEnd(), this);
+    }
+  }
+
+  void _onSessionStart() {
+    XrAnchorSession? session = this.manager.session;
+    if (session == null) return;
+    JsValue features = session.enabledFeatures;
+    if (features == null || (features.indexOf("anchors") as float) < 0.0) return;
+    this._available = true;
+    emit(this, "available");
+  }
+
+  void _onSessionEnd() {
+    if (!this._available) return;
+    this._available = false;
+
+    // clear anchor creation queue
+    for (int i = 0; i < this._creationQueue.length; i++) {
+      JsValue callback = this._creationQueue[i].callback;
+      if (!callback.truthy()) continue;
+      callback(new Error("session ended"), null);
+    }
+    this._creationQueue = [];
+
+    this._index.clear();
+    this._indexByUuid.clear();
+
+    // destroy all anchors
+    XrAnchor[] list = this._list;
+    int i = list.length;
+    while (i > 0) {
+      i--;
+      list[i].destroy();
+    }
+    list.splice(0, list.length);
+
+    emit(this, "unavailable");
+  }
+
+  XrAnchor _createAnchor(JsValue xrAnchor, string? uuid = null) {
+    XrAnchor anchor = new XrAnchor(this, xrAnchor as XrAnchorHandle, uuid);
+    this._index.set(xrAnchor, anchor);
+    if (uuid != null && isUuid(uuid)) this._indexByUuid.set(uuid, anchor);
+    this._list.push(anchor);
+    anchor.once("destroy", (JsValue destroyed, JsValue owner) => this._onAnchorDestroy(destroyed, owner as XrAnchor), this);
+    return anchor;
+  }
+
+  void _onAnchorDestroy(JsValue xrAnchor, XrAnchor anchor) {
+    this._index.delete(xrAnchor);
+    string? uuid = anchor._uuid;
+    if (uuid != null && isUuid(uuid)) this._indexByUuid.delete(uuid);
+    int ind = this._list.indexOf(anchor);
+    if (ind != -1) this._list.splice(ind, 1);
+    emit(this, "destroy", anchor);
+  }
+
+  void create(JsValue position, JsValue rotation, JsValue callback) {
+    if (!this._available) {
+      callBack(callback, new Error("Anchors API is not available"), null);
+      return;
+    }
+
+    if (globalThis.window.XRHitTestResult.truthy() && position instanceof XRHitTestResult) {
+      JsValue hitResult = position;
+      JsValue created = rotation;
+
+      if (!this._supported) {
+        callBack(created, new Error("Anchors API is not supported"), null);
+        return;
+      }
+
+      if (!hitResult.createAnchor.truthy()) {
+        callBack(created, new Error("Creating Anchor from Hit Test is not supported"), null);
+        return;
+      }
+
+      hitResult.createAnchor().then((JsValue xrAnchor) => {
+        XrAnchor anchor = this._createAnchor(xrAnchor, null);
+        callBack(created, null, anchor);
+        emit(this, "add", anchor);
+      }).catch((JsValue ex) => {
+        callBack(created, ex, null);
+        emit(this, "error", ex);
+      });
+    } else {
+      this._creationQueue.push(new AnchorRequest(new XRRigidTransform(position, rotation), callback));
+    }
+  }
+
+  void restore(string uuid, JsValue callback) {
+    if (!this._available) {
+      callBack(callback, new Error("Anchors API is not available"), null);
+      return;
+    }
+    if (!this._persistence) {
+      callBack(callback, new Error("Anchor Persistence is not supported"), null);
+      return;
+    }
+    XrAnchorSession? session = this.manager.session;
+    if (!this.manager.active || session == null) {
+      callBack(callback, new Error("WebXR session is not active"), null);
+      return;
+    }
+
+    session.restorePersistentAnchor(uuid).then((JsValue xrAnchor) => {
+      XrAnchor anchor = this._createAnchor(xrAnchor, uuid);
+      callBack(callback, null, anchor);
+      emit(this, "add", anchor);
+    }).catch((JsValue ex) => {
+      callBack(callback, ex, null);
+      emit(this, "error", ex);
+    });
+  }
+
+  void forget(string uuid, JsValue callback) {
+    if (!this._available) {
+      if (callback != null) callback(new Error("Anchors API is not available"));
+      return;
+    }
+    if (!this._persistence) {
+      if (callback != null) callback(new Error("Anchor Persistence is not supported"));
+      return;
+    }
+    XrAnchorSession? session = this.manager.session;
+    if (!this.manager.active || session == null) {
+      if (callback != null) callback(new Error("WebXR session is not active"));
+      return;
+    }
+
+    session.deletePersistentAnchor(uuid).then((JsValue result) => {
+      if (callback != null) callback(null);
+    }).catch((JsValue ex) => {
+      if (callback != null) callback(ex);
+      emit(this, "error", ex);
+    });
+  }
+
+  void update(XrAnchorFrame frame) {
+    if (!this._available) {
+      // enabledFeatures is not available: an anchor that can be created proves the feature
+      XrAnchorSession? session = this.manager.session;
+      if (session != null && !session.enabledFeatures.truthy() && !this._checkingAvailability) {
+        this._checkingAvailability = true;
+        frame.createAnchor(new XRRigidTransform(), this.manager._referenceSpace).then((JsValue xrAnchor) => {
+          xrAnchor.delete();
+          if (this.manager.active) {
+            this._available = true;
+            emit(this, "available");
+          }
+        }).catch(ignoreRejection);
+      }
+      return;
+    }
+
+    // create the requested anchors
+    if (this._creationQueue.length > 0) {
+      AnchorRequest[] queue = this._creationQueue;
+      this._creationQueue = [];
+      for (int i = 0; i < queue.length; i++) {
+        AnchorRequest request = queue[i];
+        frame.createAnchor(request.transform, this.manager._referenceSpace).then((JsValue xrAnchor) => {
+          if (request.callback.truthy()) this._callbacksAnchors.set(xrAnchor, request.callback);
+        }).catch((JsValue ex) => {
+          if (request.callback.truthy()) request.callback(ex, null);
+          emit(this, "error", ex);
+        });
+      }
+    }
+
+    // destroy the anchors no longer tracked, in creation order
+    JsValue tracked = frame.trackedAnchors;
+    XrAnchor[] list = this._list;
+    int i = 0;
+    while (i < list.length) {
+      XrAnchor anchor = list[i];
+      XrAnchorHandle? xrAnchor = anchor._xrAnchor;
+      if (xrAnchor == null || tracked.has(xrAnchor).truthy()) {
+        i++;
+        continue;
+      }
+      this._index.delete(xrAnchor);
+      anchor.destroy();
+      if (i < list.length && list[i] == anchor) i++;
+    }
+
+    // update existing anchors
+    for (int j = 0; j < list.length; j++) {
+      list[j].update(frame);
+    }
+
+    // add the newly tracked anchors
+    tracked.forEach((JsValue xrAnchor) => {
+      if (this._index.has(xrAnchor)) return;
+
+      try {
+        JsValue space = xrAnchor.anchorSpace;
+      } catch {
+        // an anchor without an anchorSpace is invalid and is not created
+        return;
+      }
+
+      XrAnchor anchor = this._createAnchor(xrAnchor, null);
+      anchor.update(frame);
+
+      JsValue? callback = this._callbacksAnchors.get(xrAnchor);
+      if (callback != null && callback.truthy()) {
+        this._callbacksAnchors.delete(xrAnchor);
+        callback(null, anchor);
+      }
+
+      emit(this, "add", anchor);
+    });
+  }
+}
+export constructor XrAnchors;
+
+JsValue anchorsCtor = XrAnchors as JsValue;
+anchorsCtor.EVENT_AVAILABLE = "available";
+anchorsCtor.EVENT_UNAVAILABLE = "unavailable";
+anchorsCtor.EVENT_ERROR = "error";
+anchorsCtor.EVENT_ADD = "add";
+anchorsCtor.EVENT_DESTROY = "destroy";
+defAccessor(anchorsCtor.prototype, "supported", (this XrAnchors self) => self._supported);
+defAccessor(anchorsCtor.prototype, "available", (this XrAnchors self) => self._available);
+defAccessor(anchorsCtor.prototype, "persistence", (this XrAnchors self) => self._persistence);
+defAccessor(anchorsCtor.prototype, "uuids", (this XrAnchors self) => anchorUuids(self));
+defAccessor(anchorsCtor.prototype, "list", (this XrAnchors self) => self._list);
+
+JsValue anchorUuids(XrAnchors anchors) {
+  XrAnchorSession? session = anchors.manager.session;
+  if (!anchors._available || !anchors._persistence || !anchors.manager.active || session == null) return null;
+  return session.persistentAnchors;
+}

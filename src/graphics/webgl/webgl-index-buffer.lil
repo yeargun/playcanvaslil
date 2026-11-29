@@ -1,0 +1,26 @@
+// Port of src/platform/graphics/webgl/webgl-index-buffer.js (playcanvas v2.24.3).
+import { INDEXFORMAT_UINT8, INDEXFORMAT_UINT16, INDEXFORMAT_UINT32 } from "../../constants/graphics.lil";
+import { WebglBuffer } from "./webgl-buffer.lil";
+
+export class WebglIndexBuffer extends WebglBuffer {
+  int glFormat = 0;
+
+  init(JsValue indexBuffer) {
+    super();
+    JsValue gl = indexBuffer.device.gl;
+    int format = indexBuffer.format as int;
+    if (format == INDEXFORMAT_UINT8) {
+      this.glFormat = gl.UNSIGNED_BYTE as int;
+    } else if (format == INDEXFORMAT_UINT16) {
+      this.glFormat = gl.UNSIGNED_SHORT as int;
+    } else if (format == INDEXFORMAT_UINT32) {
+      this.glFormat = gl.UNSIGNED_INT as int;
+    }
+  }
+
+  void unlock(JsValue indexBuffer, JsValue byteOffset = undefined, JsValue byteLength = undefined) {
+    JsValue device = indexBuffer.device;
+    this.unlockBuffer(device, indexBuffer.usage as int, device.gl.ELEMENT_ARRAY_BUFFER as int, indexBuffer.storage, byteOffset, byteLength);
+  }
+}
+export constructor WebglIndexBuffer;

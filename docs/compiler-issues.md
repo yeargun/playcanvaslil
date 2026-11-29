@@ -131,3 +131,22 @@ key, as JavaScript's own NamedEvaluation does for class members.
     known not to read the source module (no cycle) instead of refusing. Workaround (round 3): the entry imports
     `./shaderlib/upstream.lil` before any other module. Cost: none in bytes; the scaffolding goes when graphics
     converts `Shader`, `ShaderDefinitionUtils`, `UniformBufferFormat`, `BindGroupFormat`, `DeviceCache`.
+19. **Math classes stay alive through their module-level statics** (`Vec3.ZERO`, `Mat4.IDENTITY`, ... are frozen instances installed at load; the compiler keeps the classes even when no export reaches them). See
+    `docs/design.md`; every size group is measured as an increment over core/math for that reason.
+20. **Sealed-dispatch tag binding declared after the class that assigns it: TDZ at load** (`62a4d082`, dev and
+    production). A `sealed` base class with a `virtual` method that a subclass overrides gets a tag binding for the
+    subclass: `(a!==void 0&&this instanceof a?derived:base)(this)` in the base, and `X=a=class Derived extends …`
+    at the subclass. In small programs `let a` is the first declaration of the bundle (correct). In the merged
+    package (main `52a0c39` + `lane/extras` `578bd4d`, `SoundInstance` sealed with `virtual _initializeNodes()`,
+    `SoundInstance3d` overriding it) the compiler puts `a` inside a `let` list ~134 KB *later* (between scene
+    string constants), so loading the bundle throws `ReferenceError: Cannot access 'a' before initialization` at
+    `LA=a=class SoundInstance3d`. `a` is never read at module level; only the base constructor reads it. Removing
+    the override makes the binding disappear (build loads); removing the module-level accessor installs does not.
+    Small repros (one module; three modules with two sealed hierarchies, string consts, `Object.defineProperty`
+    after the class) all place `let a` first, so it depends on the bundle's declaration grouping. Reproduce:
+    `git worktree add .tmp/bisect lane/extras`, apply the two merge fixes from round 4 (`framework/i18n/utils.lil`
+    native `isInteger`, drop the unused `parseFloat` extern in `extras/host/dom.lil`), `node scripts/build.mjs
+    --dev`, `node -e 'import("./dist/playcanvaslil.mjs")'`. Cost: blocks the extras merge (14 converted files).
+    Workaround for the lane: no virtual override reached from the base constructor (e.g. the base constructor
+    calls a module function that matches on a node-kind field, or SoundInstance3d builds its panner after
+    `super()` returns).

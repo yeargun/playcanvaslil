@@ -1,0 +1,69 @@
+// Port of src/platform/graphics/null/null-{bind-group-format,bind-group,draw-commands,index-buffer,render-target,shader,texture,uniform-buffer,vertex-buffer}.js (playcanvas v2.24.3).
+
+export class NullBindGroupFormat {
+  init() {}
+  void destroy() {}
+}
+export constructor NullBindGroupFormat;
+
+export class NullBindGroup {
+  init() {}
+  void update(JsValue bindGroup) {}
+  void destroy() {}
+}
+export constructor NullBindGroup;
+
+export class NullDrawCommands {
+  init() {}
+  void add(int i, int indexOrVertexCount, int instanceCount, int firstIndexOrVertex) {}
+}
+export constructor NullDrawCommands;
+
+export class NullIndexBuffer {
+  init(JsValue indexBuffer = undefined) {}
+  void unlock(JsValue indexBuffer, JsValue byteOffset = undefined, JsValue byteLength = undefined) {}
+  void loseContext() {}
+}
+export constructor NullIndexBuffer;
+
+export class NullRenderTarget {
+  init(JsValue renderTarget = undefined) {}
+  void destroy(JsValue device) {}
+  void loseContext() {}
+  void resolve(JsValue device, JsValue target, bool color, bool depth) {}
+}
+export constructor NullRenderTarget;
+(NullRenderTarget as JsValue).prototype.init = (JsValue device, JsValue renderTarget) => {};
+
+export class NullShader {
+  init(JsValue shader = undefined) {}
+  void destroy(JsValue shader) {}
+  void loseContext() {}
+  void restoreContext(JsValue device, JsValue shader) {}
+}
+export constructor NullShader;
+
+export class NullTexture {
+  init(JsValue texture = undefined) {}
+  void destroy(JsValue device) {}
+  void propertyChanged(int flag) {}
+  void loseContext() {}
+  bool copy(JsValue source, JsValue options = undefined) { return true; }
+}
+export constructor NullTexture;
+
+export class NullUniformBuffer {
+  init() {}
+  void destroy(JsValue device) {}
+  void loseContext() {}
+  void unlock(JsValue uniformBuffer) {}
+}
+export constructor NullUniformBuffer;
+
+export class NullVertexBuffer {
+  init(JsValue vertexBuffer = undefined, JsValue format = undefined) {}
+  void destroy(JsValue device) {}
+  void unlock(JsValue vertexBuffer, JsValue byteOffset = undefined, JsValue byteLength = undefined) {}
+  void loseContext() {}
+}
+export constructor NullVertexBuffer;

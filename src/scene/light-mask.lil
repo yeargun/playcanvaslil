@@ -1,0 +1,21 @@
+// Port of src/scene/light-mask.js (playcanvas v2.24.3).
+import {
+  MASK_AFFECT_DYNAMIC, MASK_AFFECT_LIGHTMAPPED, MASK_BAKE,
+  SHADERDEF_AFFECT_DYNAMIC, SHADERDEF_AFFECT_LIGHTMAPPED, SHADERDEF_BAKE
+} from "../constants/scene.lil";
+
+export int lightMaskToShaderDefs(int mask) {
+  int d = 0;
+  if ((mask & MASK_AFFECT_DYNAMIC) != 0) d |= SHADERDEF_AFFECT_DYNAMIC;
+  if ((mask & MASK_AFFECT_LIGHTMAPPED) != 0) d |= SHADERDEF_AFFECT_LIGHTMAPPED;
+  if ((mask & MASK_BAKE) != 0) d |= SHADERDEF_BAKE;
+  return d;
+}
+
+export int shaderDefsToLightMask(int shaderDefs) {
+  int m = 0;
+  if ((shaderDefs & SHADERDEF_AFFECT_DYNAMIC) != 0) m |= MASK_AFFECT_DYNAMIC;
+  if ((shaderDefs & SHADERDEF_AFFECT_LIGHTMAPPED) != 0) m |= MASK_AFFECT_LIGHTMAPPED;
+  if ((shaderDefs & SHADERDEF_BAKE) != 0) m |= MASK_BAKE;
+  return m;
+}

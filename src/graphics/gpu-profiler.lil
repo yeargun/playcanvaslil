@@ -1,0 +1,138 @@
+// Port of src/platform/graphics/gpu-profiler.js (playcanvas v2.24.3).
+import { defAccessor } from "../host.lil";
+import { TRACEID_GPU_TIMINGS } from "../constants/core.lil";
+import { debugAssert, debugTrace } from "../core/debug.lil";
+import { Tracing } from "../core/tracing.lil";
+
+export sealed class GpuProfiler {
+  string[] frameAllocations = [];
+  Map<int, string[]> pastFrameAllocations = new Map<int, string[]>();
+  bool _enabled = false;
+  bool _enableRequest = false;
+  float _frameTime = 0.0;
+  bool _frameTimeValid = false;
+  Map<string, float> _passTimings = new Map<string, float>();
+  JsValue _passTimingsInOrder = object { names: [], times: [] };
+  int _renderVersion = -1;
+  Map<string, string> _nameCache = new Map<string, string>();
+  int maxCount = 9999;
+
+  init() {}
+
+  virtual void loseContext() {
+    this.invalidateTimings();
+  }
+
+  void invalidateTimings() {
+    this._frameTime = 0.0;
+    this._frameTimeValid = false;
+    this._renderVersion = -1;
+    this.pastFrameAllocations.clear();
+    this._passTimings.clear();
+    this._passTimingsInOrder.names.length = 0;
+    this._passTimingsInOrder.times.length = 0;
+  }
+
+  void processEnableRequest() {
+    if (this._enableRequest != this._enabled) {
+      this._enabled = this._enableRequest;
+      if (!this._enabled) {
+        this._frameTime = 0.0;
+      }
+    }
+  }
+
+  virtual void request(JsValue renderVersion = undefined) {
+    this.pastFrameAllocations.set(renderVersion as int, this.frameAllocations);
+    this.frameAllocations = [];
+  }
+
+  string _parsePassName(string name) {
+    string? parsedName = this._nameCache.get(name);
+    if (parsedName == null) {
+      string p = if (name.startsWith("RenderPass")) { name.slice(10) } else { name };
+      this._nameCache.set(name, p);
+      return p;
+    }
+    return parsedName;
+  }
+
+  void report(int renderVersion, JsValue timings, JsValue frameTime = undefined) {
+    if (timings.truthy()) {
+      string[]? allocations = this.pastFrameAllocations.get(renderVersion);
+      if (allocations == null) return;
+      int len = allocations.length;
+      int tLen = timings["length"] as int;
+      debugAssert(len == tLen);
+      this._renderVersion = renderVersion;
+
+      if (tLen > 0) {
+        if (frameTime !== undefined && frameTime !== null) {
+          this._frameTime = frameTime as float;
+        } else {
+          float sum = 0.0;
+          for (int i = 0; i < tLen; i++) sum += timings[i] as float;
+          this._frameTime = sum;
+        }
+        this._frameTimeValid = true;
+      }
+
+      this._passTimings.clear();
+      JsValue names = this._passTimingsInOrder.names;
+      JsValue times = this._passTimingsInOrder.times;
+
+      for (int i = 0; i < len; i++) {
+        string name = allocations[i];
+        float timing = timings[i] as float;
+        string parsedName = this._parsePassName(name);
+        float? prev = this._passTimings.get(parsedName);
+        this._passTimings.set(parsedName, (prev ?? 0.0) + timing);
+        names[i] = parsedName;
+        times[i] = timing;
+      }
+      if ((names["length"] as int) != len) {
+        names.length = len;
+        times.length = len;
+      }
+
+      if ((Tracing as JsValue).get(TRACEID_GPU_TIMINGS).truthy()) {
+        debugTrace(TRACEID_GPU_TIMINGS, "-- GPU timings for frame " + renderVersion + " --");
+        float total = 0.0;
+        for (int i = 0; i < len; i++) {
+          float t = timings[i] as float;
+          total += t;
+          debugTrace(TRACEID_GPU_TIMINGS, ((t as JsValue).toFixed(2) as string) + " ms " + allocations[i]);
+        }
+        debugTrace(TRACEID_GPU_TIMINGS, ((total as JsValue).toFixed(2) as string) + " ms TOTAL");
+      }
+    }
+
+    this.pastFrameAllocations.delete(renderVersion);
+  }
+
+  int getSlot(string name) {
+    if (this.frameAllocations.length >= this.maxCount) {
+      return -1;
+    }
+    int slot = this.frameAllocations.length;
+    this.frameAllocations.push(name);
+    return slot;
+  }
+}
+export constructor GpuProfiler;
+
+JsValue gpProto = (GpuProfiler as JsValue).prototype;
+defAccessor(gpProto, "enabled",
+  (this GpuProfiler self) => self._enableRequest,
+  (this GpuProfiler self, bool value) => {
+    if (self._enableRequest != value) {
+      self._enableRequest = value;
+      self.invalidateTimings();
+    }
+  });
+defAccessor(gpProto, "frameTime",
+  (this GpuProfiler self) => if (self._enableRequest && self._enabled && self._frameTimeValid) { self._frameTime as JsValue } else { undefined });
+defAccessor(gpProto, "passTimings", (this GpuProfiler self) => self._passTimings);
+defAccessor(gpProto, "passTimingsInOrder", (this GpuProfiler self) => self._passTimingsInOrder);
+defAccessor(gpProto, "renderVersion", (this GpuProfiler self) => self._renderVersion);
+defAccessor(gpProto, "slotCount", (this GpuProfiler self) => self.frameAllocations.length);
