@@ -6,22 +6,29 @@
 # Debug.assert see the build's calls (main's test entry does the same; the barrel itself must not export it).
 # The copy sits two directories deep like the barrel, because extern paths resolve against the entry's
 # directory (compiler issue G-C1) and the output is two levels down as well.
+# Parallel work: BARREL=src/graphics/index-<tag>.lil OUT=.tmp/lane-graphics-<tag>/graphics.mjs builds a private
+# barrel (it must sit in src/graphics/ so the path rewrite below holds) without touching the shared output.
 set -e
 cd "$(dirname "$0")/../../.."
-gen=.tmp/lane-graphics-entry
+barrel=${BARREL:-src/graphics/index.lil}
+out=${OUT:-.tmp/lane-graphics/graphics.mjs}
+tag=$(basename "$barrel" .lil)
+gen=.tmp/lane-graphics-entry-$tag
+cfg=scripts/lanes/graphics/.lane-build-$tag.generated.toml
+work=.tmp/lane-graphics-out-$tag
 mkdir -p "$gen"
-sed -E -e 's#(from |import )"\.\./#\1"../../src/#' -e 's#(from |import )"\./#\1"../../src/graphics/#' src/graphics/index.lil > "$gen/index.lil"
+sed -E -e 's#(from |import )"\.\./#\1"../../src/#' -e 's#(from |import )"\./#\1"../../src/graphics/#' "$barrel" > "$gen/index.lil"
 cat >> "$gen/index.lil" <<'LIL'
 import { Debug } from "../../src/core/debug.lil";
 export { Debug };
 export constructor Debug;
 LIL
-sed 's#^public = .*#public = "../../../.tmp/lane-graphics-entry/index.lil"#' scripts/lanes/graphics/lane-build.toml \
-  > scripts/lanes/graphics/.lane-build.generated.toml
-rm -rf .tmp/lane-graphics-out
-"${LILSCRIPT_COMPILER:-$HOME/eddocu-work/playcanvaslil/lilc}" --config scripts/lanes/graphics/.lane-build.generated.toml \
-  --target js-module --mode development --out-dir .tmp/lane-graphics-out
-rm -f scripts/lanes/graphics/.lane-build.generated.toml
-mkdir -p .tmp/lane-graphics
-cp .tmp/lane-graphics-out/playcanvaslil.mjs .tmp/lane-graphics/graphics.mjs
-rm -rf .tmp/lane-graphics-out
+sed "s#^public = .*#public = \"../../../$gen/index.lil\"#" scripts/lanes/graphics/lane-build.toml \
+  > "$cfg"
+rm -rf "$work"
+"${LILSCRIPT_COMPILER:-$HOME/eddocu-work/playcanvaslil/lilc}" --config "$cfg" \
+  --target js-module --mode development --out-dir "$work"
+rm -f "$cfg"
+mkdir -p "$(dirname "$out")"
+cp "$work/playcanvaslil.mjs" "$out"
+rm -rf "$work"

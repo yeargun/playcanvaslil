@@ -1,0 +1,440 @@
+// Port of src/platform/graphics/webgl/webgl-shader.js (playcanvas v2.24.3).
+// Compiles the two stages of a shader (each cached per device by its source), links them, and on finalize reads
+// back the active attributes, uniforms and uniform blocks. The GL calls and their order match upstream. The device
+// commits the `uniforms` and `samplers` inputs by upstream's names.
+import { Object, console } from "../../host.lil";
+import { debugAssert, debugCall, debugError, debugTrace } from "../../core/debug.lil";
+import { now } from "../../core/time.lil";
+import { TRACEID_SHADER_COMPILE } from "../../constants/core.lil";
+import { SHADERTAG_MATERIAL, TRANSFORM_FEEDBACK_SEPARATE, bindGroupNames, semanticToLocation } from "../../constants/graphics.lil";
+import { debugGraphicsToString } from "../debug-graphics.lil";
+import { DeviceCache } from "../device-cache.lil";
+import { GraphicsDevice } from "../graphics-device.lil";
+import { Shader } from "../shader.lil";
+import { WebglShaderInput } from "./webgl-shader-input.lil";
+import { WebglShaderProcessorGLSL } from "./webgl-shader-processor-glsl.lil";
+
+float totalCompileTime = 0.0;
+
+// Built-in vertex inputs, reported as active attributes or uniforms, for which no data is supplied.
+bool isVertexShaderBuiltin(string name) {
+  return name == "gl_VertexID" || name == "gl_InstanceID" || name == "gl_DrawID" || name == "gl_BaseVertex" ||
+    name == "gl_BaseInstance";
+}
+
+// The compiled WebGL shaders of one stage of a device, by source. It crosses to `DeviceCache`, which destroys it
+// with the device and empties it on context loss by upstream's method names.
+JsValue createCompiledShaderCache() {
+  Map<string, JsValue> shaders = new Map<string, JsValue>();
+  return object {
+    map: shaders,
+    destroy: (JsValue device) => {
+      for (string source, JsValue glShader of shaders) device.gl.deleteShader(glShader);
+    },
+    loseContext: (JsValue device) => shaders.clear()
+  };
+}
+
+DeviceCache vertexShaderCache = new DeviceCache();
+DeviceCache fragmentShaderCache = new DeviceCache();
+
+void fireProfilerEvent(JsValue device, string name, float timestamp) {
+  device.fire(name, object { timestamp: timestamp, target: device });
+}
+
+// JavaScript's `\s`.
+bool isRegExpSpace(int c) {
+  return (c >= 9 && c <= 13) || c == 32 || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a) ||
+    c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000 || c == 0xfeff;
+}
+
+bool isLineTerminator(int c) {
+  return c == 10 || c == 13 || c == 0x2028 || c == 0x2029;
+}
+
+bool isDigit(int c) {
+  return c >= 48 && c <= 57;
+}
+
+// The first error of a compile log, as `/^ERROR:\s(\d+):(\d+):\s*(.+)/` matches it: the line and the message.
+struct LogError {
+  bool found;
+  int line;
+  string message;
+}
+
+LogError notFound() {
+  return LogError{false, -1, ""};
+}
+
+// The end of the digits at `at` (`at` itself when there are none).
+int digitsEnd(string log, int at) {
+  int end = at;
+  while (end < log.length && isDigit(log.codeUnitAt(end))) end++;
+  return end;
+}
+
+LogError parseLogError(string log) {
+  // "ERROR:" is known to start the log
+  int at = 6;
+  if (at >= log.length || !isRegExpSpace(log.codeUnitAt(at))) return notFound();
+  int sourceEnd = digitsEnd(log, at + 1);
+  if (sourceEnd == at + 1 || sourceEnd >= log.length || log.codeUnitAt(sourceEnd) != 58) return notFound();
+  int lineStart = sourceEnd + 1;
+  int lineEnd = digitsEnd(log, lineStart);
+  if (lineEnd == lineStart || lineEnd >= log.length || log.codeUnitAt(lineEnd) != 58) return notFound();
+
+  int line = 0;
+  for (int i = lineStart; i < lineEnd; i++) line = line * 10 + log.codeUnitAt(i) - 48;
+
+  // `\s*` takes the whole run of spaces unless that leaves `.+` nothing, then gives back down to the last space
+  // that is not a line terminator
+  int text = lineEnd + 1;
+  while (text < log.length && isRegExpSpace(log.codeUnitAt(text))) text++;
+  if (text == log.length) {
+    text--;
+    while (text > lineEnd && isLineTerminator(log.codeUnitAt(text))) text--;
+    if (text == lineEnd) return notFound();
+  }
+  int end = text;
+  while (end < log.length && !isLineTerminator(log.codeUnitAt(end))) end++;
+  return LogError{true, line, log.slice(text, end)};
+}
+
+// The lines of the source around the first error of the log (all of them when it names none), numbered from 1,
+// and the error object logged with them.
+struct ProcessedError {
+  string code;
+  JsValue error;
+}
+
+ProcessedError processError(string? source, string infoLog) {
+  JsValue error = object {};
+  string code = "";
+
+  if (source != null && source != "") {
+    string[] lines = source.split("\n");
+    int from = 0;
+    int to = lines.length;
+    int errorLine = -1;
+
+    // if the error is in the code, only the nearby lines are shown
+    if (infoLog.startsWith("ERROR:")) {
+      LogError parsed = parseLogError(infoLog);
+      if (parsed.found) {
+        error.message = parsed.message;
+        error.line = parsed.line;
+        errorLine = parsed.line;
+        from = if (errorLine - 6 > 0) { errorLine - 6 } else { 0 };
+        to = if (lines.length < errorLine + 5) { lines.length } else { errorLine + 5 };
+      }
+    }
+
+    for (int i = from; i < to; i++) {
+      string prefix = if (i + 1 == errorLine) { "> " } else { "  " };
+      code += prefix + (i + 1) + ":\t" + lines[i] + "\n";
+    }
+
+    error.source = source;
+  }
+
+  return ProcessedError{code, error};
+}
+
+// Logs the failed link of a program, with its translated sources in debug.
+void logLinkFailure(JsValue gl, JsValue glProgram, JsValue definition, JsValue glVertexShader, JsValue glFragmentShader) {
+  string message = "Failed to link shader program. Error: " + gl.getProgramInfoLog(glProgram);
+  debugCall(() => {
+    JsValue fragExt = gl.getExtension("WEBGL_debug_shaders");
+    definition.translatedFrag = if (fragExt === undefined || fragExt === null) { undefined } else { fragExt.getTranslatedShaderSource(glFragmentShader) };
+    JsValue vertExt = gl.getExtension("WEBGL_debug_shaders");
+    definition.translatedVert = if (vertExt === undefined || vertExt === null) { undefined } else { vertExt.getTranslatedShaderSource(glVertexShader) };
+    debugError(message, definition);
+  });
+  console.error(message);
+}
+
+export class WebglShader {
+  float compileDuration = 0.0;
+  WebglShaderInput[] uniforms = [];
+  WebglShaderInput[] samplers = [];
+  // never filled for WebGL, kept for the backends' common shape
+  JsValue[] attributes = [];
+  JsValue glProgram = null;
+  JsValue glVertexShader = null;
+  JsValue glFragmentShader = null;
+  // the GLSL sources actually compiled (after processing), so error line numbers match
+  string? _vsource = null;
+  string? _fsource = null;
+  // the processed sources, kept in debug
+  JsValue processed = undefined;
+
+  init(Shader shader) {
+    this.compile(shader.device, shader);
+    // linking does not block either, so many shaders compile in parallel
+    this.link(shader.device, shader);
+  }
+
+  void destroy(Shader shader) {
+    if (this.glProgram.truthy()) {
+      shader.device.gl.deleteProgram(this.glProgram);
+      this.glProgram = null;
+    }
+  }
+
+  void reset() {
+    this.uniforms = [];
+    this.samplers = [];
+    this.attributes = [];
+    this.glProgram = null;
+    this.glVertexShader = null;
+    this.glFragmentShader = null;
+    this._vsource = null;
+    this._fsource = null;
+  }
+
+  void loseContext() {
+    this.reset();
+  }
+
+  void restoreContext(JsValue device, Shader shader) {
+    this.compile(device, shader);
+    this.link(device, shader);
+  }
+
+  void compile(JsValue device, Shader shader) {
+    JsValue definition = shader.definition;
+
+    // shaders generated with processing options get the uniform blocks of their formats
+    string vsource = string(definition.vshader);
+    string fsource = string(definition.fshader);
+    if (definition.processingOptions.truthy()) {
+      JsValue processed = (WebglShaderProcessorGLSL as JsValue).run(device, definition, shader);
+      vsource = string(processed.vshader);
+      fsource = string(processed.fshader);
+      debugCall(() => {
+        this.processed = processed;
+      });
+    }
+
+    this._vsource = vsource;
+    this._fsource = fsource;
+
+    this.glVertexShader = this._compileShaderSource(device, vsource, true);
+    this.glFragmentShader = this._compileShaderSource(device, fsource, false);
+  }
+
+  void link(JsValue device, Shader shader) {
+    if (this.glProgram.truthy()) return;
+
+    // a lost device is silently ignored
+    JsValue gl = device.gl;
+    if (gl.isContextLost().truthy()) return;
+
+    float startTime = 0.0;
+    debugCall(() => {
+      this.compileDuration = 0.0;
+      startTime = now() as float;
+    });
+
+    JsValue glProgram = gl.createProgram();
+    this.glProgram = glProgram;
+
+    gl.attachShader(glProgram, this.glVertexShader);
+    gl.attachShader(glProgram, this.glFragmentShader);
+
+    JsValue definition = shader.definition;
+    JsValue attrs = definition.attributes;
+    string[] attrNames = if (attrs === undefined || attrs === null) { [] } else { Object.keys(attrs) as string[] };
+    if (definition.useTransformFeedback.truthy()) {
+      // without declared varyings, an `out_<attribute>` output per attribute
+      JsValue outNames = definition.feedbackVaryings;
+      if (!outNames.truthy()) {
+        string[] names = [];
+        for (string attr of attrNames) names.push("out_" + attr);
+        outNames = names as JsValue;
+      }
+
+      JsValue bufferMode = if (definition.feedbackVaryingsMode === TRANSFORM_FEEDBACK_SEPARATE) { gl.SEPARATE_ATTRIBS } else { gl.INTERLEAVED_ATTRIBS };
+      gl.transformFeedbackVaryings(glProgram, outNames, bufferMode);
+    }
+
+    // every vertex input attribute at the fixed location of its semantic
+    Map<string, string> locations = new Map<string, string>();
+    for (string attr of attrNames) {
+      JsValue loc = semanticToLocation[attrs[attr]];
+      string key = string(loc);
+      debugAssert(!locations.has(key), "WARNING: Two attributes are mapped to the same location in a shader: " + (locations.get(key) ?? "undefined") + " and " + attr);
+      locations.set(key, attr);
+      gl.bindAttribLocation(glProgram, loc, attr);
+    }
+
+    gl.linkProgram(glProgram);
+
+    debugCall(() => {
+      this.compileDuration = (now() as float) - startTime;
+    });
+
+    GraphicsDevice stats = device as GraphicsDevice;
+    stats._shaderStats.linked++;
+    if (definition.tag === SHADERTAG_MATERIAL) stats._shaderStats.materialShaders++;
+  }
+
+  // The compiled shader of a stage, from the device's cache or compiled now; null when the device is lost.
+  JsValue _compileShaderSource(JsValue device, string src, bool isVertexShader) {
+    JsValue gl = device.gl;
+    if (gl.isContextLost().truthy()) return null;
+
+    DeviceCache deviceCache = if (isVertexShader) { vertexShaderCache } else { fragmentShaderCache };
+    Map<string, JsValue> cache = deviceCache.get(device, createCompiledShaderCache).map as Map<string, JsValue>;
+
+    JsValue glShader = cache.get(src) ?? undefined;
+    if (!glShader.truthy()) {
+      float startTime = now() as float;
+      fireProfilerEvent(device, "shader:compile:start", startTime);
+
+      glShader = gl.createShader(if (isVertexShader) { gl.VERTEX_SHADER } else { gl.FRAGMENT_SHADER });
+      gl.shaderSource(glShader, src);
+      gl.compileShader(glShader);
+      cache.set(src, glShader);
+
+      float endTime = now() as float;
+      fireProfilerEvent(device, "shader:compile:end", endTime);
+      GraphicsDevice stats = device as GraphicsDevice;
+      stats._shaderStats.compileTime += endTime - startTime;
+      if (isVertexShader) stats._shaderStats.vsCompiled++;
+      else stats._shaderStats.fsCompiled++;
+    }
+
+    return glShader;
+  }
+
+  // Reads back the linked program's inputs; false when it failed to compile or link.
+  bool finalize(JsValue device, Shader shader) {
+    JsValue gl = device.gl;
+    if (gl.isContextLost().truthy()) return true;
+
+    JsValue glProgram = this.glProgram;
+    JsValue definition = shader.definition;
+
+    float startTime = now() as float;
+    fireProfilerEvent(device, "shader:link:start", startTime);
+
+    // the blocking part of the compilation, timed in debug
+    float linkStartTime = 0.0;
+    debugCall(() => {
+      linkStartTime = now() as float;
+    });
+
+    // waits for the program to finish compiling and linking
+    if (!gl.getProgramParameter(glProgram, gl.LINK_STATUS).truthy()) {
+      if (!this._isCompiled(device, shader, this.glVertexShader, this._vsource, true)) return false;
+      if (!this._isCompiled(device, shader, this.glFragmentShader, this._fsource, false)) return false;
+      logLinkFailure(gl, glProgram, definition, this.glVertexShader, this.glFragmentShader);
+      return false;
+    }
+
+    this.readAttributes(gl, glProgram, shader);
+    this.readUniforms(device, gl, glProgram);
+    bindUniformBlocks(gl, glProgram, shader);
+
+    shader.ready = true;
+
+    float endTime = now() as float;
+    fireProfilerEvent(device, "shader:link:end", endTime);
+    (device as GraphicsDevice)._shaderStats.compileTime += endTime - startTime;
+
+    debugCall(() => {
+      this.compileDuration += (now() as float) - linkStartTime;
+      totalCompileTime += this.compileDuration;
+      debugTrace(TRACEID_SHADER_COMPILE, "[id: " + shader.id + "] " + shader.name + ": " + ((this.compileDuration as JsValue).toFixed(1) as string) + "ms, TOTAL: " + ((totalCompileTime as JsValue).toFixed(1) as string) + "ms");
+    });
+
+    return true;
+  }
+
+  // The vertex buffer inputs (GLSL `attribute`), by location.
+  void readAttributes(JsValue gl, JsValue glProgram, Shader shader) {
+    int count = gl.getProgramParameter(glProgram, gl.ACTIVE_ATTRIBUTES) as int;
+    shader.attributes.clear();
+    JsValue declared = shader.definition.attributes;
+    for (int i = 0; i < count; i++) {
+      string name = string(gl.getActiveAttrib(glProgram, i).name);
+      int location = gl.getAttribLocation(glProgram, name) as int;
+      if (isVertexShaderBuiltin(name)) continue;
+
+      if (declared[name] === undefined) {
+        console.error("Vertex shader attribute \"" + name + "\" is not mapped to a semantic in shader definition, shader [" + (shader as JsValue).label + "]", shader);
+        shader.failed = true;
+      } else {
+        shader.attributes.set(location, name);
+      }
+    }
+  }
+
+  // The uniforms with their own location (GLSL `uniform`), samplers apart. Members of a uniform block have no
+  // location: a bound uniform buffer supplies them.
+  void readUniforms(JsValue device, JsValue gl, JsValue glProgram) {
+    JsValue samplerTypes = device._samplerTypes;
+    JsValue uniformTypes = device.pcUniformType;
+    int count = gl.getProgramParameter(glProgram, gl.ACTIVE_UNIFORMS) as int;
+    for (int i = 0; i < count; i++) {
+      JsValue info = gl.getActiveUniform(glProgram, i);
+      string name = string(info.name);
+      JsValue location = gl.getUniformLocation(glProgram, name);
+      if (isVertexShaderBuiltin(name) || location === null) continue;
+
+      JsValue type = info.type;
+      WebglShaderInput input = new WebglShaderInput(device, name, uniformTypes[type] as int, location);
+      if (samplerTypes.has(type).truthy()) this.samplers.push(input);
+      else this.uniforms.push(input);
+    }
+  }
+
+  // Whether the stage compiled; logs the error with the source lines around it when it did not.
+  bool _isCompiled(JsValue device, Shader shader, JsValue glShader, string? source, bool isVertexShader) {
+    JsValue gl = device.gl;
+    if (gl.getShaderParameter(glShader, gl.COMPILE_STATUS).truthy()) return true;
+
+    string infoLog = string(gl.getShaderInfoLog(glShader));
+    ProcessedError processed = processError(source, infoLog);
+    string stage = if (isVertexShader) { "vertex" } else { "fragment" };
+    string message = "Failed to compile " + stage + " shader:\n\n" + infoLog + "\n" + processed.code + " while rendering " + debugGraphicsToString();
+    JsValue error = processed.error;
+    debugCall(() => {
+      error.shader = shader;
+      debugError(message, error);
+    });
+    console.error(message);
+    return false;
+  }
+
+  // Whether the program finished linking; always true without KHR_parallel_shader_compile.
+  bool isLinked(JsValue device) {
+    JsValue ext = device.extParallelShaderCompile;
+    if (ext.truthy()) return device.gl.getProgramParameter(this.glProgram, ext.COMPLETION_STATUS_KHR).truthy();
+    return true;
+  }
+
+  // Whether the linked program has the uniform active (see Shader#debugReadsUniform).
+  bool debugReadsUniform(Shader shader, string name) {
+    for (WebglShaderInput uniform of this.uniforms) {
+      if (uniform.scopeId.name == name) return true;
+    }
+    return false;
+  }
+}
+export constructor WebglShader;
+
+// Binds each uniform block to the bind group its name follows (`ub_<group>`); other blocks keep their index and
+// are asserted in debug, as user uniform buffers are not supported.
+void bindUniformBlocks(JsValue gl, JsValue glProgram, Shader shader) {
+  int count = gl.getProgramParameter(glProgram, gl.ACTIVE_UNIFORM_BLOCKS) as int;
+  for (int i = 0; i < count; i++) {
+    string blockName = string(gl.getActiveUniformBlockName(glProgram, i));
+    string shortName = if (blockName.startsWith("ub_")) { blockName.slice(3) } else { blockName };
+    int bindGroupIndex = bindGroupNames.indexOf(shortName);
+    debugAssert(bindGroupIndex >= 0, "Shader [" + (shader as JsValue).label + "] declares an unsupported uniform block [" + blockName + "] - user uniform buffers are not supported.", shader);
+    gl.uniformBlockBinding(glProgram, i, if (bindGroupIndex >= 0) { bindGroupIndex } else { i });
+  }
+}
