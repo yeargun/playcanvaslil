@@ -30,7 +30,14 @@ export const REDIRECTED = [
     'src/scene/shader-lib/programs/lit-shader-options.js',
     'src/scene/shader-lib/chunk-utils.js',
     'src/scene/shader-pass.js',
-    'src/scene/camera-shader-params.js'
+    'src/scene/camera-shader-params.js',
+    'src/scene/shader-lib/program-library.js',
+    'src/scene/shader-lib/shader-utils.js',
+    'src/scene/shader-lib/programs/shader-generator-shader.js',
+    'src/scene/materials/standard-material-options.js',
+    'src/scene/materials/lit-material-options.js',
+    'src/scene/materials/material-property.js',
+    'src/scene/materials/material-uniform-buffer-layout.js'
 ];
 
 // The entry's external imports are rebased to its directory, so the build sits at the same depth.

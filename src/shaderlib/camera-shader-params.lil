@@ -8,10 +8,10 @@
 // `markDirty` through the instance, as upstream does, so a patched `markDirty` observes every
 // invalidation.
 
+import { Object } from "../host";
 import { hashStep, hashText } from "./hash";
-import { FogType, Gamma, Tonemap, fogDefineNames, fogFromName, gammaNames, tonemapNames } from "./scene-constants";
-
-extern JsValue Object;
+import { Gamma, Tonemap } from "../constants/scene";
+import { FogType, fogDefineNames, fogFromName, gammaNames, tonemapNames } from "./scene-constants";
 
 flags enum CameraFlags: int {
   SrgbRenderTarget = 1,

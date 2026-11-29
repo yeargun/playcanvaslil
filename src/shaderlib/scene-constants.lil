@@ -1,27 +1,13 @@
-// The upstream `scene/constants.js` values this lane uses, as int enums and const tables.
-// Private to the lane until the integrator's shared constant modules land (lane doc, request R2);
-// then these imports switch to the shared ones. Every numeric value is upstream's public ABI.
+// Lane-internal tables of upstream `scene/constants.js` that the shared constant modules
+// (src/constants/scene.lil) do not hold yet: the define-name tables and `shadowTypeInfo`, plus the
+// fog mode, which also covers effect-supplied fog types. The public enums come from
+// src/constants/scene.lil.
 
-export enum ShaderPassIndex: int { Forward = 0, Prepass = 1, Shadow = 2, Pick = 3, DepthPick = 4 }
-
-export enum LightType: int { Directional = 0, Omni = 1, Spot = 2 }
-
-export enum BlendType: int {
-  Subtractive = 0, Additive = 1, Normal = 2, None = 3, Premultiplied = 4, Multiplicative = 5,
-  AdditiveAlpha = 6, Multiplicative2x = 7, Screen = 8, Min = 9, Max = 10
-}
-
-export enum LightShape: int { Punctual = 0, Rect = 1, Disk = 2, Sphere = 3 }
-
-export enum Gamma: int { None = 0, Srgb = 1 }
-
-export enum Tonemap: int {
-  Linear = 0, Filmic = 1, Hejl = 2, Aces = 3, Aces2 = 4, Neutral = 5, None = 6, Agx = 7, AgxPunchy = 8
-}
+import { Fog, fogFrom } from "../constants/scene";
 
 // FOG_* are strings upstream; they are converted to this enum once, at the API edge. The set is
 // open: effects supply their own fog types (DynamicSkyEffect's `dynamicSkyHaze`), which are Custom
-// and keep their name.
+// and keep their name. The built-in values equal `Fog`'s.
 export enum FogType: int { None = 0, Linear = 1, Exp = 2, Exp2 = 3, Custom = 4 }
 
 // the `FOG` define value of each built-in FogType (upstream upper-cases the fog type string)
@@ -29,11 +15,9 @@ export const string[] fogDefineNames = ["NONE", "LINEAR", "EXP", "EXP2"];
 
 /** The FogType of a public fog type string: Custom for anything but the FOG_* values. */
 export FogType fogFromName(string name) {
-  if (name == "none") return FogType.None;
-  if (name == "linear") return FogType.Linear;
-  if (name == "exp") return FogType.Exp;
-  if (name == "exp2") return FogType.Exp2;
-  return FogType.Custom;
+  Fog? fog = fogFrom(name);
+  if (fog == null) return FogType.Custom;
+  return FogType.from(fog.abi) ?? FogType.Custom;
 }
 
 // upstream `lightTypeNames`, indexed by LIGHTTYPE_*
