@@ -1,0 +1,51 @@
+// Port of src/platform/graphics/view-bind-group-format.js (playcanvas v2.24.3).
+// The view bind group holds the view uniform buffer followed by the textures the renderer supplies per pass.
+// Its formats are shared per device by their resource key.
+import { ShaderStage, UNIFORM_BUFFER_DEFAULT_SLOT_NAME } from "../constants/graphics.lil";
+import { BindBaseFormat, BindGroupFormat, BindTextureFormat, BindUniformBufferFormat, joinKeys } from "./bind-group-format.lil";
+import { DeviceCache } from "./device-cache.lil";
+
+// The per-device cache crosses to `DeviceCache`, which destroys it with the device by upstream's method name.
+JsValue createFormatCache() {
+  Map<string, BindGroupFormat> formats = new Map<string, BindGroupFormat>();
+  return object {
+    formats: formats,
+    destroy: () => {
+      for (string key, BindGroupFormat format of formats) format.destroy();
+      formats.clear();
+    }
+  };
+}
+
+DeviceCache formatCache = new DeviceCache();
+
+// Stable in-place sort by name, as `Array.prototype.sort` with upstream's comparator (typed arrays have no sort).
+void sortByName(BindTextureFormat[] formats) {
+  for (int i = 1; i < formats.length; i++) {
+    BindTextureFormat format = formats[i];
+    int j = i - 1;
+    while (j >= 0 && formats[j].name > format.name) {
+      formats[j + 1] = formats[j];
+      j--;
+    }
+    formats[j + 1] = format;
+  }
+}
+
+// The view bind group format for the given textures, which are sorted by name in place.
+export BindGroupFormat getViewBindGroupFormat(JsValue device, BindTextureFormat[] textureFormats) {
+  sortByName(textureFormats);
+  ShaderStage visibility = ShaderStage.Vertex | ShaderStage.Fragment;
+  BindBaseFormat[] formats = [new BindUniformBufferFormat(UNIFORM_BUFFER_DEFAULT_SLOT_NAME, visibility)];
+  for (BindTextureFormat format of textureFormats) formats.push(format);
+
+  // the slots follow from the order and the samplers, which the resource keys include
+  string key = joinKeys(formats);
+
+  Map<string, BindGroupFormat> cache = formatCache.get(device, createFormatCache).formats as Map<string, BindGroupFormat>;
+  BindGroupFormat? cached = cache.get(key);
+  if (cached != null) return cached;
+  BindGroupFormat format = new BindGroupFormat(device, formats);
+  cache.set(key, format);
+  return format;
+}

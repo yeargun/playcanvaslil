@@ -1,0 +1,78 @@
+// Port of src/platform/graphics/webgpu/webgpu-vertex-buffer-layout.js (playcanvas v2.24.3).
+// GPUVertexBufferLayout lists of one or two vertex formats, cached on the pair of their rendering hashes (the
+// interned ids of upstream's rendering hash strings, so the same equivalence as upstream's string key). An
+// attribute's GPUVertexFormat comes from one table indexed by data type, normalization and component count.
+import { VertexFormat } from "../../graphics/vertex-format.lil";
+
+// GPUVertexFormat base names by TYPE_*, plain and normalized. There are no normalized 32-bit integer or float
+// formats, nor a normalized half float.
+const string[] plainFormats = ["sint8", "uint8", "sint16", "uint16", "sint32", "uint32", "float32", "float16"];
+const string[] normalizedFormats = ["snorm8", "unorm8", "snorm16", "unorm16", "sint32", "uint32", "float32", "float16"];
+
+// GPUVertexFormat by formatIndex(type, normalized, components).
+string[] gpuVertexFormats = buildVertexFormats();
+
+int formatIndex(int dataType, bool normalized, int numComponents) {
+  return dataType * 8 + (if (normalized) { 4 } else { 0 }) + numComponents - 1;
+}
+
+string[] buildVertexFormats() {
+  string[] formats = [];
+  for (int dataType = 0; dataType < plainFormats.length; dataType++) {
+    for (int normalized = 0; normalized < 2; normalized++) {
+      string base = if (normalized == 1) { normalizedFormats[dataType] } else { plainFormats[dataType] };
+      formats.push(base);
+      for (int numComponents = 2; numComponents <= 4; numComponents++) formats.push(base + "x" + numComponents);
+    }
+  }
+  return formats;
+}
+
+// Cache key of a pair of formats; an absent format is -1. Rendering hashes are non-negative int32 ids, so the key
+// is exact.
+float layoutKey(VertexFormat? vertexFormat0, VertexFormat? vertexFormat1) {
+  int hash0 = if (vertexFormat0 == null) { -1 } else { vertexFormat0.renderingHash };
+  int hash1 = if (vertexFormat1 == null) { -1 } else { vertexFormat1.renderingHash };
+  return float(hash0 + 1) * 4294967296.0 + float(hash1 + 1);
+}
+
+// Appends the buffer layouts of `format`. An interleaved format is one vertex buffer with all its attributes (fewer
+// buffers to bind); otherwise each attribute has its own buffer, as attribute offsets within a buffer are limited.
+void addFormat(JsValue[] layout, VertexFormat format) {
+  bool interleaved = format.interleaved;
+  string stepMode = if (format.instancing) { "instance" } else { "vertex" };
+  JsValue[] attributes = [];
+  int elementCount = format.colSlot.length;
+  for (int i = 0; i < elementCount; i++) {
+    int slot = format.colSlot[i];
+    bool normalized = (format.colFlags[i] & 1) != 0;
+    attributes.push(object {
+      shaderLocation: if (slot < 0) { undefined } else { slot as JsValue },
+      offset: if (interleaved) { format.colOffset[i] } else { 0 },
+      format: gpuVertexFormats[formatIndex(format.colType[i], normalized, format.colComponents[i])]
+    });
+
+    if (!interleaved || i == elementCount - 1) {
+      layout.push(object { attributes: attributes, arrayStride: format.colStride[i], stepMode: stepMode });
+      attributes = [];
+    }
+  }
+}
+
+export class WebgpuVertexBufferLayout {
+  Map<float, JsValue[]> cache = new Map();
+
+  // The vertex buffer layouts of one or two vertex formats.
+  JsValue[] get(VertexFormat? vertexFormat0, VertexFormat? vertexFormat1 = null) {
+    float key = layoutKey(vertexFormat0, vertexFormat1);
+    JsValue[]? cached = this.cache.get(key);
+    if (cached != null) return cached;
+
+    JsValue[] layout = [];
+    if (vertexFormat0 != null) addFormat(layout, vertexFormat0);
+    if (vertexFormat1 != null) addFormat(layout, vertexFormat1);
+    this.cache.set(key, layout);
+    return layout;
+  }
+}
+export constructor WebgpuVertexBufferLayout;

@@ -1,0 +1,208 @@
+// Port of src/extras/mini-stats/word-atlas.js: every word and character MiniStats draws, painted once into one
+// alpha atlas at 2x CSS resolution in two fonts (labels, tabular values). Changing values are assembled from cached
+// per-character quads.
+import { Array, globalThis } from "../../host.lil";
+import { Infinity } from "../../framework/host.lil";
+import { nextPowerOfTwo } from "../../core/math/math.lil";
+import { FILTER_LINEAR } from "../../constants/graphics.lil";
+import { Texture } from "../../graphics/texture.lil";
+import { Render2d, QuadMode } from "./render2d.lil";
+
+const string[] FONTS = [
+  "400 22px -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif",
+  "600 28px \"SFMono-Regular\", Consolas, \"Liberation Mono\", monospace"
+];
+const int PADDING = 2;
+const int ATLAS_WIDTH = 1024;
+const string ELLIPSIS = "…";
+const string FALLBACK = "?";
+
+// Where a word or character sits in the atlas (atlas pixels, top-left origin) and how it is placed relative to the
+// pen (CSS pixels). Published through `placements`, as upstream's plain objects (same keys, same order).
+export class GlyphPlacement {
+  int x = 0;
+  int y = 0;
+  int w = 0;
+  int h = 0;
+  int left = 0;
+  int ascent = 0;
+  float offsetX = 0.0;
+  float offsetY = 0.0;
+  float advance = 0.0;
+
+  init(int x, int y, int w, int h, int left, int ascent, float offsetX, float offsetY, float advance) {
+    this.x = x;
+    this.y = y;
+    this.w = w;
+    this.h = h;
+    this.left = left;
+    this.ascent = ascent;
+    this.offsetX = offsetX;
+    this.offsetY = offsetY;
+    this.advance = advance;
+  }
+}
+
+// Stands in for a missing '?', which every atlas has (it is narrower than the atlas).
+GlyphPlacement NO_GLYPH = new GlyphPlacement(0, 0, 0, 0, 0, 0, 0.0, 0.0, 0.0);
+
+GlyphPlacement glyphOf(Map<string, GlyphPlacement> placements, string ch) {
+  return placements.get(ch) ?? placements.get(FALLBACK) ?? NO_GLYPH;
+}
+
+// The atlas entries in upstream's Set insertion order: the words, their characters (code points), printable ASCII,
+// then the ellipsis and the em dash.
+string[] collectGlyphs(string[] words) {
+  Set<string> seen = new Set();
+  string[] glyphs = [];
+  for (int i = 0; i < words.length; i++) {
+    if (!seen.has(words[i])) {
+      seen.add(words[i]);
+      glyphs.push(words[i]);
+    }
+  }
+  for (int i = 0; i < words.length; i++) {
+    // Upstream iterates the word's code points.
+    string[] chars = Array.from(words[i]) as string[];
+    for (int j = 0; j < chars.length; j++) {
+      if (!seen.has(chars[j])) {
+        seen.add(chars[j]);
+        glyphs.push(chars[j]);
+      }
+    }
+  }
+  string[] tail = [];
+  for (int code = 32; code < 127; code++) {
+    tail.push(string(globalThis.String.fromCharCode(code)));
+  }
+  tail.push(ELLIPSIS);
+  tail.push("—");
+  for (int i = 0; i < tail.length; i++) {
+    if (!seen.has(tail[i])) {
+      seen.add(tail[i]);
+      glyphs.push(tail[i]);
+    }
+  }
+  return glyphs;
+}
+
+export class WordAtlas {
+  Map<string, GlyphPlacement>[] placements;
+  JsValue texture = null;
+
+  init(JsValue device, string[] words) {
+    JsValue canvas = globalThis.document.createElement("canvas");
+    JsValue context = canvas.getContext("2d", object { alpha: true });
+    string[] glyphs = collectGlyphs(words);
+
+    int x = PADDING;
+    int y = PADDING;
+    int rowHeight = 0;
+    this.placements = [new Map<string, GlyphPlacement>(), new Map<string, GlyphPlacement>()];
+    for (int style = 0; style < FONTS.length; style++) {
+      context.font = FONTS[style];
+      Map<string, GlyphPlacement> placements = this.placements[style];
+      for (int i = 0; i < glyphs.length; i++) {
+        string word = glyphs[i];
+        JsValue measurement = context.measureText(word);
+        int left = (-(measurement.actualBoundingBoxLeft as float)).floor().toInt();
+        int right = (measurement.actualBoundingBoxRight as float).ceil().toInt();
+        int ascent = (measurement.actualBoundingBoxAscent as float).ceil().toInt();
+        int descent = (measurement.actualBoundingBoxDescent as float).ceil().toInt();
+        int w = right - left + PADDING * 2;
+        int h = ascent + descent + PADDING * 2;
+        if (w > ATLAS_WIDTH - PADDING * 2) {
+          continue;
+        }
+        if (x + w + PADDING > ATLAS_WIDTH) {
+          x = PADDING;
+          y += rowHeight + PADDING;
+          rowHeight = 0;
+        }
+        placements.set(word, new GlyphPlacement(x, y, w, h, left, ascent,
+          (left - PADDING) / 2.0, (-descent - PADDING) / 2.0, (measurement.width as float) / 2.0));
+        x += w + PADDING;
+        if (h > rowHeight) {
+          rowHeight = h;
+        }
+      }
+    }
+    canvas.width = ATLAS_WIDTH;
+    canvas.height = nextPowerOfTwo(y + rowHeight + PADDING);
+    context.fillStyle = "#fff";
+    context.textBaseline = "alphabetic";
+    for (int style = 0; style < FONTS.length; style++) {
+      context.font = FONTS[style];
+      Map<string, GlyphPlacement> placements = this.placements[style];
+      // The placements' insertion order is the glyph order.
+      for (int i = 0; i < glyphs.length; i++) {
+        GlyphPlacement? p = placements.get(glyphs[i]);
+        if (p != null) {
+          context.fillText(glyphs[i], p.x + PADDING - p.left, p.y + PADDING + p.ascent);
+        }
+      }
+    }
+    JsValue width = canvas.width;
+    JsValue height = canvas.height;
+    this.texture = new Texture(device, object {
+      name: "mini-stats-word-atlas",
+      width: width,
+      height: height,
+      mipmaps: false,
+      minFilter: FILTER_LINEAR,
+      magFilter: FILTER_LINEAR,
+      levels: [context.getImageData(0, 0, width, height).data]
+    });
+  }
+
+  void destroy() {
+    this.texture.destroy();
+  }
+
+  // The advance of `word` in CSS pixels: the whole word if it is in the atlas, else the sum of its characters.
+  float measure(string word, int style = 0) {
+    Map<string, GlyphPlacement> placements = this.placements[style];
+    GlyphPlacement? p = placements.get(word);
+    if (p != null) {
+      return p.advance;
+    }
+    float width = 0.0;
+    for (int i = 0; i < word.length; i++) {
+      width += glyphOf(placements, word.charAt(i)).advance;
+    }
+    return width;
+  }
+
+  // Draws `word` with its baseline at `y`, truncated with an ellipsis past `maxWidth`. Returns the drawn width.
+  float render(Render2d render2d, string word, float x, float y, int style = 0, float color = 4294967295.0,
+      float maxWidth = Infinity) {
+    float width = this.measure(word, style);
+    if (maxWidth <= 0.0) {
+      return 0.0;
+    }
+    float ellipsis = glyphOf(this.placements[style], ELLIPSIS).advance;
+    bool truncate = width > maxWidth;
+    float available = if (truncate) { (0.0).max(maxWidth - ellipsis) } else { width };
+    this.renderText(render2d, word, x, y, style, color, available);
+    if (truncate) {
+      this.renderText(render2d, ELLIPSIS, x + available, y, style, color, ellipsis);
+    }
+    return width.min(maxWidth);
+  }
+
+  void renderText(Render2d render2d, string word, float x, float y, int style, float color, float maxWidth) {
+    Map<string, GlyphPlacement> placements = this.placements[style];
+    GlyphPlacement? whole = placements.get(word);
+    float advance = 0.0;
+    int count = if (whole != null) { 1 } else { word.length };
+    float textureHeight = this.texture.height as float;
+    for (int i = 0; i < count && advance < maxWidth; i++) {
+      GlyphPlacement p = whole ?? glyphOf(placements, word.charAt(i));
+      float width = (p.w / 2.0).min(maxWidth - advance - p.offsetX);
+      render2d.quad(x + advance + p.offsetX, y + p.offsetY, width, p.h / 2.0,
+        p.x, textureHeight - p.y - p.h, width * 2.0, p.h, this.texture, QuadMode.Text, color);
+      advance += p.advance;
+    }
+  }
+}
+export constructor WordAtlas;

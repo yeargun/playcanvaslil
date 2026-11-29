@@ -1,0 +1,22 @@
+// The lane's debug messages. `debug` declarations: release builds (`strip_debug`) drop the calls, as upstream's
+// release build strips `Debug.*`. Development builds print what upstream's `Debug.warn`, `warnOnce` and `error`
+// print. The module logs through `console` itself: importing the core `Debug` module would keep that whole
+// class in release bundles, because module-level installs survive even when every call is stripped.
+import { console } from "../host.lil";
+
+Set<string> warnedOnce = new Set();
+
+export debug void warn(string message) {
+    console.warn(message);
+}
+
+export debug void warnOnce(string message) {
+    if (!warnedOnce.has(message)) {
+        warnedOnce.add(message);
+        console.warn(message);
+    }
+}
+
+export debug void error(string message, JsValue detail) {
+    console.error(message, detail);
+}

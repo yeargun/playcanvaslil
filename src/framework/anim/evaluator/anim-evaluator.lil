@@ -1,7 +1,7 @@
 // Port of src/framework/anim/evaluator/anim-evaluator.js: blends the clips of one layer and writes
 // the results to the binder's targets. The binder is an override point (users may supply their own),
 // so it and the targets it resolves are host values; everything per frame is typed.
-import { truthy, getter } from "../../host.lil";
+import { getter } from "../../host.lil";
 import { AnimClip } from "./anim-clip.lil";
 import { AnimCurve } from "./anim-curve.lil";
 import { AnimTrack } from "./anim-track.lil";
@@ -30,7 +30,7 @@ class TargetSlot {
         this.curves = 0;
         this.blendCounter = 0;
         this.quat = target.type === "quaternion";
-        this.layerBlending = truthy(target.usesLayerBlending);
+        this.layerBlending = target.usesLayerBlending.truthy();
     }
 }
 
@@ -63,14 +63,14 @@ export class AnimEvaluator {
             for (JsValue path of curves[i]._paths) {
                 JsValue resolved = binder.resolve(path);
                 TargetSlot? slot = this._targets.get(targetKey(resolved));
-                if (slot == null && truthy(resolved)) {
+                if (slot == null && resolved.truthy()) {
                     string targetPath = resolved.targetPath as string;
                     TargetSlot created = new TargetSlot(resolved, targetPath);
                     addSlot(this, created);
                     JsValue component = binder.animComponent;
-                    if (truthy(component)) {
+                    if (component.truthy()) {
                         JsValue values = component.targets;
-                        if (!truthy(values[targetPath])) {
+                        if (!values[targetPath].truthy()) {
                             string type = if (targetPath.endsWith("localRotation")) { "quaternion" } else { "vector3" };
                             values[targetPath] = new AnimTargetValue(component, type);
                         }
@@ -100,7 +100,7 @@ export class AnimEvaluator {
             for (JsValue path of curve._paths) {
                 // upstream counts down `curves` on the binder's resolved object, not on the slot
                 JsValue target = binder.resolve(path);
-                if (truthy(target)) {
+                if (target.truthy()) {
                     float curves = float(target.curves) - 1.0;
                     target.curves = curves;
                     if (curves == 0.0) {
@@ -108,7 +108,7 @@ export class AnimEvaluator {
                         string targetPath = string(target.targetPath);
                         removeSlot(this, targetPath);
                         JsValue component = binder.animComponent;
-                        if (truthy(component)) {
+                        if (component.truthy()) {
                             (component.targets[targetPath] as AnimTargetValue).layerCounter--;
                         }
                     }
@@ -195,7 +195,7 @@ export class AnimEvaluator {
         // write the results, through the anim component's layer blend when there is one
         JsValue binder = this._binder;
         JsValue component = binder.animComponent;
-        bool layered = truthy(component);
+        bool layered = component.truthy();
         TargetSlot[] slots = this._slots;
         for (int s = 0; s < slots.length; ++s) {
             TargetSlot slot = slots[s];
@@ -205,7 +205,7 @@ export class AnimEvaluator {
                 if (value.counter == value.layerCounter) {
                     value.counter = 0;
                 }
-                if (!truthy(value.path)) {
+                if (!value.path.truthy()) {
                     value.path = path;
                     value.baseValue = slot.target.get();
                     value.setter = slot.target.set;
@@ -245,9 +245,9 @@ void removeSlot(AnimEvaluator evaluator, string path) {
 
 // `targets[resolved && resolved.targetPath || null]`: the lookup key upstream builds.
 string targetKey(JsValue resolved) {
-    if (truthy(resolved)) {
+    if (resolved.truthy()) {
         JsValue path = resolved.targetPath;
-        if (truthy(path)) return string(path);
+        if (path.truthy()) return string(path);
     }
     return "null";
 }

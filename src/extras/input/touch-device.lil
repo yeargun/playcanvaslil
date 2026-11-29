@@ -6,18 +6,16 @@ import { TouchEvent } from "./touch-event.lil";
 void ignoreEvent(JsValue event) {}
 
 export class TouchDevice extends EventHandler {
-  JsValue _element;
+  JsValue _element = null;
   func(JsValue)->void _startHandler = ignoreEvent;
   func(JsValue)->void _endHandler = ignoreEvent;
   func(JsValue)->void _moveHandler = ignoreEvent;
   func(JsValue)->void _cancelHandler = ignoreEvent;
   // The element's inline `touch-action` before this device set it, restored on detach.
-  JsValue _prevTouchAction;
+  JsValue _prevTouchAction = "";
 
   init(JsValue element) {
     super();
-    this._element = null;
-    this._prevTouchAction = "";
     this._startHandler = (JsValue e) => dispatch(this, "touchstart", e);
     this._endHandler = (JsValue e) => dispatch(this, "touchend", e);
     this._moveHandler = (JsValue e) => {

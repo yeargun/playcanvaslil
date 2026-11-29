@@ -59,7 +59,7 @@ const NAMES = {
   SPRITETYPE: 'SpriteType', FITTING: 'Fitting', CF: 'CollisionFlag', DISABLE: 'Deactivation', FONT: 'FontType',
   ACTION: 'InputAction', AXIS: 'InputAxis', KEY: 'Key', MOUSEBUTTON: 'MouseButton', PAD_FACE: 'PadFace', XRPAD: 'XrPad',
   ADDRESS: 'AddressMode', BLENDMODE: 'BlendMode', BLENDEQUATION: 'BlendEquation', BUFFERUSAGE: 'BufferUsage',
-  BUFFER: 'BufferAccess', TRANSFORM: 'TransformFeedback', CLEARFLAG: 'ClearFlags', CUBEFACE: 'CubeFace',
+  BUFFER: 'BufferAccess', TRANSFORM: 'TransformFeedbackMode', CLEARFLAG: 'ClearFlags', CUBEFACE: 'CubeFace',
   RENDERTARGET: 'RenderTargetFlag', DEPTHRESOLVE: 'DepthResolve', CULLFACE: 'CullFace', FRONTFACE: 'FrontFace',
   FILTER: 'Filter', MIPMAPFILTER: 'MipmapFilter', FUNC: 'CompareFunc', INDEXFORMAT: 'IndexFormat',
   PIXELFORMAT: 'PixelFormat', PRIMITIVE: 'Primitive', SEMANTIC: 'Semantic', STENCILOP: 'StencilOp',

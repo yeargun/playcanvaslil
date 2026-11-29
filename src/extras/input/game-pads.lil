@@ -145,20 +145,14 @@ JsValue sleepMs(float ms) {
 }
 
 export class GamePadButton {
-  float value;
-  bool pressed;
-  bool touched;
-  bool wasPressed;
-  bool wasReleased;
-  bool wasTouched;
+  float value = 0.0;
+  bool pressed = false;
+  bool touched = false;
+  bool wasPressed = false;
+  bool wasReleased = false;
+  bool wasTouched = false;
 
   init(JsValue current, JsValue previous) {
-    this.value = 0.0;
-    this.pressed = false;
-    this.touched = false;
-    this.wasPressed = false;
-    this.wasReleased = false;
-    this.wasTouched = false;
 
     if (typeof current === "number") {
       float curVal = current as float;

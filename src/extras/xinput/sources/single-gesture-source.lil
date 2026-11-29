@@ -1,0 +1,167 @@
+// Port of src/extras/input/sources/single-gesture-source.js: one virtual control for a touch screen, an on-screen
+// joystick or a drag anywhere on the element depending on `layout`, producing an `input` delta `[x, y]` and a
+// `doubleTap` delta. The public `layout` value is kept as given; the handlers test a bool parsed from it once.
+import { Date, defAccessor } from "../../../host.lil";
+import { DOUBLE_TAP_THRESHOLD, DOUBLE_TAP_VARIANCE } from "../../../constants/extras-input.lil";
+import { InputSource, InputDelta, appendDelta } from "../input.lil";
+import { isTouchPointer, MovementState } from "../utils.lil";
+import { VirtualJoystick } from "../virtual-joystick.lil";
+import { SourceEvent, SourceElement, ignoreEvent } from "./dom.lil";
+
+export class SingleGestureSource extends InputSource {
+  MovementState _movementState;
+  // The public value of `layout` ('joystick' or 'touch') and whether it is 'joystick'.
+  JsValue _layout;
+  bool _joystickLayout;
+  // The touches down. Upstream also stores their last position, which nothing reads.
+  int[] _pointerIds;
+  // The last touch down (upstream's `_lastPointer`), for double taps.
+  float _lastX;
+  float _lastY;
+  float _lastTime;
+  VirtualJoystick _joystick;
+  func(JsValue)->void _onPointerDown = ignoreEvent;
+  func(JsValue)->void _onPointerMove = ignoreEvent;
+  func(JsValue)->void _onPointerUp = ignoreEvent;
+
+  init() {
+    super(object {
+      input: [0, 0],
+      doubleTap: [0]
+    });
+    this._movementState = new MovementState();
+    this._layout = "joystick";
+    this._joystickLayout = true;
+    this._pointerIds = [];
+    this._lastX = 0.0;
+    this._lastY = 0.0;
+    this._lastTime = 0.0;
+    this._joystick = new VirtualJoystick();
+    this._onPointerDown = (JsValue e) => onPointerDown(this, e as SourceEvent);
+    this._onPointerMove = (JsValue e) => onPointerMove(this, e as SourceEvent);
+    this._onPointerUp = (JsValue e) => onPointerUp(this, e as SourceEvent);
+  }
+
+  override void attach(JsValue element) {
+    super.attach(element);
+    this._element = element;
+    SourceElement target = element as SourceElement;
+    target.addEventListener("pointerdown", this._onPointerDown);
+    target.addEventListener("pointermove", this._onPointerMove);
+    target.addEventListener("pointerup", this._onPointerUp);
+    target.addEventListener("pointercancel", this._onPointerUp);
+  }
+
+  override void detach() {
+    if (!bool(this._element)) {
+      return;
+    }
+    SourceElement target = this._element as SourceElement;
+    target.removeEventListener("pointerdown", this._onPointerDown);
+    target.removeEventListener("pointermove", this._onPointerMove);
+    target.removeEventListener("pointerup", this._onPointerUp);
+    target.removeEventListener("pointercancel", this._onPointerUp);
+    this._pointerIds = [];
+    super.detach();
+  }
+
+  override JsValue read() {
+    appendDelta(this.deltas.input as InputDelta, this._joystick._value.x, this._joystick._value.y);
+    return super.read();
+  }
+
+  override void destroy() {
+    this._joystick.up();
+    super.destroy();
+  }
+}
+export constructor SingleGestureSource;
+
+void setLayout(SingleGestureSource s, JsValue value) {
+  if (s._layout === value) {
+    return;
+  }
+  s._layout = value;
+  s._joystickLayout = value === "joystick";
+  // reset deltas
+  (s as JsValue).read();
+  // reset pointer events
+  s._pointerIds = [];
+}
+
+JsValue proto = (SingleGestureSource as JsValue).prototype;
+defAccessor(proto, "layout",
+  (this SingleGestureSource self) => self._layout,
+  (this SingleGestureSource self, JsValue value) => setLayout(self, value));
+defAccessor(proto, "joystick", (this SingleGestureSource self) => self._joystick);
+
+void onPointerDown(SingleGestureSource s, SourceEvent event) {
+  float clientX = event.clientX;
+  float clientY = event.clientY;
+  s._movementState.down(event.pointerId, event.screenX, event.screenY);
+  if (!isTouchPointer(event.pointerType)) {
+    return;
+  }
+  if (bool(s._element)) {
+    (s._element as SourceElement).setPointerCapture(event.pointerId);
+  }
+  if (s._pointerIds.indexOf(event.pointerId) < 0) {
+    s._pointerIds.push(event.pointerId);
+  }
+  float now = Date.now() as float;
+  float dx = s._lastX - clientX;
+  float dy = s._lastY - clientY;
+  if (dx * dx + dy * dy < DOUBLE_TAP_VARIANCE && now - s._lastTime < DOUBLE_TAP_THRESHOLD) {
+    appendDelta(s.deltas.doubleTap as InputDelta, 1.0);
+  }
+  s._lastX = clientX;
+  s._lastY = clientY;
+  s._lastTime = now;
+  if (s._joystickLayout) {
+    (s as JsValue).fire("joystick:position", s._joystick.down(clientX, clientY));
+  }
+}
+
+void onPointerMove(SingleGestureSource s, SourceEvent event) {
+  MovementState state = s._movementState;
+  state.move(event.pointerId, event.screenX, event.screenY);
+  if (!isTouchPointer(event.pointerType)) {
+    return;
+  }
+  if (event.target !== s._element) {
+    return;
+  }
+  if (s._pointerIds.indexOf(event.pointerId) < 0) {
+    return;
+  }
+  if (s._joystickLayout) {
+    (s as JsValue).fire("joystick:position", s._joystick.move(event.clientX, event.clientY));
+  } else {
+    appendDelta(s.deltas.input as InputDelta, state.moveX, state.moveY);
+  }
+}
+
+void onPointerUp(SingleGestureSource s, SourceEvent event) {
+  s._movementState.up(event.pointerId);
+  if (!isTouchPointer(event.pointerType)) {
+    return;
+  }
+  if (bool(s._element)) {
+    (s._element as SourceElement).releasePointerCapture(event.pointerId);
+  }
+  int i = s._pointerIds.indexOf(event.pointerId);
+  if (i < 0) {
+    return;
+  }
+  removeAt(s._pointerIds, i);
+  if (s._joystickLayout) {
+    (s as JsValue).fire("joystick:position", s._joystick.up());
+  }
+}
+
+// Removes `ids[i]`, moving the last id into its place.
+void removeAt(int[] ids, int i) {
+  int last = ids.length - 1;
+  ids[i] = ids[last];
+  ids.pop();
+}

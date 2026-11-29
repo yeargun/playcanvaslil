@@ -1,5 +1,5 @@
 // Port of src/framework/scene-registry-item.js: one scene of the registry, with its loaded data.
-import { getter, truthy } from "../host.lil";
+import { getter } from "../host.lil";
 
 export class SceneRegistryItem {
     string name;
@@ -18,5 +18,5 @@ export class SceneRegistryItem {
 }
 export constructor SceneRegistryItem;
 
-getter(SceneRegistryItem as JsValue, "loaded", (this SceneRegistryItem self) => truthy(self.data));
+getter(SceneRegistryItem as JsValue, "loaded", (this SceneRegistryItem self) => self.data.truthy());
 getter(SceneRegistryItem as JsValue, "loading", (this SceneRegistryItem self) => self._loading);

@@ -1,0 +1,54 @@
+// Port of src/extras/mini-stats/stats-timer.js: counters sampled from `app.stats` by dotted paths, parsed once.
+// The stats object is resolved on each read, since the application may replace it; nested Maps are looked up by key.
+import { Number } from "../host/dom.lil";
+import { defAccessor, globalThis } from "../../host.lil";
+
+// The host `Map` constructor, for the `instanceof` test on stats values (Map is a LilScript type name).
+JsValue HostMap = globalThis.Map;
+
+export class StatsTimer {
+  JsValue app = null;
+  string[][] paths;
+  Float64Array values = new Float64Array(0);
+  string unitsName = "";
+  int decimalPlaces = 0;
+  float multiplier = 0.0;
+  bool enabled = false;
+
+  init(JsValue app, string[] statNames, int decimalPlaces = 0, string unitsName = "", float multiplier = 1.0) {
+    this.app = app;
+    string[][] paths = [];
+    for (int i = 0; i < statNames.length; i++) {
+      paths.push(statNames[i].split("."));
+    }
+    this.paths = paths;
+    this.values = new Float64Array(statNames.length);
+    this.unitsName = unitsName;
+    this.decimalPlaces = decimalPlaces;
+    this.multiplier = multiplier;
+    this.enabled = true;
+  }
+}
+export constructor StatsTimer;
+
+// The value at `path` inside `stats`; undefined or null where the path ends early.
+JsValue resolvePath(JsValue stats, string[] path) {
+  JsValue value = stats;
+  for (int j = 0; j < path.length && value !== undefined && value !== null; j++) {
+    value = if (value instanceof HostMap) { value.get(path[j]) } else { value[path[j]] };
+  }
+  return value;
+}
+
+defAccessor((StatsTimer as JsValue).prototype, "timings", (this StatsTimer self) => {
+  string[][] paths = self.paths;
+  Float64Array values = self.values;
+  JsValue stats = self.app.stats;
+  for (int i = 0; i < paths.length; i++) {
+    JsValue value = resolvePath(stats, paths[i]);
+    // `(value ?? 0) * multiplier`: the multiplication is ToNumber on the sampled value.
+    float sample = if (value === undefined || value === null) { 0.0 } else { Number(value) as float };
+    values[i] = sample * self.multiplier;
+  }
+  return values;
+});

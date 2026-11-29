@@ -1,0 +1,237 @@
+// Port of src/extras/input/sources/dual-gesture-source.js: two virtual controls for a touch screen, one on each half
+// of the window, producing `leftInput` and `rightInput` deltas `[x, y]` and a `doubleTap` delta. The public `layout`
+// value ('joystick-touch', 'touch-joystick', ...) is kept as given; whether each side is a joystick is parsed from it
+// once, where upstream tests the string's prefix and suffix on every event.
+import { Date, TypeError, defAccessor } from "../../../host.lil";
+import { window } from "../../host/dom.lil";
+import { DOUBLE_TAP_THRESHOLD, DOUBLE_TAP_VARIANCE } from "../../../constants/extras-input.lil";
+import { InputSource, InputDelta, appendDelta } from "../input.lil";
+import { MovementState } from "../utils.lil";
+import { VirtualJoystick } from "../virtual-joystick.lil";
+import { SourceEvent, SourceElement, ignoreEvent } from "./dom.lil";
+
+export class DualGestureSource extends InputSource {
+  MovementState _movementState;
+  // The public value of `layout`; for a string, whether it starts and ends with 'joystick'.
+  JsValue _layout;
+  bool _layoutIsString;
+  bool _leftJoystickLayout;
+  bool _rightJoystickLayout;
+  // The touches down and the side each started on. Upstream also stores their last position, which nothing reads.
+  int[] _pointerIds;
+  bool[] _pointerLefts;
+  // The last touch down (upstream's `_lastPointer`), for double taps.
+  float _lastX;
+  float _lastY;
+  float _lastTime;
+  VirtualJoystick _leftJoystick;
+  VirtualJoystick _rightJoystick;
+  // Upstream assigns the joysticks after applying the constructor's layout, whose `read()` then throws.
+  bool _joysticksReady;
+  func(JsValue)->void _onPointerDown = ignoreEvent;
+  func(JsValue)->void _onPointerMove = ignoreEvent;
+  func(JsValue)->void _onPointerUp = ignoreEvent;
+
+  init(JsValue layout) {
+    super(object {
+      leftInput: [0, 0],
+      rightInput: [0, 0],
+      doubleTap: [0]
+    });
+    this._movementState = new MovementState();
+    this._layout = "joystick-touch";
+    this._layoutIsString = true;
+    this._leftJoystickLayout = true;
+    this._rightJoystickLayout = false;
+    this._pointerIds = [];
+    this._pointerLefts = [];
+    this._lastX = 0.0;
+    this._lastY = 0.0;
+    this._lastTime = 0.0;
+    this._leftJoystick = new VirtualJoystick();
+    this._rightJoystick = new VirtualJoystick();
+    this._joysticksReady = false;
+    if (bool(layout)) {
+      (this as JsValue).layout = layout;
+    }
+    this._joysticksReady = true;
+    this._onPointerDown = (JsValue e) => onPointerDown(this, e as SourceEvent);
+    this._onPointerMove = (JsValue e) => onPointerMove(this, e as SourceEvent);
+    this._onPointerUp = (JsValue e) => onPointerUp(this, e as SourceEvent);
+  }
+
+  override void attach(JsValue element) {
+    super.attach(element);
+    this._element = element;
+    SourceElement target = element as SourceElement;
+    target.addEventListener("pointerdown", this._onPointerDown);
+    target.addEventListener("pointermove", this._onPointerMove);
+    target.addEventListener("pointerup", this._onPointerUp);
+    target.addEventListener("pointercancel", this._onPointerUp);
+  }
+
+  override void detach() {
+    if (!bool(this._element)) {
+      return;
+    }
+    SourceElement target = this._element as SourceElement;
+    target.removeEventListener("pointerdown", this._onPointerDown);
+    target.removeEventListener("pointermove", this._onPointerMove);
+    target.removeEventListener("pointerup", this._onPointerUp);
+    target.removeEventListener("pointercancel", this._onPointerUp);
+    clearPointers(this);
+    super.detach();
+  }
+
+  override JsValue read() {
+    if (!this._joysticksReady) {
+      throw new TypeError("Cannot read properties of undefined (reading 'value')");
+    }
+    appendDelta(this.deltas.leftInput as InputDelta, this._leftJoystick._value.x, this._leftJoystick._value.y);
+    appendDelta(this.deltas.rightInput as InputDelta, this._rightJoystick._value.x, this._rightJoystick._value.y);
+    return super.read();
+  }
+
+  override void destroy() {
+    this._leftJoystick.up();
+    this._rightJoystick.up();
+    super.destroy();
+  }
+}
+export constructor DualGestureSource;
+
+void setLayout(DualGestureSource s, JsValue value) {
+  if (s._layout === value) {
+    return;
+  }
+  s._layout = value;
+  s._layoutIsString = typeof value === "string";
+  if (s._layoutIsString) {
+    string layout = value as string;
+    s._leftJoystickLayout = layout.startsWith("joystick");
+    s._rightJoystickLayout = layout.endsWith("joystick");
+  }
+  // reset deltas
+  (s as JsValue).read();
+  // reset pointer events
+  clearPointers(s);
+}
+
+JsValue proto = (DualGestureSource as JsValue).prototype;
+defAccessor(proto, "layout",
+  (this DualGestureSource self) => self._layout,
+  (this DualGestureSource self, JsValue value) => setLayout(self, value));
+defAccessor(proto, "leftJoystick", (this DualGestureSource self) => self._leftJoystick);
+defAccessor(proto, "rightJoystick", (this DualGestureSource self) => self._rightJoystick);
+
+// Upstream's `startsWith(layout, 'joystick')` / `endsWith(layout, 'joystick')`. A layout that is not a string is
+// tested as upstream does, so it behaves (or throws) the same.
+bool leftIsJoystick(DualGestureSource s) {
+  if (s._layoutIsString) {
+    return s._leftJoystickLayout;
+  }
+  return s._layout.indexOf("joystick") === 0;
+}
+
+bool rightIsJoystick(DualGestureSource s) {
+  if (s._layoutIsString) {
+    return s._rightJoystickLayout;
+  }
+  JsValue layout = s._layout;
+  return layout.indexOf("joystick", layout.length - 8) !== -1;
+}
+
+void clearPointers(DualGestureSource s) {
+  s._pointerIds = [];
+  s._pointerLefts = [];
+}
+
+void onPointerDown(DualGestureSource s, SourceEvent event) {
+  float clientX = event.clientX;
+  float clientY = event.clientY;
+  s._movementState.down(event.pointerId, event.screenX, event.screenY);
+  if (event.pointerType != "touch") {
+    return;
+  }
+  if (bool(s._element)) {
+    (s._element as SourceElement).setPointerCapture(event.pointerId);
+  }
+  bool left = clientX < ((window as JsValue).innerWidth as float) * 0.5;
+  int i = s._pointerIds.indexOf(event.pointerId);
+  if (i < 0) {
+    s._pointerIds.push(event.pointerId);
+    s._pointerLefts.push(left);
+  } else {
+    s._pointerLefts[i] = left;
+  }
+  float now = Date.now() as float;
+  float dx = s._lastX - clientX;
+  float dy = s._lastY - clientY;
+  if (dx * dx + dy * dy < DOUBLE_TAP_VARIANCE && now - s._lastTime < DOUBLE_TAP_THRESHOLD) {
+    appendDelta(s.deltas.doubleTap as InputDelta, 1.0);
+  }
+  s._lastX = clientX;
+  s._lastY = clientY;
+  s._lastTime = now;
+  if (left && leftIsJoystick(s)) {
+    (s as JsValue).fire("joystick:position:left", s._leftJoystick.down(clientX, clientY));
+  }
+  if (!left && rightIsJoystick(s)) {
+    (s as JsValue).fire("joystick:position:right", s._rightJoystick.down(clientX, clientY));
+  }
+}
+
+void onPointerMove(DualGestureSource s, SourceEvent event) {
+  MovementState state = s._movementState;
+  state.move(event.pointerId, event.screenX, event.screenY);
+  if (event.pointerType != "touch") {
+    return;
+  }
+  if (event.target !== s._element) {
+    return;
+  }
+  int i = s._pointerIds.indexOf(event.pointerId);
+  if (i < 0) {
+    return;
+  }
+  if (s._pointerLefts[i]) {
+    if (leftIsJoystick(s)) {
+      (s as JsValue).fire("joystick:position:left", s._leftJoystick.move(event.clientX, event.clientY));
+    } else {
+      appendDelta(s.deltas.leftInput as InputDelta, state.moveX, state.moveY);
+    }
+  } else {
+    if (rightIsJoystick(s)) {
+      (s as JsValue).fire("joystick:position:right", s._rightJoystick.move(event.clientX, event.clientY));
+    } else {
+      appendDelta(s.deltas.rightInput as InputDelta, state.moveX, state.moveY);
+    }
+  }
+}
+
+void onPointerUp(DualGestureSource s, SourceEvent event) {
+  s._movementState.up(event.pointerId);
+  if (event.pointerType != "touch") {
+    return;
+  }
+  if (bool(s._element)) {
+    (s._element as SourceElement).releasePointerCapture(event.pointerId);
+  }
+  int[] ids = s._pointerIds;
+  int i = ids.indexOf(event.pointerId);
+  if (i < 0) {
+    return;
+  }
+  bool left = s._pointerLefts[i];
+  int last = ids.length - 1;
+  ids[i] = ids[last];
+  s._pointerLefts[i] = s._pointerLefts[last];
+  ids.pop();
+  s._pointerLefts.pop();
+  if (left && leftIsJoystick(s)) {
+    (s as JsValue).fire("joystick:position:left", s._leftJoystick.up());
+  }
+  if (!left && rightIsJoystick(s)) {
+    (s as JsValue).fire("joystick:position:right", s._rightJoystick.up());
+  }
+}
