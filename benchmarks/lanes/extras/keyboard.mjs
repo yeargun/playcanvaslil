@@ -1,11 +1,11 @@
 // Keyboard dispatch and polling: upstream vs the lane build, median of runs, same process, both warmed.
-//   node benchmarks/lanes/extras/keyboard.mjs [--build dist/lanes/extras-input/extras.lane.js]
+//   node benchmarks/lanes/extras/keyboard.mjs [--build dist/lanes/extras/extras.lane.js]
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const root = resolve(new URL('../../..', import.meta.url).pathname);
 const bi = process.argv.indexOf('--build');
-const build = resolve(root, bi > 0 ? process.argv[bi + 1] : 'dist/lanes/extras-input/extras.lane.js');
+const build = resolve(root, bi > 0 ? process.argv[bi + 1] : 'dist/lanes/extras/extras.lane.js');
 
 // Minimal DOM: listeners are recorded so the benchmark calls them directly.
 const fakeTarget = () => {

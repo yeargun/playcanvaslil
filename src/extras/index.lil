@@ -1,10 +1,24 @@
 // Lane barrel: every public name of the extras lane (upstream extras/, platform/input, sound, net, deprecated).
-// Constants are exported by the package entry from src/constants; internals (Listener, ...) stay unexported.
-import { KeyboardEvent, Keyboard, MouseEvent, Mouse, getTouchTargetCoords, Touch, TouchEvent, TouchDevice } from "./input/index.lil";
-import { Sound, SoundManager, SoundInstance } from "./sound/index.lil";
-import { Http, http } from "./net/index.lil";
-export { KeyboardEvent, Keyboard, MouseEvent, Mouse, getTouchTargetCoords, Touch, TouchEvent, TouchDevice };
-export { Sound, SoundManager, SoundInstance, Http, http };
+// Only names upstream src/index.js exports; internals (Listener, GamePad, ...) are imported from their modules.
+// Constants are exported by the package entry from src/constants.
+import {
+  KeyboardEvent, Keyboard, MouseEvent, Mouse,
+  getTouchTargetCoords, Touch, TouchEvent, TouchDevice,
+  GamePads, GamePad, GamePadButton, Controller
+} from "./input/index.lil";
+import { Sound, SoundManager, SoundInstance, SoundInstance3d } from "./sound/index.lil";
+// Internal upstream names (exported by their module, not by index.js) that upstream code or tests still import from
+// a redirected module: `getFetchCredentials` (bundle/ply/sog loaders) and `GamePad`, `GamePadButton`
+// (game-pads.test). They are published until the package has an internal-export channel, so one copy exists.
+import { Http, http, getFetchCredentials } from "./net/index.lil";
+
+export {
+  KeyboardEvent, Keyboard, MouseEvent, Mouse,
+  getTouchTargetCoords, Touch, TouchEvent, TouchDevice,
+  GamePads, GamePad, GamePadButton, Controller,
+  Sound, SoundManager, SoundInstance, SoundInstance3d,
+  Http, http, getFetchCredentials
+};
 export constructor KeyboardEvent;
 export constructor Keyboard;
 export constructor MouseEvent;
@@ -12,7 +26,12 @@ export constructor Mouse;
 export constructor Touch;
 export constructor TouchEvent;
 export constructor TouchDevice;
+export constructor GamePads;
+export constructor GamePad;
+export constructor GamePadButton;
+export constructor Controller;
 export constructor Sound;
 export constructor SoundManager;
 export constructor SoundInstance;
+export constructor SoundInstance3d;
 export constructor Http;

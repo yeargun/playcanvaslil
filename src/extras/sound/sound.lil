@@ -1,7 +1,5 @@
 // The decoded audio data of a playable sound. `buffer` is public and host-owned (an AudioBuffer or a stand-in).
-import "../host/core.lil";
-import { Object } from "../../host.lil";
-
+import { defAccessor } from "../../host.lil";
 
 export class Sound {
   JsValue buffer;
@@ -18,7 +16,4 @@ JsValue soundDuration(Sound sound) {
   return (buffer && buffer.duration) || 0;
 }
 
-Object.defineProperty((Sound as JsValue).prototype, "duration", object {
-  get: (this Sound self) => soundDuration(self),
-  configurable: true
-});
+defAccessor((Sound as JsValue).prototype, "duration", (this Sound self) => soundDuration(self));

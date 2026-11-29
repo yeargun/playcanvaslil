@@ -1,14 +1,11 @@
 // One playback of a sound: an AudioBufferSourceNode, recreated on every start, feeding a gain node for the volume.
 // The playback position is tracked by hand from context time, because the Web Audio API cannot report it once the
 // playback rate differs from 1. Options and accessor arguments are coerced at the API edge, as upstream does.
-import { EventHandler } from "../../core/event-handler.lil";
-import { emit } from "../host/events.lil";
+import { EventHandler, emit } from "../../core/event-handler.lil";
 import { clamp01 } from "./manager.lil";
 import { AudioBuffer, AudioBufferSourceNode, AudioContext, AudioNode, GainNode, ManagerView, SoundView } from "./web-audio.lil";
-import { Object } from "../../host.lil";
-
-extern JsValue Number;
-extern JsValue globalThis;
+import { Number } from "../host/dom.lil";
+import { console, defAccessor } from "../../host.lil";
 
 // Upstream's STATE_* values, kept as the stored ints.
 enum PlayState: int { Playing = 0, Paused = 1, Stopped = 2 }
@@ -98,24 +95,25 @@ export sealed class SoundInstance extends EventHandler {
 
   init(JsValue manager, JsValue sound, JsValue options) {
     super();
+    JsValue opts = if (options !== undefined) { options } else { object {} };
     this._manager = manager as ManagerView;
-    this._volume = if (options.volume !== undefined) { clamp01(numberOr0(options.volume)) } else { 1.0 };
-    this._pitch = if (options.pitch !== undefined) { numberOr0(options.pitch).max(0.01) } else { 1.0 };
-    this._loop = bool(options.loop);
+    this._volume = if (opts.volume !== undefined) { clamp01(numberOr0(opts.volume)) } else { 1.0 };
+    this._pitch = if (opts.pitch !== undefined) { numberOr0(opts.pitch).max(0.01) } else { 1.0 };
+    this._loop = bool(opts.loop);
     this._sound = sound as SoundView?;
     this._state = PlayState.Stopped;
     this._suspended = false;
     this._suspendEndEvent = 0;
     this._suspendInstanceEvents = false;
     this._playWhenLoaded = true;
-    this._startTime = numberOr0(options.startTime).max(0.0);
-    this._duration = numberOr0(options.duration).max(0.0);
+    this._startTime = numberOr0(opts.startTime).max(0.0);
+    this._duration = numberOr0(opts.duration).max(0.0);
     this._startOffset = null;
-    this._onPlayCallback = options.onPlay;
-    this._onPauseCallback = options.onPause;
-    this._onResumeCallback = options.onResume;
-    this._onStopCallback = options.onStop;
-    this._onEndCallback = options.onEnd;
+    this._onPlayCallback = opts.onPlay;
+    this._onPauseCallback = opts.onPause;
+    this._onResumeCallback = opts.onResume;
+    this._onStopCallback = opts.onStop;
+    this._onEndCallback = opts.onEnd;
     this._startedAt = 0.0;
     this._currentTime = 0.0;
     this._currentOffset = 0.0;
@@ -256,7 +254,7 @@ export sealed class SoundInstance extends EventHandler {
   // Inserts an external node graph between the instance and the destination; `lastNode` defaults to `firstNode`.
   void setExternalNodes(JsValue firstNode, JsValue lastNode) {
     if (!bool(firstNode)) {
-      globalThis.console.error("The firstNode must be a valid Audio Node");
+      console.error("The firstNode must be a valid Audio Node");
       return;
     }
     AudioNode? connector = this._connectorNode;
@@ -581,60 +579,34 @@ void setVolume(SoundInstance instance, float volume) {
 }
 
 JsValue prototype = (SoundInstance as JsValue).prototype;
-Object.defineProperty(prototype, "currentTime", object {
-  get: (this SoundInstance self) => currentTimeOf(self),
-  set: (this SoundInstance self, JsValue value) => setCurrentTime(self, value),
-  configurable: true
-});
-Object.defineProperty(prototype, "duration", object {
-  get: (this SoundInstance self) => durationOf(self),
-  set: (this SoundInstance self, JsValue value) => {
+defAccessor(prototype, "currentTime",
+  (this SoundInstance self) => currentTimeOf(self),
+  (this SoundInstance self, JsValue value) => setCurrentTime(self, value));
+defAccessor(prototype, "duration",
+  (this SoundInstance self) => durationOf(self),
+  (this SoundInstance self, JsValue value) => {
     self._duration = numberOr0(value).max(0.0);
     restart(self);
-  },
-  configurable: true
-});
-Object.defineProperty(prototype, "isPaused", object {
-  get: (this SoundInstance self) => self._state == PlayState.Paused,
-  configurable: true
-});
-Object.defineProperty(prototype, "isPlaying", object {
-  get: (this SoundInstance self) => self._state == PlayState.Playing,
-  configurable: true
-});
-Object.defineProperty(prototype, "isStopped", object {
-  get: (this SoundInstance self) => self._state == PlayState.Stopped,
-  configurable: true
-});
-Object.defineProperty(prototype, "isSuspended", object {
-  get: (this SoundInstance self) => self._suspended,
-  configurable: true
-});
-Object.defineProperty(prototype, "loop", object {
-  get: (this SoundInstance self) => self._loop,
-  set: (this SoundInstance self, JsValue value) => setLoop(self, bool(value)),
-  configurable: true
-});
-Object.defineProperty(prototype, "pitch", object {
-  get: (this SoundInstance self) => self._pitch,
-  set: (this SoundInstance self, JsValue value) => setPitch(self, value),
-  configurable: true
-});
-Object.defineProperty(prototype, "sound", object {
-  get: (this SoundInstance self) => self._sound as JsValue,
-  set: (this SoundInstance self, JsValue value) => setSound(self, value),
-  configurable: true
-});
-Object.defineProperty(prototype, "startTime", object {
-  get: (this SoundInstance self) => self._startTime,
-  set: (this SoundInstance self, JsValue value) => {
+  });
+defAccessor(prototype, "isPaused", (this SoundInstance self) => self._state == PlayState.Paused);
+defAccessor(prototype, "isPlaying", (this SoundInstance self) => self._state == PlayState.Playing);
+defAccessor(prototype, "isStopped", (this SoundInstance self) => self._state == PlayState.Stopped);
+defAccessor(prototype, "isSuspended", (this SoundInstance self) => self._suspended);
+defAccessor(prototype, "loop",
+  (this SoundInstance self) => self._loop,
+  (this SoundInstance self, JsValue value) => setLoop(self, bool(value)));
+defAccessor(prototype, "pitch",
+  (this SoundInstance self) => self._pitch,
+  (this SoundInstance self, JsValue value) => setPitch(self, value));
+defAccessor(prototype, "sound",
+  (this SoundInstance self) => self._sound as JsValue,
+  (this SoundInstance self, JsValue value) => setSound(self, value));
+defAccessor(prototype, "startTime",
+  (this SoundInstance self) => self._startTime,
+  (this SoundInstance self, JsValue value) => {
     self._startTime = numberOr0(value).max(0.0);
     restart(self);
-  },
-  configurable: true
-});
-Object.defineProperty(prototype, "volume", object {
-  get: (this SoundInstance self) => self._volume,
-  set: (this SoundInstance self, float volume) => setVolume(self, volume),
-  configurable: true
-});
+  });
+defAccessor(prototype, "volume",
+  (this SoundInstance self) => self._volume,
+  (this SoundInstance self, float volume) => setVolume(self, volume));

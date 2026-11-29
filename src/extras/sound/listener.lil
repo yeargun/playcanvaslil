@@ -2,7 +2,7 @@
 import { Vec3 } from "../../core/math/vec3.lil";
 import { Mat4 } from "../../core/math/mat4.lil";
 import { AudioContext, AudioListener, ManagerView } from "./web-audio.lil";
-import { Object } from "../../host.lil";
+import { defAccessor } from "../../host.lil";
 
 
 export class Listener {
@@ -68,7 +68,4 @@ AudioListener? audioListener(Listener listener) {
   return if (context == null) { null } else { context.listener };
 }
 
-Object.defineProperty((Listener as JsValue).prototype, "listener", object {
-  get: (this Listener self) => audioListener(self),
-  configurable: true
-});
+defAccessor((Listener as JsValue).prototype, "listener", (this Listener self) => audioListener(self));

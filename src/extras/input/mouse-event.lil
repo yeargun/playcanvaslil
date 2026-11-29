@@ -2,9 +2,7 @@
 import { document } from "../host/dom.lil";
 import { MouseButton } from "../../constants/input.lil";
 import { Mouse, buttonPressed } from "./mouse.lil";
-import { Object } from "../../host.lil";
-
-extern JsValue Error;
+import { Error, defAccessor } from "../../host.lil";
 
 // Read at each call: the page may lock or release the pointer at any time.
 export bool isMousePointerLocked() {
@@ -97,7 +95,5 @@ export class MouseEvent {
 export constructor MouseEvent;
 
 // Deprecated upstream in favour of `wheelDelta`.
-Object.defineProperty((MouseEvent as JsValue).prototype, "wheel", object {
-  get: (this MouseEvent self) => self.wheelDelta * -2,
-  configurable: true
-});
+defAccessor((MouseEvent as JsValue).prototype, "wheel",
+  (this MouseEvent self) => self.wheelDelta * -2);

@@ -1,10 +1,9 @@
 // Mouse button state, one byte per DOM button index and frame. Upstream grows a boolean array for any index an event
 // reports; the five indices DOM mice report are tracked here, and `update` copies only the first three, as upstream.
-import { EventHandler } from "../../core/event-handler.lil";
-import { emit } from "../host/events.lil";
+import { EventHandler, emit } from "../../core/event-handler.lil";
 import { window, document } from "../host/dom.lil";
 import { MouseEvent, isMousePointerLocked } from "./mouse-event.lil";
-import { Object } from "../../host.lil";
+import { defMethod } from "../../host.lil";
 
 
 // The window listeners take an options bag (`passive: false`, so wheel handlers may prevent scrolling).
@@ -188,11 +187,7 @@ export constructor Mouse;
 (Mouse as JsValue).EVENT_MOUSEDOWN = "mousedown";
 (Mouse as JsValue).EVENT_MOUSEUP = "mouseup";
 (Mouse as JsValue).EVENT_MOUSEWHEEL = "mousewheel";
-Object.defineProperty(Mouse as JsValue, "isPointerLocked", object {
-  value: (() => isMousePointerLocked()) as JsValue,
-  writable: true,
-  configurable: true
-});
+defMethod(Mouse as JsValue, "isPointerLocked", () => isMousePointerLocked());
 
 bool inTable(int button) {
   return button >= 0 && button < BUTTON_TABLE_SIZE;

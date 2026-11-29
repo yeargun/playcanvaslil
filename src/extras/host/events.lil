@@ -1,6 +1,0 @@
-// `fire` with one payload: the native EventHandler takes eight argument slots, and this lane's events carry one.
-import { EventHandler } from "../../core/event-handler.lil";
-
-export void emit(EventHandler target, string name, JsValue arg = undefined) {
-  target.fire(name, arg, undefined, undefined, undefined, undefined, undefined, undefined, undefined);
-}

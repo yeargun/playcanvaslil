@@ -1,14 +1,11 @@
 // The application's sound manager: owns the lazily created AudioContext, the listener, the master volume and the
 // user suspend state, and unlocks a context the browser starts suspended on the first user input.
-import { EventHandler } from "../../core/event-handler.lil";
-import { Debug } from "../host/core.lil";
-import { emit } from "../host/events.lil";
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { debugWarnOnce, debugError } from "../../core/debug.lil";
 import { window } from "../host/dom.lil";
 import { Listener } from "./listener.lil";
 import { AudioBufferSourceNode, AudioContext, ManagerView } from "./web-audio.lil";
-import { Object } from "../../host.lil";
-
-extern JsValue globalThis;
+import { globalThis, defAccessor } from "../../host.lil";
 
 const string CONTEXT_STATE_RUNNING = "running";
 
@@ -88,7 +85,7 @@ AudioContext? managerContext(SoundManager manager) {
   }
   JsValue ctor = globalThis.AudioContext || globalThis.webkitAudioContext;
   if (!bool(ctor)) {
-    Debug.warnOnce("No support for Web Audio API found");
+    debugWarnOnce("No support for Web Audio API found");
     return null;
   }
   AudioContext context = new ctor() as AudioContext;
@@ -115,9 +112,9 @@ void resumeContext(SoundManager manager) {
       emit(manager, "resume");
     };
   }, (JsValue e) => {
-    Debug.error(`Attempted to resume the AudioContext on SoundManager.resume(), but it was rejected ${e}`);
+    debugError(`Attempted to resume the AudioContext on SoundManager.resume(), but it was rejected ${e}`);
   }).catch((JsValue e) => {
-    Debug.error(`Attempted to resume the AudioContext on SoundManager.resume(), but threw an exception ${e}`);
+    debugError(`Attempted to resume the AudioContext on SoundManager.resume(), but threw an exception ${e}`);
   });
 }
 
@@ -129,9 +126,9 @@ void suspendContext(SoundManager manager) {
   context.suspend().then((JsValue result) => {
     emit(manager, "suspend");
   }, (JsValue e) => {
-    Debug.error(`Attempted to suspend the AudioContext on SoundManager.suspend(), but it was rejected ${e}`);
+    debugError(`Attempted to suspend the AudioContext on SoundManager.suspend(), but it was rejected ${e}`);
   }).catch((JsValue e) => {
-    Debug.error(`Attempted to suspend the AudioContext on SoundManager.suspend(), but threw an exception ${e}`);
+    debugError(`Attempted to suspend the AudioContext on SoundManager.suspend(), but threw an exception ${e}`);
   });
 }
 
@@ -156,20 +153,12 @@ void removeUnlockListeners(SoundManager manager) {
 }
 
 JsValue prototype = (SoundManager as JsValue).prototype;
-Object.defineProperty(prototype, "volume", object {
-  get: (this SoundManager self) => self._volume,
-  set: (this SoundManager self, float volume) => {
+defAccessor(prototype, "volume",
+  (this SoundManager self) => self._volume,
+  (this SoundManager self, float volume) => {
     float clamped = clamp01(volume);
     self._volume = clamped;
     emit(self, "volumechange", clamped);
-  },
-  configurable: true
-});
-Object.defineProperty(prototype, "suspended", object {
-  get: (this SoundManager self) => self._userSuspended,
-  configurable: true
-});
-Object.defineProperty(prototype, "context", object {
-  get: (this SoundManager self) => managerContext(self),
-  configurable: true
-});
+  });
+defAccessor(prototype, "suspended", (this SoundManager self) => self._userSuspended);
+defAccessor(prototype, "context", (this SoundManager self) => managerContext(self));

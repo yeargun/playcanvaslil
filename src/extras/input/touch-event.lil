@@ -1,7 +1,5 @@
 // Touch payloads. A TouchEvent and its Touch objects are built per DOM event, as upstream: listeners may keep them.
-
-// Read at each use: test fixtures replace the DOM globals between runs.
-extern JsValue HTMLElement;
+import { HTMLElement } from "../host/dom.lil";
 
 // The touch position relative to its target: page coordinates minus the offsets of the nearest HTML element and
 // its offset parents.
