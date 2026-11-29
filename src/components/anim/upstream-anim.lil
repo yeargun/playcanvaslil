@@ -1,11 +1,39 @@
-// Anim classes the anim component layer uses (framework/anim, the framework lane's files). They are native on main
-// (round 4 integration): each getter returns the native class, so `instanceof` sees the class the caller built.
+// Anim classes the anim component layer uses (framework/anim, the framework lane's files). Native ones return the
+// native class, so `instanceof` sees the class the caller built; the rest resolve once through the lane bridge
+// until the framework lane converts them.
+import { loadUpstream } from "../upstream.lil";
 import { AnimBinder } from "../../framework/anim/binder/anim-binder.lil";
 import { AnimTransition } from "../../framework/anim/controller/anim-transition.lil";
 import { AnimTarget } from "../../framework/anim/evaluator/anim-target.lil";
 import { AnimTrack } from "../../framework/anim/evaluator/anim-track.lil";
+import { AnimEvaluator } from "../../framework/anim/evaluator/anim-evaluator.lil";
+import { AnimStateGraph } from "../../framework/anim/state-graph/anim-state-graph.lil";
 
 export JsValue upstreamAnimTrack() { return AnimTrack as JsValue; }
 export JsValue upstreamAnimTransition() { return AnimTransition as JsValue; }
 export JsValue upstreamAnimBinder() { return AnimBinder as JsValue; }
 export JsValue upstreamAnimTarget() { return AnimTarget as JsValue; }
+export JsValue upstreamAnimEvaluator() { return AnimEvaluator as JsValue; }
+export JsValue upstreamAnimStateGraph() { return AnimStateGraph as JsValue; }
+
+JsValue _DefaultAnimBinder = null;
+export JsValue upstreamDefaultAnimBinder() {
+  if (_DefaultAnimBinder === null) {
+    _DefaultAnimBinder = loadUpstream("./framework/anim/binder/default-anim-binder.js", "DefaultAnimBinder");
+  }
+  return _DefaultAnimBinder;
+}
+
+JsValue _AnimController = null;
+export JsValue upstreamAnimController() {
+  if (_AnimController === null) {
+    _AnimController = loadUpstream("./framework/anim/controller/anim-controller.js", "AnimController");
+  }
+  return _AnimController;
+}
+
+JsValue _Entity = null;
+export JsValue upstreamEntity() {
+  if (_Entity === null) _Entity = loadUpstream("./framework/entity.js", "Entity");
+  return _Entity;
+}
