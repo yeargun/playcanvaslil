@@ -1,0 +1,357 @@
+// Port of src/framework/xr/xr-view.js (playcanvas v2.24.3).
+// One view of the XR session (a phone screen, or an eye of a headset), with the camera color and depth
+// sensing textures of AR sessions. The WebXR objects (XRView, XRCamera, XRDepthInformation, the frame and the
+// graphics binding) are typed extern views; the depth UV matrix is a native Mat4, refreshed from the depth
+// information only when it appears or the depth texture is resized. The CPU depth upload views the depth
+// buffer once per buffer, not once per frame.
+//
+// Edges this lane does not own: RenderView (scene lane) is the upstream class, extended through the global
+// set by xr-view.host.js (docs/compiler-issues.md, issue 10), and Texture (graphics lane) is the upstream
+// constructor. The manager is upstream's XrManager or a record standing in for it (upstream tests pass
+// `{ app, views: { supportedColor, ... } }`), so it and its `views` are read as host objects.
+import extern "./xr-view.host.js";
+import extern { Texture } from "../../../upstream/engine/src/platform/graphics/texture.js";
+import { Mat4 } from "../../core/math/mat4.lil";
+import { Object, defAccessor } from "../../host.lil";
+import {
+  ADDRESS_CLAMP_TO_EDGE, FILTER_LINEAR, FILTER_NEAREST, PIXELFORMAT_RGB8, PIXELFORMAT_R32F
+} from "../../constants/graphics.lil";
+
+extern JsValue Texture;
+
+// Upstream RenderView, as far as XrView uses it (the viewport, matrices and its EventHandler `fire`).
+extern class PcUpstreamRenderView {
+  init();
+  void setViewport(float x, float y, float width, float height);
+  void setView(Float32Array projMat, Float32Array viewInvMat, Float32Array viewMat);
+  JsValue fire(string name, int width, int height);
+}
+
+// XRCamera.
+export extern class XrViewCamera {
+  int width;
+  int height;
+}
+
+// XRRigidTransform of a view: the view-to-world matrix and its inverse.
+extern class XrViewInverse {
+  Float32Array matrix;
+}
+
+extern class XrViewTransform {
+  Float32Array matrix;
+  XrViewInverse inverse;
+}
+
+// XRView. `eye` is the host's string (XREYE_*), read through on every access as upstream.
+export extern class XrViewSource {
+  string eye;
+  XrViewCamera? camera;
+  Float32Array projectionMatrix;
+  XrViewTransform transform;
+}
+
+// XRDepthInformation: the CPU flavour has `data` and `getDepthInMeters`, the GPU one a texture the bridge reads.
+extern class XrDepthMatrix {
+  Float32Array matrix;
+}
+
+export extern class XrDepthInfo {
+  int width;
+  int height;
+  float rawValueToMeters;
+  XrDepthMatrix normDepthBufferFromNormView;
+  ArrayBuffer data;
+  float getDepthInMeters(float u, float v);
+}
+
+// XRFrame (CPU depth) and the XRWebGLBinding / XRGPUBinding (GPU depth).
+export extern class XrViewFrame {
+  XrDepthInfo? getDepthInformation(XrViewSource view);
+}
+
+extern class XrViewBinding {
+  XrDepthInfo? getDepthInformation(XrViewSource view);
+}
+
+// The upstream Texture, as far as XrView drives it: the levels array is replaced in place and uploaded.
+export extern class XrViewTexture {
+  JsValue[] _levels;
+  int width;
+  int height;
+  int _width;
+  int _height;
+  void upload();
+  void destroy();
+}
+
+extern class XrViewport {
+  float x;
+  float y;
+  float width;
+  float height;
+}
+
+// The graphics lane's XrBridge.
+extern class XrViewBridge {
+  XrViewport getViewport(XrViewFrame frame, XrViewSource view);
+  void syncCameraColorTexture(XrViewCamera camera, XrViewTexture texture);
+  void syncCameraDepthTexture(XrDepthInfo depthInfo, XrViewTexture texture, int depthPixelFormat);
+}
+
+extern class XrViewEventHandle {
+  void off();
+}
+
+extern class XrViewDevice {
+  XrViewEventHandle on(string name, JsValue callback, JsValue scope);
+}
+
+extern class XrViewApp {
+  XrViewDevice graphicsDevice;
+}
+
+// `manager.views`: the XrViews (or the record a test passes), read for its capabilities.
+extern class XrViewCaps {
+  bool supportedColor;
+  bool availableColor;
+  bool supportedDepth;
+  bool availableDepth;
+  bool depthGpuOptimized;
+  int? depthPixelFormat;
+}
+
+// Upstream XrManager, as far as XrView and XrViews read it.
+export extern class XrViewManager {
+  XrViewApp app;
+  XrViewCaps views;
+  XrViewBridge? xrBridge;
+  XrViewBinding? graphicsBinding;
+}
+
+// The options of a camera texture. Texture checks them with `hasOwnProperty` in debug builds, so they are
+// ordinary objects.
+JsValue textureOptions(JsValue format, int arrayLength, int filter, int width, int height, string name) {
+  JsValue options = Object.create(Object.prototype);
+  options.format = format;
+  if (arrayLength >= 0) options.arrayLength = arrayLength;
+  options.mipmaps = false;
+  options.addressU = ADDRESS_CLAMP_TO_EDGE;
+  options.addressV = ADDRESS_CLAMP_TO_EDGE;
+  options.minFilter = filter;
+  options.magFilter = filter;
+  options.width = width;
+  options.height = height;
+  options.name = name;
+  return options;
+}
+
+export class XrView extends PcUpstreamRenderView {
+  XrViewManager _manager;
+  XrViewSource _xrView;
+  XrViewCamera? _xrCamera = null;
+  XrViewTexture? _textureColor = null;
+  XrViewTexture? _textureDepth = null;
+  XrDepthInfo? _depthInfo = null;
+  XrViewEventHandle? _evtDeviceLost = null;
+  Uint8Array _emptyDepthBuffer = new Uint8Array(32);
+  Mat4 _depthMatrix = new Mat4();
+  // the last CPU depth buffer and the view uploaded for it
+  ArrayBuffer? _depthData = null;
+  Uint8Array? _depthBytes = null;
+
+  init(XrViewManager manager, XrViewSource xrView, int viewsCount) {
+    super();
+
+    this._manager = manager;
+    this._xrView = xrView;
+
+    XrViewDevice device = manager.app.graphicsDevice;
+    XrViewCaps views = manager.views;
+
+    if (views.supportedColor) {
+      this._xrCamera = xrView.camera;
+
+      // color texture
+      XrViewCamera? camera = this._xrCamera;
+      if (views.availableColor && camera != null) {
+        this._textureColor = new Texture(device as JsValue, textureOptions(PIXELFORMAT_RGB8 as JsValue, -1, FILTER_LINEAR,
+          camera.width, camera.height, "XrView-" + xrView.eye + "-Color")) as XrViewTexture;
+      }
+    }
+
+    if (views.supportedDepth && views.availableDepth) {
+      int filtering = if (views.depthGpuOptimized) { FILTER_NEAREST } else { FILTER_LINEAR };
+      int arrayLength = if (viewsCount == 1) { 0 } else { viewsCount };
+
+      XrViewTexture textureDepth = new Texture(device as JsValue, textureOptions(views.depthPixelFormat as JsValue, arrayLength, filtering, 4, 4, "XrView-" + xrView.eye + "-Depth")) as XrViewTexture;
+      this._textureDepth = textureDepth;
+
+      JsValue[] levels = textureDepth._levels;
+      for (int i = 0; i < levels.length; i++) {
+        levels[i] = this._emptyDepthBuffer as JsValue;
+      }
+
+      textureDepth.upload();
+    }
+
+    if (this._textureColor != null || this._textureDepth != null) {
+      // the prototype's handler, as upstream subscribes it (tests spy on it)
+      this._evtDeviceLost = device.on("devicelost", (this as JsValue)._onDeviceLost, this as JsValue);
+    }
+  }
+
+  void update(XrViewFrame frame, XrViewSource xrView) {
+    this._xrView = xrView;
+    XrViewManager manager = this._manager;
+    if (manager.views.availableColor) {
+      this._xrCamera = xrView.camera;
+    }
+
+    // viewport
+    XrViewport viewport = (manager.xrBridge as JsValue as XrViewBridge).getViewport(frame, xrView);
+    this.setViewport(viewport.x, viewport.y, viewport.width, viewport.height);
+
+    // matrices: WebXR provides both the view-to-world (transform.matrix) and world-to-view
+    // (transform.inverse.matrix) matrices, so both are passed to avoid recomputing the inverse
+    XrViewTransform transform = xrView.transform;
+    this.setView(xrView.projectionMatrix, transform.matrix, transform.inverse.matrix);
+
+    this._updateTextureColor();
+    this._updateDepth(frame);
+  }
+
+  void _updateTextureColor() {
+    XrViewCamera? camera = this._xrCamera;
+    XrViewTexture? texture = this._textureColor;
+    if (!this._manager.views.availableColor || camera == null || texture == null) {
+      return;
+    }
+
+    XrViewBridge? bridge = this._manager.xrBridge;
+    if (bridge != null) bridge.syncCameraColorTexture(camera, texture);
+  }
+
+  void _updateDepth(XrViewFrame frame) {
+    XrViewManager manager = this._manager;
+    XrViewTexture? textureDepth = this._textureDepth;
+    if (!manager.views.availableDepth || textureDepth == null) {
+      return;
+    }
+
+    bool gpu = manager.views.depthGpuOptimized;
+
+    XrDepthInfo? depthInfo = null;
+    if (gpu) {
+      XrViewBinding? binding = manager.graphicsBinding;
+      if (binding == null) {
+        this._depthInfo = null;
+        return;
+      }
+      depthInfo = binding.getDepthInformation(this._xrView);
+    } else {
+      depthInfo = frame.getDepthInformation(this._xrView);
+    }
+    if (depthInfo == null) {
+      this._depthInfo = null;
+      return;
+    }
+
+    // the depth information appeared: the matrix follows it
+    bool matrixDirty = this._depthInfo == null;
+    this._depthInfo = depthInfo;
+
+    int width = if (depthInfo.width != 0) { depthInfo.width } else { 4 };
+    int height = if (depthInfo.height != 0) { depthInfo.height } else { 4 };
+
+    bool resized = false;
+
+    // resizing
+    if (textureDepth.width != width || textureDepth.height != height) {
+      textureDepth._width = width;
+      textureDepth._height = height;
+      matrixDirty = true;
+      resized = true;
+    }
+
+    // update depth matrix
+    if (matrixDirty) {
+      this._depthMatrix.data.set(depthInfo.normDepthBufferFromNormView.matrix);
+    }
+
+    // update texture
+    if (gpu) {
+      XrViewBridge? bridge = manager.xrBridge;
+      if (bridge != null) {
+        int? format = manager.views.depthPixelFormat;
+        bridge.syncCameraDepthTexture(depthInfo, textureDepth, format ?? PIXELFORMAT_R32F);
+      }
+    } else {
+      // cpu: one byte view per depth buffer
+      ArrayBuffer data = depthInfo.data;
+      Uint8Array? bytes = this._depthBytes;
+      if (bytes == null || this._depthData != data) {
+        bytes = new Uint8Array(data);
+        this._depthData = data;
+        this._depthBytes = bytes;
+      }
+      textureDepth._levels[0] = bytes as JsValue;
+      textureDepth.upload();
+    }
+
+    if (resized) this.fire("depth:resize", width, height);
+  }
+
+  void _onDeviceLost() {
+    this._depthInfo = null;
+  }
+
+  float? getDepth(float u, float v) {
+    if (this._manager.views.depthGpuOptimized) {
+      return null;
+    }
+
+    XrDepthInfo? depthInfo = this._depthInfo;
+    if (depthInfo == null) return null;
+    return depthInfo.getDepthInMeters(u, v);
+  }
+
+  void destroy() {
+    this._depthInfo = null;
+    this._depthData = null;
+    this._depthBytes = null;
+
+    // the graphics device outlives the view, which its listener would otherwise keep alive
+    XrViewEventHandle? evtDeviceLost = this._evtDeviceLost;
+    if (evtDeviceLost != null) evtDeviceLost.off();
+    this._evtDeviceLost = null;
+
+    XrViewTexture? textureColor = this._textureColor;
+    if (textureColor != null) {
+      textureColor.destroy();
+      this._textureColor = null;
+    }
+
+    XrViewTexture? textureDepth = this._textureDepth;
+    if (textureDepth != null) {
+      textureDepth.destroy();
+      this._textureDepth = null;
+    }
+  }
+}
+export constructor XrView;
+
+JsValue viewCtor = XrView as JsValue;
+viewCtor.EVENT_DEPTHRESIZE = "depth:resize";
+JsValue viewProto = viewCtor.prototype;
+defAccessor(viewProto, "textureColor", (this XrView self) => self._textureColor);
+defAccessor(viewProto, "textureDepth", (this XrView self) => self._textureDepth);
+defAccessor(viewProto, "depthUvMatrix", (this XrView self) => self._depthMatrix);
+defAccessor(viewProto, "depthValueToMeters", (this XrView self) => {
+  XrDepthInfo? depthInfo = self._depthInfo;
+  if (depthInfo == null) return 0.0;
+  // upstream's `|| 0`: NaN and -0 read as 0
+  float meters = depthInfo.rawValueToMeters;
+  return if (meters != meters || meters == 0.0) { 0.0 } else { meters };
+});
+defAccessor(viewProto, "eye", (this XrView self) => self._xrView.eye);

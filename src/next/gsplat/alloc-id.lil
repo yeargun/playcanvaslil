@@ -1,0 +1,10 @@
+// Port of src/scene/gsplat-unified/gsplat-alloc-id.js (playcanvas v2.24.3): the allocation id generator shared
+// by placements and octree nodes for persistent tracking in the work buffer's block allocator.
+import { NumericIds } from "../../core/numeric-ids.lil";
+
+// NumericIds is re-exported as a constructor so the exported instance keeps its class: without it the compiler
+// dissolves the instance into a plain record and drops `get()` (docs/lanes/next.md, compiler issues).
+export { NumericIds };
+export constructor NumericIds;
+
+export NumericIds GsplatAllocId = new NumericIds();

@@ -1,0 +1,61 @@
+// Port of src/scene/gsplat-unified/gsplat-lod-colors.js (playcanvas v2.24.3): debug colors per LOD level, shared
+// by LOD colorization and the AABB debug views.
+//
+// LOD n has the hue (n % 3) * 120 + floor(n / 3) * 30 degrees: every three levels run red-ish, green-ish,
+// blue-ish like the first three, and each following triple turns 30 degrees, so the first color of a triple
+// tells which triple it is - red, orange, yellow, lime. Neighboring levels are always at least 90 degrees of hue
+// apart, so band edges stand out. The colors multiply the splat color, so they stay fully saturated. The last
+// three levels are white and grays, and coarser levels share the last color.
+import { Color } from "../../core/math/color.lil";
+
+const int LOD_COLOR_COUNT = 15;
+
+// r, g, b per level
+const float[] LOD_COLOR_DATA = [
+  1.0, 0.0, 0.0,    // 0 red
+  0.0, 1.0, 0.0,    // 1 green
+  0.0, 0.0, 1.0,    // 2 blue
+  1.0, 0.5, 0.0,    // 3 orange
+  0.0, 1.0, 0.5,    // 4 spring green
+  0.5, 0.0, 1.0,    // 5 violet
+  1.0, 1.0, 0.0,    // 6 yellow
+  0.0, 1.0, 1.0,    // 7 cyan
+  1.0, 0.0, 1.0,    // 8 magenta
+  0.5, 1.0, 0.0,    // 9 lime
+  0.0, 0.5, 1.0,    // 10 azure
+  1.0, 0.0, 0.5,    // 11 rose
+  1.0, 1.0, 1.0,    // 12 white
+  0.6, 0.6, 0.6,    // 13 light gray
+  0.3, 0.3, 0.3     // 14 dark gray
+];
+
+// The public table, `[r, g, b]` per level (mutable arrays, as upstream's).
+JsValue lodColorTable() {
+  JsValue[] rows = [];
+  for (int i = 0; i < LOD_COLOR_COUNT; i++) {
+    float[] row = [LOD_COLOR_DATA[i * 3], LOD_COLOR_DATA[i * 3 + 1], LOD_COLOR_DATA[i * 3 + 2]];
+    rows.push(row as JsValue);
+  }
+  return rows as JsValue;
+}
+
+export JsValue LOD_DEBUG_COLORS = lodColorTable();
+
+Color[]? lodDebugColors = null;
+
+// The colors as Color instances, for the debug wireframes; indexed with lodDebugColorIndex.
+export Color[] getLodDebugColors() {
+  Color[]? colors = lodDebugColors;
+  if (colors != null) return colors;
+  Color[] created = [];
+  for (int i = 0; i < LOD_COLOR_COUNT; i++) {
+    created.push(new Color(LOD_COLOR_DATA[i * 3], LOD_COLOR_DATA[i * 3 + 1], LOD_COLOR_DATA[i * 3 + 2]));
+  }
+  lodDebugColors = created;
+  return created;
+}
+
+// Maps a LOD index to its entry in the LOD debug colors.
+export float lodDebugColorIndex(float lodIndex) {
+  return lodIndex.min(LOD_COLOR_COUNT - 1.0);
+}

@@ -52,3 +52,36 @@ import { GSplatBudgetBalancer } from "./gsplat/budget-balancer.lil";
 export { GSplatBudgetBalancer };
 export constructor GSplatBudgetBalancer;
 // gsplat end
+
+// gsplat data begin
+import { GSplatData } from "./gsplat/gsplat-data.lil";
+// Internal upstream class (the PLY parser creates it); exported for the lane's internals build (request 7).
+import { GSplatCompressedData } from "./gsplat/gsplat-compressed-data.lil";
+export { GSplatData, GSplatCompressedData };
+export constructor GSplatData;
+export constructor GSplatCompressedData;
+// gsplat data end
+
+// gsplat unified leaves begin
+// Internal upstream modules of scene/gsplat-unified; exported for the lane's internals build (request 7).
+import { ALPHA_VISIBILITY_THRESHOLD, SPLAT_BUDGET_DEFAULT } from "./gsplat/constants.lil";
+import { GsplatAllocId } from "./gsplat/alloc-id.lil";
+import { GSplatOctreeNode } from "./gsplat/octree-node.lil";
+import { INTERVAL_STRIDE, buildGSplatIntervalData } from "./gsplat/interval-data.lil";
+import { GSplatSortBinWeights } from "./gsplat/sort-bin-weights-api.lil";
+import { LOD_DEBUG_COLORS, getLodDebugColors, lodDebugColorIndex } from "./gsplat/lod-colors.lil";
+import { buildLodTree } from "./gsplat/lod-tree.lil";
+import { GSplatPlacementStateTracker } from "./gsplat/placement-state-tracker.lil";
+export { ALPHA_VISIBILITY_THRESHOLD, SPLAT_BUDGET_DEFAULT, GsplatAllocId, GSplatOctreeNode, INTERVAL_STRIDE,
+  buildGSplatIntervalData, GSplatSortBinWeights, LOD_DEBUG_COLORS, getLodDebugColors, lodDebugColorIndex,
+  buildLodTree, GSplatPlacementStateTracker };
+export constructor GSplatOctreeNode;
+export constructor GSplatSortBinWeights;
+export constructor GSplatPlacementStateTracker;
+// gsplat unified leaves end
+
+// xr views begin
+// xr-view.lil / xr-views.lil are written but not wired: XrView extends upstream RenderView and creates upstream
+// Textures, and a foreign import reached after a source initializer fails single-file delivery
+// (docs/compiler-issues.md 18; lane doc, request 9).
+// xr views end
