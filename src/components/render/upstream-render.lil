@@ -1,13 +1,14 @@
-// Upstream classes the render and model components build on (scene and framework lanes, still upstream). Resolved
-// once through the lane bridge, so `instanceof` and the static caches are the ones the rest of the engine uses;
-// replace each getter with the owning lane's native import when it lands.
+// Classes the render and model components build on. GraphNode, MorphInstance, SkinInstanceCache (scene) and
+// getDefaultMaterial (shaderlib) are native; MeshInstance, Model, AssetReference and the primitive cache are still
+// upstream, resolved once through the lane bridge so `instanceof` and the static caches are the engine's own.
+import { GraphNode } from "../../scene/graph-node.lil";
+import { MorphInstance } from "../../scene/morph-instance.lil";
+import { SkinInstanceCache } from "../../scene/skin-instance-cache.lil";
+import { getDefaultMaterial } from "../../shaderlib/default-material.lil";
 import { loadUpstream } from "../upstream.lil";
 import { BoundingBox } from "../../core/shape/bounding-box.lil";
 import { RenderStyle } from "../../constants/scene.lil";
 import { ClipPlanes } from "../../scene/clip-planes.lil";
-import { GraphNode } from "../../scene/graph-node.lil";
-import { MorphInstance } from "../../scene/morph-instance.lil";
-import { SkinInstanceCache } from "../../scene/skin-instance-cache.lil";
 
 // Converted by the scene lane: the native classes, as the dynamic values the components still use.
 export JsValue upstreamGraphNode() { return GraphNode as JsValue; }
@@ -45,6 +46,7 @@ export JsValue upstreamGetShapePrimitive() {
   return _getShapePrimitive;
 }
 
+export JsValue upstreamGetDefaultMaterial() { return getDefaultMaterial as JsValue; }
 
 // Typed views of the upstream objects both components talk to. Names are the upstream ABI.
 

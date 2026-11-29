@@ -1,0 +1,50 @@
+// Port of src/scene/gsplat/gsplat-resource-cleanup.js (playcanvas v2.24.3).
+//
+// Defers the destruction of splat resources still referenced by placements: a resource destroyed with a
+// non-zero ref count is queued per device and destroyed by the first `process` that finds it unreferenced.
+import { defMethod } from "../../host.lil";
+import { DeviceCache } from "../../graphics/device-cache.lil";
+import { GSplatResourceBase } from "./gsplat-resource-base.lil";
+
+export class GSplatResourceCleanup {
+  GSplatResourceBase[] pending = [];   // in queue order, without duplicates
+
+  init() {}
+
+  // Called by the device cache when the device is destroyed.
+  void destroy() {
+    this.pending.length = 0;
+  }
+}
+export constructor GSplatResourceCleanup;
+
+DeviceCache cleanupCache = new DeviceCache();
+
+GSplatResourceCleanup cleanupFor(JsValue device) {
+  return cleanupCache.get(device, () => new GSplatResourceCleanup()) as GSplatResourceCleanup;
+}
+
+export void queueDestroy(JsValue device, GSplatResourceBase resource) {
+  GSplatResourceBase[] pending = cleanupFor(device).pending;
+  if (pending.indexOf(resource) < 0) pending.push(resource);
+}
+
+// Destroys the queued resources whose ref count dropped to zero, keeping the rest in order.
+export void processCleanup(JsValue device) {
+  GSplatResourceBase[] pending = cleanupFor(device).pending;
+  int kept = 0;
+  for (int i = 0; i < pending.length; i++) {
+    GSplatResourceBase resource = pending[i];
+    if (resource.refs == 0) {
+      resource.actualDestroy();
+    } else {
+      pending[kept] = resource;
+      kept++;
+    }
+  }
+  pending.length = kept;
+}
+
+JsValue cleanupCtor = GSplatResourceCleanup as JsValue;
+defMethod(cleanupCtor, "queueDestroy", queueDestroy);
+defMethod(cleanupCtor, "process", processCleanup);

@@ -8,13 +8,14 @@
 // Hierarchy and layer listeners are the public prototype methods, read from the instance as upstream does, so `off`
 // finds what `on` registered; the asset listeners are module functions with the component as receiver.
 
+import { Debug, debugAssert, debugWarn } from "../../core/debug.lil";
 import { defAccessor } from "../../host.lil";
 import { BoundingBox } from "../../core/shape/bounding-box.lil";
 import { RenderStyle, LAYERID_WORLD, SHADOW_CASCADE_ALL } from "../../constants/scene.lil";
 import { ClipPlanes, MAX_CLIP_PLANES } from "../../scene/clip-planes.lil";
 import { Component } from "../component.lil";
 import { RenderType, parseRenderType, renderTypeName } from "../enums.lil";
-import { upstreamAsset, upstreamDebug } from "../upstream.lil";
+import { upstreamAsset } from "../upstream.lil";
 import {
   upstreamAssetReference, upstreamGetShapePrimitive, upstreamGraphNode, upstreamMeshInstance, upstreamMorphInstance,
   upstreamSkinInstanceCache, AppHost, AssetHost, EntityHost, EventHandleHost, GraphNodeHost, LayerCompositionHost,
@@ -414,8 +415,13 @@ void updateClipPlanes(RenderComponent c) {
   if (c._batchGroupId >= 0 && wasClipped != clipped) batchMarkDirty(c._app(), c._batchGroupId);
 }
 
+debug void debugAssertPublic(bool condition, string message) {
+  (Debug as JsValue).assert(condition, message);
+}
+
 export void setClippingPlanes(RenderComponent c, JsValue value) {
-  upstreamDebug().assert(!value.truthy() || value.length <= float(MAX_CLIP_PLANES),
+  // Through the public `Debug.assert`, as upstream: it is observable (tests stub it).
+  debugAssertPublic(!value.truthy() || value.length <= float(MAX_CLIP_PLANES),
     `RenderComponent#clippingPlanes supports up to ${MAX_CLIP_PLANES} planes, the rest are ignored.`);
   // the assigned planes can be the ones the getter returned, changed since. Without planes assigned before or now,
   // the component has none to keep
@@ -664,7 +670,7 @@ export void setRootBone(RenderComponent c, JsValue value) {
   } else if (isString) {
     JsValue found = c._app().getEntityFromIndex(value as string);
     c._rootBone = if (found.truthy()) { found as GraphNodeHost } else { null };
-    if (c._rootBone == null) upstreamDebug().warn("Failed to find rootBone Entity by GUID");
+    if (c._rootBone == null) debugWarn("Failed to find rootBone Entity by GUID");
   } else {
     c._rootBone = null;
   }
@@ -685,7 +691,7 @@ defAccessor(renderProto, "type",
 defAccessor(renderProto, "meshInstances",
   (this RenderComponent self) => self._meshInstances,
   (this RenderComponent self, JsValue value) => {
-    upstreamDebug().assert(value.isArray(), "MeshInstances set to a Render component must be an array.");
+    debugAssert(value.isArray(), "MeshInstances set to a Render component must be an array.");
     setMeshInstances(self, value as MeshInstanceHost[]);
   });
 defAccessor(renderProto, "lightmapped",

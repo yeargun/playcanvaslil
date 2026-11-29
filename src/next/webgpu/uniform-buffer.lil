@@ -1,0 +1,23 @@
+// Port of src/platform/graphics/webgpu/webgpu-uniform-buffer.js (playcanvas v2.24.3).
+import { BUFFERUSAGE_UNIFORM } from "../../constants/graphics.lil";
+import { WebgpuDeviceHost } from "./gpu-host.lil";
+import { WebgpuBuffer } from "./buffer.lil";
+
+// The upstream UniformBuffer this implements.
+extern class UniformBufferHost {
+  WebgpuDeviceHost device;
+  Int32Array storageInt32;
+}
+
+export class WebgpuUniformBuffer extends WebgpuBuffer {
+  init(JsValue uniformBuffer) {
+    super(BUFFERUSAGE_UNIFORM);
+  }
+
+  // Uploads all of the memory behind the uniform buffer's storage.
+  void unlock(UniformBufferHost uniformBuffer) {
+    JsValue storage = uniformBuffer.storageInt32.buffer as JsValue;
+    this.upload(uniformBuffer.device, storage, 0, storage.byteLength as int);
+  }
+}
+export constructor WebgpuUniformBuffer;

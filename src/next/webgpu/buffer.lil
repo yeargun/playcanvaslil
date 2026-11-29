@@ -1,0 +1,132 @@
+// Port of src/platform/graphics/webgpu/webgpu-buffer.js (playcanvas v2.24.3).
+// A GPUBuffer behind a vertex, index, uniform or storage buffer. The usage flags are BUFFERUSAGE_*, whose values
+// are the GPUBufferUsage bits.
+import { TRACEID_RENDER_QUEUE } from "../../constants/core.lil";
+import { BUFFERUSAGE_COPY_DST, BUFFERUSAGE_INDEX, BUFFERUSAGE_STORAGE, BUFFERUSAGE_UNIFORM, BUFFERUSAGE_VERTEX }
+  from "../../constants/graphics.lil";
+import { debugAssert, debugTrace } from "../../core/debug.lil";
+import { defAccessor, defMethod } from "../../host.lil";
+import { GpuBuffer, WebgpuDeviceHost, setGpuLabel } from "./gpu-host.lil";
+import { end, memory, validate } from "./debug.lil";
+
+// The debug label of a buffer: its first usage of vertex, index, uniform and storage.
+void labelBuffer(GpuBuffer buffer, int usageFlags) {
+  string label = "";
+  if ((usageFlags & BUFFERUSAGE_VERTEX) != 0) label = "VertexBuffer";
+  else if ((usageFlags & BUFFERUSAGE_INDEX) != 0) label = "IndexBuffer";
+  else if ((usageFlags & BUFFERUSAGE_UNIFORM) != 0) label = "UniformBuffer";
+  else if ((usageFlags & BUFFERUSAGE_STORAGE) != 0) label = "StorageBuffer";
+  setGpuLabel(buffer as JsValue, label);
+}
+
+debug void traceWrite(GpuBuffer buffer) {
+  debugTrace(TRACEID_RENDER_QUEUE, "writeBuffer: " + buffer.label);
+}
+
+// The byte length an upload covers when the caller gives none: the rest of the storage.
+export int uploadLength(JsValue storage, int byteOffset, JsValue byteLength) {
+  return if (byteLength === undefined) { (storage.byteLength as int) - byteOffset } else { byteLength as int };
+}
+
+export int uploadOffset(JsValue byteOffset) {
+  return if (byteOffset === undefined) { 0 } else { byteOffset as int };
+}
+
+export class WebgpuBuffer {
+  GpuBuffer? buffer = null;
+  int usageFlags = 0;
+
+  init(int usageFlags = 0) {
+    this.usageFlags = usageFlags;
+  }
+
+  void destroy(WebgpuDeviceHost device) {
+    GpuBuffer? buffer = this.buffer;
+    if (buffer != null) {
+      // a recorded command buffer may still reference the buffer through a bind group, so it is destroyed after
+      // the pending command buffers are submitted
+      device.deferDestroy(buffer as JsValue);
+      this.buffer = null;
+    }
+  }
+
+  void loseContext() {
+    this.buffer = null;
+  }
+
+  void allocate(WebgpuDeviceHost device, int size) {
+    this.createGpuBuffer(device, size);
+  }
+
+  GpuBuffer createGpuBuffer(WebgpuDeviceHost device, int size) {
+    debugAssert(this.buffer == null, "Buffer already allocated");
+
+    memory(device);
+    validate(device);
+
+    GpuBuffer buffer = device.wgpu.createBuffer(object { size: size, usage: this.usageFlags });
+    this.buffer = buffer;
+    labelBuffer(buffer, this.usageFlags);
+
+    end(device, "Buffer creation", object { size: size, buffer: this as JsValue });
+    end(device, "Buffer creation", object { size: size, buffer: this as JsValue });
+    return buffer;
+  }
+
+  // The buffer of the first upload, which initializes all of the storage, as the WebGL allocation path does.
+  GpuBuffer allocateFor(WebgpuDeviceHost device, int storageByteLength) {
+    this.usageFlags |= BUFFERUSAGE_COPY_DST;
+    // mappedAtCreation needs a size that is a multiple of 4
+    return this.createGpuBuffer(device, (storageByteLength + 3) & ~3);
+  }
+
+  // Uploads `byteLength` bytes of `storage` (an ArrayBuffer or a view of one) at `byteOffset`, in both the
+  // storage and the GPU buffer. The first upload allocates the buffer and writes all of the storage.
+  void upload(WebgpuDeviceHost device, JsValue storage, int byteOffset, int byteLength) {
+    int storageByteLength = storage.byteLength as int;
+    GpuBuffer? existing = this.buffer;
+    GpuBuffer buffer = if (existing != null) { existing } else { this.allocateFor(device, storageByteLength) };
+    int offset = if (existing != null) { byteOffset } else { 0 };
+    int length = if (existing != null) { byteLength } else { storageByteLength };
+
+    traceWrite(buffer);
+    JsValue viewOffset = storage.byteOffset;
+    JsValue viewBuffer = storage.buffer;
+    int srcOffset = (if (viewOffset === undefined || viewOffset === null) { 0 } else { viewOffset as int }) + offset;
+    JsValue srcBuffer = if (viewBuffer === undefined || viewBuffer === null) { storage } else { viewBuffer };
+    debugAssert(offset + length <= buffer.size, "Buffer data does not fit the allocated GPU buffer", this as JsValue);
+
+    if ((length & 3) != 0 && offset == 0 && length == storageByteLength) {
+      // only a full upload can be padded with zeros without overwriting live neighbouring data
+      Uint8Array data = new Uint8Array((length + 3) & ~3);
+      data.set(new Uint8Array(srcBuffer as ArrayBuffer).subarray(srcOffset, srcOffset + length));
+      device.wgpu.queue.writeBuffer(buffer, offset, data as JsValue, 0, data.length);
+    } else {
+      // an invalid partial upload fails WebGPU validation instead of overwriting neighbours through padding
+      device.wgpu.queue.writeBuffer(buffer, offset, srcBuffer, srcOffset, length);
+    }
+  }
+
+  JsValue read(WebgpuDeviceHost device, JsValue offset, JsValue size, JsValue data, JsValue immediate) {
+    return device.readStorageBuffer(this as JsValue, offset, size, data, immediate);
+  }
+
+  // Offsets and sizes are in elements for a typed array and in bytes otherwise; the device resolves them.
+  void write(WebgpuDeviceHost device, JsValue bufferOffset, JsValue data, JsValue dataOffset, JsValue size) {
+    device.writeStorageBuffer(this as JsValue, bufferOffset, data, dataOffset, size);
+  }
+
+  void clear(WebgpuDeviceHost device, JsValue offset, JsValue size) {
+    device.clearStorageBuffer(this as JsValue, offset, size);
+  }
+}
+export constructor WebgpuBuffer;
+
+JsValue bufferProto = (WebgpuBuffer as JsValue).prototype;
+defAccessor(bufferProto, "initialized", (this WebgpuBuffer self) => self.buffer != null);
+defMethod(bufferProto, "unlock",
+  (this WebgpuBuffer self, WebgpuDeviceHost device, JsValue storage, JsValue byteOffset = undefined,
+   JsValue byteLength = undefined) => {
+    int offset = uploadOffset(byteOffset);
+    self.upload(device, storage, offset, uploadLength(storage, offset, byteLength));
+  });

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PlayCanvas live gallery · LilScript</title>
+<meta name="description" content="The same PlayCanvas example apps running side by side on the upstream engine and on playcanvaslil, with live frame timing.">
+<link rel="stylesheet" href="./examples.css">
+<script type="module" src="./examples.js"></script>
+</head>
+<body>
+<header class="shell bar">
+  <a class="brand" href="./index.html"><span>pc</span>playcanvaslil</a>
+  <nav><a href="./index.html">Overview</a><a href="#gallery">Gallery</a><a href="https://github.com/yeargun/playcanvaslil">GitHub</a></nav>
+</header>
+<main>
+  <section class="shell intro">
+    <p class="kicker">Live gallery · same app, two engines</p>
+    <h1>One scene,<br><em>two engines.</em></h1>
+    <p class="lede">Each example is one plain-JS app written against the public PlayCanvas API. It runs on the left with the upstream <code>playcanvas</code> build and on the right with playcanvaslil's public build. Frame timing is the median over the last 120 frames.</p>
+  </section>
+
+  <section class="shell gallery" id="gallery" aria-label="Examples">
+    <div class="controls">
+      <nav class="picker" id="picker" aria-label="Choose an example"></nav>
+      <div class="mode" role="radiogroup" aria-label="Engines to run" id="mode">
+        <button type="button" role="radio" data-mode="both">Both</button>
+        <button type="button" role="radio" data-mode="upstream">Upstream</button>
+        <button type="button" role="radio" data-mode="lil">playcanvaslil</button>
+      </div>
+    </div>
+    <div class="about">
+      <h2 id="example-title"></h2>
+      <p id="example-blurb"></p>
+      <p class="hint" id="example-hint"></p>
+    </div>
+
+    <div class="duel">
+      <article class="pane" data-engine="upstream">
+        <header>
+          <div><p class="kicker">Upstream</p><h3>playcanvas <span data-version>2.24.3</span></h3></div>
+          <dl class="readout">
+            <div><dt title="Frames per second, from the median interval between frames">fps</dt><dd data-fps>–</dd></div>
+            <div><dt title="Median main-thread time from frame start to frame end (update and render submission)">frame ms</dt><dd data-ms>–</dd></div>
+          </dl>
+        </header>
+        <div class="stage"><output class="status" data-status>Waiting</output></div>
+      </article>
+      <article class="pane" data-engine="lil">
+        <header>
+          <div><p class="kicker">LilScript</p><h3>playcanvaslil</h3></div>
+          <dl class="readout">
+            <div><dt title="Frames per second, from the median interval between frames">fps</dt><dd data-fps>–</dd></div>
+            <div><dt title="Median main-thread time from frame start to frame end (update and render submission)">frame ms</dt><dd data-ms>–</dd></div>
+          </dl>
+        </header>
+        <div class="stage"><output class="status" data-status>Waiting</output></div>
+      </article>
+    </div>
+    <p class="note">Both engines share one main thread and one GPU, so each side's timing includes the other's load. Pick one engine above for a clean measurement. Source: <a id="example-source" href="#">examples/</a>.</p>
+  </section>
+</main>
+<footer class="shell foot"><p><a href="./index.html">Bundle sizes and build times</a> · <a href="https://github.com/playcanvas/engine">PlayCanvas engine</a> · <a href="https://lilscript.eddocu.com/">LilScript</a></p></footer>
+</body>
+</html>

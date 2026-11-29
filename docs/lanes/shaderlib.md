@@ -53,7 +53,11 @@ Ledger: `docs/lanes/shaderlib.status.json`, written by `node scripts/lanes/shade
 - Each upstream collection object (`shaderChunksGLSL`, `composeChunksWGSL`, ...) is two parallel const
   arrays, `shaderChunkNamesGLSL: string[]` and `shaderChunkCodeGLSL: string[]`, in upstream key order
   (`ShaderChunkMap.add` iterates `Object.entries`, so the order is observable through the map).
-  Registering defaults is one indexed loop, no object bag.
+  Registering defaults is one indexed loop, no object bag (`ShaderChunkMap#addChunks(names, code, override)`).
+  The public objects (`shaderChunksGLSL`, ... 8 in all) are built once at load from those tables by
+  `chunk-collection.lil` (`Object.create(Object.prototype)` + indexed stores, upstream key order), because apps,
+  `test/device.mjs` and still-upstream callers (`AppBase`, particle/gsplat systems, `RenderPassCompose`) hand them
+  to `ShaderChunkMap#add`. Round 9: the 8 collection files are redirected in the lane gate.
 - `chunk-validation.js` is a Debug-only table; it ports with `ShaderChunks.registerValidation` and is
   stripped from release like upstream.
 
@@ -168,7 +172,9 @@ Stable now:
 - `src/shaderlib/chunks/{glsl,wgsl}/<dir>.lil`: every chunk as `const string` under upstream's name.
 - `src/shaderlib/chunks/{glsl,wgsl}/collections.lil`: `shaderChunkNames{GLSL,WGSL}` /
   `shaderChunkCode{GLSL,WGSL}`, and the same pairs for `compose`, `particle`, `gsplat`. The framework
-  lane's `AppBase` registers defaults by iterating these (replaces `ShaderChunks.get(...).add(obj)`).
+  lane's `AppBase` registers defaults with `chunksOf(device, lang).addChunks(shaderChunkNamesGLSL,
+  shaderChunkCodeGLSL)` (replaces `ShaderChunks.get(...).add(shaderChunksGLSL)`; same for particle/gsplat
+  systems and `RenderPassCompose` with `override = false`). The objects `shaderChunksGLSL`, ... stay for JS callers.
 - `shader-chunks.lil`: `chunksOf(device, language?)` (= `ShaderChunks.get`), `registerValidation`.
 - `get-program-library.lil`: `getProgramLibrary(device)`, `setProgramLibrary(device, library)`.
 - `shader-generator.lil`: `definesHash(Map<string, JsValue>) -> int`, upstream's value exactly.
@@ -222,7 +228,13 @@ copies.
    `Set<MaterialProperty>`/`Map<MaterialProperty, JsValue>` walked with typed for-of (no per-prepare closures),
    native `DepthState`. JsValue (native-audit) shaderlib 1,000 → 958: material 150 → 126, standard-material
    173 → 143.
-6. (was 5) Next: the program-source differential (StandardMaterial/LitMaterial option matrix, vshader/fshader bytes equal),
+6. Round 9: the 8 collection files export their objects natively (`chunk-collection.lil`, test entry only: in the
+   barrel they would keep 855K chars of chunk text in every build) and are redirected in the gate; the
+   differentials register our own collections, so program generation runs on our chunk data.
+   `ShaderChunkMap#addChunks(names, code, override)` is the native registration path. Ledger: 497 / 565 files
+   verified (1,177,544 B); the 68 todo are chunk files other upstream code (gsplat, radix sort, lightmapper,
+   scene-depth-reader) or upstream tests import by path, so tests there still load upstream's module (R7b).
+7. (was 5) Next: the program-source differential (StandardMaterial/LitMaterial option matrix, vshader/fshader bytes equal),
    which moves the 26 converted files to `verified`; then the chunk redirect (532 generated files, R7b); then drive
    JsValue down in `standard-material` (171), `material` (150) and the options builder (78) by giving
    `MaterialProperty` a `Convert` enum and typed `Material._updateProperties`.
@@ -257,9 +269,28 @@ copies.
   (`useDualSourceBlending`, `lightMapEnabled`, `useAo`). The harness calls `Preprocessor.run('')` before each
   side: upstream's global `KEYWORD` regex keeps `lastIndex` after a failed run (an upstream bug).
   `MaterialProperty` is internal, so its check compares upstream's own fields (ours adds `kind`/`slot`).
-- Benchmarks (`benchmarks/lanes/shaderlib/`): `getShaderVariant` cache-hit and key-miss rate on 10k
-  materials, `generateKey` for the shared options, cold program generation for 200 variants,
-  `StandardMaterial.update()` + uniform upload for 10k materials.
+- Collections (round 9): `collections.differential.mjs`: the 8 exported objects against upstream's modules (keys in
+  order, values, plain prototype, `ShaderChunkMap#add` with and without override, map key): 559 checks, 0 differ.
+- Gate alignment (round 9): after the merge, graphics' native `UniformBufferFormat` resolves uniforms through the
+  device scope cast to its native `ScopeSpace`, planting native `ScopeId`s in the upstream device's scope; in a build
+  that does not export `ScopeId` they are dissolved (no `setValue`), and `lit-ambient.test.mjs` failed in
+  `Material#_setScopeParameter`. The leaves entry now exports and redirects `ScopeId`, `ScopeSpace` and `Texture`
+  (the validator tests `instanceof` the native `Texture`) as the package does.
+- Benchmarks: `benchmarks/lanes/shaderlib/materials.bench.mjs` (upstream = shipped `playcanvas` 2.24.3
+  `build/playcanvas.mjs`, debug stripped; ours = the leaves build on the upstream src device, which runs the
+  device-side work in its debug flavour, so the comparison is conservative). Cases: `update` (property writes +
+  `update()` on 2,000 materials), `setParameters` (uniform upload of those), `variantHit` (1,000 cached
+  `getShaderVariant`), `variantMiss` (20 new settings: options, generation, processing).
+  Round 9 (node v26.13.0, 5 procs per side × 15 rounds, leaves build r9), lane/upstream, median and min ratio:
+  `update` 0.377 / 0.488, `setParameters` 0.35 / 0.339, `variantHit` 1.096 / 0.948, `variantMiss` 0.39 / 0.394.
+  `variantHit` is the borderline row (median loses, min wins): options build + key + library lookup per call;
+  next round profiles it (standard-material-options-builder still goes through JsValue).
+- Size (round 9, the lane's size-group row): 1.061 / 1.08 / 1.03 (raw / gzip / brotli) vs the best original
+  (terser): ours +172,670 / 48,298 / 40,037 B over the externals, terser +162,742 / 44,701 / 38,871. Was 1.88 /
+  1.68 / 1.63 with the collections in the barrel (they keep all 855K chars of chunk text alive in a closed
+  world), so the barrel does not export them. Still a loss. The bundle's 105 long literals (185,788 chars) are
+  mostly code blocks and graphics' error/warning strings pulled in through native Texture/UniformBufferFormat;
+  attributing them (ours vs the externals upstream counts) is next round's first task.
 
 ## Compiler issues
 
@@ -393,7 +424,11 @@ Workarounds for C3–C5 are in the converted leaves; each goes away when the lan
   is not a function"). Either redirect `core/debug.js` for those originals too, or merge
   `lane/graphics` so the externs go away. Until then the lane's gate is "no failure beyond these 23"
   (`.tmp/shaderlib-leaves/suite-nosm.json` vs the redirected run).
-- **R7b (chunk redirect)**: the 532 chunk files are `export default` modules; the redirect config needs a
+- **R7b (chunk redirect)**: round 9 narrowed it. The 8 collection files have named exports and are redirected now,
+  so the only upstream tests that still load upstream chunk modules are the 8 that import a chunk file by path
+  (`normalCore`, `gsplatHelpers`, `iridescenceDiffraction` in both languages, WGSL `litShaderCore`), plus
+  still-upstream code of other lanes (gsplat, radix sort, lightmapper filters, scene-depth-reader) that imports
+  chunks directly. Original text: the 532 chunk files are `export default` modules; the redirect config needs a
   `defaults: { "<file>": "<build export name>" }` map (or per-file names) so `export { x as default }` can be
   served. The generated collections already export every chunk under upstream's name.
 - **R6 update**: the barrel now also exports `StandardMaterial` (native).
@@ -430,6 +465,15 @@ Workarounds for C3–C5 are in the converted leaves; each goes away when the lan
   13 public names, not 4. Remeasure once R9 lands, so the row matches what `main` ships.
 
 ## Requests to other lanes
+
+- **graphics (G-ScopeSpace)**: `uniform-buffer-format.lil` does `graphicsDevice.scope as ScopeSpace` and calls the
+  native `resolve`, which stores native `ScopeId`s in whatever scope object the device has. With an upstream device
+  (any build where `scope-space.js` is not redirected, or `ScopeId` is not exported) those ids lack methods and
+  upstream code calling `scope.resolve(name).setValue(...)` throws. Either type the device edge (`JsValue scope`,
+  dynamic `resolve`) or document that the native ScopeSpace must be the only one.
+- **graphics (G-UniformFormat)**: `new UniformFormat(name, UNIFORMTYPE_FLOATARRAY)` (a raw array type, count 0)
+  gives `byteSize` 0 natively, `NaN` upstream (`uniformTypeToNumComponents` has no entry). Invalid input only; no
+  material declares such a property, so the materials differential no longer generates it.
 
 - **scene (S1)**: when `scene/graphics/env-lighting.js` is native, call
   `setEnvLighting(EnvLighting as JsValue)` (from `src/shaderlib/standard-material.lil`) in the scene barrel.
@@ -482,3 +526,4 @@ Workarounds for C3–C5 are in the converted leaves; each goes away when the lan
   `BindGroupFormat` (+ texture/uniform-buffer formats), `view-textures.js`. Merge `main`.
 - Round 7 (merged `9729179`): `src/shaderlib/upstream.lil` now takes `Shader`, `ShaderProcessorOptions` and the
   bind-group formats from the native graphics modules (no more `import extern` of those three upstream files).
+- **30 Nov, round 8: merged `f27906e`** cleanly; suite on the merged package 4,818 / 4,774 / 0 / 44, same list. 29 calls go through `(Debug as JsValue).x(...)`, which `strip_debug` cannot drop; use the `debug void` helpers in `core/debug.lil` (`debugAssert`, `debugWarnOnce`...) so release builds lose them.

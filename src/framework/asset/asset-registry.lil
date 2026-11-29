@@ -1,0 +1,598 @@
+// Port of src/framework/asset/asset-registry.js. Assets are indexed by int id, by file url and by name; tags go
+// through the core TagsCache. The ResourceLoader is still upstream's, so `_loader` is a host value. Asset types are
+// an open set of public strings: the few the registry treats specially are classified once per operation into
+// `AssetKind`.
+import { Array, console, globalThis } from "../../host.lil";
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { TagsCache } from "../../core/tags-cache.lil";
+import { Tracing } from "../../core/tracing.lil";
+import { pathGetBasename, pathGetDirectory, pathGetExtension, pathJoin } from "../../core/path.lil";
+import { TRACEID_ASSETS } from "../../constants/core.lil";
+import { standardMaterialTextureParameters } from "../../shaderlib/standard-material-parameters.lil";
+import { getter } from "../host.lil";
+import { warn, warnOnce } from "../debug.lil";
+import { Asset } from "./asset.lil";
+import { AssetFile } from "./asset-file.lil";
+
+// The asset types the registry and the list loader handle specially; every other type is `Other`.
+export enum AssetKind: int { Other = 0, Bundle = 1, Cubemap = 2, Material = 3, Model = 4, Render = 5, Script = 6 }
+
+const string[] assetKindNames = ["", "bundle", "cubemap", "material", "model", "render", "script"];
+
+export AssetKind assetKindOf(string type) {
+    return AssetKind.from(assetKindNames.indexOf(type)) ?? AssetKind.Other;
+}
+
+// The asset's file url, or null when it has no file or an empty url (upstream's `asset.file?.url` truthiness).
+export string? assetFileUrl(Asset asset) {
+    AssetFile? file = asset._file;
+    string? url = if (file == null) { null } else { file.url };
+    return if (url == null || url == "") { null } else { url };
+}
+
+// Listeners shared by every registry, subscribed with the registry as scope.
+JsValue onNameChange = ((this AssetRegistry self, Asset asset, JsValue name, string nameOld) => {
+    removeFromNameIndex(self, asset, nameOld);
+    addToNameIndex(self, asset);
+}) as JsValue;
+
+JsValue onTagAdd = ((this AssetRegistry self, string tag, JsValue asset) => {
+    self._tags.add(tag, asset);
+}) as JsValue;
+
+JsValue onTagRemove = ((this AssetRegistry self, string tag, JsValue asset) => {
+    self._tags.remove(tag, asset);
+}) as JsValue;
+
+export class AssetRegistry extends EventHandler {
+    Set<Asset> _assets;                     // insertion order is the order of `list()`
+    JsValue _loader;                        // the ResourceLoader
+    Map<int, Asset> _idToAsset;
+    Map<string, Asset> _urlToAsset;
+    Map<string, Set<Asset>> _nameToAsset;
+    TagsCache _tags;
+    string? prefix;
+    JsValue bundles;                        // the BundleRegistry, assigned by the application
+
+    init(JsValue loader) {
+        super();
+        this._assets = new Set();
+        this._loader = loader;
+        this._idToAsset = new Map();
+        this._urlToAsset = new Map();
+        this._nameToAsset = new Map();
+        this._tags = new TagsCache("id");
+        this.prefix = null;
+        this.bundles = null;
+    }
+
+    // The asset with this id, or null (the typed form of `get`, without its coercion).
+    Asset? getById(int id) {
+        return this._idToAsset.get(id);
+    }
+
+    Asset[] list(JsValue filters = undefined) {
+        Asset[] assets = assetArray(this._assets);
+        if (filters === undefined) {
+            return assets;
+        }
+        JsValue preload = filters.preload;
+        if (preload === undefined) {
+            return assets;
+        }
+        Asset[] result = [];
+        for (Asset asset of assets) {
+            if (asset._preload as JsValue === preload) {
+                result.push(asset);
+            }
+        }
+        return result;
+    }
+
+    void add(Asset asset) {
+        if (this._assets.has(asset)) {
+            return;
+        }
+        this._assets.add(asset);
+        this._idToAsset.set(asset.id, asset);
+        string? url = assetFileUrl(asset);
+        if (url != null) {
+            this._urlToAsset.set(url, asset);
+        }
+        addToNameIndex(this, asset);
+        asset.on("name", onNameChange, this as JsValue);
+        asset.registry = this as JsValue;
+
+        this._tags.addItem(asset as JsValue);
+        asset.tags.on("add", onTagAdd, this as JsValue);
+        asset.tags.on("remove", onTagRemove, this as JsValue);
+
+        emit(this, "add", asset);
+        emit(this, `add:${asset.id}`, asset);
+        string? firedUrl = assetFileUrl(asset);
+        if (firedUrl != null) {
+            emit(this, `add:url:${firedUrl}`, asset);
+        }
+
+        if (asset._preload) {
+            this.load(asset);
+        }
+    }
+
+    bool remove(Asset asset) {
+        if (!this._assets.has(asset)) {
+            return false;
+        }
+        this._assets.delete(asset);
+        this._idToAsset.delete(asset.id);
+        string? url = assetFileUrl(asset);
+        if (url != null) {
+            this._urlToAsset.delete(url);
+        }
+        asset.off("name", onNameChange, this as JsValue);
+        removeFromNameIndex(this, asset, asset._name);
+
+        this._tags.removeItem(asset as JsValue);
+        asset.tags.off("add", onTagAdd, this as JsValue);
+        asset.tags.off("remove", onTagRemove, this as JsValue);
+
+        emit(asset, "remove", asset);
+        emit(this, "remove", asset);
+        emit(this, `remove:${asset.id}`, asset);
+        string? firedUrl = assetFileUrl(asset);
+        if (firedUrl != null) {
+            emit(this, `remove:url:${firedUrl}`, asset);
+        }
+        return true;
+    }
+
+    void destroy() {
+        for (Asset asset of this._assets) {
+            asset.off("name", onNameChange, this as JsValue);
+            asset.tags.off("add", onTagAdd, this as JsValue);
+            asset.tags.off("remove", onTagRemove, this as JsValue);
+            // clear the back-reference, so that an asset which outlives the application does not keep the
+            // registry alive; an asset added to another registry since points at that one and is left alone
+            if (asset.registry === this as JsValue) {
+                asset.registry = null;
+            }
+        }
+        this._assets.clear();
+        this._idToAsset.clear();
+        this._urlToAsset.clear();
+        this._nameToAsset.clear();
+        this._tags = new TagsCache("id");
+        this.bundles = null;
+        this.off(undefined, undefined, undefined);
+    }
+
+    // Some apps pass the id as a string: it is converted to a number, as upstream's `Number(id)`.
+    JsValue get(JsValue id) {
+        float n = float(id);
+        int key = n.toInt();
+        // NaN, fractions and numbers past the int range match no asset id
+        if (float(key) != n) {
+            return undefined;
+        }
+        return orUndefined(this._idToAsset.get(key));
+    }
+
+    JsValue getByUrl(string url) {
+        return orUndefined(this._urlToAsset.get(url));
+    }
+
+    void load(Asset asset, JsValue options = undefined) {
+        // lots of code calls load() relying on this check: an asset loading or loaded is left alone
+        if ((asset.loading || asset.loaded) && !(options != null && options.force.truthy())) {
+            return;
+        }
+        AssetKind kind = assetKindOf(asset._type);
+        if (asset._file != null || kind == AssetKind.Cubemap ||
+            (kind == AssetKind.Render && asset._data.containerAsset.truthy())) {
+            startResourceLoad(this, asset, kind, options);
+        } else {
+            // the asset has no file to load: open it directly
+            JsValue resource = this._loader.open(asset._type, asset._data);
+            asset.loaded = true;
+            onResourceOpened(this, asset, asset._file, resource);
+        }
+    }
+
+    void loadFromUrl(string url, string type, JsValue callback) {
+        this.loadFromUrlAndFilename(url, null, type, callback);
+    }
+
+    void loadFromUrlAndFilename(string url, JsValue filename, string type, JsValue callback) {
+        string name = pathGetBasename(if (filename.truthy()) { filename as string } else { url });
+        JsValue file = object { filename: filename || name, url: url };
+
+        // the url index holds one asset per url whatever its type, so this hands back whichever asset is
+        // registered for the url (upstream #8489)
+        Asset? registered = this._urlToAsset.get(url);
+        Asset asset = registered ?? new Asset(name, type, file);
+        if (registered == null) {
+            this.add(asset);
+        } else if (registered.loaded) {
+            callback(registered.loadFromUrlError || null, registered);
+            return;
+        }
+
+        AssetKind kind = assetKindOf(type);
+        if ((asset._resources[0]).truthy()) {
+            callback(null, asset);
+        } else if (kind == AssetKind.Model) {
+            loadModel(this, asset, callback);
+        } else {
+            startUrlLoad(this, asset, kind == AssetKind.Material, callback);
+        }
+    }
+
+    JsValue[] findByTag(JsValue... query) {
+        return this._tags.find(query as JsValue);
+    }
+
+    Asset[] filter(JsValue callback) {
+        Asset[] result = [];
+        for (Asset asset of assetArray(this._assets)) {
+            if (callback(asset).truthy()) {
+                result.push(asset);
+            }
+        }
+        return result;
+    }
+
+    Asset? find(string name, JsValue type = undefined) {
+        Set<Asset>? items = this._nameToAsset.get(name);
+        if (items == null) {
+            return null;
+        }
+        for (Asset asset of items) {
+            if (!type.truthy() || asset._type as JsValue === type) {
+                return asset;
+            }
+        }
+        return null;
+    }
+
+    Asset[] findAll(string name, JsValue type = undefined) {
+        Set<Asset>? items = this._nameToAsset.get(name);
+        Asset[] result = [];
+        if (items == null) {
+            return result;
+        }
+        for (Asset asset of items) {
+            if (!type.truthy() || asset._type as JsValue === type) {
+                result.push(asset);
+            }
+        }
+        return result;
+    }
+
+    // Logs every asset to the console under TRACEID_ASSETS (development builds only).
+    void log() {
+        logAssets(this);
+    }
+
+    JsValue getAssetById(JsValue id) {
+        warnOnce("DEPRECATED: AssetRegistry#getAssetById is deprecated. Use AssetRegistry#get instead.");
+        return this.get(id);
+    }
+}
+export constructor AssetRegistry;
+
+Asset[] assetArray(Set<Asset> assets) {
+    Asset[] result = [];
+    for (Asset asset of assets) {
+        result.push(asset);
+    }
+    return result;
+}
+
+JsValue orUndefined(Asset? asset) {
+    return if (asset == null) { undefined } else { asset as JsValue };
+}
+
+void addToNameIndex(AssetRegistry registry, Asset asset) {
+    Set<Asset>? items = registry._nameToAsset.get(asset._name);
+    if (items == null) {
+        Set<Asset> created = new Set();
+        created.add(asset);
+        registry._nameToAsset.set(asset._name, created);
+    } else {
+        items.add(asset);
+    }
+}
+
+void removeFromNameIndex(AssetRegistry registry, Asset asset, string name) {
+    Set<Asset>? items = registry._nameToAsset.get(name);
+    if (items != null) {
+        items.delete(asset);
+        if (items.size == 0) {
+            registry._nameToAsset.delete(name);
+        }
+    }
+}
+
+void startResourceLoad(AssetRegistry registry, Asset asset, AssetKind kind, JsValue options) {
+    // the file is captured now: the load events report the url the asset was loaded from
+    AssetFile? file = asset._file;
+    emit(registry, "load:start", asset);
+    emit(registry, `load:${asset.id}:start`, asset);
+    asset.loading = true;
+    string? fileUrl = asset.getFileUrl();
+    if (kind == AssetKind.Bundle) {
+        markBundleAssetsLoading(registry, asset);
+    }
+    JsValue onLoaded = ((JsValue err, JsValue resource, JsValue extra) => {
+        onResourceLoaded(registry, asset, file, err, resource, extra);
+    }) as JsValue;
+    registry._loader.load(fileUrl, asset._type, onLoaded, asset, options);
+}
+
+void markBundleAssetsLoading(AssetRegistry registry, Asset bundle) {
+    JsValue assetIds = bundle._data.assets;
+    int count = assetIds.length as JsValue as int;
+    for (int i = 0; i < count; i++) {
+        Asset? inBundle = registry._idToAsset.get(assetIds[i] as int);
+        if (inBundle != null && !inBundle.loaded && !(inBundle._resources[0]).truthy() && !inBundle.loading) {
+            inBundle.loading = true;
+        }
+    }
+}
+
+void onResourceLoaded(AssetRegistry registry, Asset asset, AssetFile? file, JsValue err, JsValue resource, JsValue extra) {
+    asset.loaded = true;
+    asset.loading = false;
+    if (err.truthy()) {
+        emit(registry, "error", err, asset);
+        emit(registry, `error:${asset.id}`, err, asset);
+        emit(asset, "error", err, asset);
+        return;
+    }
+    // however it loaded, an earlier loadFromUrl failure no longer holds
+    asset.loadFromUrlError = null;
+    if (assetKindOf(asset._type) == AssetKind.Script) {
+        cacheScriptElement(registry, asset, extra);
+    }
+    onResourceOpened(registry, asset, file, resource);
+}
+
+// The script handler keeps the script element of each asset; a reloaded script replaces the old element.
+void cacheScriptElement(AssetRegistry registry, Asset asset, JsValue element) {
+    JsValue cache = registry._loader.getHandler("script")._cache;
+    JsValue old = cache[asset.id];
+    JsValue head = globalThis.document.head;
+    if (old.truthy() && old.parentNode === head) {
+        head.removeChild(old);
+    }
+    // esm scripts have no element: keep the cache free of nulls
+    if (element.truthy()) {
+        cache[asset.id] = element;
+    }
+}
+
+void onResourceOpened(AssetRegistry registry, Asset asset, AssetFile? file, JsValue resource) {
+    JsValue host = asset as JsValue;
+    if (resource instanceof Array) {
+        host.resources = resource;
+    } else {
+        host.resource = resource;
+    }
+    // let the handler patch the resource
+    registry._loader.patch(asset, registry);
+
+    if (assetKindOf(asset._type) != AssetKind.Bundle) {
+        fireLoad(registry, asset, file);
+        return;
+    }
+    JsValue assetIds = asset._data.assets;
+    int count = assetIds.length as JsValue as int;
+    for (int i = 0; i < count; i++) {
+        Asset? inBundle = registry._idToAsset.get(assetIds[i] as int);
+        if (inBundle != null && !inBundle.loaded) {
+            registry.load(inBundle, object { force: true });
+        }
+    }
+    JsValue bundle = asset._resources[0];
+    if (bundle.loaded.truthy()) {
+        fireLoad(registry, asset, file);
+        return;
+    }
+    string? url = if (file == null) { null } else { file.url };
+    emit(registry, "load:start", asset);
+    emit(registry, `load:start:${asset.id}`, asset);
+    if (url != null && url != "") {
+        emit(registry, `load:start:url:${url}`, asset);
+    }
+    emit(asset, "load:start", asset);
+    bundle.on("load", (() => fireLoad(registry, asset, file)) as JsValue);
+}
+
+void fireLoad(AssetRegistry registry, Asset asset, AssetFile? file) {
+    emit(registry, "load", asset);
+    emit(registry, `load:${asset.id}`, asset);
+    string? url = if (file == null) { null } else { file.url };
+    if (url != null && url != "") {
+        emit(registry, `load:url:${url}`, asset);
+    }
+    emit(asset, "load", asset);
+}
+
+// Loads the asset for loadFromUrl and answers `callback(err, asset)` once: the load and the error listener
+// remove each other, so a failed request's load listener does not run when the asset loads later.
+void startUrlLoad(AssetRegistry registry, Asset asset, bool withTextures, JsValue callback) {
+    JsValue onError = null;
+    JsValue onLoad = ((Asset loadedAsset) => {
+        asset.off("error", onError, undefined);
+        if (withTextures) {
+            loadTextures(registry, loadedAsset, () => {
+                callback(null, loadedAsset);
+            });
+        } else {
+            callback(null, loadedAsset);
+        }
+    }) as JsValue;
+    onError = ((JsValue err) => {
+        asset.off("load", onLoad, undefined);
+        // keep the error on the asset in case it is requested again
+        if (err.truthy()) {
+            asset.loadFromUrlError = err;
+        }
+        callback(err, asset);
+    }) as JsValue;
+    asset.once("load", onLoad);
+    asset.once("error", onError);
+    registry.load(asset);
+}
+
+// Engine-only loading of model data: a PlayCanvas json or glb model may come with a material mapping file.
+void loadModel(AssetRegistry registry, Asset modelAsset, JsValue callback) {
+    string url = modelAsset.getFileUrl() ?? "";
+    string ext = pathGetExtension(url);
+    if (ext != ".json" && ext != ".glb") {
+        // other model format (e.g. obj)
+        startUrlLoad(registry, modelAsset, false, callback);
+        return;
+    }
+    string mappingUrl = pathJoin(pathGetDirectory(url), replaceFirst(pathGetBasename(url), ext, ".mapping.json"));
+    registry._loader.load(mappingUrl, "json", ((JsValue err, JsValue data) => {
+        JsValue host = modelAsset as JsValue;
+        if (err.truthy()) {
+            host.data = object { mapping: [] };
+            startUrlLoad(registry, modelAsset, false, callback);
+            return;
+        }
+        loadMaterials(registry, modelAsset, data, () => {
+            host.data = data;
+            startUrlLoad(registry, modelAsset, false, callback);
+        });
+    }) as JsValue);
+}
+
+// Engine-only loading of the materials of a model mapping, each with its textures. `done` runs whenever the
+// finished count reaches the count started so far, as upstream's.
+void loadMaterials(AssetRegistry registry, Asset modelAsset, JsValue mapping, func()->void done) {
+    int count = 0;
+    int finished = 0;
+    JsValue onMaterialLoaded = ((JsValue err, Asset materialAsset) => {
+        loadTextures(registry, materialAsset, () => {
+            finished++;
+            if (finished == count) {
+                done();
+            }
+        });
+    }) as JsValue;
+    JsValue entries = mapping.mapping;
+    int n = entries.length as JsValue as int;
+    for (int i = 0; i < n; i++) {
+        JsValue path = entries[i].path;
+        if (path.truthy()) {
+            count++;
+            registry.loadFromUrl(modelAsset.getAbsoluteUrl(path as string), "material", onMaterialLoaded);
+        }
+    }
+    if (count == 0) {
+        done();
+    }
+}
+
+// Engine-only loading of the textures a material asset references by path.
+void loadTextures(AssetRegistry registry, Asset materialAsset, func()->void done) {
+    JsValue data = materialAsset._data;
+    if (data.mappingFormat !== "path") {
+        warn(`Skipping: ${materialAsset._name}, material files must be mappingFormat: "path" to be loaded from URL`);
+        done();
+        return;
+    }
+    int count = 0;
+    int finished = 0;
+    JsValue onTextureLoaded = ((JsValue err, JsValue texture) => {
+        if (err.truthy()) {
+            JsValue message = if (err.message != null) { err.message } else { err };
+            console.error(`Failed to load material texture for "${materialAsset._name}": ${string(message)}`, err);
+        }
+        finished++;
+        if (finished == count) {
+            done();
+        }
+    }) as JsValue;
+    for (string param of standardMaterialTextureParameters) {
+        JsValue path = data[param];
+        if (path.truthy() && typeof path === "string") {
+            count++;
+            registry.loadFromUrl(materialAsset.getAbsoluteUrl(path as string), "texture", onTextureLoaded);
+        }
+    }
+    if (count == 0) {
+        done();
+    }
+}
+
+// JavaScript's `text.replace(search, replacement)` for a string search: the first occurrence only.
+string replaceFirst(string text, string search, string replacement) {
+    int i = text.indexOf(search);
+    if (i == -1) {
+        return text;
+    }
+    return text.slice(0, i) + replacement + text.slice(i + search.length);
+}
+
+debug void logAssets(AssetRegistry registry) {
+    if (!(Tracing as JsValue).get(TRACEID_ASSETS).truthy()) {
+        return;
+    }
+    Asset[] assets = registry.list();
+    trace(`Assets: ${assets.length}`);
+
+    // count by type, in first-seen order, and by status
+    string[] types = [];
+    int[] typeCounts = [];
+    int loadedCount = 0;
+    int loadingCount = 0;
+    for (int i = 0; i < assets.length; i++) {
+        Asset asset = assets[i];
+        int t = types.indexOf(asset._type);
+        if (t == -1) {
+            types.push(asset._type);
+            typeCounts.push(1);
+        } else {
+            typeCounts[t] = typeCounts[t] + 1;
+        }
+        string status = "pending";
+        if (asset.loaded) {
+            loadedCount++;
+            status = "loaded";
+        } else if (asset.loading) {
+            loadingCount++;
+            status = "loading";
+        }
+        // skip the url when it repeats the name
+        string? url = assetFileUrl(asset);
+        string urlPart = if (url != null && url != asset._name) { " " + url } else { "" };
+        trace(`${i}. ID:${asset.id} [${asset._type}] "${asset._name}" ${status}${urlPart}`);
+    }
+
+    int pendingCount = assets.length - loadedCount - loadingCount;
+    trace(`Status: ${loadedCount} loaded, ${loadingCount} loading, ${pendingCount} pending`);
+    string[] typeParts = [];
+    for (int t = 0; t < types.length; t++) {
+        typeParts.push(`${types[t]}:${typeCounts[t]}`);
+    }
+    trace(`Types: ${typeParts.join(", ")}`);
+}
+
+// Upstream's `Debug.trace(TRACEID_ASSETS, message)`, the channel being enabled.
+debug void trace(string message) {
+    console.groupCollapsed(string((TRACEID_ASSETS as JsValue).padEnd(20, " ")) + "|", message);
+    if ((Tracing as JsValue).stack.truthy()) {
+        console.trace();
+    }
+    console.groupEnd();
+}
+
+JsValue registryCtor = AssetRegistry as JsValue;
+registryCtor.EVENT_LOAD = "load";
+registryCtor.EVENT_ADD = "add";
+registryCtor.EVENT_REMOVE = "remove";
+registryCtor.EVENT_ERROR = "error";
+getter(registryCtor, "loader", (this AssetRegistry self) => self._loader);
