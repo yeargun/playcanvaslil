@@ -1,0 +1,32 @@
+// Port of src/scene/fog-params.js (playcanvas v2.24.3).
+// The fog mode is the `Fog` int enum internally. `type` is a plain public field upstream, so a value that is no
+// FOG_* constant (effects set their own modes, e.g. a 'haze' fog) is kept as given and read back unchanged.
+import { defAccessor } from "../host.lil";
+import { Color } from "../core/math/color.lil";
+import { Fog, fogAbi, fogFrom } from "../constants/scene.lil";
+
+export class FogParams {
+  Fog _type = Fog.None;
+  // The user's value when it is no FOG_* constant; undefined otherwise.
+  JsValue _customType = undefined;
+  Color color = new Color(0.0, 0.0, 0.0);
+  float density = 0.0;
+  float start = 1.0;
+  float end = 1000.0;
+
+  init() {}
+}
+export constructor FogParams;
+
+defAccessor((FogParams as JsValue).prototype, "type",
+  (this FogParams self) => if (self._customType === undefined) { fogAbi(self._type) as JsValue } else { self._customType },
+  (this FogParams self, JsValue v) => {
+    Fog? f = if (typeof v === "string") { fogFrom(v as string) } else { null };
+    if (f != null) {
+      self._type = f;
+      self._customType = undefined;
+    } else {
+      self._type = Fog.None;
+      self._customType = v;
+    }
+  });
