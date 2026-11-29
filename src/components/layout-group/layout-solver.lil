@@ -19,7 +19,8 @@
 // inputs (test/lanes/components/layout-calculator.differential.mjs). Upstream's
 // stable `Array.prototype.sort` becomes a stable merge sort over int indices.
 
-import { Fitting, Orientation } from "../enums.lil";
+import { Fitting } from "../../constants/components/layout-group.lil";
+import { Orientation } from "../../constants/scene.lil";
 
 // `input` fields per element: the values upstream's getProperty() resolves
 // (layout child, then element, then defaults), before sanitizing, then the pivot.
@@ -118,8 +119,21 @@ export class LayoutSolver {
     this.lineCount = 0;
     this.availableX = 0.0;
     this.availableY = 0.0;
-    this.capacity = -1;
-    this.reserve(8);
+    int n = 8;
+    this.input = new Float64Array(n * INPUT_STRIDE);
+    this.result = new Float64Array(n * RESULT_STRIDE);
+    this.order = new Int32Array(n);
+    this.sizes = new Float64Array(n * SIZE_STRIDE);
+    this.lineStart = new Int32Array(n + 2);
+    this.lineLargest = new Int32Array(n + 1);
+    this.lineSizeA = new Float64Array(n + 1);
+    this.lineSizeB = new Float64Array(n + 1);
+    this.items = new Int32Array(n + 1);
+    this.traversal = new Int32Array(n + 1);
+    this.mergeScratch = new Int32Array(n + 1);
+    this.proportions = new Float64Array(n + 1);
+    this.proportionSums = new Float64Array(n + 1);
+    this.capacity = n;
   }
 
   // Grows the per-element storage to hold `count` elements.

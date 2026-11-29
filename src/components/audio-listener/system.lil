@@ -1,0 +1,40 @@
+// Port of src/framework/components/audio-listener/system.js (playcanvas v2.24.3).
+import { upstreamDebug } from "../upstream.lil";
+import { ComponentSystem, baseDestroySystem } from "../system.lil";
+import { AudioListenerComponent } from "./component.lil";
+
+export class AudioListenerComponentSystem extends ComponentSystem {
+  JsValue manager;
+  JsValue current = null;
+
+  init(JsValue app) {
+    super(app);
+    this.id = "audiolistener";
+    this.ComponentType = AudioListenerComponent as JsValue;
+    this.manager = app.soundManager;
+    upstreamDebug().assert(this.manager, "AudioListenerComponentSystem cannot be created without sound manager");
+    this.app.systems.on("update", (this as JsValue).onUpdate, this as JsValue);
+  }
+
+  override JsValue cloneComponent(JsValue entity, JsValue clone) {
+    return this.addComponent(clone, object {
+      enabled: entity.audiolistener.enabled
+    });
+  }
+
+  void onUpdate(float dt) {
+    JsValue cur = this.current;
+    if (cur.truthy()) {
+      JsValue position = cur.getPosition();
+      this.manager.listener.setPosition(position);
+      JsValue wtm = cur.getWorldTransform();
+      this.manager.listener.setOrientation(wtm);
+    }
+  }
+
+  override void destroy() {
+    baseDestroySystem(this);
+    this.app.systems.off("update", (this as JsValue).onUpdate, this as JsValue);
+  }
+}
+export constructor AudioListenerComponentSystem;
