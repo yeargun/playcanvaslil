@@ -1,0 +1,678 @@
+// The public CameraComponent (upstream framework/components/camera/component.js).
+//
+// The component wraps a scene `Camera` (scene lane, still upstream), reached through the typed extern view below:
+// projection, aspect mode, gamma, tone mapping and mipmap filter are the shared constant enums, flags bools,
+// distances floats and the layer list `int[]`. Values the camera keeps as given and returns by identity (fog,
+// clipping planes, the projection/transform callbacks, render target and frame passes) stay host values. The
+// component's own state (priority, post-effects layer, the scene color/depth map request counters) is typed fields.
+// Setters with side effects are module functions the system and `copy` share; the prototype carries only upstream's
+// names. Layer and scene listeners are the prototype methods, read from the instance as upstream does, so `off`
+// finds what `on` registered.
+
+import { upstreamCamera, upstreamShaderPass } from "./upstream-camera.lil";
+import { Error, defAccessor } from "../../host.lil";
+import { emit } from "../../core/event-handler.lil";
+import { debugAssert, debugDeprecated, debugWarn, debugWarnOnce } from "../../core/debug.lil";
+import { Color } from "../../core/math/color.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { Filter } from "../../constants/graphics.lil";
+import { AspectMode, Gamma, Projection, Tonemap, LAYERID_DEPTH, LAYERID_UI, SHADER_FORWARD } from "../../constants/scene.lil";
+import { Component } from "../component.lil";
+import { PostEffectQueue, QueueAppHost, QueueCameraHost } from "./post-effect-queue.lil";
+
+extern class EventHandleHost { void off(); }
+
+extern class LayerHost {
+  int id;
+  void addCamera(JsValue camera);
+  void removeCamera(JsValue camera);
+  void incrementCounter();
+  void decrementCounter();
+}
+
+extern class LayerCompositionHost {
+  bool _dirty;
+  LayerHost? getLayerById(int id);
+  EventHandleHost on(string name, JsValue callback, JsValue scope);
+  void markDirty();
+}
+
+extern class SceneHost {
+  LayerCompositionHost? layers;
+  bool updateShaders;
+  EventHandleHost on(string name, JsValue callback, JsValue scope);
+}
+
+extern class ClientRectHost {
+  float width;
+  float height;
+}
+
+extern class DeviceHost { ClientRectHost clientRect; }
+
+extern class XrHost {
+  JsValue camera;
+  void start(JsValue camera, string type, string spaceType, JsValue options);
+  void end(JsValue callback);
+}
+
+extern class AppHost {
+  SceneHost scene;
+  DeviceHost graphicsDevice;
+  JsValue renderer;
+  XrHost? xr;
+}
+
+extern class CameraSystemHost {
+  AppHost app;
+  void addCamera(JsValue camera);
+  void removeCamera(JsValue camera);
+}
+
+extern class EntityHost {
+  bool enabled;
+  JsValue name;
+}
+
+extern class ShaderPassInfoHost {
+  int index;
+  string name;
+}
+
+extern class ShaderPassHost { ShaderPassInfoHost allocate(string name, JsValue options); }
+
+extern class CameraShaderParamsHost {
+  Gamma gammaCorrection;
+  Tonemap toneMapping;
+}
+
+extern class ClipPlanesHost { JsValue assigned; }
+
+extern class SceneCameraHost {
+  JsValue node;
+  ShaderPassInfoHost? shaderPassInfo;
+  JsValue framePasses;
+  JsValue beforePasses;
+  JsValue afterPasses;
+  CameraShaderParamsHost shaderParams;
+  JsValue fogParams;
+  JsValue clippingPlanes;
+  bool clipIntersection;
+  float aperture;
+  float aspectRatio;
+  AspectMode aspectRatioMode;
+  JsValue calculateProjection;
+  JsValue calculateTransform;
+  Color clearColor;
+  bool clearColorBuffer;
+  float clearDepth;
+  bool clearDepthBuffer;
+  bool clearStencilBuffer;
+  bool cullFaces;
+  float farClip;
+  bool flipFaces;
+  float fov;
+  JsValue frustum;
+  bool frustumCulling;
+  bool horizontalFov;
+  int[] layers;
+  JsValue layersSet;
+  float jitter;
+  float nearClip;
+  float orthoHeight;
+  Projection projection;
+  JsValue projectionMatrix;
+  Vec2 projectionOffset;
+  Vec4 rect;
+  JsValue renderTarget;
+  Vec4 scissorRect;
+  float sensitivity;
+  float shutter;
+  JsValue viewMatrix;
+  JsValue sceneDepthMapHandle;
+  JsValue sceneColorMapHandle;
+  bool sceneColorMapMipmaps;
+  Filter sceneColorMapMipmapFilter;
+  bool _viewMatDirty;
+  bool _viewProjMatDirty;
+  JsValue _clearColors;
+  ClipPlanesHost _clipPlanes;
+  void setClearColor(int index, Color? color);
+  Color getClearColor(int index);
+  void _enableRenderPassColorGrab(JsValue device, bool enable);
+  void _enableRenderPassDepthGrab(JsValue device, JsValue renderer, bool enable);
+  Vec3 screenToWorld(float x, float y, float z, float cw, float ch, JsValue worldCoord);
+  Vec3 worldToScreen(Vec3 worldCoord, float cw, float ch, JsValue screenCoord);
+  float calculateAspectRatio(JsValue rt);
+  void destroy();
+}
+
+void offHandle(EventHandleHost? handle) {
+  if (handle != null) handle.off();
+}
+
+export class CameraComponent extends Component {
+  // Set by the post-effect queue while it renders; the renderer calls it after the scene.
+  JsValue onPostprocessing = null;
+  int _renderSceneDepthMap = 0;
+  int _renderSceneColorMap = 0;
+  bool _sceneDepthMapRequested = false;
+  bool _sceneColorMapRequested = false;
+  float _priority = 0.0;
+  int _disablePostEffectsLayer = LAYERID_UI;
+  SceneCameraHost _camera;
+  EventHandleHost? _evtLayersChanged = null;
+  EventHandleHost? _evtLayerAdded = null;
+  EventHandleHost? _evtLayerRemoved = null;
+  // Set right after construction; the queue takes the component itself, so it cannot be a field initializer.
+  PostEffectQueue? _postEffects = null;
+
+  init(JsValue system, JsValue entity) {
+    super(system, entity);
+    JsValue Camera = upstreamCamera();
+    this._camera = new Camera(system.app.graphicsDevice) as SceneCameraHost;
+    this._camera.node = entity;
+
+    // postprocessing management
+    this._postEffects = new PostEffectQueue(system.app as QueueAppHost, this as JsValue as QueueCameraHost);
+  }
+
+  CameraSystemHost _system() {
+    return this.system as CameraSystemHost;
+  }
+
+  AppHost _app() {
+    return this._system().app;
+  }
+
+  EntityHost _owner() {
+    return this.entity as EntityHost;
+  }
+
+  PostEffectQueue _queue() {
+    PostEffectQueue? queue = this._postEffects;
+    if (queue != null) return queue;
+    throw new Error("CameraComponent: post effect queue used before construction");
+  }
+
+  int setShaderPass(JsValue name) {
+    ShaderPassHost shaderPass = upstreamShaderPass().get(this._app().graphicsDevice) as ShaderPassHost;
+    ShaderPassInfoHost? shaderPassInfo = null;
+    if (name.truthy()) shaderPassInfo = shaderPass.allocate(name as string, object { isForward: true });
+    this._camera.shaderPassInfo = shaderPassInfo;
+
+    // without a name the camera renders the forward pass, which is also the index the renderer falls back to for
+    // a camera with no shader pass info
+    if (shaderPassInfo != null) return shaderPassInfo.index;
+    return SHADER_FORWARD;
+  }
+
+  JsValue getShaderPass() {
+    ShaderPassInfoHost? info = this._camera.shaderPassInfo;
+    if (info != null) return info.name;
+    return undefined;
+  }
+
+  void setClearColor(int index, Color? color) {
+    this._camera.setClearColor(index, color);
+  }
+
+  Color getClearColor(int index) {
+    return this._camera.getClearColor(index);
+  }
+
+  bool _enableDepthLayer(JsValue value) {
+    if (this._camera.layers.indexOf(LAYERID_DEPTH) >= 0) {
+      LayerHost? depthLayer = sceneLayers(this).getLayerById(LAYERID_DEPTH);
+      if (value.truthy()) {
+        if (depthLayer != null) depthLayer.incrementCounter();
+      } else {
+        if (depthLayer != null) depthLayer.decrementCounter();
+      }
+    } else if (value.truthy()) {
+      return false;
+    }
+    return true;
+  }
+
+  void requestSceneColorMap(JsValue enabled) {
+    this._renderSceneColorMap += if (enabled.truthy()) { 1 } else { -1 };
+    debugAssert(this._renderSceneColorMap >= 0);
+    bool ok = this._enableDepthLayer(enabled);
+    if (!ok) {
+      debugWarnOnce("CameraComponent.requestSceneColorMap was called, but the camera does not have a Depth layer, ignoring.");
+    }
+
+    AppHost app = this._app();
+    this._camera._enableRenderPassColorGrab(app.graphicsDevice, this._renderSceneColorMap > 0);
+    sceneLayers(this).markDirty();
+  }
+
+  void requestSceneDepthMap(JsValue enabled) {
+    this._renderSceneDepthMap += if (enabled.truthy()) { 1 } else { -1 };
+    debugAssert(this._renderSceneDepthMap >= 0);
+    bool ok = this._enableDepthLayer(enabled);
+    if (!ok) {
+      debugWarnOnce("CameraComponent.requestSceneDepthMap was called, but the camera does not have a Depth layer, ignoring.");
+    }
+
+    AppHost app = this._app();
+    this._camera._enableRenderPassDepthGrab(app.graphicsDevice, app.renderer, this._renderSceneDepthMap > 0);
+    sceneLayers(this).markDirty();
+  }
+
+  void dirtyLayerCompositionCameras() {
+    // layer composition needs to update order
+    sceneLayers(this)._dirty = true;
+  }
+
+  Vec3 screenToWorld(float screenx, float screeny, float cameraz, JsValue worldCoord, float? width, float? height) {
+    ClientRectHost clientRect = this._app().graphicsDevice.clientRect;
+    return this._camera.screenToWorld(screenx, screeny, cameraz, width ?? clientRect.width, height ?? clientRect.height, worldCoord);
+  }
+
+  Vec3 worldToScreen(Vec3 worldCoord, JsValue screenCoord, float? width, float? height) {
+    ClientRectHost clientRect = this._app().graphicsDevice.clientRect;
+    return this._camera.worldToScreen(worldCoord, width ?? clientRect.width, height ?? clientRect.height, screenCoord);
+  }
+
+  void onAppPrerender() {
+    this._camera._viewMatDirty = true;
+    this._camera._viewProjMatDirty = true;
+  }
+
+  void addCameraToLayers() {
+    int[] layers = this._camera.layers;
+    for (int i = 0; i < layers.length; i++) {
+      LayerHost? layer = sceneLayers(this).getLayerById(layers[i]);
+      if (layer != null) layer.addCamera(this as JsValue);
+    }
+  }
+
+  void removeCameraFromLayers() {
+    int[] layers = this._camera.layers;
+    for (int i = 0; i < layers.length; i++) {
+      LayerHost? layer = sceneLayers(this).getLayerById(layers[i]);
+      if (layer != null) layer.removeCamera(this as JsValue);
+    }
+  }
+
+  void onLayersChanged(JsValue oldComp, LayerCompositionHost newComp) {
+    this.addCameraToLayers();
+
+    // store the new handles, so that onDisable can unsubscribe from the current composition
+    JsValue self = this as JsValue;
+    offHandle(this._evtLayerAdded);
+    this._evtLayerAdded = newComp.on("add", self.onLayerAdded, self);
+    offHandle(this._evtLayerRemoved);
+    this._evtLayerRemoved = newComp.on("remove", self.onLayerRemoved, self);
+  }
+
+  void onLayerAdded(LayerHost layer) {
+    if (this._camera.layers.indexOf(layer.id) < 0) return;
+    layer.addCamera(this as JsValue);
+  }
+
+  void onLayerRemoved(LayerHost layer) {
+    if (this._camera.layers.indexOf(layer.id) < 0) return;
+    layer.removeCamera(this as JsValue);
+  }
+
+  override void onEnable() {
+    SceneHost scene = this._app().scene;
+    LayerCompositionHost? layers = scene.layers;
+    JsValue self = this as JsValue;
+
+    this._system().addCamera(self);
+
+    offHandle(this._evtLayersChanged);
+    this._evtLayersChanged = scene.on("set:layers", self.onLayersChanged, self);
+
+    if (layers != null) {
+      offHandle(this._evtLayerAdded);
+      this._evtLayerAdded = layers.on("add", self.onLayerAdded, self);
+
+      offHandle(this._evtLayerRemoved);
+      this._evtLayerRemoved = layers.on("remove", self.onLayerRemoved, self);
+    }
+
+    if (this._enabled && this._owner().enabled) {
+      this.addCameraToLayers();
+    }
+
+    this._queue().enable();
+  }
+
+  override void onDisable() {
+    SceneHost scene = this._app().scene;
+    LayerCompositionHost? layers = scene.layers;
+
+    this._queue().disable();
+
+    this.removeCameraFromLayers();
+
+    offHandle(this._evtLayersChanged);
+    this._evtLayersChanged = null;
+
+    if (layers != null) {
+      offHandle(this._evtLayerAdded);
+      this._evtLayerAdded = null;
+      offHandle(this._evtLayerRemoved);
+      this._evtLayerRemoved = null;
+    }
+
+    this._system().removeCamera(this as JsValue);
+  }
+
+  void onBeforeRemove() {
+    this.onDisable();
+    this.off(undefined, undefined, undefined);
+
+    this._camera.destroy();
+  }
+
+  float calculateAspectRatio(JsValue rt) {
+    return this._camera.calculateAspectRatio(rt);
+  }
+
+  void startXr(string type, string spaceType, JsValue options) {
+    (this._app().xr as JsValue as XrHost).start(this as JsValue, type, spaceType, options);
+  }
+
+  void endXr(JsValue callback) {
+    XrHost? xr = this._app().xr;
+    if (xr != null && xr.camera === this.entity) {
+      xr.end(callback);
+    } else if (callback.truthy()) {
+      callback(new Error("Camera is not in XR"));
+    }
+  }
+
+  void copy(CameraComponent source) {
+    SceneCameraHost camera = this._camera;
+    SceneCameraHost from = source._camera;
+    camera.aperture = from.aperture;
+    camera.aspectRatio = from.aspectRatio;
+    camera.aspectRatioMode = from.aspectRatioMode;
+    camera.calculateProjection = from.calculateProjection;
+    camera.calculateTransform = from.calculateTransform;
+    camera.clearColor = from.clearColor;
+    camera._clearColors = null;
+    copyClearColors(this, source);
+    setClearColorBuffer(this, from.clearColorBuffer);
+    setClearDepthBuffer(this, from.clearDepthBuffer);
+    setClearStencilBuffer(this, from.clearStencilBuffer);
+    camera.cullFaces = from.cullFaces;
+    setDisablePostEffectsLayer(this, source._disablePostEffectsLayer);
+    setFarClip(this, from.farClip);
+    camera.flipFaces = from.flipFaces;
+    camera.fov = from.fov;
+    camera.frustumCulling = from.frustumCulling;
+    camera.horizontalFov = from.horizontalFov;
+    setLayers(this, from.layers);
+    setNearClip(this, from.nearClip);
+    camera.orthoHeight = from.orthoHeight;
+    setPriority(this, source._priority);
+    camera.projection = from.projection;
+    camera.projectionOffset = from.projectionOffset;
+    setRect(this, from.rect);
+    setRenderTarget(this, from.renderTarget);
+    camera.scissorRect = from.scissorRect;
+    camera.sensitivity = from.sensitivity;
+    camera.shutter = from.shutter;
+  }
+}
+export constructor CameraComponent;
+
+LayerCompositionHost sceneLayers(CameraComponent component) {
+  return component._app().scene.layers as JsValue as LayerCompositionHost;
+}
+
+// The per-attachment clear colors of `source` (sparse: holes are skipped) set on `target`.
+export void copyClearColors(CameraComponent target, CameraComponent source) {
+  JsValue colors = source._camera._clearColors;
+  if (colors != null) {
+    colors.forEach((Color? color, int index) => { target.setClearColor(index, color); });
+  }
+}
+
+export void setFramePasses(CameraComponent component, JsValue passes) {
+  component._camera.framePasses = if (passes.truthy()) { passes } else { [] };
+  component.dirtyLayerCompositionCameras();
+  component._app().scene.updateShaders = true;
+}
+
+export void setClearColorBuffer(CameraComponent component, bool value) {
+  component._camera.clearColorBuffer = value;
+  component.dirtyLayerCompositionCameras();
+}
+
+export void setClearDepthBuffer(CameraComponent component, bool value) {
+  component._camera.clearDepthBuffer = value;
+  component.dirtyLayerCompositionCameras();
+}
+
+export void setClearStencilBuffer(CameraComponent component, bool value) {
+  component._camera.clearStencilBuffer = value;
+  component.dirtyLayerCompositionCameras();
+}
+
+export void setDisablePostEffectsLayer(CameraComponent component, int layer) {
+  component._disablePostEffectsLayer = layer;
+  component.dirtyLayerCompositionCameras();
+}
+
+export void setFarClip(CameraComponent component, float value) {
+  component._camera.farClip = value;
+  emit(component, "set:farClip", value);
+}
+
+export void setNearClip(CameraComponent component, float value) {
+  component._camera.nearClip = value;
+  emit(component, "set:nearClip", value);
+}
+
+export void setLayers(CameraComponent component, int[] newValue) {
+  int[] oldLayers = component._camera.layers;
+  LayerCompositionHost layers = sceneLayers(component);
+  JsValue self = component as JsValue;
+
+  // Remove from old layers
+  for (int i = 0; i < oldLayers.length; i++) {
+    LayerHost? layer = layers.getLayerById(oldLayers[i]);
+    if (layer != null) layer.removeCamera(self);
+  }
+
+  component._camera.layers = newValue;
+
+  // Only add to new layers if enabled
+  if (component._enabled && component._owner().enabled) {
+    for (int i = 0; i < newValue.length; i++) {
+      LayerHost? layer = layers.getLayerById(newValue[i]);
+      if (layer != null) layer.addCamera(self);
+    }
+  }
+
+  emit(component, "set:layers");
+}
+
+export void setPriority(CameraComponent component, float value) {
+  component._priority = value;
+  component.dirtyLayerCompositionCameras();
+}
+
+export void setRect(CameraComponent component, Vec4 value) {
+  component._camera.rect = value;
+  emit(component, "set:rect", component._camera.rect as JsValue);
+}
+
+export void setRenderSceneColorMap(CameraComponent component, JsValue value) {
+  if (value.truthy() && !component._sceneColorMapRequested) {
+    component.requestSceneColorMap(true);
+    component._sceneColorMapRequested = true;
+  } else if (!value.truthy() && component._sceneColorMapRequested) {
+    component.requestSceneColorMap(false);
+    component._sceneColorMapRequested = false;
+  }
+}
+
+export void setRenderSceneDepthMap(CameraComponent component, JsValue value) {
+  if (value.truthy() && !component._sceneDepthMapRequested) {
+    component.requestSceneDepthMap(true);
+    component._sceneDepthMapRequested = true;
+  } else if (!value.truthy() && component._sceneDepthMapRequested) {
+    component.requestSceneDepthMap(false);
+    component._sceneDepthMapRequested = false;
+  }
+}
+
+export void setRenderTarget(CameraComponent component, JsValue value) {
+  if (component._camera.framePasses.length > 0.0) {
+    debugWarn(`Setting a render target on the camera ${component._owner().name} after the frame passes is not supported, set it up first.`);
+  }
+
+  component._camera.renderTarget = value;
+  component.dirtyLayerCompositionCameras();
+}
+
+JsValue cameraProto = (CameraComponent as JsValue).prototype;
+defAccessor(cameraProto, "framePasses",
+  (this CameraComponent self) => self._camera.framePasses,
+  (this CameraComponent self, JsValue passes) => { setFramePasses(self, passes); });
+defAccessor(cameraProto, "beforePasses", (this CameraComponent self) => self._camera.beforePasses);
+defAccessor(cameraProto, "afterPasses", (this CameraComponent self) => self._camera.afterPasses);
+defAccessor(cameraProto, "renderPasses",
+  (this CameraComponent self) => {
+    debugDeprecated("CameraComponent#renderPasses is deprecated. Use CameraComponent#framePasses instead.");
+    return self._camera.framePasses;
+  },
+  (this CameraComponent self, JsValue passes) => {
+    debugDeprecated("CameraComponent#renderPasses is deprecated. Use CameraComponent#framePasses instead.");
+    setFramePasses(self, passes);
+  });
+defAccessor(cameraProto, "shaderParams", (this CameraComponent self) => self._camera.shaderParams);
+defAccessor(cameraProto, "gammaCorrection",
+  (this CameraComponent self) => self._camera.shaderParams.gammaCorrection,
+  (this CameraComponent self, Gamma value) => { self._camera.shaderParams.gammaCorrection = value; });
+defAccessor(cameraProto, "toneMapping",
+  (this CameraComponent self) => self._camera.shaderParams.toneMapping,
+  (this CameraComponent self, Tonemap value) => { self._camera.shaderParams.toneMapping = value; });
+defAccessor(cameraProto, "fog",
+  (this CameraComponent self) => self._camera.fogParams,
+  (this CameraComponent self, JsValue value) => { self._camera.fogParams = value; });
+defAccessor(cameraProto, "clippingPlanes",
+  (this CameraComponent self) => self._camera.clippingPlanes,
+  (this CameraComponent self, JsValue value) => { self._camera.clippingPlanes = value; });
+defAccessor(cameraProto, "clipIntersection",
+  (this CameraComponent self) => self._camera.clipIntersection,
+  (this CameraComponent self, bool value) => { self._camera.clipIntersection = value; });
+defAccessor(cameraProto, "aperture",
+  (this CameraComponent self) => self._camera.aperture,
+  (this CameraComponent self, float value) => { self._camera.aperture = value; });
+defAccessor(cameraProto, "aspectRatio",
+  (this CameraComponent self) => self._camera.aspectRatio,
+  (this CameraComponent self, float value) => { self._camera.aspectRatio = value; });
+defAccessor(cameraProto, "aspectRatioMode",
+  (this CameraComponent self) => self._camera.aspectRatioMode,
+  (this CameraComponent self, AspectMode value) => { self._camera.aspectRatioMode = value; });
+defAccessor(cameraProto, "calculateProjection",
+  (this CameraComponent self) => self._camera.calculateProjection,
+  (this CameraComponent self, JsValue value) => { self._camera.calculateProjection = value; });
+defAccessor(cameraProto, "calculateTransform",
+  (this CameraComponent self) => self._camera.calculateTransform,
+  (this CameraComponent self, JsValue value) => { self._camera.calculateTransform = value; });
+defAccessor(cameraProto, "camera", (this CameraComponent self) => self._camera);
+defAccessor(cameraProto, "clearColor",
+  (this CameraComponent self) => self._camera.clearColor,
+  (this CameraComponent self, Color value) => { self._camera.clearColor = value; });
+defAccessor(cameraProto, "clearColorBuffer",
+  (this CameraComponent self) => self._camera.clearColorBuffer,
+  (this CameraComponent self, bool value) => { setClearColorBuffer(self, value); });
+defAccessor(cameraProto, "clearDepth",
+  (this CameraComponent self) => self._camera.clearDepth,
+  (this CameraComponent self, float value) => { self._camera.clearDepth = value; });
+defAccessor(cameraProto, "clearDepthBuffer",
+  (this CameraComponent self) => self._camera.clearDepthBuffer,
+  (this CameraComponent self, bool value) => { setClearDepthBuffer(self, value); });
+defAccessor(cameraProto, "clearStencilBuffer",
+  (this CameraComponent self) => self._camera.clearStencilBuffer,
+  (this CameraComponent self, bool value) => { setClearStencilBuffer(self, value); });
+defAccessor(cameraProto, "cullFaces",
+  (this CameraComponent self) => self._camera.cullFaces,
+  (this CameraComponent self, bool value) => { self._camera.cullFaces = value; });
+defAccessor(cameraProto, "disablePostEffectsLayer",
+  (this CameraComponent self) => self._disablePostEffectsLayer,
+  (this CameraComponent self, int layer) => { setDisablePostEffectsLayer(self, layer); });
+defAccessor(cameraProto, "farClip",
+  (this CameraComponent self) => self._camera.farClip,
+  (this CameraComponent self, float value) => { setFarClip(self, value); });
+defAccessor(cameraProto, "flipFaces",
+  (this CameraComponent self) => self._camera.flipFaces,
+  (this CameraComponent self, bool value) => { self._camera.flipFaces = value; });
+defAccessor(cameraProto, "fov",
+  (this CameraComponent self) => self._camera.fov,
+  (this CameraComponent self, float value) => { self._camera.fov = value; });
+defAccessor(cameraProto, "frustum", (this CameraComponent self) => self._camera.frustum);
+defAccessor(cameraProto, "frustumCulling",
+  (this CameraComponent self) => self._camera.frustumCulling,
+  (this CameraComponent self, bool value) => { self._camera.frustumCulling = value; });
+defAccessor(cameraProto, "horizontalFov",
+  (this CameraComponent self) => self._camera.horizontalFov,
+  (this CameraComponent self, bool value) => { self._camera.horizontalFov = value; });
+defAccessor(cameraProto, "layers",
+  (this CameraComponent self) => self._camera.layers,
+  (this CameraComponent self, int[] value) => { setLayers(self, value); });
+defAccessor(cameraProto, "layersSet", (this CameraComponent self) => self._camera.layersSet);
+defAccessor(cameraProto, "jitter",
+  (this CameraComponent self) => self._camera.jitter,
+  (this CameraComponent self, float value) => { self._camera.jitter = value; });
+defAccessor(cameraProto, "nearClip",
+  (this CameraComponent self) => self._camera.nearClip,
+  (this CameraComponent self, float value) => { setNearClip(self, value); });
+defAccessor(cameraProto, "orthoHeight",
+  (this CameraComponent self) => self._camera.orthoHeight,
+  (this CameraComponent self, float value) => { self._camera.orthoHeight = value; });
+defAccessor(cameraProto, "postEffects", (this CameraComponent self) => self._queue());
+defAccessor(cameraProto, "postEffectsEnabled", (this CameraComponent self) => self._queue().enabled);
+defAccessor(cameraProto, "priority",
+  (this CameraComponent self) => self._priority,
+  (this CameraComponent self, float value) => { setPriority(self, value); });
+defAccessor(cameraProto, "projection",
+  (this CameraComponent self) => self._camera.projection,
+  (this CameraComponent self, Projection value) => { self._camera.projection = value; });
+defAccessor(cameraProto, "projectionMatrix", (this CameraComponent self) => self._camera.projectionMatrix);
+defAccessor(cameraProto, "projectionOffset",
+  (this CameraComponent self) => self._camera.projectionOffset,
+  (this CameraComponent self, Vec2 value) => { self._camera.projectionOffset = value; });
+defAccessor(cameraProto, "rect",
+  (this CameraComponent self) => self._camera.rect,
+  (this CameraComponent self, Vec4 value) => { setRect(self, value); });
+defAccessor(cameraProto, "renderSceneColorMap",
+  (this CameraComponent self) => self._renderSceneColorMap > 0,
+  (this CameraComponent self, JsValue value) => { setRenderSceneColorMap(self, value); });
+defAccessor(cameraProto, "renderSceneDepthMap",
+  (this CameraComponent self) => self._renderSceneDepthMap > 0,
+  (this CameraComponent self, JsValue value) => { setRenderSceneDepthMap(self, value); });
+defAccessor(cameraProto, "sceneDepthMapHandle", (this CameraComponent self) => self._camera.sceneDepthMapHandle);
+defAccessor(cameraProto, "sceneColorMapHandle", (this CameraComponent self) => self._camera.sceneColorMapHandle);
+defAccessor(cameraProto, "sceneColorMapMipmaps",
+  (this CameraComponent self) => self._camera.sceneColorMapMipmaps,
+  (this CameraComponent self, bool value) => { self._camera.sceneColorMapMipmaps = value; });
+defAccessor(cameraProto, "sceneColorMapMipmapFilter",
+  (this CameraComponent self) => self._camera.sceneColorMapMipmapFilter,
+  (this CameraComponent self, Filter value) => { self._camera.sceneColorMapMipmapFilter = value; });
+defAccessor(cameraProto, "renderTarget",
+  (this CameraComponent self) => self._camera.renderTarget,
+  (this CameraComponent self, JsValue value) => { setRenderTarget(self, value); });
+defAccessor(cameraProto, "scissorRect",
+  (this CameraComponent self) => self._camera.scissorRect,
+  (this CameraComponent self, Vec4 value) => { self._camera.scissorRect = value; });
+defAccessor(cameraProto, "sensitivity",
+  (this CameraComponent self) => self._camera.sensitivity,
+  (this CameraComponent self, float value) => { self._camera.sensitivity = value; });
+defAccessor(cameraProto, "shutter",
+  (this CameraComponent self) => self._camera.shutter,
+  (this CameraComponent self, float value) => { self._camera.shutter = value; });
+defAccessor(cameraProto, "viewMatrix", (this CameraComponent self) => self._camera.viewMatrix);

@@ -6,7 +6,7 @@
 //   node scripts/test-upstream.mjs --lane <lane>     redirect the integrator's converted files (PORT_STATUS.md) plus the
 //                                                    lane's converted/verified files (docs/lanes/<lane>.status.json) to
 //                                                    .tmp/lane-<lane>.mjs (`node scripts/build.mjs --lane <lane>`)
-//   --also a.js,b.js  redirect these upstream files too (work in progress). --except a.js,b.js keeps these upstream.  Extra args filter test files by substring.
+//   --also a.js,b.js  redirect these upstream files too (work in progress). --except a.js,b.js keeps these upstream (test/redirect-hold.json too, unless --no-hold).  Extra args filter test files by substring.
 // Exit code 0 means the same pass/fail list as the upstream baseline. Runs hold the machine-wide test lock
 // (upstream test/fixtures.mjs listens on the fixed port 3210, so two runs at once collide).
 import { spawnSync } from 'node:child_process';
@@ -55,6 +55,13 @@ for (const line of readFileSync(join(root, 'PORT_STATUS.md'), 'utf8').split('\n'
 if (lane) for (const [f, v] of laneStatus(root, lane)) if (v.status !== 'todo' && !converted.includes(f)) converted.push(f);
 for (const f of also) if (!converted.includes(f)) converted.push(f);
 for (const f of except) if (converted.includes(f)) converted.splice(converted.indexOf(f), 1);
+// test/redirect-hold.json: converted files that fail in the merged package, kept upstream until their lane fixes them
+// (each with its failing tests; the lane doc's integrator notes say why). --no-hold redirects them anyway.
+const holdPath = join(root, 'test/redirect-hold.json');
+const hold = !argv.includes('--no-hold') && existsSync(holdPath) ? Object.keys(JSON.parse(readFileSync(holdPath, 'utf8')).files ?? {}) : [];
+const held = hold.filter((f) => converted.includes(f));
+for (const f of held) converted.splice(converted.indexOf(f), 1);
+if (held.length) console.log(`held upstream (test/redirect-hold.json): ${held.length}`);
 // A lane may mark a file converted before its barrel publishes it (the lane build still uses a lane-local entry).
 // Such a file is not in the package yet: it stays upstream here and is listed, instead of failing the whole run.
 const notInPackage = [];
@@ -132,6 +139,10 @@ if (baselineMode) {
   const diffs = [];
   for (const [name, s] of status) if (base[name] !== s) diffs.push({ name, upstream: base[name] ?? 'missing', playcanvaslil: s });
   if (!only.length) for (const name of Object.keys(base)) if (!status.has(name)) diffs.push({ name, upstream: base[name], playcanvaslil: 'missing' });
+  writeFileSync(join(root, 'reports/upstream-diffs.json'), JSON.stringify(diffs, null, 1) + '\n');
+  const byFile = new Map();
+  for (const d of diffs) { const f = d.name.slice(d.name.lastIndexOf(' @ ') + 3); byFile.set(f, (byFile.get(f) ?? 0) + 1); }
+  for (const [f, n] of [...byFile].sort((a, b) => b[1] - a[1])) console.log(`  ${n}\t${f}`);
   for (const d of diffs.slice(0, 40)) console.log(JSON.stringify(d));
   console.log(diffs.length ? `${diffs.length} tests differ from upstream` : 'same pass/fail list as upstream');
   writeFileSync(join(out, 'upstream-diff.json'), JSON.stringify({ summary, diffs }, null, 1));

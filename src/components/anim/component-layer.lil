@@ -11,7 +11,7 @@ import { debugError } from "../../core/debug.lil";
 import { lerp } from "../../core/math/math.lil";
 import { Anim, ANIM_LAYER_OVERWRITE, animAbi, animFrom } from "../../constants/anim-controller.lil";
 
-extern class AnimControllerHost {
+export extern class AnimControllerHost {
   JsValue playing;
   JsValue playable;
   JsValue activeStateName;
@@ -35,7 +35,7 @@ extern class AnimControllerHost {
   void updateStateFromTransition(JsValue transition);
 }
 
-extern class AnimComponentHost {
+export extern class AnimComponentHost {
   JsValue activate;
   JsValue playable;
   JsValue playing;

@@ -1,6 +1,7 @@
 // Open-world surface check: every name a ported upstream file exports, and every public (non-underscore)
 // prototype member, static member and constructed instance field of its classes, exists in the lane build.
 //   node test/lanes/extras/surface.mjs [--group <name>]
+// Module exports upstream's index.js does not publish are internal and not required.
 // Upstream members that are private by convention (`_x`) are not public behaviour and are not required.
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -32,10 +33,13 @@ const memberNames = (obj, stop) => {
 const instanceKeys = (C) => {
   try { return new Set(Object.keys(new C()).filter((n) => !n.startsWith('_'))); } catch { return null; }
 };
+// Module exports that upstream src/index.js does not publish are internals: the lane imports them natively.
+const publicNames = new Set(JSON.parse(readFileSync(join(root, 'test/upstream-exports.json'), 'utf8')).exports ?? []);
 let checked = 0;
 for (const file of files) {
   const up = await import(pathToFileURL(join(root, 'upstream/engine', file)).href);
   for (const [name, value] of Object.entries(up)) {
+    if (!(name in lane) && !publicNames.has(name)) continue;
     checked++;
     if (!(name in lane)) { problems.push(`${file}: export ${name} missing`); continue; }
     const mine = lane[name];

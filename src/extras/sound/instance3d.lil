@@ -1,0 +1,119 @@
+// Positional 3D sound playback: adds a Web Audio PannerNode ahead of the gain node.
+import { debugWarn } from "../../core/debug.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { DISTANCE_LINEAR } from "../../constants/sound.lil";
+import { defAccessor } from "../../host.lil";
+import { jsNumber } from "../host/dom.lil";
+import { SoundInstance } from "./instance.lil";
+import { PannerNode } from "./web-audio.lil";
+
+const float MAX_DISTANCE = 10000.0;
+
+export class SoundInstance3d extends SoundInstance {
+  Vec3 _position = new Vec3();
+  Vec3 _velocity = new Vec3();
+  // The base constructor builds the panner (spatial graph) before this class's field initializers run, which reset
+  // this field; `init` re-reads the panner from `_inputNode`.
+  PannerNode? panner = null;
+
+  init(JsValue manager, JsValue sound, JsValue options = undefined) {
+    super(manager, sound, options, true);
+    JsValue opts = if (options !== undefined) { options } else { object {} };
+    this.panner = this._inputNode as JsValue as PannerNode?;
+
+    if (this._manager.context == null) {
+      return;
+    }
+
+    if (bool(opts.position)) {
+      setPosition3d(this, opts.position as Vec3);
+    }
+
+    setMaxDistance(this, if (opts.maxDistance !== undefined) { jsNumber(opts.maxDistance) as float } else { MAX_DISTANCE });
+    setRefDistance(this, if (opts.refDistance !== undefined) { jsNumber(opts.refDistance) as float } else { 1.0 });
+    setRollOffFactor(this, if (opts.rollOffFactor !== undefined) { jsNumber(opts.rollOffFactor) as float } else { 1.0 });
+    setDistanceModel(this, if (opts.distanceModel !== undefined) { opts.distanceModel } else { DISTANCE_LINEAR as JsValue });
+  }
+}
+export constructor SoundInstance3d;
+
+void setPosition3d(SoundInstance3d inst, Vec3 value) {
+  inst._position.copy(value);
+  PannerNode? panner = inst.panner;
+  if (panner == null) {
+    return;
+  }
+  if ("positionX" in (panner as JsValue)) {
+    panner.positionX.value = value.x;
+    panner.positionY.value = value.y;
+    panner.positionZ.value = value.z;
+  } else if (bool((panner as JsValue).setPosition)) {
+    panner.setPosition(value.x, value.y, value.z);
+  }
+}
+
+void setMaxDistance(SoundInstance3d inst, float value) {
+  PannerNode? panner = inst.panner;
+  if (panner != null) {
+    panner.maxDistance = value;
+  }
+}
+
+void setRefDistance(SoundInstance3d inst, float value) {
+  PannerNode? panner = inst.panner;
+  if (panner != null) {
+    panner.refDistance = value;
+  }
+}
+
+void setRollOffFactor(SoundInstance3d inst, float value) {
+  PannerNode? panner = inst.panner;
+  if (panner != null) {
+    panner.rolloffFactor = value;
+  }
+}
+
+void setDistanceModel(SoundInstance3d inst, JsValue value) {
+  PannerNode? panner = inst.panner;
+  if (panner != null) {
+    (panner as JsValue).distanceModel = value;
+  }
+}
+
+JsValue proto = (SoundInstance3d as JsValue).prototype;
+defAccessor(proto, "position",
+  (this SoundInstance3d self) => self._position,
+  (this SoundInstance3d self, Vec3 value) => setPosition3d(self, value));
+defAccessor(proto, "velocity",
+  (this SoundInstance3d self) => {
+    debugWarn("SoundInstance3d#velocity is not implemented.");
+    return self._velocity;
+  },
+  (this SoundInstance3d self, Vec3 velocity) => {
+    debugWarn("SoundInstance3d#velocity is not implemented.");
+    self._velocity.copy(velocity);
+  });
+defAccessor(proto, "maxDistance",
+  (this SoundInstance3d self) => {
+    PannerNode? panner = self.panner;
+    return if (panner != null) { panner.maxDistance } else { 0.0 };
+  },
+  (this SoundInstance3d self, float value) => setMaxDistance(self, value));
+defAccessor(proto, "refDistance",
+  (this SoundInstance3d self) => {
+    PannerNode? panner = self.panner;
+    return if (panner != null) { panner.refDistance } else { 0.0 };
+  },
+  (this SoundInstance3d self, float value) => setRefDistance(self, value));
+defAccessor(proto, "rollOffFactor",
+  (this SoundInstance3d self) => {
+    PannerNode? panner = self.panner;
+    return if (panner != null) { panner.rolloffFactor } else { 0.0 };
+  },
+  (this SoundInstance3d self, float value) => setRollOffFactor(self, value));
+defAccessor(proto, "distanceModel",
+  (this SoundInstance3d self) => {
+    PannerNode? panner = self.panner;
+    return if (panner != null) { panner.distanceModel } else { DISTANCE_LINEAR };
+  },
+  (this SoundInstance3d self, JsValue value) => setDistanceModel(self, value));

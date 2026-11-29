@@ -30,17 +30,19 @@ export class Animation {
   string name = "";
   float duration = 0.0;
   AnimationNode[] _nodes = [];
-  JsValue _nodeDict = object {};
+  Map<string, AnimationNode> _nodeByName = new Map<string, AnimationNode>();
 
   init() {}
 
+  // upstream returns `undefined` for a name it doesn't have
   JsValue getNode(string name) {
-    return this._nodeDict[name];
+    AnimationNode? node = this._nodeByName.get(name);
+    return if (node != null) { node as JsValue } else { undefined };
   }
 
   void addNode(AnimationNode node) {
     this._nodes.push(node);
-    this._nodeDict[node._name] = node as JsValue;
+    this._nodeByName.set(node._name, node);
   }
 }
 export constructor Animation;

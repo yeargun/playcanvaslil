@@ -2,9 +2,8 @@
 // (https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html); each language maps
 // to one PluralRule and pluralIndex evaluates it. getPluralFn keeps upstream's function-returning API.
 import { DEFAULT_LOCALE } from "../../constants/i18n.lil";
+import { isInteger } from "../host.lil";
 
-// Number.isInteger: `%` gives NaN for NaN and ±Infinity, so only finite integral values pass.
-bool isInteger(float n) { return n % 1.0 == 0.0; }
 
 export enum PluralRule: int {
     Other = 0,          // ja, ko, th, vi, zh, id: one form

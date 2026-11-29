@@ -1,7 +1,7 @@
 # Lane `framework`
 
 Upstream scope: `src/framework/**` minus `components/`, `xr/`, `gsplat/` at `v2.24.2`: **171 files, 1,238,407
-bytes**. LilScript dir: `src/framework/`. Ledger: `docs/lanes/framework.status.json` (round 2: 12 / 171 files `converted`, 43,032 B).
+bytes**. LilScript dir: `src/framework/`. Ledger: `docs/lanes/framework.status.json` (round 4: 34 / 171 files `converted`, 153,104 B).
 Upstream tests in scope: 64 files, **905 passing, 2 pending (i18n), 0 failing** in `test/upstream-baseline.json`.
 
 | Area | Files | Bytes | Baseline tests |
@@ -339,6 +339,27 @@ Levels are from the in-lane import graph (`L0` imports nothing else in the lane)
   5 s `beforeEach` timeout in `components/script/component.test.mjs` under machine load; that file alone gives
   104/104, same list as upstream.
 
+### Round 4 (29 Nov): AnimController; scene registry, bundles, font, script namespace; Asset/I18n compile
+
+- Converted `anim/controller/anim-controller.js` (interrupted round's draft finished: three R3/`as` compile fixes).
+  Interruption sources are `AnimInterruption`; the `.previous.${i}` clip names are cached per previous state.
+- Converted (full suite 4,774 passed / 44 pending / 0 failed, same list, 87 files redirected): `scene/scene-registry-item.lil`,
+  `scene/scene-registry.lil` (name/url → int position maps), `bundle/bundle.lil`, `bundle/bundle-registry.lil`
+  (asset ids as ints, one shared `BundleSet` per asset), `font/font.lil` (`type` kept as `FontType`, converted at
+  the accessor), `script/script-types.lil`, `script/script-namespace.lil` (the public `script` object),
+  `globals.lil` and `asset/asset-file.lil` wired into the barrel.
+- Native maps have only get/set/has/delete/clear (no iteration, no size), so `BundleRegistry` keeps each iterated
+  map's keys in an insertion-ordered array beside it. Upstream iterates live and visits entries added during
+  the loop; the port iterates a snapshot. No test depends on it.
+- `Asset` (`type` setter classifies once into `AssetFileKind`, no string `match`) and `I18n` compile against
+  extras' `lane/extras` `net/http.lil` + `host/dom.lil`, but stay out of the barrel: with them in, 9 handler and
+  registry tests fail (binary, audio and container handlers) because the tests `stub(http, 'get')` on upstream's
+  `src/platform/net/http.js`. That file stays upstream until `main`'s extras barrel exports `http`, while native
+  `Asset.fetchArrayBuffer` calls the native `http`. On `main`, extras' `http.lil` does not compile with the
+  current compiler (line 176), which `lane/extras` has fixed.
+- `Number` is now declared once by extras' `dom.lil` as `JsValue`; the lane's `host.lil` replaced its own
+  `extern NumberHost Number` with native `isInteger(float)` / `isIntegerValue(JsValue)`.
+
 ## Observed privates (tests or editor read them; keep the names)
 
 To be filled per slice from the upstream tests. Known so far: `ElementInput.buildHitCorners`,
@@ -372,6 +393,13 @@ To be filled per slice from the upstream tests. Known so far: `ElementInput.buil
    lane barrel only so the test redirect reaches them, which makes them public package names upstream does not
    have. Please give the package a separate internal entry (or a barrel marker such as `// internal:`) that the
    test build exports and the published entry drops.
+10. Merge `lane/extras` (its barrel exports `Http`/`http`, and its `net/http.lil` compiles) before or with this
+   lane: then the lane can export native `Asset` and `I18n` (both ready, see round 4) and move on to
+   AssetRegistry and the handlers. Overlaying `lane/extras`' whole `src/extras` on this lane's entry gave a
+   `ReferenceError: Cannot access 'a' before initialization` at extras' `SoundInstance3d` class at load (dev
+   build), so check the merged package loads.
+11. Declare `Number` (and `isFinite`, `setTimeout`, `JSON`) once in `src/host.lil`: extras' `dom.lil` and this
+   lane both need them, and the compiler accepts one extern contract per global.
 9. `import extern` from a lane module that is reached after source initializers fails in the single-file
    package (see round 3). A bridge for upstream singletons (`http`) is needed until each is native.
 
@@ -416,6 +444,9 @@ console.log(m.hits); // 0: expected 0.5
 
 ## Integrator notes
 
+- **Round 5 (integrator), merged `72ffb3d`.** `anim-controller.lil` now imports `anim-state.lil` before
+  `anim-node.lil` (same rule as your barrel): the components bridge reaches `AnimController` before the framework
+  barrel, and the old order evaluated the blend-tree subclasses before `AnimBlendTree` (TDZ at load).
 - **29 Nov, round 4.** Merge fix on `main` in `src/framework/i18n/utils.lil`: the `extern class NumberHost` /
   `extern NumberHost Number` pair conflicted with other lanes' `extern JsValue Number` (one contract per global).
   `Number.isInteger(n)` is now the native `isInteger(n)` (`n % 1.0 == 0.0`, false for NaN and ±Infinity, as

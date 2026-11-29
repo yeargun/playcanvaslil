@@ -7,7 +7,9 @@
 //   node scripts/build.mjs --lane <lane> [--release]  a lane's build: the test entry (package + core and lane internals,
 //                                    every lane barrel on this checkout) into .tmp/lane-<lane>.mjs; development mode
 //                                    unless --release. `npm run test:upstream -- --lane <lane>` tests that file.
-//   node scripts/build.mjs --internal  the test entry src/playcanvaslil-internal.lil (production) into
+//   node scripts/build.mjs --engine --codec raw|gzip  the engine for another [objective] codec (same effort), into
+//                                    dist/playcanvaslil.<codec>.mjs unless --out; raw is the speed build benchmarks use
+//   node scripts/build.mjs --internal  the test entry src/playcanvaslil-internal.lil (production, debug kept) into
 //                                    dist/playcanvaslil-internal.mjs; the published build (no flag) writes it too.
 // Outputs sit one directory below the root, so the bundle's `../upstream/engine/...` externals resolve.
 // The package entry's lane block is regenerated from src/<lane>/index.lil first (scripts/lane-entry.mjs).
@@ -36,15 +38,21 @@ if (laneIdx >= 0) {
 if (argv.includes('--internal')) argv.push('--engine', '--entry', INTERNAL_ENTRY, '--out', INTERNAL_OUT)
 updateEntry()
 let status = 0, waited = 0
+const codecIdx = argv.indexOf('--codec'), codec = codecIdx >= 0 ? argv[codecIdx + 1] : null
+if (codec && !['raw', 'gzip', 'brotli'].includes(codec)) { console.error(`unknown codec ${codec}`); process.exit(2) }
+if (codec && codec !== 'brotli' && !argv.includes('--out')) argv.push('--out', `dist/playcanvaslil.${codec}.mjs`)
 function buildEngine({dev, entry, target}) {
   const out = resolve(root, '.tmp', `engine-${dev ? 'dev' : 'prod'}-${process.pid}`)
   rmSync(out, {recursive:true, force:true})
   let config = resolve(root, 'lilscript.toml')
-  if (entry) {
+  if (entry || codec) {
     config = resolve(root, '.tmp', `entry-${process.pid}.toml`)
-    let toml = readFileSync(resolve(root, 'lilscript.toml'), 'utf8').replace(/^public = ".*"$/m, `public = ${JSON.stringify(resolve(root, entry))}`)
+    let toml = readFileSync(resolve(root, 'lilscript.toml'), 'utf8').replace(/^public = ".*"$/m, `public = ${JSON.stringify(resolve(root, entry ?? 'src/playcanvaslil.lil'))}`)
+    if (codec) toml = toml.replace(/^codecs = .*$/m, `codecs = ${JSON.stringify(codec)}`)
     // --no-host: an entry that doesn't reach the extended host classes (the compiler rejects unused host bindings).
     if (argv.includes('--no-host')) toml = toml.replace(/^\[host\.javascript\]\n(?:[A-Za-z]\w* = .*\n)*/m, '')
+    // The test entry keeps `debug` declarations: upstream's tests run against its debug sources (warnings, asserts).
+    if (entry === INTERNAL_ENTRY) toml = toml.replace(/^strip_debug = true$/m, 'strip_debug = false')
     writeFileSync(config, toml)
   }
   const r = spawnSync(compiler, ['--config', config, '--target', 'js-module', '--mode', dev ? 'development' : 'production', '--out-dir', out],
@@ -54,7 +62,7 @@ function buildEngine({dev, entry, target}) {
   if (err) console.error(err)
   if (!status) { mkdirSync(dirname(target), {recursive:true}); copyFileSync(resolve(out, 'playcanvaslil.mjs'), target) }
   rmSync(out, {recursive:true, force:true})
-  if (entry) rmSync(config, {force:true})
+  if (entry || codec) rmSync(config, {force:true})
   return status
 }
 

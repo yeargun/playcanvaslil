@@ -4,13 +4,15 @@
 // `PathRoot`, the resolved property once to a `ValueKind`, and every setter is chosen from those kinds. Property
 // paths are user data (authored curve paths), so walking them stays dynamic, at that edge only.
 //
-// NOT WIRED YET: upstream's class extends DefaultAnimBinder (framework lane, still upstream), and a LilScript class
-// cannot extend an upstream class (docs/compiler-issues.md issue 10). `DefaultAnimBinderHost` below is the view the
-// shared upstream-class bridge (or the framework lane's native DefaultAnimBinder) has to back before the barrel can
-// export this class.
+// Upstream's class extends DefaultAnimBinder (framework lane, still upstream). A LilScript class cannot extend an
+// upstream class (docs/compiler-issues.md issue 10), and loading that module while this bundle initializes would
+// cycle through entity.js. So the class is declared over the host `Object` (the extern view below; `super(graph)`
+// on it only allocates) and `linkBinderBase()` splices DefaultAnimBinder under it before the first binder is built:
+// from then on `super(graph)` runs DefaultAnimBinder's constructor, the prototype chain and the statics are
+// upstream's, and `instanceof DefaultAnimBinder` holds.
 
-import { upstreamAnimBinder, upstreamAnimTarget } from "./upstream-anim.lil";
-import { defMethod } from "../../host.lil";
+import { upstreamAnimBinder, upstreamAnimTarget, upstreamDefaultAnimBinder } from "./upstream-anim.lil";
+import { defMethod, globalThis } from "../../host.lil";
 import { debugWarnOnce } from "../../core/debug.lil";
 import { Color } from "../../core/math/color.lil";
 import { Quat } from "../../core/math/quat.lil";
@@ -28,7 +30,7 @@ extern class BinderNodeHost {
   void _dirtifyLocal();
 }
 
-extern class BinderAnimComponentHost {
+export extern class BinderAnimComponentHost {
   BinderNodeHost entity;
   BinderNodeHost? rootBone;
 }
@@ -40,7 +42,8 @@ extern class BinderPathHost {
   string[] propertyPath;
 }
 
-extern class DefaultAnimBinderHost {
+// DefaultAnimBinder's members, on the host `Object` the class is declared over (see above).
+extern class Object {
   JsValue graph;
   JsValue nodes;
   JsValue targetCache;
@@ -147,7 +150,7 @@ int componentsOf(ValueKind kind) {
 }
 
 string capitalized(string key) {
-  return key.substring(0, 1).toUpperCase() + key.substring(1);
+  return key.slice(0, 1).toUpperCase() + key.slice(1);
 }
 
 // Follows `path` from `object`, all of it or all but the leaf.
@@ -199,7 +202,7 @@ JsValue setterFor(JsValue object, string[] path, JsValue pack) {
   return (JsValue values) => { obj[key] = pack(values); };
 }
 
-export class AnimComponentBinder extends DefaultAnimBinderHost {
+export class AnimComponentBinder extends Object {
   BinderAnimComponentHost animComponent;
   JsValue _mask;
   JsValue layerName;
@@ -279,7 +282,7 @@ export class AnimComponentBinder extends DefaultAnimBinderHost {
     JsValue handlers = this.handlers;
     string first = propertyHierarchy[0];
     if (handlers.truthy() && first.startsWith("weight.")) {
-      return handlers.weight(propertyComponent, first.replace("weight.", ""));
+      return handlers.weight(propertyComponent, first.slice(7));
     } else if (handlers.truthy() && first == "material" && propertyHierarchy.length == 2) {
       // A material property ending in Map is a material texture.
       string materialPropertyName = propertyHierarchy[1];
@@ -343,3 +346,15 @@ defMethod(binderCtor, "_packVec3", packVec3);
 defMethod(binderCtor, "_packVec4", packVec4);
 defMethod(binderCtor, "_packColor", packColor);
 defMethod(binderCtor, "_packQuat", packQuat);
+
+bool baseLinked = false;
+
+// Puts upstream's DefaultAnimBinder under AnimComponentBinder (constructor and prototype), once.
+export void linkBinderBase() {
+  if (baseLinked) return;
+  JsValue Base = upstreamDefaultAnimBinder();
+  JsValue Reflect = globalThis.Reflect;
+  Reflect.setPrototypeOf(binderCtor, Base);
+  Reflect.setPrototypeOf(binderCtor.prototype, Base.prototype);
+  baseLinked = true;
+}

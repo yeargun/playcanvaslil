@@ -2,27 +2,19 @@
 // imports this module first: single-file delivery hoists foreign imports, so each upstream module must evaluate
 // before the first source initializer (compiler issue 18). Each goes away when its owner lane converts it.
 import extern { BindGroupFormat, BindTextureFormat, BindUniformBufferFormat } from "../upstream/engine/src/platform/graphics/bind-group-format.js";
-import extern { IndexBuffer } from "../upstream/engine/src/platform/graphics/index-buffer.js";
-import extern { SceneColorMapHandle } from "../upstream/engine/src/platform/graphics/scene-color-map-handle.js";
-import extern { SceneDepthMapHandle } from "../upstream/engine/src/platform/graphics/scene-depth-map-handle.js";
+import extern { ShaderProcessorOptions } from "../upstream/engine/src/platform/graphics/shader-processor-options.js";
 import extern { Shader } from "../upstream/engine/src/platform/graphics/shader.js";
-import extern { Texture } from "../upstream/engine/src/platform/graphics/texture.js";
-import extern { UniformBufferFormat, UniformFormat } from "../upstream/engine/src/platform/graphics/uniform-buffer-format.js";
-import extern { VertexBuffer } from "../upstream/engine/src/platform/graphics/vertex-buffer.js";
-import extern { VertexIterator } from "../upstream/engine/src/platform/graphics/vertex-iterator.js";
 import extern { FramePassColorGrab } from "../upstream/engine/src/scene/graphics/frame-pass-color-grab.js";
 import extern { FramePassDepthGrab } from "../upstream/engine/src/scene/graphics/frame-pass-depth-grab.js";
+import extern { RenderPassShaderQuad } from "../upstream/engine/src/scene/graphics/render-pass-shader-quad.js";
+import extern { getViewTextures, isViewTexture } from "../upstream/engine/src/scene/renderer/view-textures.js";
 extern JsValue BindGroupFormat;
 extern JsValue BindTextureFormat;
 extern JsValue BindUniformBufferFormat;
-extern JsValue IndexBuffer;
-extern JsValue SceneColorMapHandle;
-extern JsValue SceneDepthMapHandle;
+extern JsValue ShaderProcessorOptions;
 extern JsValue Shader;
-extern JsValue Texture;
-extern JsValue UniformBufferFormat;
-extern JsValue UniformFormat;
-extern JsValue VertexBuffer;
-extern JsValue VertexIterator;
 extern JsValue FramePassColorGrab;
 extern JsValue FramePassDepthGrab;
+extern JsValue RenderPassShaderQuad;
+extern JsValue getViewTextures(JsValue viewUniformFormat);
+extern bool isViewTexture(string name);
