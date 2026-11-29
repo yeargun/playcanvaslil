@@ -1,6 +1,6 @@
-// Upstream classes the element component and system need from code that is not converted yet: the image and text
-// elements (this lane, a later wave), scene's StandardMaterial and graphics' Texture. Same lazy bridge as
-// ../upstream.lil; replace each getter with a native import when they land.
+// Upstream classes the element component and system need from code that is not converted yet: the image element
+// (this lane, a later wave), framework's LocalizedAsset, scene's StandardMaterial and graphics' Texture. Same lazy
+// bridge as ../upstream.lil; replace each getter with a native import when they land.
 
 import { loadUpstream } from "../upstream.lil";
 
@@ -12,12 +12,12 @@ export JsValue upstreamImageElement() {
   return _ImageElement;
 }
 
-JsValue _TextElement = null;
-export JsValue upstreamTextElement() {
-  if (_TextElement === null) {
-    _TextElement = loadUpstream("./framework/components/element/text-element.js", "TextElement");
+JsValue _LocalizedAsset = null;
+export JsValue upstreamLocalizedAsset() {
+  if (_LocalizedAsset === null) {
+    _LocalizedAsset = loadUpstream("./framework/asset/asset-localized.js", "LocalizedAsset");
   }
-  return _TextElement;
+  return _LocalizedAsset;
 }
 
 JsValue _StandardMaterial = null;
