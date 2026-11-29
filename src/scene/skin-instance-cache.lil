@@ -1,0 +1,122 @@
+// Port of src/scene/skin-instance-cache.js (playcanvas v2.24.3).
+// The skin instances shared between render components (one glb with several render components): each root
+// bone maps to its ref-counted entries, one per skin.
+import { console, defMethod } from "../host.lil";
+import { RefCountedObject } from "../core/ref-counted-object.lil";
+import { GraphNode } from "./graph-node.lil";
+import { Skin } from "./skin.lil";
+import { SkinInstance } from "./skin-instance.lil";
+
+class SkinInstanceCachedObject extends RefCountedObject {
+  Skin skin;
+  SkinInstance? skinInstance;
+
+  init(Skin skin, SkinInstance skinInstance) {
+    super();
+    this.skin = skin;
+    this.skinInstance = skinInstance;
+  }
+}
+
+Map<GraphNode, SkinInstanceCachedObject[]> skinInstanceCache = new Map<GraphNode, SkinInstanceCachedObject[]>();
+
+// The entry of `skin` in a root bone's entries, or null.
+SkinInstanceCachedObject? findBySkin(SkinInstanceCachedObject[] entries, Skin skin) {
+  for (int i = 0; i < entries.length; i++) {
+    if (entries[i].skin == skin) return entries[i];
+  }
+  return null;
+}
+
+// Logs the state of the cache.
+export void logCachedSkinInstances() {
+  console.log("CachedSkinInstances");
+  for (GraphNode rootBone, SkinInstanceCachedObject[] entries of skinInstanceCache) {
+    console.log(`${rootBone.name}: Array(${entries.length})`);
+    for (int i = 0; i < entries.length; i++) {
+      console.log(`  ${i}: RefCount ${entries[i]._refCount}`);
+    }
+  }
+}
+
+// The cached skin instance of `skin` for `rootBone`, created (and resolved against `entity`) when missing.
+export SkinInstance createCachedSkinInstance(Skin skin, GraphNode rootBone, GraphNode entity) {
+  SkinInstance? cached = getCachedSkinInstance(skin, rootBone);
+  if (cached != null) return cached;
+  SkinInstance skinInstance = new SkinInstance(skin);
+  skinInstance.resolve(rootBone, entity);
+  addCachedSkinInstance(skin, rootBone, skinInstance);
+  return skinInstance;
+}
+
+// The existing skin instance of `skin` for `rootBone` with its ref count increased, or null.
+export SkinInstance? getCachedSkinInstance(Skin skin, GraphNode rootBone) {
+  SkinInstanceCachedObject[]? entries = skinInstanceCache.get(rootBone);
+  if (entries == null) return null;
+  SkinInstanceCachedObject? entry = findBySkin(entries, skin);
+  if (entry == null) return null;
+  entry.incRefCount();
+  return entry.skinInstance;
+}
+
+// Adds the skin instance to the cache, increasing its ref count.
+export void addCachedSkinInstance(Skin skin, GraphNode rootBone, SkinInstance skinInstance) {
+  SkinInstanceCachedObject[]? existing = skinInstanceCache.get(rootBone);
+  if (existing != null) {
+    SkinInstanceCachedObject? found = findBySkin(existing, skin);
+    if (found != null) {
+      found.incRefCount();
+      return;
+    }
+  }
+  SkinInstanceCachedObject[] entries = existing ?? [];
+  if (existing == null) skinInstanceCache.set(rootBone, entries);
+  SkinInstanceCachedObject entry = new SkinInstanceCachedObject(skin, skinInstance);
+  entries.push(entry);
+  entry.incRefCount();
+}
+
+// Decreases the ref count of the skin instance; the last reference removes it from the cache and destroys it.
+export void removeCachedSkinInstance(SkinInstance? skinInstance) {
+  if (skinInstance == null) return;
+  GraphNode? rootBone = skinInstance._rootBone;
+  if (rootBone == null) return;
+  SkinInstanceCachedObject[]? entries = skinInstanceCache.get(rootBone);
+  if (entries == null) return;
+
+  int index = -1;
+  for (int i = 0; i < entries.length; i++) {
+    if (entries[i].skinInstance == skinInstance) {
+      index = i;
+      break;
+    }
+  }
+  if (index < 0) return;
+
+  SkinInstanceCachedObject entry = entries[index];
+  entry.decRefCount();
+  if (entry._refCount == 0) {
+    entries.splice(index, 1);
+    if (entries.length == 0) skinInstanceCache.delete(rootBone);
+    skinInstance.destroy();
+    entry.skinInstance = null;
+  }
+}
+
+// a pure static class
+export class SkinInstanceCache {
+  init() {}
+}
+export constructor SkinInstanceCache;
+
+JsValue skinInstanceCacheCtor = SkinInstanceCache as JsValue;
+skinInstanceCacheCtor._skinInstanceCache = skinInstanceCache;
+defMethod(skinInstanceCacheCtor, "logCachedSkinInstances", () => logCachedSkinInstances());
+defMethod(skinInstanceCacheCtor, "createCachedSkinInstance",
+  (Skin skin, GraphNode rootBone, GraphNode entity) => createCachedSkinInstance(skin, rootBone, entity));
+defMethod(skinInstanceCacheCtor, "getCachedSkinInstance",
+  (Skin skin, GraphNode rootBone) => getCachedSkinInstance(skin, rootBone));
+defMethod(skinInstanceCacheCtor, "addCachedSkinInstance",
+  (Skin skin, GraphNode rootBone, SkinInstance skinInstance) => addCachedSkinInstance(skin, rootBone, skinInstance));
+defMethod(skinInstanceCacheCtor, "removeCachedSkinInstance",
+  (SkinInstance? skinInstance) => removeCachedSkinInstance(skinInstance));

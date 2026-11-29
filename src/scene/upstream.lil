@@ -14,6 +14,16 @@ import extern { SceneDepthMapHandle } from "../../upstream/engine/src/platform/g
 // the grab passes extend graphics' FramePass, which LilScript cannot extend yet (extras lane issue C1)
 import extern { FramePassColorGrab } from "../../upstream/engine/src/scene/graphics/frame-pass-color-grab.js";
 import extern { FramePassDepthGrab } from "../../upstream/engine/src/scene/graphics/frame-pass-depth-grab.js";
+// light.lil: the shadow depth state
+import extern { DepthState } from "../../upstream/engine/src/platform/graphics/depth-state.js";
+
+// morph-instance.lil: the morph blend pass and its render targets; ShaderUtils stays upstream's (the package
+// still exports upstream's, whose program library the app registers)
+import extern { RenderPassShaderQuad } from "../../upstream/engine/src/scene/graphics/render-pass-shader-quad.js";
+import extern { RenderTarget } from "../../upstream/engine/src/platform/graphics/render-target.js";
+import extern { BlendState } from "../../upstream/engine/src/platform/graphics/blend-state.js";
+import extern { DebugGraphics } from "../../upstream/engine/src/platform/graphics/debug-graphics.js";
+import extern { ShaderUtils } from "../../upstream/engine/src/scene/shader-lib/shader-utils.js";
 
 export extern JsValue UpstreamDebug;
 export extern JsValue Texture;
@@ -26,3 +36,9 @@ export extern JsValue SceneColorMapHandle;
 export extern JsValue SceneDepthMapHandle;
 export extern JsValue FramePassColorGrab;
 export extern JsValue FramePassDepthGrab;
+export extern JsValue DepthState;
+export extern JsValue RenderPassShaderQuad;
+export extern JsValue RenderTarget;
+export extern JsValue BlendState;
+export extern JsValue DebugGraphics;
+export extern JsValue ShaderUtils;

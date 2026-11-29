@@ -8,13 +8,37 @@ Upstream test baseline for the lane (`test/upstream-baseline.json`, files under 
 components), so "every test touching a file" means the **full suite** (311 files, 4,771 passed, 44 pending) with the lane
 redirected; the 51 scene files are the fast loop.
 
-Status (2026-11-29, round 5): lane scaffolding is on `main`; the lane exports through `src/scene/index.lil`.
-Converted: **36 / 103 files, 260,338 / 1,229,493 B**: `geometry/*` (13), `graph-node`, `animation/animation`,
-`animation/skeleton`, `morph-target`, `morph`, `skin`, `camera`, `fog-params`, `render-view`,
-`lighting/lighting-params`, `texture-atlas`, `picker-id`, `light-mask`, `clip-planes`, `area-light-luts`,
-`batching/batch-group`, `renderer/mesh-instance-sorter`, `graphics/noise-textures`, `graphics/fisheye-projection`,
-`graphics/lightmap-cache`, `compress/compress-utils`, `compress/decompress`, `immediate/line-writer`.
-`npm run native-audit` (scene): 39 files, 3,949 lines, 301 `JsValue`, 5 string comparisons, 0 unions, 64 optionals.
+Status (2026-11-29, round 6): converted **49 / 103 files, 400,879 / 1,229,493 B**: `geometry/*` (13), `graph-node`,
+`animation/animation`, `animation/skeleton`, `morph-target`, `morph`, `morph-instance`, `skin`, `skin-instance`,
+`skin-instance-cache`, `camera`, `light`, `lighting/light-list`, `renderer/light-camera`, `mesh`, `render`,
+`sprite`, `fog-params`, `render-view`, `lighting/lighting-params`, `texture-atlas`, `picker-id`, `light-mask`,
+`clip-planes`, `area-light-luts`, `batching/{batch,batch-group,skin-batch-instance}`, `composition/render-action`,
+`skybox/sky-geometry`, `renderer/mesh-instance-sorter`, `graphics/{noise-textures,fisheye-projection,lightmap-cache}`,
+`compress/{compress-utils,decompress}`, `immediate/line-writer`.
+`npm run native-audit` (scene): 52 files, 6,478 lines, 517 `JsValue`, 7 string comparisons, 8 string matches,
+0 unions, 148 optionals.
+
+Round 6 (2026-11-29), finishing the interrupted round's WIP (13 files: light, light-list, light-camera, mesh,
+morph-instance, skin-instance, skin-instance-cache, render, sprite, batch, skin-batch-instance, render-action,
+sky-geometry; Skeleton/Animation without string dictionaries; GraphNode recursion as upstream):
+- Compile fixes: `Uint16Array` alias of `clusteredData` over one explicit `ArrayBuffer`; `float(int)` instead of
+  `as float`; R3 initialization order in `MorphInstance`/`Light`; `int` has no `min`; `undefined` needs its type.
+  Iterate with `lilc --config <entry toml> --target js-module --check` (0.2 s) before the 2-3 min test build.
+- **Bug found by the gate: an extern of a non-leaf upstream module duplicates the world.** `light.lil` imported
+  upstream `ShadowRenderer` for `createShadowCamera`; the loader resolves an extern's closure to the upstream
+  originals, so the shadow cameras were upstream `GraphNode`/`Camera` objects and `setRotation(ourQuat)` failed
+  its `instanceof` (11 shadow tests, NaN shadow matrices). Fixed with a native `createShadowCamera` on the native
+  `LightCamera`. Rule: every extern in `src/scene/upstream.lil` must have no lane-converted file in its import
+  closure (checked with a closure walk; all remaining externs are clean).
+- Gate: full suite, 105 files redirected (13 via `--also` until the status file lists them): 4,774 passed / 44
+  pending / 0 mismatches.
+- Differentials (all bit-exact): geometry 227 configs / 213,464 elements; GraphNode 300 programs / 8,216,285 floats;
+  leaves (light-mask, clip-planes, mesh-instance-sorter, line-writer) 865,542 values; Light 300×80 / 2,778,517
+  values; Skeleton+Animation 300×60 / 1,313,400 values.
+- **GraphNode bench loses on the dev build** (min over 7 alternating processes, load ~7): sync 10k all dirty
+  1.06, 100k all dirty 1.22, 100k 1% dirty 1.83, rotateLocal+getPosition 1.66, chain 1.12, setPosition+Euler 1.20.
+  The dev build is unoptimized; the production-build numbers are next (see the digest), and the loss is the
+  lane's first item before more conversions.
 
 Round 5 (2026-11-29), finishing the interrupted round's WIP (camera, morph, batch-group, mesh-instance-sorter,
 noise-textures, fisheye-projection, lightmap-cache, area-light-luts) after merging `main` (upstream v2.24.3):
@@ -363,6 +387,8 @@ Found in round 3 (GraphNode):
    `Camera._updateClipPlanes` calls `setFlag(CameraFlags.ClipPlanes, ...)` natively instead of the JS accessor.
 6. (round 5) Make the native `debugAssert` go through the public `Debug.assert` (or put `core/debug.js` in the
    package) so upstream tests that stub `Debug.assert` see lane asserts; scene imports upstream `Debug` until then.
+7. (round 6) `scripts/test-upstream.mjs` could refuse (or warn on) an extern whose upstream closure contains a
+   redirected file: it silently creates a second `GraphNode`/`Camera`/... world (see round 6 above).
 4. Done, thanks: scaffolding, shared constants, `--lane` test option with one exit code.
 
 ## Upstream moves

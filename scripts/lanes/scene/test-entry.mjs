@@ -4,6 +4,7 @@
 // back to upstream through test/redirect-loader.mjs.
 //   LILSCRIPT_COMPILER=~/eddocu-work/playcanvaslil/lilc node scripts/lanes/scene/test-entry.mjs
 //   node scripts/test-upstream.mjs --lane scene --build .tmp/lanes/scene-test.mjs
+// An optional tag (`test-entry.mjs mesh`) writes .tmp/lanes/scene-test-mesh.mjs instead, so parallel work doesn't collide.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { resolve, join } from 'node:path';
@@ -13,10 +14,11 @@ const dir = join(root, '.tmp/lane-scene');
 mkdirSync(dir, { recursive: true });
 const entry = readFileSync(join(root, 'src/playcanvaslil.lil'), 'utf8').replace(/(from |import )"\.\//g, '$1"../../src/');
 const internal = readFileSync(join(root, 'test/lanes/scene/all-entry.lil'), 'utf8').replaceAll('from "../../../src/', 'from "../../src/');
-const file = join(dir, 'test-entry.lil');
+const tag = process.argv[2] ? `-${process.argv[2]}` : '';
+const file = join(dir, `test-entry${tag}.lil`);
 // The lane's upstream externals evaluate before any source initializer (compiler issue 18), like shaderlib's.
 const externals = 'import "../../src/scene/upstream.lil";\n';
 writeFileSync(file, `${externals}${entry}\n// --- scene lane internals (test/lanes/scene/all-entry.lil) ---\n${internal}`);
-const r = spawnSync(process.execPath, ['scripts/build.mjs', '--dev', '--entry', file, '--out', '.tmp/lanes/scene-test.mjs'],
+const r = spawnSync(process.execPath, ['scripts/build.mjs', '--dev', '--entry', file, '--out', `.tmp/lanes/scene-test${tag}.mjs`],
   { cwd: root, stdio: 'inherit' });
 process.exit(r.status ?? 1);

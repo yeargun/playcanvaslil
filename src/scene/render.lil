@@ -1,0 +1,55 @@
+// Port of src/scene/render.js (playcanvas v2.24.3).
+import { defAccessor } from "../host.lil";
+import { EventHandler, emit } from "../core/event-handler.lil";
+import { Mesh } from "./mesh.lil";
+
+export class Render extends EventHandler {
+  Mesh?[]? _meshes = null;
+
+  init() {
+    super();
+  }
+
+  void destroy() {
+    setMeshes(this, null);
+  }
+
+  // Releases the meshes; a mesh nobody references any more is destroyed and its slot cleared.
+  void decRefMeshes() {
+    Mesh?[]? meshes = this._meshes;
+    if (meshes == null) return;
+    for (int i = 0; i < meshes.length; i++) {
+      Mesh? mesh = meshes[i];
+      if (mesh != null) {
+        mesh.decRefCount();
+        if (mesh._refCount < 1) {
+          mesh.destroy();
+          meshes[i] = null;
+        }
+      }
+    }
+  }
+
+  void incRefMeshes() {
+    Mesh?[]? meshes = this._meshes;
+    if (meshes == null) return;
+    for (int i = 0; i < meshes.length; i++) {
+      Mesh? mesh = meshes[i];
+      if (mesh != null) mesh.incRefCount();
+    }
+  }
+}
+export constructor Render;
+
+void setMeshes(Render render, Mesh?[]? value) {
+  render.decRefMeshes();
+  render._meshes = value;
+  render.incRefMeshes();
+  emit(render, "set:meshes", value as JsValue);
+}
+
+JsValue renderCtor = Render as JsValue;
+renderCtor.EVENT_SETMESHES = "set:meshes";
+defAccessor(renderCtor.prototype, "meshes",
+  (this Render self) => self._meshes,
+  (this Render self, Mesh?[]? value) => setMeshes(self, value));

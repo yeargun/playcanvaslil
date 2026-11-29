@@ -30,11 +30,6 @@ Mat4 matrix = new Mat4();
 Vec3 target = new Vec3();
 Vec3 up = new Vec3();
 
-// Reusable stacks for iterative DFS in `syncHierarchy` and `_dirtifyWorldInternal`.
-GraphNode[] dirtyStack = [];
-GraphNode[] syncStack = [];
-JsValue defaultSync = undefined;
-
 // `find` / `findOne` test: a predicate, or `node[attr] === value` where a function-valued attribute is
 // called (unbound, as upstream) and its result compared.
 bool matches(GraphNode node, JsValue attr, JsValue value) {
@@ -453,28 +448,17 @@ export class GraphNode extends EventHandler {
 
   void _dirtifyWorldInternal() {
     if (!this._dirtyWorld) {
-      int base = dirtyStack.length;
-      dirtyStack.push(this);
-      while (dirtyStack.length > base) {
-        GraphNode n = dirtyStack.pop();
-        if (!n._dirtyWorld) {
-          n._frozen = false;
-          n._dirtyWorld = true;
-          n._dirtyNormal = true;
-          n._worldScaleSign = 0.0;
-          n._aabbVer++;
-          GraphNode[] ch = n._children;
-          for (int i = ch.length - 1; i >= 0; i--) {
-            GraphNode c = ch[i];
-            if (!c._dirtyWorld) dirtyStack.push(c);
-          }
-        }
+      this._frozen = false;
+      this._dirtyWorld = true;
+      GraphNode[] ch = this._children;
+      for (int i = 0; i < ch.length; i++) {
+        GraphNode c = ch[i];
+        if (!c._dirtyWorld) c._dirtifyWorldInternal();
       }
-    } else {
-      this._dirtyNormal = true;
-      this._worldScaleSign = 0.0;
-      this._aabbVer++;
     }
+    this._dirtyNormal = true;
+    this._worldScaleSign = 0.0;
+    this._aabbVer++;
   }
 
   void setPosition(JsValue x, float y, float z) {
@@ -589,25 +573,13 @@ export class GraphNode extends EventHandler {
     syncNode(this);
   }
 
+  // `_sync` stays a dynamic call: ElementComponent replaces it on its entity.
   void syncHierarchy() {
     if (!this._enabled || this._frozen) return;
-    int base = syncStack.length;
-    syncStack.push(this);
-    try {
-      while (syncStack.length > base) {
-        GraphNode n = syncStack.pop();
-        if (!n._enabled || n._frozen) continue;
-        n._frozen = true;
-        if (n._dirtyLocal || n._dirtyWorld) {
-          if ((n as JsValue)._sync === defaultSync) syncNode(n);
-          else (n as JsValue)._sync();
-        }
-        GraphNode[] ch = n._children;
-        for (int i = ch.length - 1; i >= 0; i--) syncStack.push(ch[i]);
-      }
-    } finally {
-      while (syncStack.length > base) syncStack.pop();
-    }
+    this._frozen = true;
+    if (this._dirtyLocal || this._dirtyWorld) (this as JsValue)._sync();
+    GraphNode[] ch = this._children;
+    for (int i = 0; i < ch.length; i++) ch[i].syncHierarchy();
   }
 
   void lookAt(JsValue x, JsValue y, JsValue z, float ux = 0.0, float uy = 1.0, float uz = 0.0) {
@@ -720,7 +692,6 @@ GraphNode nodeRoot(GraphNode self) {
 Vec3 lazyVec3(Vec3? v) { return v ?? new Vec3(); }
 
 JsValue proto = (GraphNode as JsValue).prototype;
-defaultSync = proto._sync;
 
 defAccessor(proto, "right", (this GraphNode self) => {
   Vec3 v = lazyVec3(self._right);
