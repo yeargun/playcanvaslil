@@ -1,23 +1,12 @@
-// Upstream classes the scrollbar and scroll view need from code that is not converted yet: scene's GraphNode and
-// this lane's ElementDragHelper (element/element-drag-helper.js). Same lazy bridge as ../upstream.lil; replace each
-// getter with a native import when they land.
-
+// Classes the scrollbar and scroll view use from elsewhere: scene's GraphNode and this lane's ElementDragHelper,
+// both native (one class for `instanceof`).
+import { ElementDragHelper } from "../element/element-drag-helper.lil";
+import { GraphNode } from "../../scene/graph-node.lil";
 import { globalThis } from "../../host.lil";
-import { loadUpstream } from "../upstream.lil";
 
-JsValue _GraphNode = null;
-export JsValue upstreamGraphNode() {
-  if (_GraphNode === null) _GraphNode = loadUpstream("./scene/graph-node.js", "GraphNode");
-  return _GraphNode;
-}
+export JsValue upstreamGraphNode() { return GraphNode as JsValue; }
 
-JsValue _ElementDragHelper = null;
-export JsValue upstreamElementDragHelper() {
-  if (_ElementDragHelper === null) {
-    _ElementDragHelper = loadUpstream("./framework/components/element/element-drag-helper.js", "ElementDragHelper");
-  }
-  return _ElementDragHelper;
-}
+export JsValue upstreamElementDragHelper() { return ElementDragHelper as JsValue; }
 
 // `Math.log10`; the shared MathHost in host.lil (integrator file) does not declare it.
 JsValue _log10 = globalThis.Math.log10;

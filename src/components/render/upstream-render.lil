@@ -1,17 +1,16 @@
-// Upstream classes the render and model components build on (scene and framework lanes, still upstream). Resolved
-// once through the lane bridge, so `instanceof` and the static caches are the ones the rest of the engine uses;
-// replace each getter with the owning lane's native import when it lands.
+// Classes the render and model components build on. GraphNode, MorphInstance, SkinInstanceCache (scene) and
+// getDefaultMaterial (shaderlib) are native; MeshInstance, Model, AssetReference and the primitive cache are still
+// upstream, resolved once through the lane bridge so `instanceof` and the static caches are the engine's own.
+import { GraphNode } from "../../scene/graph-node.lil";
+import { MorphInstance } from "../../scene/morph-instance.lil";
+import { SkinInstanceCache } from "../../scene/skin-instance-cache.lil";
+import { getDefaultMaterial } from "../../shaderlib/default-material.lil";
 import { loadUpstream } from "../upstream.lil";
 import { BoundingBox } from "../../core/shape/bounding-box.lil";
 import { RenderStyle } from "../../constants/scene.lil";
 import { ClipPlanes } from "../../scene/clip-planes.lil";
 
-JsValue _GraphNode = null;
-// The class upstream's Entity extends while the framework lane has not converted it.
-export JsValue upstreamGraphNode() {
-  if (_GraphNode === null) _GraphNode = loadUpstream("./scene/graph-node.js", "GraphNode");
-  return _GraphNode;
-}
+export JsValue upstreamGraphNode() { return GraphNode as JsValue; }
 
 JsValue _MeshInstance = null;
 export JsValue upstreamMeshInstance() {
@@ -19,19 +18,9 @@ export JsValue upstreamMeshInstance() {
   return _MeshInstance;
 }
 
-JsValue _MorphInstance = null;
-export JsValue upstreamMorphInstance() {
-  if (_MorphInstance === null) _MorphInstance = loadUpstream("./scene/morph-instance.js", "MorphInstance");
-  return _MorphInstance;
-}
+export JsValue upstreamMorphInstance() { return MorphInstance as JsValue; }
 
-JsValue _SkinInstanceCache = null;
-export JsValue upstreamSkinInstanceCache() {
-  if (_SkinInstanceCache === null) {
-    _SkinInstanceCache = loadUpstream("./scene/skin-instance-cache.js", "SkinInstanceCache");
-  }
-  return _SkinInstanceCache;
-}
+export JsValue upstreamSkinInstanceCache() { return SkinInstanceCache as JsValue; }
 
 JsValue _Model = null;
 export JsValue upstreamModel() {
@@ -55,13 +44,7 @@ export JsValue upstreamGetShapePrimitive() {
   return _getShapePrimitive;
 }
 
-JsValue _getDefaultMaterial = null;
-export JsValue upstreamGetDefaultMaterial() {
-  if (_getDefaultMaterial === null) {
-    _getDefaultMaterial = loadUpstream("./scene/materials/default-material.js", "getDefaultMaterial");
-  }
-  return _getDefaultMaterial;
-}
+export JsValue upstreamGetDefaultMaterial() { return getDefaultMaterial as JsValue; }
 
 // Typed views of the upstream objects both components talk to. Names are the upstream ABI.
 

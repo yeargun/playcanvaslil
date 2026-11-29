@@ -1,7 +1,8 @@
-// Upstream classes the element component and system need from code that is not converted yet: the image element
-// (this lane, a later wave), framework's LocalizedAsset, scene's StandardMaterial and graphics' Texture. Same lazy
-// bridge as ../upstream.lil; replace each getter with a native import when they land.
-
+// Classes the element component and system need from elsewhere. The image element is still upstream (this lane,
+// converting) and so is framework's LocalizedAsset; StandardMaterial (shaderlib) and Texture (graphics) are native,
+// so their getters return the native classes (one class for `instanceof` and the shared caches).
+import { StandardMaterial } from "../../shaderlib/standard-material.lil";
+import { Texture } from "../../graphics/texture.lil";
 import { loadUpstream } from "../upstream.lil";
 
 JsValue _ImageElement = null;
@@ -20,16 +21,6 @@ export JsValue upstreamLocalizedAsset() {
   return _LocalizedAsset;
 }
 
-JsValue _StandardMaterial = null;
-export JsValue upstreamStandardMaterial() {
-  if (_StandardMaterial === null) {
-    _StandardMaterial = loadUpstream("./scene/materials/standard-material.js", "StandardMaterial");
-  }
-  return _StandardMaterial;
-}
+export JsValue upstreamStandardMaterial() { return StandardMaterial as JsValue; }
 
-JsValue _Texture = null;
-export JsValue upstreamTexture() {
-  if (_Texture === null) _Texture = loadUpstream("./platform/graphics/texture.js", "Texture");
-  return _Texture;
-}
+export JsValue upstreamTexture() { return Texture as JsValue; }
