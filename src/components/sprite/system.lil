@@ -1,0 +1,253 @@
+// The public SpriteComponentSystem (upstream framework/components/sprite/system.js).
+//
+// Options are applied in upstream's order through the component's typed setters. The per-frame clip update walks
+// the dense component list (insertion order, as upstream's `for…in` over the store). The default materials and their
+// white texture belong to the scene and graphics lanes and are reached through extern views; each is created on
+// first use, as upstream's getters do.
+
+import { upstreamStandardMaterial, upstreamTexture, MaterialHost, SpriteHost, TextureHost } from "./upstream-sprite.lil";
+import { defAccessor } from "../../host.lil";
+import { Color } from "../../core/math/color.lil";
+import { CULLFACE_NONE, PIXELFORMAT_SRGBA8 } from "../../constants/graphics.lil";
+import { BLEND_PREMULTIPLIED, SPRITE_RENDERMODE_SLICED, SPRITE_RENDERMODE_TILED } from "../../constants/scene.lil";
+import { ComponentSystem, baseInitComponentData, baseDestroySystem } from "../system.lil";
+import { SpriteAnimationClip, setFrameAndTime, setSprite, setSpriteAsset } from "./sprite-animation-clip.lil";
+import {
+  SpriteComponent, setAutoPlayClip, setBatchGroupId, setColor, setDrawOrder, setFlipX, setFlipY, setHeight, setLayers,
+  setOpacity, setType, setWidth, typeValue
+} from "./component.lil";
+
+extern class StandardMaterialHost {
+  Color diffuse;
+  Color emissive;
+  TextureHost emissiveMap;
+  TextureHost opacityMap;
+  string opacityMapChannel;
+  bool useLighting;
+  bool useTonemap;
+  bool useFog;
+  bool useSkybox;
+  int blendType;
+  bool depthWrite;
+  bool pixelSnap;
+  int cull;
+  int nineSlicedMode;
+  void setDefine(string name, bool value);
+  void update();
+}
+
+// Upstream's `data.opacity ?? 1`.
+float opacityOrOpaque(JsValue opacity) {
+  if (opacity === undefined || opacity === null) return 1.0;
+  return opacity as float;
+}
+
+// Upstream's `data.batchGroupId === undefined || data.batchGroupId === null ? -1 : data.batchGroupId`.
+int batchGroupOrNone(JsValue batchGroupId) {
+  if (batchGroupId === undefined || batchGroupId === null) return -1;
+  return batchGroupId as int;
+}
+
+// The color option: a Color, or an `[r, g, b]` array; the alpha comes from the opacity option.
+void initColor(SpriteComponent component, JsValue data) {
+  float alpha = opacityOrOpaque(data.opacity);
+  Color? color = data.color as? Color;
+  if (color != null) {
+    component._color.set(color.r, color.g, color.b, alpha);
+  } else {
+    JsValue rgb = data.color;
+    component._color.set(rgb[0] as float, rgb[1] as float, rgb[2] as float, alpha);
+  }
+  // force update
+  setColor(component, component._color);
+}
+
+// Advances the current clip of an enabled component on an enabled entity.
+void updateClip(SpriteComponent component, float dt) {
+  if (!component._isActive()) return;
+  SpriteAnimationClip? clip = component._currentClip;
+  if (clip != null) clip._update(dt);
+}
+
+export class SpriteComponentSystem extends ComponentSystem {
+  // default texture - make white so we can tint it with emissive color
+  TextureHost? _defaultTexture = null;
+  // default material used by sprites
+  MaterialHost? _defaultMaterial = null;
+  // material used for 9-slicing in sliced mode
+  MaterialHost? _default9SlicedMaterialSlicedMode = null;
+  // material used for 9-slicing in tiled mode
+  MaterialHost? _default9SlicedMaterialTiledMode = null;
+
+  init(JsValue app) {
+    super(app);
+    this.id = "sprite";
+    this.ComponentType = SpriteComponent as JsValue;
+
+    JsValue self = this as JsValue;
+    this.app.systems.on("update", self.onUpdate, self);
+    this.on("beforeremove", self.onBeforeRemove, self);
+  }
+
+  override void destroy() {
+    baseDestroySystem(this);
+
+    JsValue self = this as JsValue;
+    this.app.systems.off("update", self.onUpdate, self);
+
+    TextureHost? texture = this._defaultTexture;
+    if (texture != null) {
+      texture.destroy();
+      this._defaultTexture = null;
+    }
+  }
+
+  override void initializeComponentData(JsValue component, JsValue data = undefined, JsValue properties = undefined) {
+    SpriteComponent sprite = component as SpriteComponent;
+
+    if (data.enabled !== undefined) component.enabled = data.enabled;
+    if (data.type !== undefined) setType(sprite, data.type);
+    JsValue layers = data.layers;
+    if (layers.truthy() && layers.isArray()) setLayers(sprite, layers.slice(0) as int[]);
+    if (data.drawOrder !== undefined) setDrawOrder(sprite, data.drawOrder as float);
+    if (data.color !== undefined) initColor(sprite, data);
+    if (data.opacity !== undefined) setOpacity(sprite, data.opacity as float);
+    if (data.flipX !== undefined) setFlipX(sprite, data.flipX as bool);
+    if (data.flipY !== undefined) setFlipY(sprite, data.flipY as bool);
+    if (data.width !== undefined) setWidth(sprite, data.width as float);
+    if (data.height !== undefined) setHeight(sprite, data.height as float);
+    if (data.spriteAsset !== undefined) setSpriteAsset(sprite._default(), data.spriteAsset);
+    if (data.sprite.truthy()) setSprite(sprite._current(), data.sprite as SpriteHost);
+    if (data.frame !== undefined) setFrameAndTime(sprite._current(), data.frame as float);
+    JsValue clips = data.clips;
+    if (clips.truthy()) {
+      for (string name in clips) sprite.addClip(clips[name]);
+    }
+    if (data.speed !== undefined) sprite._speed = data.speed as float;
+    if (data.autoPlayClip.truthy()) setAutoPlayClip(sprite, data.autoPlayClip);
+    setBatchGroupId(sprite, batchGroupOrNone(data.batchGroupId));
+
+    // pass an empty properties list as the enabled state is initialized above
+    baseInitComponentData(this, component, data, []);
+  }
+
+  override JsValue cloneComponent(JsValue entity, JsValue clone) {
+    SpriteComponent source = entity.sprite as SpriteComponent;
+
+    return this.addComponent(clone, object {
+      enabled: source._enabled,
+      type: typeValue(source),
+      spriteAsset: source._default()._spriteAsset,
+      sprite: source._current()._sprite,
+      width: source._width,
+      height: source._height,
+      frame: source._current()._frame,
+      color: source._color.clone(),
+      opacity: source._color.a,
+      flipX: source._flipX,
+      flipY: source._flipY,
+      speed: source._speed,
+      clips: source._clips,
+      autoPlayClip: source._autoPlayClip,
+      batchGroupId: source._batchGroupId,
+      drawOrder: source._drawOrder,
+      layers: source._layers.slice(0)
+    });
+  }
+
+  void onUpdate(float dt) {
+    this._beginIteration();
+    try {
+      int count = this.componentCount();
+      for (int i = 0; i < count; i++) {
+        SpriteComponent? component = this.componentAt(i) as? SpriteComponent;
+        if (component != null) updateClip(component, dt);
+      }
+    } finally {
+      this._endIteration();
+    }
+  }
+
+  void onBeforeRemove(JsValue entity, JsValue component) {
+    (component as SpriteComponent).onBeforeRemove();
+  }
+}
+export constructor SpriteComponentSystem;
+
+MaterialHost defaultMaterial(SpriteComponentSystem system) {
+  MaterialHost? existing = system._defaultMaterial;
+  if (existing != null) return existing;
+
+  JsValue Texture = upstreamTexture();
+  TextureHost texture = new Texture(system.app.graphicsDevice, object {
+    width: 1,
+    height: 1,
+    format: PIXELFORMAT_SRGBA8,
+    name: "sprite"
+  }) as TextureHost;
+  // Upstream writes the white pixel into `new Uint8Array(texture.lock())`, a copy of the locked level, so the
+  // texture keeps its zeroed data: the lock and the unlock (which uploads) are what remains observable.
+  texture.lock();
+  texture.unlock();
+
+  JsValue StandardMaterial = upstreamStandardMaterial();
+  JsValue created = new StandardMaterial();
+  StandardMaterialHost material = created as StandardMaterialHost;
+  // Sprite color is per-instance data, independent of the shared material uniforms.
+  material.setDefine("MESH_COLOR", true);
+  material.diffuse.set(0.0, 0.0, 0.0); // black diffuse color to prevent ambient light being included
+  material.emissive.set(1.0, 1.0, 1.0);
+  material.emissiveMap = texture;
+  material.opacityMap = texture;
+  material.opacityMapChannel = "a";
+  material.useLighting = false;
+  material.useTonemap = false;
+  material.useFog = false;
+  material.useSkybox = false;
+  material.blendType = BLEND_PREMULTIPLIED;
+  material.depthWrite = false;
+  material.pixelSnap = false;
+  material.cull = CULLFACE_NONE; // don't cull because we might flipX or flipY which uses negative scale on the graph node
+  material.update();
+
+  system._defaultTexture = texture;
+  MaterialHost result = created as MaterialHost;
+  system._defaultMaterial = result;
+  return result;
+}
+
+// A clone of the default material in a 9-sliced mode.
+MaterialHost nineSlicedMaterial(SpriteComponentSystem system, int mode) {
+  JsValue created = defaultMaterial(system).clone();
+  StandardMaterialHost material = created as StandardMaterialHost;
+  material.nineSlicedMode = mode;
+  material.update();
+  return created as MaterialHost;
+}
+
+MaterialHost slicedMaterial(SpriteComponentSystem system) {
+  MaterialHost? existing = system._default9SlicedMaterialSlicedMode;
+  if (existing != null) return existing;
+  MaterialHost material = nineSlicedMaterial(system, SPRITE_RENDERMODE_SLICED);
+  system._default9SlicedMaterialSlicedMode = material;
+  return material;
+}
+
+MaterialHost tiledMaterial(SpriteComponentSystem system) {
+  MaterialHost? existing = system._default9SlicedMaterialTiledMode;
+  if (existing != null) return existing;
+  MaterialHost material = nineSlicedMaterial(system, SPRITE_RENDERMODE_TILED);
+  system._default9SlicedMaterialTiledMode = material;
+  return material;
+}
+
+JsValue spriteSystemProto = (SpriteComponentSystem as JsValue).prototype;
+defAccessor(spriteSystemProto, "defaultMaterial",
+  (this SpriteComponentSystem self) => defaultMaterial(self),
+  (this SpriteComponentSystem self, MaterialHost? material) => { self._defaultMaterial = material; });
+defAccessor(spriteSystemProto, "default9SlicedMaterialSlicedMode",
+  (this SpriteComponentSystem self) => slicedMaterial(self),
+  (this SpriteComponentSystem self, MaterialHost? material) => { self._default9SlicedMaterialSlicedMode = material; });
+defAccessor(spriteSystemProto, "default9SlicedMaterialTiledMode",
+  (this SpriteComponentSystem self) => tiledMaterial(self),
+  (this SpriteComponentSystem self, MaterialHost? material) => { self._default9SlicedMaterialTiledMode = material; });

@@ -24,6 +24,9 @@ export extern JsValue Document;
 export extern JsValue FormData;
 export extern JsValue JSON;
 export extern JsValue Promise;
+// `Number` is read from globalThis: framework/i18n/utils.lil declares the global `Number` with another extern
+// contract (`NumberHost`), and the compiler accepts one contract per global.
+export JsValue Number = globalThis.Number;
 
 export extern void setTimeout(func()->void callback, float delay);
 export extern bool isFinite(float value);

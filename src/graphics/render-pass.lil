@@ -1,0 +1,474 @@
+// Port of src/platform/graphics/render-pass.js (playcanvas v2.24.3).
+// `renderTarget` stays a host value: it is undefined until init, null for the back buffer, and the frame graph
+// tells a render pass from other frame passes by `renderTarget === undefined`; it is also read through the object
+// (tests stub its `resize`). The attachment operations are plain data objects the device reads by name.
+import { defAccessor, defMethod } from "../host.lil";
+import { debugErrorOnce, debugTrace } from "../core/debug.lil";
+import { Tracing } from "../core/tracing.lil";
+import { Color } from "../core/math/color.lil";
+import { TRACEID_RENDER_PASS, TRACEID_RENDER_PASS_DETAIL } from "../constants/core.lil";
+import { isIntegerPixelFormat, pixelFormatInfo } from "../constants/graphics.lil";
+import { FramePass, assertFailed, padEnd, passName, tracingRenderPasses } from "./frame-pass.lil";
+
+// The operations on one color attachment: cleared before the pass, stored, resolved and mipmapped after.
+class ColorAttachmentOps {
+  // the clear color in sRGB space, and the same color in linear space for sRGB attachments
+  Color clearValue = new Color(0.0, 0.0, 0.0, 1.0);
+  Color clearValueLinear = new Color(0.0, 0.0, 0.0, 1.0);
+  bool clear = false;
+  // stores the rendered surface, single or multisampled; `resolve` also resolves a multisampled one (as WebGPU)
+  bool store = false;
+  bool resolve = true;
+  bool genMipmaps = false;
+
+  init() {}
+
+  void reset() {
+    this.clearValue.set(0.0, 0.0, 0.0, 1.0);
+    this.clearValueLinear.set(0.0, 0.0, 0.0, 1.0);
+    this.clear = false;
+    this.store = false;
+    this.resolve = true;
+    this.genMipmaps = false;
+  }
+}
+
+// The operations on the depth and stencil attachment.
+class DepthStencilAttachmentOps {
+  float clearDepthValue = 1.0;
+  int clearStencilValue = 0;
+  bool clearDepth = false;
+  bool clearStencil = false;
+  bool storeDepth = false;
+  bool resolveDepth = false;
+  bool storeStencil = false;
+
+  init() {}
+
+  void reset() {
+    this.clearDepthValue = 1.0;
+    this.clearStencilValue = 0;
+    this.clearDepth = false;
+    this.clearStencil = false;
+    this.storeDepth = false;
+    this.resolveDepth = false;
+    this.storeStencil = false;
+  }
+}
+
+// How the render target is resized each frame: to the resize source (null: the back buffer), scaled.
+class ResizeOptions {
+  JsValue resizeSource;
+  float scaleX;
+  float scaleY;
+
+  init(JsValue resizeSource, float scaleX, float scaleY) {
+    this.resizeSource = resizeSource;
+    this.scaleX = scaleX;
+    this.scaleY = scaleY;
+  }
+}
+
+bool isWholeNumber(float value) {
+  return value % 1.0 == 0.0;
+}
+
+// Reports the clear colors of integer format color attachments which their format cannot represent: the
+// components are the raw integer values, which WebGL silently truncates and WebGPU rejects.
+export void validateClearValues(RenderPass renderPass) {
+  JsValue renderTarget = renderPass.renderTarget;
+  ColorAttachmentOps[] colorArrayOps = renderPass.colorArrayOps;
+  for (int i = 0; i < colorArrayOps.length; i++) {
+    ColorAttachmentOps colorOps = colorArrayOps[i];
+    if (!colorOps.clear) continue;
+
+    JsValue colorBuffer = if (renderTarget == null) { undefined } else { renderTarget.getColorBuffer(i) };
+    if (colorBuffer == null) continue;
+    JsValue formatInfo = pixelFormatInfo.get(colorBuffer.format);
+    if (formatInfo == null) continue;
+    bool isUint = formatInfo.isUint === true;
+    if (formatInfo.isInt !== true && !isUint) continue;
+
+    Color c = colorOps.clearValue;
+    bool integers = isWholeNumber(c.r) && isWholeNumber(c.g) && isWholeNumber(c.b) && isWholeNumber(c.a);
+    bool unsigned = !isUint || (c.r >= 0.0 && c.g >= 0.0 && c.b >= 0.0 && c.a >= 0.0);
+    if (!integers || !unsigned) {
+      JsValue targetName = if (renderTarget == null) { undefined } else { renderTarget.name };
+      debugErrorOnce("Render pass '" + passName(renderPass) + "' clears the integer format color attachment " + i +
+        " (" + formatInfo.name + ") of render target '" + targetName + "' to [" + c.r + ", " + c.g + ", " + c.b +
+        ", " + c.a + "], but the components must be " + (if (isUint) { "non-negative " } else { "" }) + "integers.",
+        renderPass as JsValue);
+    }
+  }
+}
+
+void assertInitialized(RenderPass pass, string method) {
+  if (pass.renderTarget === undefined) {
+    assertFailed("RenderPass#" + method + " is called on the render pass '" + passName(pass) +
+      "' before it is initialized with init.", pass as JsValue);
+  }
+}
+
+void assertAttachmentIndex(string method, int? index, int count) {
+  if (index != null && (index < 0 || index >= count)) {
+    assertFailed(method + " index " + index + " is out of range, the render pass has " + count + " color attachments.");
+  }
+}
+
+export sealed class RenderPass extends FramePass {
+  JsValue renderTarget = undefined;
+  ResizeOptions? _options = null;
+  // 0 before init, then the samples of the render target, or of the back buffer when it is null
+  int samples = 0;
+  ColorAttachmentOps[] colorArrayOps = [];
+  DepthStencilAttachmentOps? depthStencilOps = null;
+  // the pass renders to the full viewport and scissor of its render target
+  bool fullSizeClearRect = true;
+
+  init(JsValue graphicsDevice) {
+    super(graphicsDevice);
+  }
+
+  // `init(renderTarget, options)` of upstream, published on the prototype as `init`.
+  void initialize(JsValue renderTarget, JsValue options) {
+    this.setOptions(options);
+    this.renderTarget = renderTarget;
+
+    int targetSamples = if (renderTarget.truthy()) { renderTarget.samples as int } else { this.device.samples as int };
+    this.samples = if (targetSamples > 1) { targetSamples } else { 1 };
+
+    JsValue self = this as JsValue;
+    self.allocateAttachments();
+    self.postInit();
+  }
+
+  // Copies the options of init: the object passed in is not kept.
+  void setOptions(JsValue value) {
+    if (value.truthy()) {
+      JsValue resizeSource = value.resizeSource;
+      JsValue scaleX = value.scaleX;
+      JsValue scaleY = value.scaleY;
+      this._options = new ResizeOptions(
+        if (resizeSource == null) { null } else { resizeSource },
+        if (scaleX == null) { 1.0 } else { scaleX as float },
+        if (scaleY == null) { 1.0 } else { scaleY as float });
+    } else {
+      this._options = null;
+    }
+  }
+
+  // Sets up the attachment operations with their defaults, reusing the ones of a previous init.
+  void allocateAttachments() {
+    JsValue rt = this.renderTarget;
+    bool hasTarget = rt.truthy();
+
+    DepthStencilAttachmentOps depthStencilOps = this.depthStencilOps ?? new DepthStencilAttachmentOps();
+    depthStencilOps.reset();
+    this.depthStencilOps = depthStencilOps;
+
+    // a user supplied depth buffer is assumed to be wanted after the pass, so it is stored; a depth resolve
+    // buffer is the output of the shader resolve, which runs after the pass
+    if (hasTarget && rt.depthBuffer.truthy()) {
+      depthStencilOps.storeDepth = true;
+      if (rt.depthResolveBuffer.truthy()) {
+        depthStencilOps.resolveDepth = true;
+      }
+    }
+
+    JsValue colorBuffers = if (hasTarget) { rt._colorBuffers } else { undefined };
+    int numColorOps = if (!hasTarget) { 1 } else { if (colorBuffers == null) { 0 } else { colorBuffers["length"] as int } };
+    ColorAttachmentOps[] colorArrayOps = this.colorArrayOps;
+    if (colorArrayOps.length > numColorOps) colorArrayOps.length = numColorOps;
+    bool targetMipmaps = hasTarget && rt.mipmaps.truthy();
+    for (int i = 0; i < numColorOps; i++) {
+      if (i == colorArrayOps.length) colorArrayOps.push(new ColorAttachmentOps());
+      ColorAttachmentOps colorOps = colorArrayOps[i];
+      colorOps.reset();
+
+      JsValue colorBuffer = if (colorBuffers == null) { undefined } else { colorBuffers[i] };
+      bool hasColorBuffer = colorBuffer != null;
+
+      if (this.samples == 1) {
+        // a single-sampled buffer is the output
+        colorOps.store = true;
+        colorOps.resolve = false;
+      } else if (hasColorBuffer && (colorBuffer.samples as float) > 1.0) {
+        // an explicit multisampled attachment: with a resolve buffer the resolve is the output and the samples are
+        // discarded; without one the samples are the output, stored to be read by textureLoad
+        bool resolve = rt.getResolveBuffer(i).truthy();
+        colorOps.resolve = resolve;
+        colorOps.store = !resolve;
+      }
+
+      // no automatic mipmap generation for integer formats
+      if (targetMipmaps && hasColorBuffer && colorBuffer.mipmaps.truthy()) {
+        colorOps.genMipmaps = !isIntegerPixelFormat(colorBuffer._format as int);
+      }
+    }
+  }
+
+  void postInit() {}
+
+  override void frameUpdate() {
+    ResizeOptions? options = this._options;
+    if (options != null && this.renderTarget.truthy()) {
+      JsValue resizeSource = options.resizeSource ?? this.device.backBuffer;
+      float width = ((resizeSource.width as float) * options.scaleX).floor();
+      float height = ((resizeSource.height as float) * options.scaleY).floor();
+      this.renderTarget.resize(width, height);
+    }
+  }
+
+  void setClearColor(Color? color, int? index = null) {
+    assertInitialized(this, "setClearColor");
+    ColorAttachmentOps[] colorArrayOps = this.colorArrayOps;
+    int count = colorArrayOps.length;
+    assertAttachmentIndex("setClearColor", index, count);
+
+    int start = index ?? 0;
+    int end = if (index == null) { count } else { index + 1 };
+    for (int i = start; i < end; i++) {
+      if (i < 0 || i >= count) continue;
+      ColorAttachmentOps colorOps = colorArrayOps[i];
+      if (color != null) {
+        colorOps.clearValue.copy(color);
+        colorOps.clearValueLinear.linear(color);
+      }
+      colorOps.clear = color != null;
+    }
+  }
+
+  void setClearDepth(float? depthValue = null) {
+    assertInitialized(this, "setClearDepth");
+    DepthStencilAttachmentOps? ops = this.depthStencilOps;
+    if (ops != null) {
+      if (depthValue != null) {
+        ops.clearDepthValue = depthValue;
+      }
+      ops.clearDepth = depthValue != null;
+    }
+  }
+
+  void setClearStencil(int? stencilValue = null) {
+    assertInitialized(this, "setClearStencil");
+    DepthStencilAttachmentOps? ops = this.depthStencilOps;
+    if (ops != null) {
+      if (stencilValue != null) {
+        ops.clearStencilValue = stencilValue;
+      }
+      ops.clearStencil = stencilValue != null;
+    }
+  }
+
+  void setStoreColor(bool store, int? index = null) {
+    assertInitialized(this, "setStoreColor");
+    ColorAttachmentOps[] colorArrayOps = this.colorArrayOps;
+    int count = colorArrayOps.length;
+    assertAttachmentIndex("setStoreColor", index, count);
+
+    int start = index ?? 0;
+    int end = if (index == null) { count } else { index + 1 };
+    for (int i = start; i < end; i++) {
+      if (i >= 0 && i < count) colorArrayOps[i].store = store;
+    }
+  }
+
+  void setStoreDepth(bool store) {
+    assertInitialized(this, "setStoreDepth");
+    DepthStencilAttachmentOps? ops = this.depthStencilOps;
+    if (ops != null) ops.storeDepth = store;
+  }
+
+  void setStoreStencil(bool store) {
+    assertInitialized(this, "setStoreStencil");
+    DepthStencilAttachmentOps? ops = this.depthStencilOps;
+    if (ops != null) ops.storeStencil = store;
+  }
+
+  void setGenerateMipmaps(bool generate, int? index = null) {
+    assertInitialized(this, "setGenerateMipmaps");
+    ColorAttachmentOps[] colorArrayOps = this.colorArrayOps;
+    int count = colorArrayOps.length;
+    assertAttachmentIndex("setGenerateMipmaps", index, count);
+
+    JsValue rt = this.renderTarget;
+    bool targetMipmaps = rt.truthy() && rt.mipmaps.truthy();
+    int start = index ?? 0;
+    int end = if (index == null) { count } else { index + 1 };
+    for (int i = start; i < end; i++) {
+      if (i < 0 || i >= count) continue;
+      JsValue colorBuffer = if (rt.truthy()) { rt.getColorBuffer(i) } else { undefined };
+      bool supported = targetMipmaps && colorBuffer != null && colorBuffer.mipmaps.truthy() &&
+        !isIntegerPixelFormat(colorBuffer.format as int);
+      if (generate && !supported && index != null) {
+        JsValue targetName = if (rt == null) { undefined } else { rt.name };
+        assertFailed("Render pass '" + passName(this) + "' cannot generate the mipmaps of the color attachment " + i +
+          " of render target '" + targetName + "', as it has no mipmaps or uses an integer format.", this as JsValue);
+      }
+      colorArrayOps[i].genMipmaps = generate && supported;
+    }
+  }
+
+  override void render() {
+    if (this._enabled) {
+      JsValue self = this as JsValue;
+      JsValue device = this.device;
+
+      // a pass which was not initialized executes without a GPU render pass
+      bool realPass = this.renderTarget !== undefined;
+      if (!realPass) {
+        assertFailed("The render pass '" + passName(this) + "' renders before it is initialized. Call its init with the render target to draw into, or with null for the back buffer. For work which does not draw into a render target, use a FramePass instead.", self);
+      }
+
+      if (tracingRenderPasses()) {
+        self.log(device, device.renderPassIndex);
+      }
+
+      self.before();
+      if (this.onBefore != null) self.onBefore(self);
+
+      // the frame graph merges a pass with a neighbouring one only if both execute
+      if (!this.executeEnabled && (this._skipStart || this._skipEnd)) {
+        assertFailed("The render pass '" + passName(this) + "' was merged with a neighboring pass, but its executeEnabled was set to false after the frame graph was compiled, for example in its before() or onBefore. Set it before the frame renders, at the latest in its frameUpdate.", self);
+      }
+
+      if (this.executeEnabled) {
+        if (realPass && !this._skipStart) {
+          device.startRenderPass(self);
+        }
+        self.execute();
+        if (realPass && !this._skipEnd) {
+          device.endRenderPass(self);
+        }
+      }
+
+      self.after();
+      if (this.onAfter != null) self.onAfter(self);
+      device.renderPassIndex = (device.renderPassIndex as int) + 1;
+    }
+  }
+
+  override void log(JsValue device, int index = 0) {
+    JsValue tracing = Tracing as JsValue;
+    if (tracing.get(TRACEID_RENDER_PASS).truthy() || tracing.get(TRACEID_RENDER_PASS_DETAIL).truthy()) {
+      JsValue target = this.renderTarget;
+      JsValue rt = target ?? (if (target === null) { device.backBuffer } else { null });
+      bool hasTarget = rt.truthy();
+      bool isBackBuffer = hasTarget && (rt.impl.assignedColorTexture.truthy() || rt.impl.suppliedColorFramebuffer !== undefined);
+      JsValue colorBuffers = if (hasTarget) { rt._colorBuffers } else { undefined };
+      int numColor = if (colorBuffers != null) { colorBuffers["length"] as int } else { if (isBackBuffer) { 1 } else { 0 } };
+      bool hasDepth = hasTarget && rt.depth.truthy();
+      bool hasStencil = hasTarget && rt.stencil.truthy();
+      int mipLevel = if (hasTarget) { rt.mipLevel as int } else { 0 };
+      string rtInfo = "";
+      if (hasTarget) {
+        rtInfo = " RT: " + rt.name + " " +
+          (if (numColor > 0) { "[Color" + (if (numColor > 1) { " x " + numColor } else { "" }) + "]" } else { "" }) +
+          (if (hasDepth) { "[Depth]" } else { "" }) +
+          (if (hasStencil) { "[Stencil]" } else { "" }) +
+          " " + rt.width + " x " + rt.height +
+          (if (this.samples > 0) { " samples: " + this.samples } else { "" }) +
+          (if (mipLevel > 0) { " mipLevel: " + mipLevel } else { "" });
+      }
+
+      string indexString = if (this._skipStart) { "++" } else { padEnd("" + index, 2) };
+      debugTrace(TRACEID_RENDER_PASS, indexString + ": " + padEnd(passName(this), 20) +
+        (if (this.executeEnabled) { "" } else { " DISABLED " }) + padEnd(rtInfo, 30));
+
+      for (int i = 0; i < numColor; i++) {
+        ColorAttachmentOps colorOps = this.colorArrayOps[i];
+        JsValue format = if (isBackBuffer) { device.backBufferFormat } else { rt.getColorBuffer(i).format };
+        JsValue formatInfo = pixelFormatInfo.get(format);
+        JsValue colorFormat = if (formatInfo == null) { undefined } else { formatInfo.name };
+        debugTrace(TRACEID_RENDER_PASS_DETAIL, "    color[" + i + "]: " +
+          (if (colorOps.clear) { "clear" } else { "load" }) + "->" +
+          (if (colorOps.store) { "store" } else { "discard" }) + " " +
+          (if (colorOps.resolve) { "resolve " } else { "" }) +
+          (if (colorOps.genMipmaps) { "mipmaps " } else { "" }) +
+          " [format: " + colorFormat + "]" +
+          " " + (if (colorOps.clear) { "[clear: " + colorOps.clearValue.toString(true, true) + "]" } else { "" }));
+      }
+
+      DepthStencilAttachmentOps? ops = this.depthStencilOps;
+      if (ops != null) {
+        string depthFormat = "";
+        if (rt.depthBuffer.truthy()) {
+          JsValue depthInfo = pixelFormatInfo.get(rt.depthBuffer.format);
+          depthFormat = " [format: " + (if (depthInfo == null) { undefined } else { depthInfo.name }) + "]";
+        }
+
+        if (hasDepth) {
+          debugTrace(TRACEID_RENDER_PASS_DETAIL, "    depthOps: " +
+            (if (ops.clearDepth) { "clear" } else { "load" }) + "->" +
+            (if (ops.storeDepth) { "store" } else { "discard" }) +
+            (if (ops.resolveDepth) { " resolve" } else { "" }) +
+            depthFormat +
+            (if (ops.clearDepth) { " [clear: " + ops.clearDepthValue + "]" } else { "" }));
+        }
+
+        if (hasStencil) {
+          debugTrace(TRACEID_RENDER_PASS_DETAIL, "    stencOps: " +
+            (if (ops.clearStencil) { "clear" } else { "load" }) + "->" +
+            (if (ops.storeStencil) { "store" } else { "discard" }) +
+            depthFormat +
+            (if (ops.clearStencil) { " [clear: " + ops.clearStencilValue + "]" } else { "" }));
+        }
+      }
+    }
+  }
+}
+export constructor RenderPass;
+
+JsValue renderPassProto = (RenderPass as JsValue).prototype;
+defMethod(renderPassProto, "init", (this RenderPass self, JsValue renderTarget = null, JsValue options = undefined) => {
+  self.initialize(if (renderTarget === undefined) { null } else { renderTarget }, options);
+});
+defAccessor(renderPassProto, "colorOps", (this RenderPass self) =>
+  if (self.colorArrayOps.length > 0) { self.colorArrayOps[0] as JsValue } else { undefined });
+defAccessor(renderPassProto, "resizeSource",
+  (this RenderPass self) => {
+    ResizeOptions? options = self._options;
+    return if (options == null) { undefined } else { options.resizeSource };
+  },
+  (this RenderPass self, JsValue value) => {
+    ResizeOptions? options = self._options;
+    if (value === undefined) {
+      self._options = null;
+    } else if (options != null) {
+      options.resizeSource = value;
+    } else {
+      self._options = new ResizeOptions(value, 1.0, 1.0);
+    }
+  });
+defAccessor(renderPassProto, "scaleX",
+  (this RenderPass self) => {
+    ResizeOptions? options = self._options;
+    return if (options == null) { 1.0 } else { options.scaleX };
+  },
+  (this RenderPass self, float value) => {
+    ResizeOptions? options = self._options;
+    if (options == null) {
+      assertFailed("The scaleX of the render pass '" + passName(self) + "' is set, but the pass does not resize its render target. Set its resizeSource first.", self as JsValue);
+    } else {
+      options.scaleX = value;
+    }
+  });
+defAccessor(renderPassProto, "scaleY",
+  (this RenderPass self) => {
+    ResizeOptions? options = self._options;
+    return if (options == null) { 1.0 } else { options.scaleY };
+  },
+  (this RenderPass self, float value) => {
+    ResizeOptions? options = self._options;
+    if (options == null) {
+      assertFailed("The scaleY of the render pass '" + passName(self) + "' is set, but the pass does not resize its render target. Set its resizeSource first.", self as JsValue);
+    } else {
+      options.scaleY = value;
+    }
+  });
+defAccessor(renderPassProto, "options",
+  (this RenderPass self) => {
+    ResizeOptions? options = self._options;
+    return if (options == null) { undefined } else { options as JsValue };
+  },
+  (this RenderPass self, JsValue value) => { self.setOptions(value); });

@@ -5,6 +5,7 @@
 //   node test/lanes/extras/controller-diff.mjs [build]   (default: .tmp/lanes/extras.mjs, `node scripts/build.mjs --lane extras`)
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { importLaneBuild } from './load-lane.mjs';
 import { JSDOM } from 'jsdom';
 
 const root = resolve(new URL('../../..', import.meta.url).pathname);
@@ -17,7 +18,7 @@ const up = {};
 for (const [m, names] of [['controller', ['Controller']], ['keyboard', ['Keyboard']], ['mouse', ['Mouse']], ['game-pads', ['GamePads']]]) {
   Object.assign(up, await import(pathToFileURL(join(root, `upstream/engine/src/platform/input/${m}.js`)).href));
 }
-const lane = await import(pathToFileURL(resolve(process.argv[2] ?? join(root, '.tmp/lanes/extras.mjs'))).href);
+const lane = await importLaneBuild(process.argv[2]);
 
 let pads = [];
 Object.defineProperty(navigator, 'getGamepads', { value: () => pads, configurable: true });

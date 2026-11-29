@@ -1,0 +1,194 @@
+// Port of src/extras/input/sources/multi-touch-source.js: `touch` deltas for the movement of the touches, `count`
+// deltas for changes in their number, and `pinch` deltas for the change in distance between two touches.
+// Upstream keeps the last event of each touch in a Map and reads the client position of its first two entries;
+// the touches are parallel arrays here, in the Map's insertion order, holding that position.
+import { Vec2 } from "../../../core/math/vec2.lil";
+import { InputSource, InputDelta, appendDelta } from "../input.lil";
+import { isTouchPointer, MovementState } from "../utils.lil";
+import { SourceEvent, SourceElement, ignoreEvent } from "./dom.lil";
+
+Vec2 tmpVa = new Vec2(0.0, 0.0);
+
+export class MultiTouchSource extends InputSource {
+  MovementState _movementState;
+  // The touches down, oldest first, with the client position of their last event.
+  int[] _pointerIds;
+  float[] _pointerXs;
+  float[] _pointerYs;
+  Vec2 _pointerPos;
+  float _pinchDist;
+  func(JsValue)->void _onPointerDown = ignoreEvent;
+  func(JsValue)->void _onPointerMove = ignoreEvent;
+  func(JsValue)->void _onPointerUp = ignoreEvent;
+  func(JsValue)->void _onPointerLeave = ignoreEvent;
+  func(JsValue)->void _onContextMenu = ignoreEvent;
+
+  init() {
+    super(object {
+      touch: [0, 0],
+      count: [0],
+      pinch: [0]
+    });
+    this._movementState = new MovementState();
+    this._pointerIds = [];
+    this._pointerXs = [];
+    this._pointerYs = [];
+    this._pointerPos = new Vec2(0.0, 0.0);
+    this._pinchDist = -1.0;
+    this._onPointerDown = (JsValue e) => onPointerDown(this, e as SourceEvent);
+    this._onPointerMove = (JsValue e) => onPointerMove(this, e as SourceEvent);
+    this._onPointerUp = (JsValue e) => onPointerUp(this, e as SourceEvent);
+    // A captured touch leaves the element only after it ends, which has removed it already. One that is still
+    // tracked when it leaves has ended without an up or a cancel, as both touches of a two-handed pinch do in
+    // Safari on Apple Vision Pro, and would otherwise stay down for good.
+    this._onPointerLeave = (JsValue e) => onPointerUp(this, e as SourceEvent);
+    this._onContextMenu = (JsValue e) => (e as SourceEvent).preventDefault();
+  }
+
+  override void attach(JsValue element) {
+    super.attach(element);
+    this._element = element;
+    SourceElement target = element as SourceElement;
+    target.addEventListener("pointerdown", this._onPointerDown);
+    target.addEventListener("pointermove", this._onPointerMove);
+    target.addEventListener("pointerup", this._onPointerUp);
+    target.addEventListener("pointercancel", this._onPointerUp);
+    target.addEventListener("pointerleave", this._onPointerLeave);
+    target.addEventListener("contextmenu", this._onContextMenu);
+  }
+
+  override void detach() {
+    if (!bool(this._element)) {
+      return;
+    }
+    SourceElement target = this._element as SourceElement;
+    target.removeEventListener("pointerdown", this._onPointerDown);
+    target.removeEventListener("pointermove", this._onPointerMove);
+    target.removeEventListener("pointerup", this._onPointerUp);
+    target.removeEventListener("pointercancel", this._onPointerUp);
+    target.removeEventListener("pointerleave", this._onPointerLeave);
+    target.removeEventListener("contextmenu", this._onContextMenu);
+    clearPointers(this);
+    super.detach();
+  }
+}
+export constructor MultiTouchSource;
+
+// Upstream's `Map.set(pointerId, event)`: a new touch goes last, a known one keeps its place.
+void setPointer(MultiTouchSource s, SourceEvent event) {
+  int i = s._pointerIds.indexOf(event.pointerId);
+  if (i < 0) {
+    s._pointerIds.push(event.pointerId);
+    s._pointerXs.push(event.clientX);
+    s._pointerYs.push(event.clientY);
+  } else {
+    s._pointerXs[i] = event.clientX;
+    s._pointerYs[i] = event.clientY;
+  }
+}
+
+// Upstream's `Map.delete(pointerId)`, keeping the order of the others.
+void deletePointer(MultiTouchSource s, int pointerId) {
+  int[] ids = s._pointerIds;
+  int i = ids.indexOf(pointerId);
+  if (i < 0) {
+    return;
+  }
+  for (int j = i + 1; j < ids.length; j++) {
+    ids[j - 1] = ids[j];
+    s._pointerXs[j - 1] = s._pointerXs[j];
+    s._pointerYs[j - 1] = s._pointerYs[j];
+  }
+  ids.pop();
+  s._pointerXs.pop();
+  s._pointerYs.pop();
+}
+
+void clearPointers(MultiTouchSource s) {
+  s._pointerIds = [];
+  s._pointerXs = [];
+  s._pointerYs = [];
+}
+
+// The point halfway between the first two touches, or (0, 0) with fewer than two.
+Vec2 getMidPoint(MultiTouchSource s, Vec2 out) {
+  if (s._pointerIds.length < 2) {
+    return out.set(0.0, 0.0);
+  }
+  float dx = s._pointerXs[0] - s._pointerXs[1];
+  float dy = s._pointerYs[0] - s._pointerYs[1];
+  return out.set(s._pointerXs[1] + dx * 0.5, s._pointerYs[1] + dy * 0.5);
+}
+
+float getPinchDist(MultiTouchSource s) {
+  if (s._pointerIds.length < 2) {
+    return 0.0;
+  }
+  float dx = s._pointerXs[0] - s._pointerXs[1];
+  float dy = s._pointerYs[0] - s._pointerYs[1];
+  return (dx * dx + dy * dy).sqrt();
+}
+
+void onPointerDown(MultiTouchSource s, SourceEvent event) {
+  s._movementState.down(event.pointerId, event.screenX, event.screenY);
+  if (!isTouchPointer(event.pointerType)) {
+    return;
+  }
+  if (bool(s._element)) {
+    (s._element as SourceElement).setPointerCapture(event.pointerId);
+  }
+  setPointer(s, event);
+  appendDelta(s.deltas.count as InputDelta, 1.0);
+  if (s._pointerIds.length > 1) {
+    // pan
+    getMidPoint(s, s._pointerPos);
+    // pinch
+    s._pinchDist = getPinchDist(s);
+  }
+}
+
+void onPointerMove(MultiTouchSource s, SourceEvent event) {
+  MovementState state = s._movementState;
+  state.move(event.pointerId, event.screenX, event.screenY);
+  if (!isTouchPointer(event.pointerType)) {
+    return;
+  }
+  if (event.target !== s._element) {
+    return;
+  }
+  if (s._pointerIds.length == 0) {
+    return;
+  }
+  setPointer(s, event);
+  if (s._pointerIds.length > 1) {
+    // pan
+    Vec2 mid = getMidPoint(s, tmpVa);
+    appendDelta(s.deltas.touch as InputDelta, mid.x - s._pointerPos.x, mid.y - s._pointerPos.y);
+    s._pointerPos.copy(mid);
+    // pinch
+    float pinchDist = getPinchDist(s);
+    if (s._pinchDist > 0.0) {
+      appendDelta(s.deltas.pinch as InputDelta, s._pinchDist - pinchDist);
+    }
+    s._pinchDist = pinchDist;
+  } else {
+    appendDelta(s.deltas.touch as InputDelta, state.moveX, state.moveY);
+  }
+}
+
+// A touch ends once, whichever of an up, a cancel or a leave ends it.
+void onPointerUp(MultiTouchSource s, SourceEvent event) {
+  s._movementState.up(event.pointerId);
+  if (!isTouchPointer(event.pointerType) || s._pointerIds.indexOf(event.pointerId) < 0) {
+    return;
+  }
+  if (bool(s._element)) {
+    (s._element as SourceElement).releasePointerCapture(event.pointerId);
+  }
+  deletePointer(s, event.pointerId);
+  appendDelta(s.deltas.count as InputDelta, -1.0);
+  if (s._pointerIds.length < 2) {
+    s._pinchDist = -1.0;
+  }
+  s._pointerPos.set(0.0, 0.0);
+}

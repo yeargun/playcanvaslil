@@ -1,0 +1,53 @@
+// Port of src/platform/graphics/webgl/webgl-shader-processor-glsl.js (playcanvas v2.24.3).
+// WebGL2 keeps attributes and varyings in the source (the gles3 compatibility macros handle them) and only moves
+// the uniforms: the supplied formats become std140 blocks, the other uniforms stay plain declarations. The same
+// code goes to both stages, as a shared uniform buffer requires.
+import { defMethod } from "../../host.lil";
+import { bindGroupNames } from "../../constants/graphics.lil";
+import {
+  ExtractedSource, ShaderProcessorGLSL, UniformLine, extract, mergeUniforms, parseUniformLines, replaceMarker, uniformMembers
+} from "../shader-processor-glsl.lil";
+import { ShaderProcessorOptions } from "../shader-processor-options.lil";
+import { UniformBufferFormat } from "../uniform-buffer-format.lil";
+
+string processUniformsGL2(UniformLine[] uniforms, ShaderProcessorOptions options) {
+  // a block per supplied format, generated from the whole format so its layout matches the bound buffer
+  string code = "";
+  for (int i = 0; i < options.uniformFormats.length; i++) {
+    UniformBufferFormat? format = options.uniformFormats[i];
+    if (format != null) code += "layout(std140) uniform ub_" + bindGroupNames[i] + " {\n" + uniformMembers(format) + "};\n";
+  }
+
+  // the uniforms no block provides (values and samplers) as individual uniforms
+  for (UniformLine uniform of uniforms) {
+    if (!options.hasUniform(uniform.name)) {
+      if (!uniform.isSampler) options.debugCheckMeshUniform(uniform.name);
+      code += "uniform " + uniform.line + ";\n";
+    }
+  }
+  return code;
+}
+
+export shape ProcessedShaderGL2 {
+  data string vshader;
+  data string fshader;
+}
+
+ProcessedShaderGL2 run(JsValue device, JsValue shaderDefinition, JsValue shader) {
+  ExtractedSource vertex = extract(string(shaderDefinition.vshader), true);
+  ExtractedSource fragment = extract(string(shaderDefinition.fshader), true);
+  UniformLine[] uniforms = parseUniformLines(mergeUniforms(vertex.uniforms, fragment.uniforms), shader);
+  string code = processUniformsGL2(uniforms, shaderDefinition.processingOptions as ShaderProcessorOptions);
+
+  // the marker is present only in a stage that declared a uniform
+  return ProcessedShaderGL2{vshader: replaceMarker(vertex.src, code), fshader: replaceMarker(fragment.src, code)};
+}
+
+export class WebglShaderProcessorGLSL extends ShaderProcessorGLSL {
+  init() {
+    super();
+  }
+}
+export constructor WebglShaderProcessorGLSL;
+
+defMethod(WebglShaderProcessorGLSL as JsValue, "run", run);

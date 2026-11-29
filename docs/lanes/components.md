@@ -39,7 +39,36 @@ Round 6 evidence: `node scripts/test-upstream.mjs --lane components --build .lan
 yet (next round). Native audit, lane (47 files, 8,142 lines): jsvalue 1,526, stringCmp 62, optionals 254. The
 JsValue count grew with the four big components (public `slots`, `layers`, scroll-view entity options).
 
-Converted: 37 / 70 files (444,402 B of 1,256,235 B by the status file's byte count).
+Round 7 (30 Nov): merged `main` `9bfdb31` (upstream pin v2.24.3; no v2.24.2→v2.24.3 change touches this lane).
+The 8 `components/*/constants.js` files are the integrator's (`src/constants/components/*.lil`, converted on
+`main`), so they left this lane's status file: the lane owns 62 files. Slice D landed, 13 files, 370 KB upstream:
+- `element/component` + `system` + `element-drag-helper`. The element core is `element/element-base.lil`
+  (`ElementComponentBase`, `ElementSystemBase`), which `ElementComponent` extends, so a native ImageElement/TextElement
+  can import the base without an import cycle (the contract is the comment at the top of that file). Image and text
+  are still upstream classes built through `element/upstream-element.lil`; every `_field`/method they read keeps its
+  upstream name. The anchor/pivot/margin and screen-corner sync replaces the entity's `_sync` and allocates nothing.
+- `light/component` + `system` (int light type with an `Unknown` arm, accessors forwarding to the upstream scene
+  `Light` through a typed view), `render/component` + `system` and `model/component` + `system` (int `RenderType`/
+  `ModelType`; one shared listener per mapped-material event with a `MaterialBinding` scope instead of a closure per
+  mesh instance), `sprite/component` + `system` (int sprite type, 9-slice uniforms in preallocated Float32Arrays),
+  `script/component` + `system` (typed `ScriptEntry` bookkeeping, `enum ScriptMethod`/`Phase`, script instances stay
+  the JS edge).
+- Evidence: `node scripts/test-upstream.mjs --lane components --build .lane-out/components.mjs --also <13 files>`,
+  312 files, 4,774/4,818 passed, 44 pending, same list as upstream, 103 redirected. Differentials: element 400
+  cases / 101,897 log entries (layout setters, reparenting, screens, masks, drags), light 400 / 9,833, sprite clip
+  2,000 / 69,518 ops, all identical.
+- Known deviations (to fix): an unknown element `type`/`fitMode` string becomes group/stretch (upstream keeps the
+  raw string); a mask entity without an image gives stencil ref 0 instead of throwing; element layout setters move
+  the entity directly, not through a user-replaced `entity.setLocalPosition`; light setters compare loosely (setting
+  `affectDynamic = 1` when it is `true` returns early); a light `cookieScale` of `undefined` is treated as `null`;
+  script `_scriptsIndex` is a null-prototype record; an unknown `_scriptMethod` name does nothing; the script
+  execution-order counter renumbers at 2^31; sprite `_node` is not nulled on remove.
+- Native audit, lane (64 files, 14,280 lines): jsvalue 2,319, stringCmp 92, optionals 592. Up with the five big
+  components (extern views of upstream scene/framework objects, user option bags); this has to come down as the
+  scene/framework lanes land native classes.
+
+Converted: 50 / 62 files (814,411 B of 1,250,286 B by the status file's byte count). Left: element
+image-element + text-element, animation, collision, rigid-body, joint, particle-system (component + system each).
 
 Round 5 evidence (lane build `node scripts/build.mjs --lane components --out .lane-out/components.mjs`, see
 request 6 for why the out path is one level deep):
@@ -475,6 +504,18 @@ Stable once slice A lands. Everything here is also reachable as upstream's JS su
 - **L9. `x as T` on a `T?` is refused** ("view it as JsValue first"); there is no checked unwrap for an optional
   that upstream dereferences unconditionally (e.g. `app.xr.start(...)` throwing when `xr` is null). Workaround:
   `x as JsValue as T`, which adds a JsValue hop to the audit count.
+- **L10. `match` arms cannot be block bodies.** `match (t) { A => { f(); g(); } ... }` fails with "expected `:` after
+  record key" (the `{` parses as a record literal). Workaround: an if-chain, or one helper function per arm.
+  Cost: none. (Hit in sound, sprite, script.)
+- **L11. A module-level function binding must be declared above the class that uses it.**
+  `class C { void m() { this.on("x", onX, this); } } JsValue onX = (this C self) => {...};` is refused with
+  "cannot read before its declaration" although `m` runs later. Workaround: declare listeners first. Cost: none.
+- **L12. No `delete` on `Record<T>`, no 3-argument `splice` on `T[]`.** Both go through `as JsValue`, which adds to
+  the JsValue audit count (script component). Ask: `record.delete(key)` / `T[].splice(i, n, x)`.
+- **L13. No late-initialized non-null field.** With `field_initialization = "explicit"`, a non-null field whose
+  value needs `this` (`AssetReference(..., this, ..., this)`) is refused, and the kernel-config `--check` does not
+  report it (only the build does). Workaround: a nullable field filled once at the end of `init`; one null check
+  per access (render component).
 - **Noted, no repro needed yet:** before the `_setFrame` rewrite, a 3-parameter `clamp` helper was inlined as an
   immediately-called arrow (`((a,b)=>a>=b?b:a<=0?0:a)(v, n-1)`), which allocates per call unless V8 removes it.
 
@@ -509,3 +550,12 @@ Stable once slice A lands. Everything here is also reachable as upstream's JS su
   `process.getBuiltinModule('module').createRequire`, which works only in Node: in a browser every getter returns
   `undefined`. Replace each getter with the owning lane's native import as they land (scene's `GraphNode` is on
   `main` now).
+- Round 7 (merged `d2eea45`): the merged package failed 2,440 upstream tests until the bridges used native
+  classes. Main switched these getters (merge `main` before your next edit to them): `default-material` (render and
+  model systems call shaderlib's `getDefaultMaterial` directly), `upstreamAsset` (framework's native `Asset`),
+  `upstreamDebug` (core `Debug`), render's `upstreamGraphNode`/`upstreamMorphInstance`/`upstreamSkinInstanceCache`
+  (scene), and the scroll bridge's `GraphNode` and `ElementDragHelper`. With them the four scroll files pass, so
+  `test/redirect-hold.json` is empty. Still on `loadUpstream` (Node-only; browsers get `undefined`): `Texture`
+  (camera, element, sprite), `StandardMaterial` (element, sprite), `Light`, `SoundInstance(3d)`: all converted by
+  their owners, so switch them next. Rule of thumb: a getter whose upstream file is `converted`/`verified` in
+  `PORT_STATUS.md` must return the native class.

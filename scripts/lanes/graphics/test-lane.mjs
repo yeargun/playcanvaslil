@@ -15,6 +15,8 @@ const build = resolve(root, opt('--build') ?? '.tmp/lane-graphics/graphics.mjs')
 const statusFile = join(root, 'docs/lanes/graphics.status.json');
 const files = opt('--files')?.split(',') ?? Object.entries(JSON.parse(readFileSync(statusFile, 'utf8')).files)
   .filter(([, v]) => v.status === 'converted' || v.status === 'verified').map(([f]) => f);
+// The lane build exports core `Debug` (build-lane.sh), so its upstream module is shared from the build too.
+if (!files.includes('src/core/debug.js')) files.push('src/core/debug.js');
 const filters = argv.filter((a, i) => !a.startsWith('--') && !['--build', '--files'].includes(argv[i - 1]));
 if (!existsSync(build)) throw new Error(`missing build ${build}`);
 

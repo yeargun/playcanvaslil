@@ -49,6 +49,9 @@ function buildEngine({dev, entry, target}) {
     config = resolve(root, '.tmp', `entry-${process.pid}.toml`)
     let toml = readFileSync(resolve(root, 'lilscript.toml'), 'utf8').replace(/^public = ".*"$/m, `public = ${JSON.stringify(resolve(root, entry ?? 'src/playcanvaslil.lil'))}`)
     if (codec) toml = toml.replace(/^codecs = .*$/m, `codecs = ${JSON.stringify(codec)}`)
+    // Raw is the speed build: literals stay inline (a pooled literal is a module binding read; compiler issue 21's
+    // TDZ comes from the pool's declaration order).
+    if (codec === 'raw') toml = toml.replace(/^pool_strings = true$/m, 'pool_strings = false')
     // --no-host: an entry that doesn't reach the extended host classes (the compiler rejects unused host bindings).
     if (argv.includes('--no-host')) toml = toml.replace(/^\[host\.javascript\]\n(?:[A-Za-z]\w* = .*\n)*/m, '')
     // The test entry keeps `debug` declarations: upstream's tests run against its debug sources (warnings, asserts).

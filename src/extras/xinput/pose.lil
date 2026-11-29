@@ -1,0 +1,110 @@
+// Port of src/extras/input/pose.js: a position, Euler angles in degrees and a focus distance, with optional
+// ranges that clamp `rotate` and `move`. What an InputController produces.
+import { clamp, lerp, lerpAngle } from "../../core/math/math.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+
+const float INFINITY = 1.0 / 0.0;
+// Upstream's `math.RAD_TO_DEG` (180 / Math.PI).
+const float RAD_TO_DEG = 180.0 / 3.141592653589793;
+
+Vec3 VEC3_ZERO = (Vec3 as JsValue).ZERO as Vec3;
+Vec3 VEC3_FORWARD = (Vec3 as JsValue).FORWARD as Vec3;
+
+Vec3 tmpV1 = new Vec3(0.0, 0.0, 0.0);
+Quat rotation = new Quat(0.0, 0.0, 0.0, 1.0);
+
+Vec2 unboundedRange() {
+  return new Vec2(-INFINITY, INFINITY);
+}
+
+export class Pose {
+  Vec3 position;
+  Vec3 angles;
+  float distance;
+  Vec2 pitchRange;
+  Vec2 yawRange;
+  Vec2 xRange;
+  Vec2 yRange;
+  Vec2 zRange;
+
+  init(Vec3 position = VEC3_ZERO, Vec3 angles = VEC3_ZERO, float distance = 0.0) {
+    this.position = new Vec3(0.0, 0.0, 0.0);
+    this.angles = new Vec3(0.0, 0.0, 0.0);
+    this.distance = 0.0;
+    this.pitchRange = unboundedRange();
+    this.yawRange = unboundedRange();
+    this.xRange = unboundedRange();
+    this.yRange = unboundedRange();
+    this.zRange = unboundedRange();
+    this.set(position, angles, distance);
+  }
+
+  Pose copy(Pose other) {
+    return this.set(other.position, other.angles, other.distance);
+  }
+
+  Pose clone() {
+    return new Pose(this.position.clone() as Vec3, this.angles.clone() as Vec3, this.distance);
+  }
+
+  bool equalsApprox(Pose other, float epsilon = 1e-6) {
+    return this.position.equalsApprox(other.position, epsilon) &&
+      this.angles.equalsApprox(other.angles, epsilon) &&
+      (this.distance - other.distance).abs() < epsilon;
+  }
+
+  Pose lerp(Pose lhs, Pose rhs, float alpha1, float alpha2 = alpha1, float alpha3 = alpha1) {
+    this.position.lerp(lhs.position, rhs.position, alpha1);
+    this.angles.x = lerpAngle(lhs.angles.x, rhs.angles.x, alpha2) % 360.0;
+    this.angles.y = lerpAngle(lhs.angles.y, rhs.angles.y, alpha2) % 360.0;
+    this.angles.z = lerpAngle(lhs.angles.z, rhs.angles.z, alpha2) % 360.0;
+    this.distance = lerp(lhs.distance, rhs.distance, alpha3);
+    return this;
+  }
+
+  Pose move(Vec3 offset) {
+    this.position.add(offset);
+    this.position.x = clamp(this.position.x, this.xRange.x, this.xRange.y);
+    this.position.y = clamp(this.position.y, this.yRange.x, this.yRange.y);
+    this.position.z = clamp(this.position.z, this.zRange.x, this.zRange.y);
+    return this;
+  }
+
+  Pose rotate(Vec3 euler) {
+    this.angles.add(euler);
+    this.angles.x %= 360.0;
+    this.angles.y %= 360.0;
+    this.angles.z %= 360.0;
+    this.angles.x = clamp(this.angles.x, this.pitchRange.x, this.pitchRange.y);
+    this.angles.y = clamp(this.angles.y, this.yawRange.x, this.yawRange.y);
+    return this;
+  }
+
+  Pose set(Vec3 position, Vec3 angles, float distance) {
+    this.position.copy(position);
+    this.angles.copy(angles);
+    this.distance = distance;
+    return this;
+  }
+
+  Pose look(Vec3 from, Vec3 to) {
+    this.position.copy(from);
+    this.distance = from.distance(to);
+    Vec3 dir = tmpV1.sub2(to, from).normalize();
+    float elev = (-dir.y).atan2((dir.x * dir.x + dir.z * dir.z).sqrt()) * RAD_TO_DEG;
+    float azim = (-dir.x).atan2(-dir.z) * RAD_TO_DEG;
+    this.angles.set(-elev, azim, 0.0);
+    return this;
+  }
+
+  // The position plus the forward vector of `angles` scaled by `distance`; into `out`, or a new Vec3.
+  Vec3 getFocus(Vec3? out) {
+    return rotation.setFromEulerAngles(this.angles as JsValue, 0.0, 0.0)
+      .transformVector(VEC3_FORWARD, out)
+      .mulScalar(this.distance)
+      .add(this.position);
+  }
+}
+export constructor Pose;

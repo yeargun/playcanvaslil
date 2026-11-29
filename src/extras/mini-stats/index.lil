@@ -1,0 +1,11 @@
+// Barrel of src/extras/mini-stats/. Only MiniStats is public (upstream index.js); CpuTimer, Graph and StatsTimer are
+// internals the upstream mini-stats suite imports from their redirected modules, so they are published too.
+import { CpuTimer } from "./cpu-timer.lil";
+import { StatsTimer } from "./stats-timer.lil";
+import { Graph } from "./graph.lil";
+import { MiniStats } from "./mini-stats.lil";
+export { MiniStats, CpuTimer, Graph, StatsTimer };
+export constructor MiniStats;
+export constructor CpuTimer;
+export constructor Graph;
+export constructor StatsTimer;

@@ -1,0 +1,119 @@
+// Port of src/platform/graphics/frame-pass.js (playcanvas v2.24.3).
+// FramePass is subclassed in JavaScript (engine and user passes), and tests patch its hooks on the instance, so
+// render calls the overridable hooks (before, execute, after, log) and the enable callbacks through the
+// JavaScript object (compiler issue 9: `virtual` calls do not reach JavaScript overrides).
+import { defAccessor } from "../host.lil";
+import { Debug, DebugHelper, debugTrace } from "../core/debug.lil";
+import { Tracing } from "../core/tracing.lil";
+import { TRACEID_RENDER_PASS, TRACEID_RENDER_PASS_DETAIL } from "../constants/core.lil";
+
+// Every pass's `log` traces only while one of these channels is on, so the frame calls it only then.
+export bool tracingRenderPasses() {
+  JsValue tracing = Tracing as JsValue;
+  return tracing.get(TRACEID_RENDER_PASS).truthy() || tracing.get(TRACEID_RENDER_PASS_DETAIL).truthy();
+}
+
+// Reports a failed assertion through the public `Debug`, which tests stub; the message is built only on failure.
+export void assertFailed(string message, JsValue context = undefined) {
+  (Debug as JsValue).assert(false, message, context);
+}
+
+// The `name` getter: the class name until a name is set.
+export string passName(FramePass pass) {
+  if (pass._name == "") {
+    pass._name = (pass as JsValue).constructor.name as string;
+  }
+  return pass._name;
+}
+
+// String#padEnd with spaces, for the trace lines.
+export string padEnd(string text, int width) {
+  string padded = text;
+  while (padded.length < width) padded += " ";
+  return padded;
+}
+
+export sealed class FramePass {
+  string _name = "";
+  JsValue device;
+  bool _enabled = true;
+  // set by the frame graph when it merges the pass with the previous / the next one into one GPU render pass
+  bool _skipStart = false;
+  bool _skipEnd = false;
+  bool executeEnabled = true;
+  bool perView = true;
+  FramePass[] internalBeforePasses = [];
+  FramePass[] beforePasses = [];
+  FramePass[] afterPasses = [];
+  JsValue onBefore = null;
+  JsValue onAfter = null;
+
+  init(JsValue graphicsDevice) {
+    if (!graphicsDevice.truthy()) {
+      (Debug as JsValue).assert(graphicsDevice);
+    }
+    this.device = graphicsDevice;
+  }
+
+  void onEnable() {}
+
+  void onDisable() {}
+
+  virtual void frameUpdate() {}
+
+  void before() {}
+
+  virtual void execute() {}
+
+  void after() {}
+
+  virtual void destroy() {
+    this.onBefore = null;
+    this.onAfter = null;
+    (DebugHelper as JsValue).setDestroyed(this as JsValue);
+  }
+
+  virtual void render() {
+    if (this._enabled) {
+      JsValue self = this as JsValue;
+      JsValue device = this.device;
+      if (tracingRenderPasses()) {
+        self.log(device, device.renderPassIndex);
+      }
+
+      self.before();
+      if (this.onBefore != null) self.onBefore(self);
+      if (this.executeEnabled) {
+        self.execute();
+      }
+      self.after();
+      if (this.onAfter != null) self.onAfter(self);
+      device.renderPassIndex = (device.renderPassIndex as int) + 1;
+    }
+  }
+
+  virtual void log(JsValue device, int index = 0) {
+    if ((Tracing as JsValue).get(TRACEID_RENDER_PASS).truthy()) {
+      debugTrace(TRACEID_RENDER_PASS, padEnd("" + index, 2) + ": " + padEnd(passName(this), 20) +
+        (if (this.executeEnabled) { "" } else { " DISABLED " }));
+    }
+  }
+}
+export constructor FramePass;
+
+JsValue framePassProto = (FramePass as JsValue).prototype;
+defAccessor(framePassProto, "name",
+  (this FramePass self) => passName(self),
+  (this FramePass self, string value) => { self._name = value; });
+defAccessor(framePassProto, "enabled",
+  (this FramePass self) => self._enabled,
+  (this FramePass self, bool value) => {
+    if (self._enabled != value) {
+      self._enabled = value;
+      if (value) {
+        (self as JsValue).onEnable();
+      } else {
+        (self as JsValue).onDisable();
+      }
+    }
+  });

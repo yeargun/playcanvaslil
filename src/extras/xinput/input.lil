@@ -1,0 +1,200 @@
+// Port of src/extras/input/input.js: the frame/source/consumer/controller base classes of the input system.
+// `InputDelta._value` stays a plain number array and `InputFrame.deltas` a plain object keyed by name, since
+// sources, controllers and applications (JavaScript subclasses included) read both directly.
+import { Array } from "../../host.lil";
+import { EventHandler } from "../../core/event-handler.lil";
+import { Pose } from "./pose.lil";
+
+// Upstream's `x || 0` on a number: NaN and -0 read as 0.
+float orZero(float x) {
+  return if (x != x || x == 0.0) { 0.0 } else { x };
+}
+
+// `a[i] || 0` where `a` may be shorter than the delta (a missing entry reads as 0).
+float entryOrZero(float[] a, int i) {
+  return if (i < a.length) { orZero(a[i]) } else { 0.0 };
+}
+
+export class InputDelta {
+  float[] _value;
+
+  // `arg` is the size of the delta or an array of initial values (copied).
+  init(JsValue arg) {
+    // `Array.isArray` resolves to the builtin array type (scene lane issue); the bracket read reaches the host value.
+    if (bool(Array["isArray"](arg))) {
+      this._value = arg.slice() as float[];
+    } else {
+      // `arg - 0` is upstream's `+arg` (ToNumber).
+      this._value = new Array(arg - 0).fill(0) as float[];
+    }
+  }
+
+  InputDelta add(InputDelta other) {
+    float[] value = this._value;
+    for (int i = 0; i < value.length; i++) {
+      value[i] += entryOrZero(other._value, i);
+    }
+    return this;
+  }
+
+  InputDelta append(float[] offsets) {
+    float[] value = this._value;
+    for (int i = 0; i < value.length; i++) {
+      value[i] += entryOrZero(offsets, i);
+    }
+    return this;
+  }
+
+  InputDelta copy(InputDelta other) {
+    float[] value = this._value;
+    for (int i = 0; i < value.length; i++) {
+      value[i] = entryOrZero(other._value, i);
+    }
+    return this;
+  }
+
+  float length() {
+    float sum = 0.0;
+    float[] value = this._value;
+    for (int i = 0; i < value.length; i++) {
+      sum += value[i] * value[i];
+    }
+    return sum.sqrt();
+  }
+
+  // The accumulated values (a new array); the delta is reset to zero.
+  float[] read() {
+    float[] value = this._value.slice();
+    this._value.fill(0.0);
+    return value;
+  }
+}
+export constructor InputDelta;
+
+// Internal allocation-free `append([a, b, c])` for this lane's sources: entries past the delta's length are
+// ignored, missing ones add 0, exactly as `append` does with a shorter array.
+export InputDelta appendDelta(InputDelta delta, float a, float b = 0.0, float c = 0.0) {
+  float[] value = delta._value;
+  for (int i = 0; i < value.length; i++) {
+    float offset = 0.0;
+    if (i == 0) {
+      offset = a;
+    } else if (i == 1) {
+      offset = b;
+    } else if (i == 2) {
+      offset = c;
+    }
+    value[i] += orZero(offset);
+  }
+  return delta;
+}
+
+export sealed class InputFrame {
+  // `{ [name]: InputDelta }`, the keys and lengths fixed by the constructor's data.
+  JsValue deltas;
+
+  // `data` is `{ [name]: number | number[] }`.
+  init(JsValue data) {
+    this.deltas = object {};
+    for (string name in data) {
+      this.deltas[name] = new InputDelta(data[name]);
+    }
+  }
+
+  // `{ [name]: number[] }`: every delta's value; the deltas are reset to zero.
+  virtual JsValue read() {
+    JsValue frame = object {};
+    for (string name in this.deltas) {
+      frame[name] = this.deltas[name].read();
+    }
+    return frame;
+  }
+}
+export constructor InputFrame;
+
+// `args[i]`, or undefined past the end (upstream spreads the rest arguments into EventHandler.fire).
+JsValue argAt(JsValue[] args, int i) {
+  return if (i < args.length) { args[i] } else { undefined };
+}
+
+export sealed class InputSource extends InputFrame {
+  // The attached HTMLElement, or null.
+  JsValue _element = null;
+  EventHandler _events;
+
+  // Upstream has no constructor (length 0); the data is InputFrame's.
+  init(JsValue data = undefined) {
+    super(data);
+    this._events = new EventHandler();
+  }
+
+  void on(JsValue event, JsValue callback) {
+    this._events.on(event, callback);
+  }
+
+  void off(JsValue event, JsValue callback) {
+    this._events.off(event, callback, undefined);
+  }
+
+  void fire(JsValue event, JsValue... args) {
+    this._events.fire(event, argAt(args, 0), argAt(args, 1), argAt(args, 2), argAt(args, 3),
+      argAt(args, 4), argAt(args, 5), argAt(args, 6), argAt(args, 7));
+  }
+
+  virtual void attach(JsValue element) {
+    if (bool(this._element)) {
+      (this as JsValue).detach();
+    }
+    this._element = element;
+  }
+
+  virtual void detach() {
+    if (!bool(this._element)) {
+      return;
+    }
+    this._element = null;
+    (this as JsValue).read();
+  }
+
+  virtual void destroy() {
+    (this as JsValue).detach();
+    this._events.off(undefined, undefined, undefined);
+  }
+}
+export constructor InputSource;
+
+export sealed class InputConsumer {
+  init() {}
+
+  // Discards the frame by default. The result is JsValue so that InputController can return its Pose (an override
+  // keeps the result type); a consumer returns undefined, as upstream.
+  virtual JsValue update(InputFrame frame, float dt) {
+    (frame as JsValue).read();
+    return undefined;
+  }
+}
+export constructor InputConsumer;
+
+export sealed class InputController extends InputConsumer {
+  Pose _pose;
+
+  init() {
+    super();
+    this._pose = new Pose();
+  }
+
+  virtual void attach(Pose pose, bool smooth = true) {}
+
+  virtual void detach() {}
+
+  // Returns the controller's Pose.
+  override JsValue update(InputFrame frame, float dt) {
+    super.update(frame, dt);
+    return this._pose as JsValue;
+  }
+
+  virtual void destroy() {
+    (this as JsValue).detach();
+  }
+}
+export constructor InputController;

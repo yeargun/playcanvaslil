@@ -1,0 +1,12 @@
+// Test-only entry for xinput-diff.mjs: the internal names of src/extras/xinput (not in the package) and the lane's
+// core math classes, so the differential test can drive them. Built by the test into .tmp/lanes/xinput-internal/.
+import { damp } from "../../../src/extras/xinput/math.lil";
+import { isTouchPointer, MovementState } from "../../../src/extras/xinput/utils.lil";
+import { VirtualJoystick } from "../../../src/extras/xinput/virtual-joystick.lil";
+import { appendDelta, InputDelta } from "../../../src/extras/xinput/input.lil";
+import { Vec3 } from "../../../src/core/math/vec3.lil";
+export { damp, isTouchPointer, MovementState, VirtualJoystick, appendDelta, InputDelta, Vec3 };
+export constructor MovementState;
+export constructor VirtualJoystick;
+export constructor InputDelta;
+export constructor Vec3;

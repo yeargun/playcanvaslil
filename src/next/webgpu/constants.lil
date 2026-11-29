@@ -1,0 +1,34 @@
+// Port of src/platform/graphics/webgpu/constants.js (playcanvas v2.24.3).
+// The GPUTextureFormat of each PixelFormat, indexed by its int. An empty string marks a format WebGPU does not
+// support (upstream leaves 57-60 as holes; they read as "" here).
+export const string[] gpuTextureFormats = [
+  // 0-9: A8, L8, LA8, RGB565, RGBA5551, RGBA4, RGB8, RGBA8, DXT1, DXT3
+  "", "", "", "", "", "", "rgba8unorm", "rgba8unorm", "bc1-rgba-unorm", "bc2-rgba-unorm",
+  // 10-19: DXT5, RGB16F, RGBA16F, RGB32F, RGBA32F, R32F, DEPTH, DEPTHSTENCIL, 111110F, SRGB8
+  "bc3-rgba-unorm", "", "rgba16float", "", "rgba32float", "r32float", "depth32float", "depth24plus-stencil8",
+  "rg11b10ufloat", "",
+  // 20-29: SRGBA8, ETC1, ETC2_RGB, ETC2_RGBA, PVRTC (4), ASTC_4x4, ATC_RGB
+  "rgba8unorm-srgb", "", "etc2-rgb8unorm", "etc2-rgba8unorm", "", "", "", "", "astc-4x4-unorm", "",
+  // 30-39: ATC_RGBA, BGRA8, R8I, R8U, R16I, R16U, R32I, R32U, RG8I, RG8U
+  "", "bgra8unorm", "r8sint", "r8uint", "r16sint", "r16uint", "r32sint", "r32uint", "rg8sint", "rg8uint",
+  // 40-49: RG16I, RG16U, RG32I, RG32U, RGBA8I, RGBA8U, RGBA16I, RGBA16U, RGBA32I, RGBA32U
+  "rg16sint", "rg16uint", "rg32sint", "rg32uint", "rgba8sint", "rgba8uint", "rgba16sint", "rgba16uint",
+  "rgba32sint", "rgba32uint",
+  // 50-59: R16F, RG16F, R8, RG8, DXT1_SRGB, DXT3_SRGBA, DXT5_SRGBA, (57-60 unused)
+  "r16float", "rg16float", "r8unorm", "rg8unorm", "bc1-rgba-unorm-srgb", "bc2-rgba-unorm-srgb",
+  "bc3-rgba-unorm-srgb", "", "", "",
+  // 60-69: (unused), ETC2_SRGB, ETC2_SRGBA, ASTC_4x4_SRGB, SBGRA8, BC6F, BC6UF, BC7, BC7_SRGBA, DEPTH16
+  "", "etc2-rgb8unorm-srgb", "etc2-rgba8unorm-srgb", "astc-4x4-unorm-srgb", "bgra8unorm-srgb", "bc6h-rgb-float",
+  "bc6h-rgb-ufloat", "bc7-rgba-unorm", "bc7-rgba-unorm-srgb", "depth16unorm",
+  // 70-75: RG32F, RGB9E5, RG8S, RGBA8S, RGB10A2, RGB10A2U
+  "rg32float", "rgb9e5ufloat", "rg8snorm", "rgba8snorm", "rgb10a2unorm", "rgb10a2uint"
+];
+
+// The PixelFormat whose GPU format is `name`, or -1. The last match wins, as upstream's `indexOf` over a table
+// whose duplicates (rgba8unorm for RGB8 and RGBA8) never reach a storage texture.
+export int pixelFormatOfGpuFormat(string name) {
+  for (int i = gpuTextureFormats.length - 1; i >= 0; i--) {
+    if (gpuTextureFormats[i] == name) return i;
+  }
+  return -1;
+}

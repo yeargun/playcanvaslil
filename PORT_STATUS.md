@@ -11,21 +11,21 @@ Statuses: `todo` (upstream JS), `converted` (LilScript, upstream tests redirecte
 
 | Phase | verified (files / bytes) | converted | todo | total |
 | --- | ---: | ---: | ---: | ---: |
-| 1 | 17 / 136,628 | 299 / 2,470,868 | 868 / 5,449,247 | 1184 / 8,056,743 |
+| 1 | 40 / 500,802 | 407 / 3,125,280 | 737 / 4,430,661 | 1184 / 8,056,743 |
 | 2 | 0 / 0 | 0 / 0 | 30 / 382,338 | 30 / 382,338 |
 | 3 | 0 / 0 | 30 / 234,610 | 147 / 1,024,003 | 177 / 1,258,613 |
-| total | 17 / 136,628 | 329 / 2,705,478 | 1045 / 6,855,588 | 1391 / 9,697,694 |
+| total | 40 / 500,802 | 437 / 3,359,890 | 914 / 5,837,002 | 1391 / 9,697,694 |
 
 Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<lane>.status.json` on `main`):
 
 | Lane | verified | converted | todo | total |
 | --- | ---: | ---: | ---: | ---: |
-| graphics | 0 / 0 | 73 / 499,346 | 23 / 446,610 | 96 / 945,956 |
-| shaderlib | 17 / 136,628 | 16 / 258,902 | 531 / 948,040 | 564 / 1,343,570 |
+| graphics | 0 / 0 | 89 / 730,119 | 7 / 215,837 | 96 / 945,956 |
+| shaderlib | 33 / 395,530 | 0 / 0 | 531 / 948,040 | 564 / 1,343,570 |
 | scene | 0 / 0 | 49 / 400,879 | 54 / 828,614 | 103 / 1,229,493 |
-| components | 0 / 0 | 37 / 444,402 | 25 / 805,884 | 62 / 1,250,286 |
-| framework | 0 / 0 | 32 / 152,707 | 131 / 1,075,786 | 163 / 1,228,493 |
-| extras | 0 / 0 | 14 / 170,430 | 206 / 1,545,093 | 220 / 1,715,523 |
+| components | 0 / 0 | 50 / 814,411 | 12 / 435,875 | 62 / 1,250,286 |
+| framework | 0 / 0 | 35 / 199,607 | 128 / 1,028,886 | 163 / 1,228,493 |
+| extras | 7 / 105,272 | 106 / 436,062 | 107 / 1,174,189 | 220 / 1,715,523 |
 | next | 0 / 0 | 28 / 228,281 | 74 / 1,180,286 | 102 / 1,408,567 |
 | integrator | 0 / 0 | 80 / 550,531 | 1 / 25,275 | 81 / 575,806 |
 
@@ -90,124 +90,124 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/deprecated/deprecated.js` | 1 | 14,970 | todo |  | extras |
 | `src/extras/effects/auto-exposure/auto-exposure-effect.js` | 1 | 15,100 | todo |  | extras |
 | `src/extras/effects/auto-exposure/auto-exposure-metering.js` | 1 | 1,518 | todo |  | extras |
-| `src/extras/effects/auto-exposure/glsl/compose-ps.js` | 1 | 2,130 | todo |  | extras |
-| `src/extras/effects/auto-exposure/glsl/histogram-ps.js` | 1 | 1,688 | todo |  | extras |
-| `src/extras/effects/auto-exposure/glsl/meter-ps.js` | 1 | 2,265 | todo |  | extras |
-| `src/extras/effects/auto-exposure/glsl/sum-ps.js` | 1 | 491 | todo |  | extras |
+| `src/extras/effects/auto-exposure/glsl/compose-ps.js` | 1 | 2,130 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/auto-exposure/glsl/histogram-ps.js` | 1 | 1,688 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/auto-exposure/glsl/meter-ps.js` | 1 | 2,265 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/auto-exposure/glsl/sum-ps.js` | 1 | 491 | converted | test/lanes/extras/chunks-diff.mjs | extras |
 | `src/extras/effects/auto-exposure/passes/frame-pass-luminance-histogram.js` | 1 | 9,229 | todo |  | extras |
 | `src/extras/effects/auto-exposure/passes/render-pass-histogram-step.js` | 1 | 3,076 | todo |  | extras |
-| `src/extras/effects/auto-exposure/wgsl/compose-ps.js` | 1 | 2,282 | todo |  | extras |
-| `src/extras/effects/auto-exposure/wgsl/histogram-ps.js` | 1 | 1,798 | todo |  | extras |
-| `src/extras/effects/auto-exposure/wgsl/meter-ps.js` | 1 | 2,489 | todo |  | extras |
-| `src/extras/effects/auto-exposure/wgsl/sum-ps.js` | 1 | 603 | todo |  | extras |
+| `src/extras/effects/auto-exposure/wgsl/compose-ps.js` | 1 | 2,282 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/auto-exposure/wgsl/histogram-ps.js` | 1 | 1,798 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/auto-exposure/wgsl/meter-ps.js` | 1 | 2,489 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/auto-exposure/wgsl/sum-ps.js` | 1 | 603 | converted | test/lanes/extras/chunks-diff.mjs | extras |
 | `src/extras/effects/bloom/bloom-effect.js` | 1 | 6,124 | todo |  | extras |
-| `src/extras/effects/bloom/glsl/compose-ps.js` | 1 | 458 | todo |  | extras |
+| `src/extras/effects/bloom/glsl/compose-ps.js` | 1 | 458 | converted | test/lanes/extras/chunks-diff.mjs | extras |
 | `src/extras/effects/bloom/passes/frame-pass-bloom.js` | 1 | 8,142 | todo |  | extras |
-| `src/extras/effects/bloom/wgsl/compose-ps.js` | 1 | 574 | todo |  | extras |
+| `src/extras/effects/bloom/wgsl/compose-ps.js` | 1 | 574 | converted | test/lanes/extras/chunks-diff.mjs | extras |
 | `src/extras/effects/cas/cas-effect.js` | 1 | 2,230 | todo |  | extras |
-| `src/extras/effects/cas/glsl/compose-ps.js` | 1 | 1,947 | todo |  | extras |
-| `src/extras/effects/cas/wgsl/compose-ps.js` | 1 | 2,226 | todo |  | extras |
+| `src/extras/effects/cas/glsl/compose-ps.js` | 1 | 1,947 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/cas/wgsl/compose-ps.js` | 1 | 2,226 | converted | test/lanes/extras/chunks-diff.mjs | extras |
 | `src/extras/effects/color-enhance/color-enhance-effect.js` | 1 | 3,169 | todo |  | extras |
-| `src/extras/effects/color-enhance/glsl/compose-ps.js` | 1 | 3,249 | todo |  | extras |
-| `src/extras/effects/color-enhance/wgsl/compose-ps.js` | 1 | 3,384 | todo |  | extras |
+| `src/extras/effects/color-enhance/glsl/compose-ps.js` | 1 | 3,249 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/color-enhance/wgsl/compose-ps.js` | 1 | 3,384 | converted | test/lanes/extras/chunks-diff.mjs | extras |
 | `src/extras/effects/color-lut/color-lut-effect.js` | 1 | 5,434 | todo |  | extras |
-| `src/extras/effects/color-lut/glsl/compose-ps.js` | 1 | 3,876 | todo |  | extras |
-| `src/extras/effects/color-lut/wgsl/compose-ps.js` | 1 | 4,217 | todo |  | extras |
+| `src/extras/effects/color-lut/glsl/compose-ps.js` | 1 | 3,876 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/color-lut/wgsl/compose-ps.js` | 1 | 4,217 | converted | test/lanes/extras/chunks-diff.mjs | extras |
 | `src/extras/effects/dof/dof-effect.js` | 1 | 5,144 | todo |  | extras |
-| `src/extras/effects/dof/glsl/blur-ps.js` | 1 | 2,218 | todo |  | extras |
-| `src/extras/effects/dof/glsl/coc-ps.js` | 1 | 773 | todo |  | extras |
-| `src/extras/effects/dof/glsl/compose-ps.js` | 1 | 1,939 | todo |  | extras |
+| `src/extras/effects/dof/glsl/blur-ps.js` | 1 | 2,218 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/dof/glsl/coc-ps.js` | 1 | 773 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/dof/glsl/compose-ps.js` | 1 | 1,939 | converted | test/lanes/extras/chunks-diff.mjs | extras |
 | `src/extras/effects/dof/passes/frame-pass-dof.js` | 1 | 7,638 | todo |  | extras |
 | `src/extras/effects/dof/passes/render-pass-coc.js` | 1 | 2,427 | todo |  | extras |
 | `src/extras/effects/dof/passes/render-pass-dof-blur.js` | 1 | 5,017 | todo |  | extras |
-| `src/extras/effects/dof/wgsl/blur-ps.js` | 1 | 2,609 | todo |  | extras |
-| `src/extras/effects/dof/wgsl/coc-ps.js` | 1 | 843 | todo |  | extras |
-| `src/extras/effects/dof/wgsl/compose-ps.js` | 1 | 2,194 | todo |  | extras |
+| `src/extras/effects/dof/wgsl/blur-ps.js` | 1 | 2,609 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/dof/wgsl/coc-ps.js` | 1 | 843 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/dof/wgsl/compose-ps.js` | 1 | 2,194 | converted | test/lanes/extras/chunks-diff.mjs | extras |
 | `src/extras/effects/dynamic-sky/dynamic-sky-effect.js` | 1 | 78,438 | todo |  | extras |
 | `src/extras/effects/dynamic-sky/dynamic-sky-noise.js` | 1 | 17,644 | todo |  | extras |
-| `src/extras/effects/dynamic-sky/glsl/atmosphere-ps.js` | 1 | 7,639 | todo |  | extras |
-| `src/extras/effects/dynamic-sky/glsl/bake-ps.js` | 1 | 1,982 | todo |  | extras |
-| `src/extras/effects/dynamic-sky/glsl/cloud-buffer-ps.js` | 1 | 1,696 | todo |  | extras |
-| `src/extras/effects/dynamic-sky/glsl/clouds-ps.js` | 1 | 15,986 | todo |  | extras |
-| `src/extras/effects/dynamic-sky/glsl/haze-fog-ps.js` | 1 | 1,243 | todo |  | extras |
-| `src/extras/effects/dynamic-sky/glsl/haze-ps.js` | 1 | 2,119 | todo |  | extras |
-| `src/extras/effects/dynamic-sky/glsl/lighting-blend-ps.js` | 1 | 913 | todo |  | extras |
-| `src/extras/effects/dynamic-sky/glsl/sky-ps.js` | 1 | 4,469 | todo |  | extras |
+| `src/extras/effects/dynamic-sky/glsl/atmosphere-ps.js` | 1 | 7,639 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/dynamic-sky/glsl/bake-ps.js` | 1 | 1,982 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/dynamic-sky/glsl/cloud-buffer-ps.js` | 1 | 1,696 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/dynamic-sky/glsl/clouds-ps.js` | 1 | 15,986 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/dynamic-sky/glsl/haze-fog-ps.js` | 1 | 1,243 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/dynamic-sky/glsl/haze-ps.js` | 1 | 2,119 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/dynamic-sky/glsl/lighting-blend-ps.js` | 1 | 913 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/dynamic-sky/glsl/sky-ps.js` | 1 | 4,469 | converted | test/lanes/extras/chunks-diff.mjs | extras |
 | `src/extras/effects/dynamic-sky/passes/frame-pass-dynamic-sky-lighting.js` | 1 | 903 | todo |  | extras |
 | `src/extras/effects/dynamic-sky/passes/render-pass-dynamic-sky-clouds.js` | 1 | 1,011 | todo |  | extras |
-| `src/extras/effects/dynamic-sky/wgsl/atmosphere-ps.js` | 1 | 5,580 | todo |  | extras |
-| `src/extras/effects/dynamic-sky/wgsl/bake-ps.js` | 1 | 1,698 | todo |  | extras |
-| `src/extras/effects/dynamic-sky/wgsl/cloud-buffer-ps.js` | 1 | 1,256 | todo |  | extras |
-| `src/extras/effects/dynamic-sky/wgsl/clouds-ps.js` | 1 | 11,426 | todo |  | extras |
-| `src/extras/effects/dynamic-sky/wgsl/haze-fog-ps.js` | 1 | 1,303 | todo |  | extras |
-| `src/extras/effects/dynamic-sky/wgsl/haze-ps.js` | 1 | 2,253 | todo |  | extras |
-| `src/extras/effects/dynamic-sky/wgsl/lighting-blend-ps.js` | 1 | 753 | todo |  | extras |
-| `src/extras/effects/dynamic-sky/wgsl/sky-ps.js` | 1 | 3,487 | todo |  | extras |
+| `src/extras/effects/dynamic-sky/wgsl/atmosphere-ps.js` | 1 | 5,580 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/dynamic-sky/wgsl/bake-ps.js` | 1 | 1,698 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/dynamic-sky/wgsl/cloud-buffer-ps.js` | 1 | 1,256 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/dynamic-sky/wgsl/clouds-ps.js` | 1 | 11,426 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/dynamic-sky/wgsl/haze-fog-ps.js` | 1 | 1,303 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/dynamic-sky/wgsl/haze-ps.js` | 1 | 2,253 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/dynamic-sky/wgsl/lighting-blend-ps.js` | 1 | 753 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/dynamic-sky/wgsl/sky-ps.js` | 1 | 3,487 | converted | test/lanes/extras/chunks-diff.mjs | extras |
 | `src/extras/effects/fringing/fringing-effect.js` | 1 | 1,756 | todo |  | extras |
-| `src/extras/effects/fringing/glsl/compose-ps.js` | 1 | 433 | todo |  | extras |
-| `src/extras/effects/fringing/wgsl/compose-ps.js` | 1 | 538 | todo |  | extras |
-| `src/extras/effects/grading/glsl/compose-ps.js` | 1 | 1,078 | todo |  | extras |
+| `src/extras/effects/fringing/glsl/compose-ps.js` | 1 | 433 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/fringing/wgsl/compose-ps.js` | 1 | 538 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/grading/glsl/compose-ps.js` | 1 | 1,078 | converted | test/lanes/extras/chunks-diff.mjs | extras |
 | `src/extras/effects/grading/grading-effect.js` | 1 | 4,921 | todo |  | extras |
-| `src/extras/effects/grading/wgsl/compose-ps.js` | 1 | 1,257 | todo |  | extras |
-| `src/extras/effects/lens-flare/glsl/compose-ps.js` | 1 | 489 | todo |  | extras |
-| `src/extras/effects/lens-flare/glsl/occlusion-ps.js` | 1 | 2,313 | todo |  | extras |
-| `src/extras/effects/lens-flare/glsl/shape-ps.js` | 1 | 503 | todo |  | extras |
-| `src/extras/effects/lens-flare/glsl/sprite-ps.js` | 1 | 636 | todo |  | extras |
-| `src/extras/effects/lens-flare/glsl/sprite-vs.js` | 1 | 2,574 | todo |  | extras |
+| `src/extras/effects/grading/wgsl/compose-ps.js` | 1 | 1,257 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/lens-flare/glsl/compose-ps.js` | 1 | 489 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/lens-flare/glsl/occlusion-ps.js` | 1 | 2,313 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/lens-flare/glsl/shape-ps.js` | 1 | 503 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/lens-flare/glsl/sprite-ps.js` | 1 | 636 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/lens-flare/glsl/sprite-vs.js` | 1 | 2,574 | converted | test/lanes/extras/chunks-diff.mjs | extras |
 | `src/extras/effects/lens-flare/lens-flare-effect.js` | 1 | 20,330 | todo |  | extras |
 | `src/extras/effects/lens-flare/lens-flare-shapes.js` | 1 | 8,248 | todo |  | extras |
 | `src/extras/effects/lens-flare/lens-flare.js` | 1 | 8,526 | todo |  | extras |
 | `src/extras/effects/lens-flare/passes/frame-pass-lens-flare.js` | 1 | 7,710 | todo |  | extras |
 | `src/extras/effects/lens-flare/passes/render-pass-lens-flare-occlusion.js` | 1 | 3,393 | todo |  | extras |
 | `src/extras/effects/lens-flare/passes/render-pass-lens-flare-sprites.js` | 1 | 3,809 | todo |  | extras |
-| `src/extras/effects/lens-flare/wgsl/compose-ps.js` | 1 | 605 | todo |  | extras |
-| `src/extras/effects/lens-flare/wgsl/occlusion-ps.js` | 1 | 2,455 | todo |  | extras |
-| `src/extras/effects/lens-flare/wgsl/shape-ps.js` | 1 | 712 | todo |  | extras |
-| `src/extras/effects/lens-flare/wgsl/sprite-ps.js` | 1 | 831 | todo |  | extras |
-| `src/extras/effects/lens-flare/wgsl/sprite-vs.js` | 1 | 2,766 | todo |  | extras |
-| `src/extras/effects/smaa/glsl/blend-ps.js` | 1 | 3,180 | todo |  | extras |
-| `src/extras/effects/smaa/glsl/compose-ps.js` | 1 | 1,033 | todo |  | extras |
-| `src/extras/effects/smaa/glsl/edge-ps.js` | 1 | 2,860 | todo |  | extras |
-| `src/extras/effects/smaa/glsl/weights-ps.js` | 1 | 12,435 | todo |  | extras |
+| `src/extras/effects/lens-flare/wgsl/compose-ps.js` | 1 | 605 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/lens-flare/wgsl/occlusion-ps.js` | 1 | 2,455 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/lens-flare/wgsl/shape-ps.js` | 1 | 712 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/lens-flare/wgsl/sprite-ps.js` | 1 | 831 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/lens-flare/wgsl/sprite-vs.js` | 1 | 2,766 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/smaa/glsl/blend-ps.js` | 1 | 3,180 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/smaa/glsl/compose-ps.js` | 1 | 1,033 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/smaa/glsl/edge-ps.js` | 1 | 2,860 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/smaa/glsl/weights-ps.js` | 1 | 12,435 | converted | test/lanes/extras/chunks-diff.mjs | extras |
 | `src/extras/effects/smaa/passes/frame-pass-smaa.js` | 1 | 8,770 | todo |  | extras |
 | `src/extras/effects/smaa/passes/render-pass-smaa.js` | 1 | 2,617 | todo |  | extras |
 | `src/extras/effects/smaa/smaa-effect.js` | 1 | 6,392 | todo |  | extras |
 | `src/extras/effects/smaa/smaa-lookup.js` | 1 | 11,881 | todo |  | extras |
-| `src/extras/effects/smaa/wgsl/blend-ps.js` | 1 | 3,678 | todo |  | extras |
-| `src/extras/effects/smaa/wgsl/compose-ps.js` | 1 | 1,228 | todo |  | extras |
-| `src/extras/effects/smaa/wgsl/edge-ps.js` | 1 | 3,119 | todo |  | extras |
-| `src/extras/effects/smaa/wgsl/weights-ps.js` | 1 | 13,761 | todo |  | extras |
-| `src/extras/effects/ssao/glsl/compose-ps.js` | 1 | 722 | todo |  | extras |
-| `src/extras/effects/ssao/glsl/depth-aware-blur-ps.js` | 1 | 2,017 | todo |  | extras |
-| `src/extras/effects/ssao/glsl/ssao-ps.js` | 1 | 8,190 | todo |  | extras |
+| `src/extras/effects/smaa/wgsl/blend-ps.js` | 1 | 3,678 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/smaa/wgsl/compose-ps.js` | 1 | 1,228 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/smaa/wgsl/edge-ps.js` | 1 | 3,119 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/smaa/wgsl/weights-ps.js` | 1 | 13,761 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/ssao/glsl/compose-ps.js` | 1 | 722 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/ssao/glsl/depth-aware-blur-ps.js` | 1 | 2,017 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/ssao/glsl/ssao-ps.js` | 1 | 8,190 | converted | test/lanes/extras/chunks-diff.mjs | extras |
 | `src/extras/effects/ssao/passes/render-pass-depth-aware-blur.js` | 1 | 2,403 | todo |  | extras |
 | `src/extras/effects/ssao/passes/render-pass-ssao.js` | 1 | 8,663 | todo |  | extras |
 | `src/extras/effects/ssao/ssao-effect.js` | 1 | 6,401 | todo |  | extras |
-| `src/extras/effects/ssao/wgsl/compose-ps.js` | 1 | 845 | todo |  | extras |
-| `src/extras/effects/ssao/wgsl/depth-aware-blur-ps.js` | 1 | 2,105 | todo |  | extras |
-| `src/extras/effects/ssao/wgsl/ssao-ps.js` | 1 | 8,343 | todo |  | extras |
-| `src/extras/effects/taa/glsl/resolve-ps.js` | 1 | 8,105 | todo |  | extras |
-| `src/extras/effects/taa/glsl/sample-catmull-rom-ps.js` | 1 | 2,579 | todo |  | extras |
+| `src/extras/effects/ssao/wgsl/compose-ps.js` | 1 | 845 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/ssao/wgsl/depth-aware-blur-ps.js` | 1 | 2,105 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/ssao/wgsl/ssao-ps.js` | 1 | 8,343 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/taa/glsl/resolve-ps.js` | 1 | 8,105 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/taa/glsl/sample-catmull-rom-ps.js` | 1 | 2,579 | converted | test/lanes/extras/chunks-diff.mjs | extras |
 | `src/extras/effects/taa/passes/render-pass-taa.js` | 1 | 10,001 | todo |  | extras |
 | `src/extras/effects/taa/taa-effect.js` | 1 | 4,879 | todo |  | extras |
-| `src/extras/effects/taa/wgsl/resolve-ps.js` | 1 | 9,303 | todo |  | extras |
-| `src/extras/effects/taa/wgsl/sample-catmull-rom-ps.js` | 1 | 2,928 | todo |  | extras |
-| `src/extras/effects/vignette/glsl/compose-ps.js` | 1 | 928 | todo |  | extras |
+| `src/extras/effects/taa/wgsl/resolve-ps.js` | 1 | 9,303 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/taa/wgsl/sample-catmull-rom-ps.js` | 1 | 2,928 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/vignette/glsl/compose-ps.js` | 1 | 928 | converted | test/lanes/extras/chunks-diff.mjs | extras |
 | `src/extras/effects/vignette/vignette-effect.js` | 1 | 3,619 | todo |  | extras |
-| `src/extras/effects/vignette/wgsl/compose-ps.js` | 1 | 1,000 | todo |  | extras |
-| `src/extras/effects/volumetric-fog/glsl/combine-ps.js` | 1 | 1,482 | todo |  | extras |
-| `src/extras/effects/volumetric-fog/glsl/fog-ps.js` | 1 | 5,753 | todo |  | extras |
-| `src/extras/effects/volumetric-fog/glsl/local-ps.js` | 1 | 13,912 | todo |  | extras |
-| `src/extras/effects/volumetric-fog/glsl/local-vs.js` | 1 | 717 | todo |  | extras |
+| `src/extras/effects/vignette/wgsl/compose-ps.js` | 1 | 1,000 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/volumetric-fog/glsl/combine-ps.js` | 1 | 1,482 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/volumetric-fog/glsl/fog-ps.js` | 1 | 5,753 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/volumetric-fog/glsl/local-ps.js` | 1 | 13,912 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/volumetric-fog/glsl/local-vs.js` | 1 | 717 | converted | test/lanes/extras/chunks-diff.mjs | extras |
 | `src/extras/effects/volumetric-fog/passes/frame-pass-volumetric-fog.js` | 1 | 15,388 | todo |  | extras |
 | `src/extras/effects/volumetric-fog/passes/render-pass-volumetric-fog-combine.js` | 1 | 2,124 | todo |  | extras |
 | `src/extras/effects/volumetric-fog/passes/render-pass-volumetric-fog-local.js` | 1 | 16,491 | todo |  | extras |
 | `src/extras/effects/volumetric-fog/passes/render-pass-volumetric-fog.js` | 1 | 8,879 | todo |  | extras |
 | `src/extras/effects/volumetric-fog/volumetric-fog-effect.js` | 1 | 10,512 | todo |  | extras |
-| `src/extras/effects/volumetric-fog/wgsl/combine-ps.js` | 1 | 1,797 | todo |  | extras |
-| `src/extras/effects/volumetric-fog/wgsl/fog-ps.js` | 1 | 6,258 | todo |  | extras |
-| `src/extras/effects/volumetric-fog/wgsl/local-ps.js` | 1 | 15,223 | todo |  | extras |
-| `src/extras/effects/volumetric-fog/wgsl/local-vs.js` | 1 | 858 | todo |  | extras |
+| `src/extras/effects/volumetric-fog/wgsl/combine-ps.js` | 1 | 1,797 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/volumetric-fog/wgsl/fog-ps.js` | 1 | 6,258 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/volumetric-fog/wgsl/local-ps.js` | 1 | 15,223 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/effects/volumetric-fog/wgsl/local-vs.js` | 1 | 858 | converted | test/lanes/extras/chunks-diff.mjs | extras |
 | `src/extras/exporters/core-exporter.js` | 1 | 8,450 | todo |  | extras |
 | `src/extras/exporters/gltf-exporter.js` | 1 | 49,236 | todo |  | extras |
 | `src/extras/exporters/usdz-exporter.js` | 1 | 21,380 | todo |  | extras |
@@ -254,22 +254,22 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/extras/gizmo/transform/translate-gizmo.js` | 1 | 17,055 | todo |  | extras |
 | `src/extras/gizmo/view-cube.js` | 1 | 13,076 | todo |  | extras |
 | `src/extras/grid/grid.js` | 1 | 17,289 | todo |  | extras |
-| `src/extras/grid/shaders.js` | 1 | 14,693 | todo |  | extras |
+| `src/extras/grid/shaders.js` | 1 | 14,693 | converted | test/lanes/extras/chunks-diff.mjs | extras |
 | `src/extras/index.js` | 1 | 5,433 | todo |  | extras |
 | `src/extras/input/constants.js` | 1 | 108 | converted | upstream suite (redirected) | integrator |
-| `src/extras/input/controllers/fly-controller.js` | 1 | 3,172 | todo |  | extras |
-| `src/extras/input/controllers/focus-controller.js` | 1 | 3,138 | todo |  | extras |
-| `src/extras/input/controllers/orbit-controller.js` | 1 | 5,238 | todo |  | extras |
-| `src/extras/input/input.js` | 1 | 8,326 | todo |  | extras |
-| `src/extras/input/math.js` | 1 | 230 | todo |  | extras |
-| `src/extras/input/pose.js` | 1 | 7,087 | todo |  | extras |
-| `src/extras/input/sources/dual-gesture-source.js` | 1 | 8,381 | todo |  | extras |
-| `src/extras/input/sources/gamepad-source.js` | 1 | 2,640 | todo |  | extras |
-| `src/extras/input/sources/keyboard-mouse-source.js` | 1 | 10,116 | todo |  | extras |
-| `src/extras/input/sources/multi-touch-source.js` | 1 | 6,795 | todo |  | extras |
-| `src/extras/input/sources/single-gesture-source.js` | 1 | 6,033 | todo |  | extras |
-| `src/extras/input/sources/virtual-joystick.js` | 1 | 1,913 | todo |  | extras |
-| `src/extras/input/utils.js` | 1 | 949 | todo |  | extras |
+| `src/extras/input/controllers/fly-controller.js` | 1 | 3,172 | converted | test/lanes/extras/xinput-sources-diff.mjs | extras |
+| `src/extras/input/controllers/focus-controller.js` | 1 | 3,138 | converted | test/lanes/extras/xinput-sources-diff.mjs | extras |
+| `src/extras/input/controllers/orbit-controller.js` | 1 | 5,238 | converted | test/lanes/extras/xinput-sources-diff.mjs | extras |
+| `src/extras/input/input.js` | 1 | 8,326 | converted | test/lanes/extras/xinput-diff.mjs | extras |
+| `src/extras/input/math.js` | 1 | 230 | converted | test/lanes/extras/xinput-diff.mjs | extras |
+| `src/extras/input/pose.js` | 1 | 7,087 | converted | test/lanes/extras/xinput-diff.mjs | extras |
+| `src/extras/input/sources/dual-gesture-source.js` | 1 | 8,381 | converted | test/lanes/extras/xinput-sources-diff.mjs | extras |
+| `src/extras/input/sources/gamepad-source.js` | 1 | 2,640 | converted | test/lanes/extras/xinput-sources-diff.mjs | extras |
+| `src/extras/input/sources/keyboard-mouse-source.js` | 1 | 10,116 | converted | test/lanes/extras/xinput-sources-diff.mjs | extras |
+| `src/extras/input/sources/multi-touch-source.js` | 1 | 6,795 | converted | test/lanes/extras/xinput-sources-diff.mjs | extras |
+| `src/extras/input/sources/single-gesture-source.js` | 1 | 6,033 | converted | test/lanes/extras/xinput-sources-diff.mjs | extras |
+| `src/extras/input/sources/virtual-joystick.js` | 1 | 1,913 | converted | test/lanes/extras/xinput-diff.mjs | extras |
+| `src/extras/input/utils.js` | 1 | 949 | converted | test/lanes/extras/xinput-diff.mjs | extras |
 | `src/extras/mini-stats/cpu-timer.js` | 1 | 1,187 | todo |  | extras |
 | `src/extras/mini-stats/gpu-timer.js` | 1 | 442 | todo |  | extras |
 | `src/extras/mini-stats/graph.js` | 1 | 3,765 | todo |  | extras |
@@ -281,21 +281,21 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/extras/render-passes/camera-frame.js` | 1 | 26,723 | todo |  | extras |
 | `src/extras/render-passes/constants.js` | 1 | 4,896 | converted | upstream suite (redirected) | integrator |
 | `src/extras/render-passes/frame-pass-camera-frame.js` | 1 | 46,571 | todo |  | extras |
-| `src/extras/render-passes/glsl/downsample-ps.js` | 1 | 2,740 | todo |  | extras |
-| `src/extras/render-passes/glsl/upsample-ps.js` | 1 | 1,081 | todo |  | extras |
+| `src/extras/render-passes/glsl/downsample-ps.js` | 1 | 2,740 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/render-passes/glsl/upsample-ps.js` | 1 | 1,081 | converted | test/lanes/extras/chunks-diff.mjs | extras |
 | `src/extras/render-passes/render-pass-compose.js` | 1 | 18,749 | todo |  | extras |
 | `src/extras/render-passes/render-pass-downsample.js` | 1 | 5,605 | todo |  | extras |
 | `src/extras/render-passes/render-pass-prepass.js` | 1 | 6,827 | todo |  | extras |
 | `src/extras/render-passes/render-pass-upsample.js` | 1 | 1,761 | todo |  | extras |
-| `src/extras/render-passes/wgsl/downsample-ps.js` | 1 | 3,786 | todo |  | extras |
-| `src/extras/render-passes/wgsl/upsample-ps.js` | 1 | 1,745 | todo |  | extras |
+| `src/extras/render-passes/wgsl/downsample-ps.js` | 1 | 3,786 | converted | test/lanes/extras/chunks-diff.mjs | extras |
+| `src/extras/render-passes/wgsl/upsample-ps.js` | 1 | 1,745 | converted | test/lanes/extras/chunks-diff.mjs | extras |
 | `src/extras/renderers/outline-renderer.js` | 1 | 23,526 | todo |  | extras |
 | `src/extras/renderers/texture-renderer-shaders.js` | 1 | 10,342 | todo |  | extras |
 | `src/extras/renderers/texture-renderer.js` | 1 | 21,478 | todo |  | extras |
 | `src/extras/renderers/wide-line-renderer.js` | 1 | 37,250 | todo |  | extras |
 | `src/extras/renderers/wide-line.js` | 1 | 11,432 | todo |  | extras |
 | `src/extras/renderers/wire-renderer.js` | 1 | 34,418 | todo |  | extras |
-| `src/extras/voxel/voxel-occupancy.js` | 1 | 23,236 | todo |  | extras |
+| `src/extras/voxel/voxel-occupancy.js` | 1 | 23,236 | verified | test/extras/voxel/voxel-occupancy.test.mjs; test/lanes/extras/voxel-diff.mjs | extras |
 | `src/framework/anim/binder/anim-binder.js` | 1 | 3,371 | converted | upstream test/framework/anim/** + components/anim: 207/207 same list; test/lanes/framework/anim-binder.differential.mjs (joinPath/splitPath/encode, 6,000 checks equal) | framework |
 | `src/framework/anim/binder/default-anim-binder.js` | 1 | 10,064 | todo |  | framework |
 | `src/framework/anim/constants.js` | 1 | 327 | converted | upstream suite (redirected) | integrator |
@@ -330,7 +330,7 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/asset/asset-localized.js` | 1 | 6,623 | todo |  | framework |
 | `src/framework/asset/asset-reference.js` | 1 | 6,744 | todo |  | framework |
 | `src/framework/asset/asset-registry.js` | 1 | 34,785 | todo |  | framework |
-| `src/framework/asset/asset.js` | 1 | 30,871 | todo |  | framework |
+| `src/framework/asset/asset.js` | 1 | 30,871 | converted | full upstream suite (all lanes redirected, + net/http.js) against the lane test build: no test differs beyond the pre-existing extras list; --lane framework differs only where upstream handlers stub upstream http (9) | framework |
 | `src/framework/asset/constants.js` | 1 | 2,790 | converted | upstream suite (redirected) | integrator |
 | `src/framework/bundle/bundle-registry.js` | 1 | 12,095 | converted | upstream framework/{scene-registry,bundle,handlers,asset,application,components/element,components/script} (37 files, 670 tests) + full suite, against the lane test build: same list | framework |
 | `src/framework/bundle/bundle.js` | 1 | 2,641 | converted | upstream framework/{scene-registry,bundle,handlers,asset,application,components/element,components/script} (37 files, 670 tests) + full suite, against the lane test build: same list | framework |
@@ -352,12 +352,12 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/components/collision/system.js` | 1 | 34,130 | todo |  | components |
 | `src/framework/components/collision/trigger.js` | 1 | 2,696 | converted | Slice A native LilScript port; wired in src/components/index.lil | components |
 | `src/framework/components/component.js` | 1 | 6,885 | converted | Slice A native LilScript port; wired in src/components/index.lil | components |
-| `src/framework/components/element/component.js` | 1 | 92,556 | todo |  | components |
+| `src/framework/components/element/component.js` | 1 | 92,556 | converted | src/components/element/component.lil + element-base.lil; element differential 400 cases / 101,897 log entries identical; Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7) | components |
 | `src/framework/components/element/constants.js` | 1 | 905 | converted | upstream suite (redirected) | integrator |
-| `src/framework/components/element/element-drag-helper.js` | 1 | 10,155 | todo |  | components |
+| `src/framework/components/element/element-drag-helper.js` | 1 | 10,155 | converted | src/components/element/element-drag-helper.lil; Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7) | components |
 | `src/framework/components/element/image-element.js` | 1 | 47,172 | todo |  | components |
 | `src/framework/components/element/markup.js` | 1 | 15,018 | converted | upstream: full suite (311 files, 4815 tests: 4771 passed, 44 pending) matches baseline with markup.js redirected (scripts/lanes/components/test-lane.mjs); differential: test/lanes/components/markup.differential.mjs, 200000 seeded cases identical (symbols, style JSON with key order, style sharing, input identity, warnings); bench: benchmarks/lanes/components/markup.bench.mjs, ratios 0.125-0.384; wired in src/components/index.lil on main core/constants | components |
-| `src/framework/components/element/system.js` | 1 | 29,670 | todo |  | components |
+| `src/framework/components/element/system.js` | 1 | 29,670 | converted | src/components/element/system.lil (ElementSystemBase in element-base.lil); Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7) | components |
 | `src/framework/components/element/text-element.js` | 1 | 89,045 | todo |  | components |
 | `src/framework/components/gsplat/component.js` | 3 | 34,675 | todo |  | next |
 | `src/framework/components/gsplat/gsplat-asset-loader.js` | 3 | 12,908 | todo |  | next |
@@ -371,15 +371,15 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/components/layout-group/constants.js` | 1 | 492 | converted | upstream suite (redirected) | integrator |
 | `src/framework/components/layout-group/layout-calculator.js` | 1 | 27,166 | converted | upstream: test/framework (109 files, 1742 tests) match baseline with layout-calculator.js redirected (scripts/lanes/components/test-lane.mjs); differential: test/lanes/components/layout-calculator.differential.mjs, 20000 seeded cases, 444636 writes + 2243 throws identical (Object.is); wired in src/components/index.lil on main core/constants | components |
 | `src/framework/components/layout-group/system.js` | 1 | 5,477 | converted | Slice B native LilScript; full upstream suite 4774/4818 same list with lane redirected (29 Nov r5); layout-group.differential.mjs | components |
-| `src/framework/components/light/component.js` | 1 | 45,427 | todo |  | components |
-| `src/framework/components/light/system.js` | 1 | 3,904 | todo |  | components |
-| `src/framework/components/model/component.js` | 1 | 39,189 | todo |  | components |
-| `src/framework/components/model/system.js` | 1 | 5,862 | todo |  | components |
+| `src/framework/components/light/component.js` | 1 | 45,427 | converted | src/components/light/component.lil; light differential 400 cases / 9,833 log entries identical; Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7) | components |
+| `src/framework/components/light/system.js` | 1 | 3,904 | converted | src/components/light/system.lil; Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7) | components |
+| `src/framework/components/model/component.js` | 1 | 39,189 | converted | src/components/model/component.lil; Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7) | components |
+| `src/framework/components/model/system.js` | 1 | 5,862 | converted | src/components/model/system.lil; Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7) | components |
 | `src/framework/components/particle-system/component.js` | 1 | 61,834 | todo |  | components |
 | `src/framework/components/particle-system/system.js` | 1 | 12,155 | todo |  | components |
 | `src/framework/components/registry.js` | 1 | 11,047 | converted | Slice A native LilScript port; wired in src/components/index.lil | components |
-| `src/framework/components/render/component.js` | 1 | 42,299 | todo |  | components |
-| `src/framework/components/render/system.js` | 1 | 4,547 | todo |  | components |
+| `src/framework/components/render/component.js` | 1 | 42,299 | converted | src/components/render/component.lil (+ render/upstream-render.lil); Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7) | components |
+| `src/framework/components/render/system.js` | 1 | 4,547 | converted | src/components/render/system.lil; Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7) | components |
 | `src/framework/components/rigid-body/component.js` | 1 | 42,743 | todo |  | components |
 | `src/framework/components/rigid-body/constants.js` | 1 | 1,325 | converted | upstream suite (redirected) | integrator |
 | `src/framework/components/rigid-body/contact-point.js` | 1 | 4,317 | converted | Slice A native LilScript port; wired in src/components/index.lil | components |
@@ -390,8 +390,8 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/components/screen/component.js` | 1 | 11,795 | converted | Slice B native LilScript; full upstream suite 4774/4818 same list with lane redirected (29 Nov r5); screen.differential.mjs 500 cases / 29,553 log entries identical | components |
 | `src/framework/components/screen/constants.js` | 1 | 386 | converted | upstream suite (redirected) | integrator |
 | `src/framework/components/screen/system.js` | 1 | 5,824 | converted | Slice B native LilScript; full upstream suite 4774/4818 same list with lane redirected (29 Nov r5); screen.differential.mjs | components |
-| `src/framework/components/script/component.js` | 1 | 44,105 | todo |  | components |
-| `src/framework/components/script/system.js` | 1 | 9,689 | todo |  | components |
+| `src/framework/components/script/component.js` | 1 | 44,105 | converted | src/components/script/component.lil; Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7) | components |
+| `src/framework/components/script/system.js` | 1 | 9,689 | converted | src/components/script/system.lil; Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7) | components |
 | `src/framework/components/scroll-view/component.js` | 1 | 42,560 | converted | Slice C native LilScript; full upstream suite 4774/4818 same list with lane + slice C redirected (90 files, 29 Nov r6) | components |
 | `src/framework/components/scroll-view/constants.js` | 1 | 704 | converted | upstream suite (redirected) | integrator |
 | `src/framework/components/scroll-view/system.js` | 1 | 3,886 | converted | Slice C native LilScript; full upstream suite 4774/4818 same list with lane + slice C redirected (90 files, 29 Nov r6) | components |
@@ -400,10 +400,10 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/components/sound/component.js` | 1 | 21,186 | converted | Slice C native LilScript; full upstream suite 4774/4818 same list with lane + slice C redirected (90 files, 29 Nov r6) | components |
 | `src/framework/components/sound/slot.js` | 1 | 23,724 | converted | Slice B native LilScript; full upstream suite 4774/4818 same list with lane redirected (29 Nov r5); sound-slot.differential.mjs 2000 cases / 67,962 ops identical | components |
 | `src/framework/components/sound/system.js` | 1 | 5,425 | converted | Slice C native LilScript; full upstream suite 4774/4818 same list with lane + slice C redirected (90 files, 29 Nov r6) | components |
-| `src/framework/components/sprite/component.js` | 1 | 33,287 | todo |  | components |
+| `src/framework/components/sprite/component.js` | 1 | 33,287 | converted | src/components/sprite/component.lil (+ sprite/upstream-sprite.lil); Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7) | components |
 | `src/framework/components/sprite/constants.js` | 1 | 297 | converted | upstream suite (redirected) | integrator |
 | `src/framework/components/sprite/sprite-animation-clip.js` | 1 | 15,576 | converted | upstream: full suite (311 files, 4815 tests: 4771 passed, 44 pending) matches baseline with core/event-handler.js, core/event-handle.js and sprite-animation-clip.js redirected (scripts/lanes/components/test-lane.mjs, build test/lanes/components/entries/sprite-clip.lil); differential: test/lanes/components/sprite-animation-clip.differential.mjs, 30000 seeded cases / 1034831 ops identical (state via Object.is, listener counts, component call and event traces); bench: benchmarks/lanes/components/sprite-animation-clip.bench.mjs, ratios 0.77-0.81 (process-isolated); size loss: 1656 vs 1424 B brotli (compiler issue L3: accessor ABI); verified pending: sprite rendering/UX check with the sprite component; wired in src/components/index.lil on main core/constants | components |
-| `src/framework/components/sprite/system.js` | 1 | 9,319 | todo |  | components |
+| `src/framework/components/sprite/system.js` | 1 | 9,319 | converted | src/components/sprite/system.lil; Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7) | components |
 | `src/framework/components/system.js` | 1 | 12,047 | converted | Slice A native LilScript port; wired in src/components/index.lil | components |
 | `src/framework/components/zone/component.js` | 1 | 3,487 | converted | Slice A native LilScript port; wired in src/components/index.lil | components |
 | `src/framework/components/zone/system.js` | 1 | 1,412 | converted | Slice A native LilScript port; wired in src/components/index.lil | components |
@@ -453,8 +453,8 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/handlers/texture.js` | 1 | 11,789 | todo |  | framework |
 | `src/framework/handlers/untar.js` | 1 | 4,564 | todo |  | framework |
 | `src/framework/i18n/constants.js` | 1 | 541 | converted | upstream suite (redirected) | integrator |
-| `src/framework/i18n/i18n-parser.js` | 1 | 1,464 | todo |  | framework |
-| `src/framework/i18n/i18n.js` | 1 | 14,565 | todo |  | framework |
+| `src/framework/i18n/i18n-parser.js` | 1 | 1,464 | converted | full upstream suite (all lanes redirected, + net/http.js) against the lane test build: no test differs beyond the pre-existing extras list; --lane framework differs only where upstream handlers stub upstream http (9) | framework |
+| `src/framework/i18n/i18n.js` | 1 | 14,565 | converted | full upstream suite (all lanes redirected, + net/http.js) against the lane test build: no test differs beyond the pre-existing extras list; --lane framework differs only where upstream handlers stub upstream http (9) | framework |
 | `src/framework/i18n/utils.js` | 1 | 4,261 | converted |  | framework |
 | `src/framework/input/element-input.js` | 1 | 42,460 | todo |  | framework |
 | `src/framework/lightmapper/bake-light-ambient.js` | 1 | 2,107 | todo |  | framework |
@@ -563,13 +563,13 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/xr/xr-view.js` | 3 | 12,449 | todo |  | next |
 | `src/framework/xr/xr-views.js` | 3 | 7,802 | todo |  | next |
 | `src/index.js` | 1 | 25,275 | todo |  | integrator |
-| `src/platform/graphics/bind-group-format.js` | 1 | 16,363 | todo |  | graphics |
+| `src/platform/graphics/bind-group-format.js` | 1 | 16,363 | converted | upstream suite with the lane redirected (round 4) | graphics |
 | `src/platform/graphics/bind-group.js` | 1 | 16,640 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/blend-state-utils.js` | 1 | 2,265 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/blend-state.js` | 1 | 19,180 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
-| `src/platform/graphics/buffer-utils.js` | 1 | 2,285 | todo |  | graphics |
+| `src/platform/graphics/buffer-utils.js` | 1 | 2,285 | converted | upstream suite with the lane redirected (round 4) | graphics |
 | `src/platform/graphics/built-in-textures.js` | 1 | 1,509 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
-| `src/platform/graphics/compute-pass.js` | 1 | 6,351 | todo |  | graphics |
+| `src/platform/graphics/compute-pass.js` | 1 | 6,351 | converted | upstream suite with the lane redirected (round 4) | graphics |
 | `src/platform/graphics/compute.js` | 1 | 28,241 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/constants.js` | 1 | 66,553 | converted | upstream suite; diff shapes-core (pixelFormatInfo + tables) | integrator |
 | `src/platform/graphics/debug-graphics.js` | 1 | 1,539 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
@@ -578,10 +578,10 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/platform/graphics/draw-commands.js` | 1 | 5,541 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/dynamic-buffer.js` | 1 | 3,168 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/dynamic-buffers.js` | 1 | 6,235 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
-| `src/platform/graphics/frame-pass.js` | 1 | 12,207 | todo |  | graphics |
+| `src/platform/graphics/frame-pass.js` | 1 | 12,207 | converted | upstream suite with the lane redirected (round 4) | graphics |
 | `src/platform/graphics/gpu-profiler.js` | 1 | 9,165 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/graphics-device-create.js` | 1 | 8,710 | todo |  | graphics |
-| `src/platform/graphics/graphics-device.js` | 1 | 71,292 | todo |  | graphics |
+| `src/platform/graphics/graphics-device.js` | 1 | 71,292 | converted | upstream suite with the lane redirected (round 4) | graphics |
 | `src/platform/graphics/index-buffer.js` | 1 | 10,631 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/mesh-instance-storage.js` | 1 | 9,505 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/multi-sampled-texture-cache.js` | 1 | 1,003 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
@@ -589,7 +589,7 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/platform/graphics/null/null-bind-group.js` | 1 | 169 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/null/null-draw-commands.js` | 1 | 193 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/null/null-dynamic-buffers.js` | 1 | 1,735 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
-| `src/platform/graphics/null/null-graphics-device.js` | 1 | 4,449 | todo |  | graphics |
+| `src/platform/graphics/null/null-graphics-device.js` | 1 | 4,449 | converted | upstream suite with the lane redirected (round 4) | graphics |
 | `src/platform/graphics/null/null-index-buffer.js` | 1 | 205 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/null/null-render-target.js` | 1 | 271 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/null/null-shader.js` | 1 | 206 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
@@ -597,7 +597,7 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/platform/graphics/null/null-uniform-buffer.js` | 1 | 218 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/null/null-vertex-buffer.js` | 1 | 238 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/primitive-utils.js` | 1 | 1,136 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
-| `src/platform/graphics/render-pass.js` | 1 | 36,590 | todo |  | graphics |
+| `src/platform/graphics/render-pass.js` | 1 | 36,590 | converted | upstream suite with the lane redirected (round 4) | graphics |
 | `src/platform/graphics/render-target.js` | 1 | 52,513 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/scene-color-map-handle.js` | 1 | 2,787 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/scene-depth-map-handle.js` | 1 | 4,984 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
@@ -620,24 +620,24 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/platform/graphics/shader-chunks/vert/webgpu-wgsl.js` | 1 | 51 | converted | test/lanes/graphics/shader-chunks.check.mjs: byte-identical to the upstream default export (16/16); consumed by shader-definition-utils under the redirected suite; default-export modules are not redirectable, upstream importers keep upstream copies | graphics |
 | `src/platform/graphics/shader-chunks/vert/webgpu.js` | 1 | 631 | converted | test/lanes/graphics/shader-chunks.check.mjs: byte-identical to the upstream default export (16/16); consumed by shader-definition-utils under the redirected suite; default-export modules are not redirectable, upstream importers keep upstream copies | graphics |
 | `src/platform/graphics/shader-definition-utils.js` | 1 | 15,966 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
-| `src/platform/graphics/shader-processor-glsl.js` | 1 | 24,189 | todo |  | graphics |
-| `src/platform/graphics/shader-processor-options.js` | 1 | 6,038 | todo |  | graphics |
-| `src/platform/graphics/shader.js` | 1 | 15,242 | todo |  | graphics |
+| `src/platform/graphics/shader-processor-glsl.js` | 1 | 24,189 | converted | upstream suite with the lane redirected (round 4); differential test/lanes/graphics/shader-processor-glsl.differential.mjs | graphics |
+| `src/platform/graphics/shader-processor-options.js` | 1 | 6,038 | converted | upstream suite with the lane redirected (round 4) | graphics |
+| `src/platform/graphics/shader.js` | 1 | 15,242 | converted | upstream suite with the lane redirected (round 4) | graphics |
 | `src/platform/graphics/stencil-parameters.js` | 1 | 7,178 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/storage-buffer.js` | 1 | 7,769 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/texture-utils.js` | 1 | 4,593 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/texture-view.js` | 1 | 2,946 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/texture.js` | 1 | 68,919 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
-| `src/platform/graphics/transform-feedback.js` | 1 | 15,930 | todo |  | graphics |
+| `src/platform/graphics/transform-feedback.js` | 1 | 15,930 | converted | upstream suite with the lane redirected (round 4) | graphics |
 | `src/platform/graphics/uniform-buffer-format.js` | 1 | 11,417 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/uniform-buffer.js` | 1 | 16,007 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
-| `src/platform/graphics/upload-stream.js` | 1 | 3,130 | todo |  | graphics |
+| `src/platform/graphics/upload-stream.js` | 1 | 3,130 | converted | upstream suite with the lane redirected (round 4) | graphics |
 | `src/platform/graphics/version.js` | 1 | 383 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/versioned-object.js` | 1 | 475 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/vertex-buffer.js` | 1 | 8,042 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/vertex-format.js` | 1 | 14,438 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/vertex-iterator.js` | 1 | 17,247 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
-| `src/platform/graphics/view-bind-group-format.js` | 1 | 2,131 | todo |  | graphics |
+| `src/platform/graphics/view-bind-group-format.js` | 1 | 2,131 | converted | upstream suite with the lane redirected (round 4) | graphics |
 | `src/platform/graphics/webgl/webgl-bind-group-format.js` | 1 | 402 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/webgl/webgl-bind-group.js` | 1 | 1,676 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/webgl/webgl-buffer.js` | 1 | 2,554 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
@@ -649,8 +649,8 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/platform/graphics/webgl/webgl-index-buffer.js` | 1 | 951 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/webgl/webgl-mipmap-renderer.js` | 1 | 12,004 | todo |  | graphics |
 | `src/platform/graphics/webgl/webgl-render-target.js` | 1 | 20,584 | todo |  | graphics |
-| `src/platform/graphics/webgl/webgl-shader-input.js` | 1 | 3,234 | todo |  | graphics |
-| `src/platform/graphics/webgl/webgl-shader-processor-glsl.js` | 1 | 5,260 | todo |  | graphics |
+| `src/platform/graphics/webgl/webgl-shader-input.js` | 1 | 3,234 | converted | upstream suite with the lane redirected (round 4) | graphics |
+| `src/platform/graphics/webgl/webgl-shader-processor-glsl.js` | 1 | 5,260 | converted | upstream suite with the lane redirected (round 4); differential test/lanes/graphics/shader-processor-glsl.differential.mjs | graphics |
 | `src/platform/graphics/webgl/webgl-shader.js` | 1 | 18,748 | todo |  | graphics |
 | `src/platform/graphics/webgl/webgl-texture.js` | 1 | 41,440 | converted | round 3: full upstream suite with the lane barrel build redirected (scripts/lanes/graphics/build-lane.sh): 4,818 tests, 4,774 passed, 0 failed, 44 pending, 0 differences from test/upstream-baseline.json | graphics |
 | `src/platform/graphics/webgl/webgl-uniform-buffer.js` | 1 | 552 | converted | upstream suite, lane redirected (round 2): 4,818 tests, 4,774 pass / 0 fail / 44 pending, 0 differences from test/upstream-baseline.json | graphics |
@@ -688,23 +688,23 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/platform/graphics/webgpu/webgpu-vertex-buffer-layout.js` | 2 | 4,357 | todo |  | next |
 | `src/platform/graphics/webgpu/webgpu-vertex-buffer.js` | 2 | 595 | todo |  | next |
 | `src/platform/graphics/webgpu/webgpu-xr-bridge.js` | 2 | 17,916 | todo |  | next |
-| `src/platform/graphics/xr-bridge.js` | 1 | 6,082 | todo |  | graphics |
+| `src/platform/graphics/xr-bridge.js` | 1 | 6,082 | converted | upstream suite with the lane redirected (round 4) | graphics |
 | `src/platform/input/constants.js` | 1 | 12,558 | converted | upstream suite (redirected) | integrator |
 | `src/platform/input/controller.js` | 1 | 12,939 | converted | upstream suite --lane extras (4774/4774, 0 differ); surface:input; test/lanes/extras/controller-diff.mjs (84 reads, 0 differ) | extras |
 | `src/platform/input/game-pads.js` | 1 | 32,967 | converted | test/platform/input/game-pads.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:input | extras |
-| `src/platform/input/keyboard-event.js` | 1 | 1,445 | converted | test/platform/input/keyboard.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:input | extras |
-| `src/platform/input/keyboard.js` | 1 | 12,304 | converted | test/platform/input/keyboard.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:input | extras |
-| `src/platform/input/mouse-event.js` | 1 | 5,306 | converted | test/platform/input/mouse.test.mjs; test/platform/input/mouse-movement.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:input | extras |
-| `src/platform/input/mouse.js` | 1 | 13,411 | converted | test/platform/input/mouse.test.mjs; test/platform/input/mouse-movement.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:input | extras |
-| `src/platform/input/touch-device.js` | 1 | 6,106 | converted | test/platform/input/touch-device.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:input | extras |
-| `src/platform/input/touch-event.js` | 1 | 3,916 | converted | test/platform/input/touch-device.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:input | extras |
-| `src/platform/net/http.js` | 1 | 30,674 | converted | test/platform/net/http.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:net | extras |
+| `src/platform/input/keyboard-event.js` | 1 | 1,445 | converted | test/platform/input/keyboard.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:input; test/lanes/extras/input-devices-diff.mjs | extras |
+| `src/platform/input/keyboard.js` | 1 | 12,304 | converted | test/platform/input/keyboard.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:input; test/lanes/extras/input-devices-diff.mjs | extras |
+| `src/platform/input/mouse-event.js` | 1 | 5,306 | converted | test/platform/input/mouse.test.mjs; test/platform/input/mouse-movement.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:input; test/lanes/extras/input-devices-diff.mjs | extras |
+| `src/platform/input/mouse.js` | 1 | 13,411 | converted | test/platform/input/mouse.test.mjs; test/platform/input/mouse-movement.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:input; test/lanes/extras/input-devices-diff.mjs | extras |
+| `src/platform/input/touch-device.js` | 1 | 6,106 | converted | test/platform/input/touch-device.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:input; test/lanes/extras/input-devices-diff.mjs | extras |
+| `src/platform/input/touch-event.js` | 1 | 3,916 | converted | test/platform/input/touch-device.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:input; test/lanes/extras/input-devices-diff.mjs | extras |
+| `src/platform/net/http.js` | 1 | 30,674 | verified | test/platform/net/http.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:net; test/lanes/extras/http-diff.mjs | extras |
 | `src/platform/sound/constants.js` | 1 | 311 | converted | upstream suite (redirected) | integrator |
-| `src/platform/sound/instance.js` | 1 | 34,405 | converted | test/platform/sound/instance.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:sound | extras |
-| `src/platform/sound/instance3d.js` | 1 | 7,312 | converted | test/platform/sound/instance.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:sound | extras |
-| `src/platform/sound/listener.js` | 1 | 2,712 | converted | test/platform/sound/instance.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:sound | extras |
-| `src/platform/sound/manager.js` | 1 | 5,899 | converted | test/platform/sound/instance.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:sound | extras |
-| `src/platform/sound/sound.js` | 1 | 1,034 | converted | test/platform/sound/instance.test.mjs; test/framework/handlers/audio-handler.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:sound | extras |
+| `src/platform/sound/instance.js` | 1 | 34,405 | verified | test/platform/sound/instance.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:sound; test/lanes/extras/sound-diff.mjs | extras |
+| `src/platform/sound/instance3d.js` | 1 | 7,312 | verified | test/platform/sound/instance.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:sound; test/lanes/extras/sound-diff.mjs | extras |
+| `src/platform/sound/listener.js` | 1 | 2,712 | verified | test/platform/sound/instance.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:sound; test/lanes/extras/sound-diff.mjs | extras |
+| `src/platform/sound/manager.js` | 1 | 5,899 | verified | test/platform/sound/instance.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:sound; test/lanes/extras/sound-diff.mjs | extras |
+| `src/platform/sound/sound.js` | 1 | 1,034 | verified | test/platform/sound/instance.test.mjs; test/framework/handlers/audio-handler.test.mjs; upstream suite --lane extras (4774/4774, 0 differ); surface:sound; test/lanes/extras/sound-diff.mjs | extras |
 | `src/scene/animation/animation.js` | 1 | 2,055 | converted | full upstream suite, lane test build (scripts/lanes/scene/test-entry.mjs; package entry + lane internals) redirected: 4,774 passed / 44 pending / 0 mismatches (2026-11-29); differential test/lanes/scene/skeleton.differential.mjs: 300 programs x 60 steps, 1,313,400 values bit-exact | scene |
 | `src/scene/animation/skeleton.js` | 1 | 10,338 | converted | full upstream suite, lane test build (scripts/lanes/scene/test-entry.mjs; package entry + lane internals) redirected: 4,774 passed / 44 pending / 0 mismatches (2026-11-29); differential test/lanes/scene/skeleton.differential.mjs: 300 programs x 60 steps, 1,313,400 values bit-exact | scene |
 | `src/scene/area-light-luts.js` | 1 | 3,405 | converted | round 4: full upstream suite (v2.24.3, 4818 tests) with the lane test build redirected (scripts/lanes/scene/test-entry.mjs + test-upstream --lane scene): 4774 passed, 44 pending, same pass/fail list as upstream; differential and rendering check pending | scene |
@@ -816,22 +816,22 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/scene/lighting/lights-buffer.js` | 1 | 11,668 | todo |  | scene |
 | `src/scene/lighting/world-clusters-debug.js` | 1 | 8,429 | todo |  | scene |
 | `src/scene/lighting/world-clusters.js` | 1 | 15,785 | todo |  | scene |
-| `src/scene/materials/default-material.js` | 1 | 1,206 | converted | src/shaderlib/default-material.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); program-source differential pending | shaderlib |
+| `src/scene/materials/default-material.js` | 1 | 1,206 | verified | src/shaderlib/default-material.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); differential (round 8, materials[-api].differential.mjs, GLSL+WGSL, 0 differ): get/set per device, DeviceCache asserts equal | shaderlib |
 | `src/scene/materials/lit-material-options-builder.js` | 1 | 9,547 | verified | src/shaderlib/lit-material-options-builder.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); program-source differential pending; programs differential (test/lanes/shaderlib/programs.differential.mjs): seeded StandardMaterial/LitMaterial settings x shader pass x object defines x vertex format x lights x camera params, GLSL (clustered and not) and WGSL, 22,000 shader variants, processed vshader/fshader/attributes/defines byte-identical and shader-cache classes equal both ways | shaderlib |
 | `src/scene/materials/lit-material-options.js` | 1 | 456 | verified | src/shaderlib/lit-material-options.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); program-source differential pending; programs differential (test/lanes/shaderlib/programs.differential.mjs): seeded StandardMaterial/LitMaterial settings x shader pass x object defines x vertex format x lights x camera params, GLSL (clustered and not) and WGSL, 22,000 shader variants, processed vshader/fshader/attributes/defines byte-identical and shader-cache classes equal both ways | shaderlib |
-| `src/scene/materials/lit-material.js` | 1 | 3,673 | converted | src/shaderlib/lit-material.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); program-source differential pending | shaderlib |
-| `src/scene/materials/material-debug.js` | 1 | 10,766 | converted | src/shaderlib/material-debug.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); program-source differential pending | shaderlib |
-| `src/scene/materials/material-property.js` | 1 | 3,813 | converted | src/shaderlib/material-property.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); program-source differential pending | shaderlib |
-| `src/scene/materials/material-uniform-buffer-layout.js` | 1 | 5,176 | converted | src/shaderlib/material-uniform-buffer-layout.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); program-source differential pending | shaderlib |
-| `src/scene/materials/material.js` | 1 | 58,949 | converted | src/shaderlib/material.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); program-source differential pending | shaderlib |
-| `src/scene/materials/shader-material.js` | 1 | 7,801 | converted | src/shaderlib/shader-material.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); program-source differential pending | shaderlib |
-| `src/scene/materials/standard-material-map-transforms.js` | 1 | 12,270 | converted | src/shaderlib/standard-material-map-transforms.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); program-source differential pending | shaderlib |
+| `src/scene/materials/lit-material.js` | 1 | 3,673 | verified | src/shaderlib/lit-material.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); differential (round 8, materials[-api].differential.mjs, GLSL+WGSL, 0 differ): LitMaterial option fields and user chunks: sources byte-identical | shaderlib |
+| `src/scene/materials/material-debug.js` | 1 | 10,766 | verified | src/shaderlib/material-debug.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); differential (round 8, materials[-api].differential.mjs, GLSL+WGSL, 0 differ): 1,000 cases: unapplied/mutated-override reports and warnings equal | shaderlib |
+| `src/scene/materials/material-property.js` | 1 | 3,813 | verified | src/shaderlib/material-property.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); differential (round 8, materials[-api].differential.mjs, GLSL+WGSL, 0 differ): MaterialProperty fields and every converter on random values, storage bit-equal | shaderlib |
+| `src/scene/materials/material-uniform-buffer-layout.js` | 1 | 5,176 | verified | src/shaderlib/material-uniform-buffer-layout.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); differential (round 8, materials[-api].differential.mjs, GLSL+WGSL, 0 differ): random property lists: layout keys, offsets and asserts equal | shaderlib |
+| `src/scene/materials/material.js` | 1 | 58,949 | verified | src/shaderlib/material.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); differential (round 8, materials[-api].differential.mjs, GLSL+WGSL, 0 differ): Material state (blend/depth/stencil, cull, parameters, copy/clone, unknown blendType assert), 16,784 checks | shaderlib |
+| `src/scene/materials/shader-material.js` | 1 | 7,801 | verified | src/shaderlib/shader-material.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); differential (round 8, materials[-api].differential.mjs, GLSL+WGSL, 0 differ): ShaderMaterial getShaderVariant: vshader/fshader/attributes/name byte-identical, cache classes equal | shaderlib |
+| `src/scene/materials/standard-material-map-transforms.js` | 1 | 12,270 | verified | src/shaderlib/standard-material-map-transforms.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); differential (round 8, materials[-api].differential.mjs, GLSL+WGSL, 0 differ): map transform uniforms on random materials, bit-equal | shaderlib |
 | `src/scene/materials/standard-material-options-builder.js` | 1 | 22,160 | verified | src/shaderlib/standard-material-options-builder.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); program-source differential pending; programs differential (test/lanes/shaderlib/programs.differential.mjs): seeded StandardMaterial/LitMaterial settings x shader pass x object defines x vertex format x lights x camera params, GLSL (clustered and not) and WGSL, 22,000 shader variants, processed vshader/fshader/attributes/defines byte-identical and shader-cache classes equal both ways | shaderlib |
 | `src/scene/materials/standard-material-options.js` | 1 | 3,442 | verified | src/shaderlib/standard-material-options.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); program-source differential pending; programs differential (test/lanes/shaderlib/programs.differential.mjs): seeded StandardMaterial/LitMaterial settings x shader pass x object defines x vertex format x lights x camera params, GLSL (clustered and not) and WGSL, 22,000 shader variants, processed vshader/fshader/attributes/defines byte-identical and shader-cache classes equal both ways | shaderlib |
-| `src/scene/materials/standard-material-parameters.js` | 1 | 6,119 | converted | src/shaderlib/standard-material-parameters.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); program-source differential pending | shaderlib |
-| `src/scene/materials/standard-material-textures.js` | 1 | 3,209 | converted | src/shaderlib/standard-material-textures.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); program-source differential pending | shaderlib |
-| `src/scene/materials/standard-material-validator.js` | 1 | 6,882 | converted | src/shaderlib/standard-material-validator.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); program-source differential pending | shaderlib |
-| `src/scene/materials/standard-material.js` | 1 | 109,680 | converted | src/shaderlib/standard-material.lil (+ scripts/lanes/shaderlib/gen-standard-material.mjs); upstream suite with the file redirected shows no failure beyond the 23 the main merge brings (leaves.test.mjs); standard-material.differential.mjs: 207,299 checks equal (274 accessors, defaults, random writes, dirty flag, modified uniforms, copy); program-source differential pending | shaderlib |
+| `src/scene/materials/standard-material-parameters.js` | 1 | 6,119 | verified | src/shaderlib/standard-material-parameters.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); differential (round 8, materials[-api].differential.mjs, GLSL+WGSL, 0 differ): parameter tables equal | shaderlib |
+| `src/scene/materials/standard-material-textures.js` | 1 | 3,209 | verified | src/shaderlib/standard-material-textures.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); differential (round 8, materials[-api].differential.mjs, GLSL+WGSL, 0 differ): texture descriptors, identifiers and sharing equal | shaderlib |
+| `src/scene/materials/standard-material-validator.js` | 1 | 6,882 | verified | src/shaderlib/standard-material-validator.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); differential (round 8, materials[-api].differential.mjs, GLSL+WGSL, 0 differ): random valid/invalid inputs: results and warnings equal | shaderlib |
+| `src/scene/materials/standard-material.js` | 1 | 109,680 | verified | src/shaderlib/standard-material.lil (+ scripts/lanes/shaderlib/gen-standard-material.mjs); upstream suite with the file redirected shows no failure beyond the 23 the main merge brings (leaves.test.mjs); standard-material.differential.mjs: 207,299 checks equal (274 accessors, defaults, random writes, dirty flag, modified uniforms, copy); differential (round 8, materials[-api].differential.mjs, GLSL+WGSL, 0 differ): standard-material.differential (207,299 checks) and StandardMaterial user chunks, 0 differ | shaderlib |
 | `src/scene/mesh-instance.js` | 1 | 78,339 | todo |  | scene |
 | `src/scene/mesh.js` | 1 | 46,801 | converted | full upstream suite, lane test build (scripts/lanes/scene/test-entry.mjs) with the file redirected: 4,774 passed / 44 pending / 0 mismatches, 105 files redirected (2026-11-29) | scene |
 | `src/scene/model.js` | 1 | 6,383 | todo |  | scene |
@@ -869,7 +869,7 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/scene/scene.js` | 1 | 37,393 | todo |  | scene |
 | `src/scene/shader-lib/chunk-utils.js` | 1 | 686 | verified | src/shaderlib/chunk-utils.lil; differential: every encoding, equal results; upstream suite matches baseline with the file redirected (leaves.test.mjs) | shaderlib |
 | `src/scene/shader-lib/get-program-library.js` | 1 | 1,193 | verified | src/shaderlib/get-program-library.lil; differential: unset device throws as upstream, first library kept; upstream suite matches baseline with the file redirected (leaves.test.mjs) | shaderlib |
-| `src/scene/shader-lib/glsl/chunks/chunk-validation.js` | 1 | 5,068 | converted | src/shaderlib/chunk-validation.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); program-source differential pending | shaderlib |
+| `src/scene/shader-lib/glsl/chunks/chunk-validation.js` | 1 | 5,068 | verified | src/shaderlib/chunk-validation.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); differential (round 8, materials[-api].differential.mjs, GLSL+WGSL, 0 differ): validateUserChunks and StandardMaterial user chunks through the lit shader (versions, removed/renamed names, warnings) | shaderlib |
 | `src/scene/shader-lib/glsl/chunks/common/frag/bayer.js` | 1 | 923 | todo | generated into src/shaderlib/chunks/glsl/common-frag.lil (bayerPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
 | `src/scene/shader-lib/glsl/chunks/common/frag/clipPlanes.js` | 1 | 2,158 | todo | generated into src/shaderlib/chunks/glsl/common-frag.lil (clipPlanesPS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
 | `src/scene/shader-lib/glsl/chunks/common/frag/decode.js` | 1 | 1,313 | todo | generated into src/shaderlib/chunks/glsl/common-frag.lil (decodePS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
@@ -1128,13 +1128,13 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/scene/shader-lib/programs/lit-shader-options.js` | 1 | 7,221 | verified | src/shaderlib/lit-shader-options.lil; differential: own keys in order, every default value and type equal; upstream suite matches baseline with the file redirected (leaves.test.mjs) | shaderlib |
 | `src/scene/shader-lib/programs/lit-shader.js` | 1 | 29,222 | verified | src/shaderlib/lit-shader.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); program-source differential pending; programs differential (test/lanes/shaderlib/programs.differential.mjs): seeded StandardMaterial/LitMaterial settings x shader pass x object defines x vertex format x lights x camera params, GLSL (clustered and not) and WGSL, 22,000 shader variants, processed vshader/fshader/attributes/defines byte-identical and shader-cache classes equal both ways | shaderlib |
 | `src/scene/shader-lib/programs/lit.js` | 1 | 3,162 | verified | src/shaderlib/lit.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); program-source differential pending; programs differential (test/lanes/shaderlib/programs.differential.mjs): seeded StandardMaterial/LitMaterial settings x shader pass x object defines x vertex format x lights x camera params, GLSL (clustered and not) and WGSL, 22,000 shader variants, processed vshader/fshader/attributes/defines byte-identical and shader-cache classes equal both ways | shaderlib |
-| `src/scene/shader-lib/programs/particle.js` | 1 | 3,934 | converted | src/shaderlib/particle.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); program-source differential pending | shaderlib |
-| `src/scene/shader-lib/programs/shader-generator-shader.js` | 1 | 5,957 | converted | src/shaderlib/shader-generator-shader.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); program-source differential pending | shaderlib |
+| `src/scene/shader-lib/programs/particle.js` | 1 | 3,934 | verified | src/shaderlib/particle.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); differential (round 8, materials[-api].differential.mjs, GLSL+WGSL, 0 differ): particle generator, 900 option sets: sources byte-identical, cache classes equal | shaderlib |
+| `src/scene/shader-lib/programs/shader-generator-shader.js` | 1 | 5,957 | verified | src/shaderlib/shader-generator-shader.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); differential (round 8, materials[-api].differential.mjs, GLSL+WGSL, 0 differ): ShaderMaterial programs (GLSL/WGSL shaderDesc, defines, passes): sources byte-identical | shaderlib |
 | `src/scene/shader-lib/programs/shader-generator.js` | 1 | 472 | verified | src/shaderlib/shader-generator.lil; differential: definesHash of 400 random define maps (mixed value types, escapes) equal; upstream suite matches baseline with the file redirected (leaves.test.mjs) | shaderlib |
 | `src/scene/shader-lib/programs/standard.js` | 1 | 24,707 | verified | src/shaderlib/standard.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); program-source differential pending; programs differential (test/lanes/shaderlib/programs.differential.mjs): seeded StandardMaterial/LitMaterial settings x shader pass x object defines x vertex format x lights x camera params, GLSL (clustered and not) and WGSL, 22,000 shader variants, processed vshader/fshader/attributes/defines byte-identical and shader-cache classes equal both ways | shaderlib |
 | `src/scene/shader-lib/shader-chunk-map.js` | 1 | 5,034 | verified | src/shaderlib/shader-chunk-map.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); program-source differential pending; programs differential (test/lanes/shaderlib/programs.differential.mjs): seeded StandardMaterial/LitMaterial settings x shader pass x object defines x vertex format x lights x camera params, GLSL (clustered and not) and WGSL, 22,000 shader variants, processed vshader/fshader/attributes/defines byte-identical and shader-cache classes equal both ways | shaderlib |
 | `src/scene/shader-lib/shader-chunks.js` | 1 | 4,673 | verified | src/shaderlib/shader-chunks.lil (maps are the native ShaderChunkMap); differential: per-device/language maps, 60 random edit sequences of key/useWGSL/isDirty/version/entries, copy, registerValidation; upstream suite matches baseline with the file redirected (leaves.test.mjs) | shaderlib |
-| `src/scene/shader-lib/shader-utils.js` | 1 | 14,399 | converted | src/shaderlib/shader-utils.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); program-source differential pending | shaderlib |
+| `src/scene/shader-lib/shader-utils.js` | 1 | 14,399 | verified | src/shaderlib/shader-utils.lil; upstream suite matches baseline with the file redirected (leaves.test.mjs); differential (round 8, materials[-api].differential.mjs, GLSL+WGSL, 0 differ): createShader/createShaderFromCode via ShaderMaterial programs, asserts equal | shaderlib |
 | `src/scene/shader-lib/wgsl/chunks/common/comp/dispatch-core.js` | 1 | 412 | todo | generated into src/shaderlib/chunks/wgsl/common-comp.lil (dispatchCoreCS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
 | `src/scene/shader-lib/wgsl/chunks/common/comp/indirect-core.js` | 1 | 797 | todo | generated into src/shaderlib/chunks/wgsl/common-comp.lil (indirectCoreCS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
 | `src/scene/shader-lib/wgsl/chunks/common/comp/sort-indirect-args.js` | 1 | 2,216 | todo | generated into src/shaderlib/chunks/wgsl/common-comp.lil (sortIndirectArgsCS); test/lanes/shaderlib/chunks.differential.mjs byte-identical | shaderlib |
