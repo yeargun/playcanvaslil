@@ -1,0 +1,13 @@
+// Port of src/framework/handlers/folder.js: folders only group other assets, so they load no resource.
+import { ResourceHandler } from "./handler.lil";
+
+export sealed class FolderHandler extends ResourceHandler {
+    init(JsValue app) {
+        super(app, "folder");
+    }
+
+    override void load(JsValue url, JsValue callback, JsValue asset = undefined) {
+        callback(null, null);
+    }
+}
+export constructor FolderHandler;

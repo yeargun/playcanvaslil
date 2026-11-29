@@ -1,0 +1,33 @@
+// Port of src/framework/handlers/scene-utils.js: loads a scene's JSON file.
+import { http } from "../../extras/net/http.lil";
+
+// `url` is a string or a `{ load, original }` pair; `callback(err, response)` receives an error message.
+void loadScene(JsValue url, int maxRetries, JsValue callback) {
+    JsValue target = if (typeof url === "string") { object { load: url, original: url } } else { url };
+    http.get(target.load as string, object { retry: maxRetries > 0, maxRetries: maxRetries }, ((JsValue err, JsValue response) => {
+        if (!err.truthy()) {
+            callback(err, response);
+            return;
+        }
+        string errMsg = `Error while loading scene JSON ${string(target.original)}`;
+        JsValue message = err.message;
+        if (message.truthy()) {
+            errMsg += `: ${string(message)}`;
+            JsValue stack = err.stack;
+            if (stack.truthy()) {
+                errMsg += `\n${string(stack)}`;
+            }
+        } else {
+            errMsg += `: ${string(err)}`;
+        }
+        callback(errMsg);
+    }) as JsValue);
+}
+
+export class SceneUtils {
+    init() {}
+}
+export constructor SceneUtils;
+
+// upstream's static `SceneUtils.load`
+(SceneUtils as JsValue).load = loadScene as JsValue;

@@ -1,0 +1,16 @@
+// Port of src/framework/handlers/shader.js: loads shader source code as a string (it is not compiled).
+import { TextParser } from "../parsers/text.lil";
+import { ResourceHandler } from "./handler.lil";
+import { decodeUtf8 } from "./text.lil";
+
+export sealed class ShaderHandler extends ResourceHandler {
+    init(JsValue app) {
+        super(app, "shader");
+        this.addParser(new TextParser() as JsValue);
+    }
+
+    string openBinary(JsValue data) {
+        return decodeUtf8(data);
+    }
+}
+export constructor ShaderHandler;

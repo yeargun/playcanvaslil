@@ -386,6 +386,24 @@ excess is in what surrounds them:
 - `test/lanes/framework/check-entry.lil` type-checks the whole lane, Asset and I18n included, in ~20 s:
   `lilc test/lanes/framework/check-entry.lil --config lilscript.toml --target js-module --check --diagnostics json`.
 
+### Round 6 (30 Nov): loader, handlers, simple and texture parsers, 21 files (69 / 171, 351,249 B)
+
+- Native and in the barrel: `ResourceHandler`, `ResourceLoader`, the `Binary`/`Json`/`Text`/`Css`/`Html`/`Shader`/
+  `Folder` handlers, `JsonParser`/`TextParser`/`BinaryParser`, `TextureParser`/`DdsParser`/`KtxParser`/`HdrParser`,
+  `AnimClipParser`, `AnimStateGraphParser`, `AudioParser`, `SceneUtils`.
+- Dispatch: `ResourceHandler` is `sealed` with `virtual load/open/patch` and `export constructor`; the loader keeps
+  handlers and parsers as host values and calls them dynamically (probe: JS subclass overrides, plain-object handlers
+  and the native `FolderHandler.load` override all run). `_requests`/`_cache` are native `Map`s (no upstream code
+  indexes them). Text handlers share one lazy `TextDecoder`; `fetch` builds no `{load, original}` bag for a string url.
+- Tests: `node scripts/test-upstream.mjs --lane framework --also src/platform/net/http.js,src/platform/sound/sound.js`
+  gives 4,774 passed / 44 pending / 0 failed, same list as upstream, 135 files redirected (the 4 `withCredentials`
+  diffs are gone with native handlers). Without the `--also`, 28 handler tests fail on upstream's stubbed `http`
+  (request 16). `test/lanes/framework/texture-parsers.differential.mjs`: 458 checks equal.
+- Known behaviour notes: `AnimClipParser` maps an out-of-range interpolation to Linear (upstream passes it through);
+  malformed KTX key/value blocks whose length is not a multiple of 4 are read with `>> 2`.
+- Build note: `test-build.mjs --extra` strips `debug` (only the internal entry keeps it); use
+  `node scripts/build.mjs --lane framework` for runs that check debug messages.
+
 ## Observed privates (tests or editor read them; keep the names)
 
 To be filled per slice from the upstream tests. Known so far: `ElementInput.buildHitCorners`,
@@ -406,7 +424,8 @@ Done and dropped (30 Nov, round 5): 1 scaffolding, 2 `--lane`, 3 shared enums (a
 13. `scripts/size-groups.mjs`: run `scripts/lane-entry.mjs` before reading `src/playcanvaslil.lil` (stale entry).
 14. `src/externs.lil` adds ~580 B of dead upstream imports to each lane row.
 15. Fold CI-framework-2, -3 and -4 into `docs/compiler-issues.md`.
-16. `scripts/test-upstream.mjs --lane framework` keeps extras' `net/http.js` upstream, so the handler tests that
+16. (Round 6: the lane now needs `--also src/platform/net/http.js,src/platform/sound/sound.js`; 28 handler tests fail
+   without it.) `scripts/test-upstream.mjs --lane framework` keeps extras' `net/http.js` upstream, so the handler tests that
    stub upstream `http` fail against the native `Asset.fetchArrayBuffer` (9 tests). With `--also
    src/platform/net/http.js` 4 remain (upstream handlers read upstream `getFetchCredentials`); the all-lanes run
    has none. Please redirect a lane's identity dependencies that other lanes already converted (or document
@@ -438,6 +457,8 @@ Done and dropped (30 Nov, round 5): 1 scaffolding, 2 `--lane`, 3 shared enums (a
 - A block arm in `match` (`X.A => { stmt; }`) parses as a record literal.
 - `Array.isArray(x)` through the host extern is refused; `x.isArray()` works.
 - No `string.substring`; `int` has no `.max`/`.min`; `a?.m()` is unsupported; `splice` needs both arguments.
+- A native `Map<string, JsValue>.get` miss yields `null`, not `undefined`: compare with `!= null`.
+- `err.message` on a `JsValue` is typed `string?`, so `.truthy()` is refused; bind it to a `JsValue` local first.
 - Narrowing does not apply to fields (copy to a local first); float to int needs `toInt()` plus a round-trip check.
 
 

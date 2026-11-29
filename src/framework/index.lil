@@ -103,3 +103,49 @@ export constructor CanvasFont;
 
 // script/ (script, script-type, script-attributes, script-registry, script-create) is native but not exported yet:
 // the upstream tests' user module scripts import upstream script.js by absolute file: URL (request 18).
+
+// handlers/loader, the text/json/binary handlers and parsers; texture, anim, audio parsers; SceneUtils.
+// handler.lil first: the handler subclasses extend ResourceHandler.
+import { ResourceHandler } from "./handlers/handler.lil";
+import { ResourceLoader } from "./handlers/loader.lil";
+import { BinaryHandler } from "./handlers/binary.lil";
+import { JsonHandler } from "./handlers/json.lil";
+import { TextHandler } from "./handlers/text.lil";
+import { CssHandler } from "./handlers/css.lil";
+import { HtmlHandler } from "./handlers/html.lil";
+import { ShaderHandler } from "./handlers/shader.lil";
+import { FolderHandler } from "./handlers/folder.lil";
+import { JsonParser } from "./parsers/json.lil";
+import { TextParser } from "./parsers/text.lil";
+import { BinaryParser } from "./parsers/binary.lil";
+export { ResourceHandler, ResourceLoader, BinaryHandler, JsonHandler, TextHandler, CssHandler, HtmlHandler, ShaderHandler, FolderHandler, JsonParser, TextParser, BinaryParser };
+export constructor ResourceHandler;
+export constructor ResourceLoader;
+export constructor BinaryHandler;
+export constructor JsonHandler;
+export constructor TextHandler;
+export constructor CssHandler;
+export constructor HtmlHandler;
+export constructor ShaderHandler;
+export constructor FolderHandler;
+export constructor JsonParser;
+export constructor TextParser;
+export constructor BinaryParser;
+import { TextureParser } from "./parsers/texture/texture.lil";
+import { DdsParser } from "./parsers/texture/dds.lil";
+import { KtxParser } from "./parsers/texture/ktx.lil";
+import { HdrParser } from "./parsers/texture/hdr.lil";
+export { TextureParser, DdsParser, KtxParser, HdrParser };
+export constructor TextureParser;
+export constructor DdsParser;
+export constructor KtxParser;
+export constructor HdrParser;
+import { AnimClipParser } from "./parsers/anim-clip.lil";
+import { AnimStateGraphParser } from "./parsers/anim-state-graph.lil";
+import { AudioParser } from "./parsers/audio.lil";
+import { SceneUtils } from "./handlers/scene-utils.lil";
+export { AnimClipParser, AnimStateGraphParser, AudioParser, SceneUtils };
+export constructor AnimClipParser;
+export constructor AnimStateGraphParser;
+export constructor AudioParser;
+export constructor SceneUtils;

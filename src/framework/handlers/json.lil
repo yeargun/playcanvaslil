@@ -1,0 +1,17 @@
+// Port of src/framework/handlers/json.js: loads a JSON file and parses it into the value it encodes.
+import { JSON } from "../../extras/host/dom.lil";
+import { JsonParser } from "../parsers/json.lil";
+import { ResourceHandler } from "./handler.lil";
+import { decodeUtf8 } from "./text.lil";
+
+export sealed class JsonHandler extends ResourceHandler {
+    init(JsValue app) {
+        super(app, "json");
+        this.addParser(new JsonParser() as JsValue);
+    }
+
+    JsValue openBinary(JsValue data) {
+        return JSON.parse(decodeUtf8(data));
+    }
+}
+export constructor JsonHandler;

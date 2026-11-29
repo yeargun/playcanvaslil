@@ -1,0 +1,30 @@
+// Port of src/framework/parsers/json.js: fetches the resource as JSON and passes the parsed value through.
+import { ResourceHandler } from "../handlers/handler.lil";
+
+export class JsonParser {
+    ResourceHandler? handler;   // assigned by the owning handler's addParser
+
+    init() {
+        this.handler = null;
+    }
+
+    bool canParse() {
+        return true;
+    }
+
+    void load(JsValue url, JsValue callback, JsValue asset = undefined) {
+        JsValue original = if (typeof url === "string") { url } else { url.original };
+        ResourceHandler? handler = this.handler;
+        if (handler == null) {
+            return;     // never registered: there is no handler to fetch with
+        }
+        handler.fetch(url, "json", ((JsValue err, JsValue response) => {
+            if (err.truthy()) {
+                callback(`Error loading JSON resource: ${string(original)} [${string(err)}]`);
+            } else {
+                callback(null, response);
+            }
+        }) as JsValue, asset);
+    }
+}
+export constructor JsonParser;

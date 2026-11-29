@@ -1,0 +1,34 @@
+// Port of src/framework/parsers/anim-state-graph.js: fetches the JSON of an animation state graph and builds an
+// AnimStateGraph.
+import { Http } from "../../extras/net/http.lil";
+import { AnimStateGraph } from "../anim/state-graph/anim-state-graph.lil";
+
+export class AnimStateGraphParser {
+    // Set by the resource handler's addParser; `fetch` is the handler's.
+    JsValue handler;
+
+    init() {
+        this.handler = undefined;
+    }
+
+    // json is the only built-in state graph format, so it is the catch-all.
+    bool canParse() {
+        return true;
+    }
+
+    void load(JsValue url, JsValue callback, JsValue asset) {
+        JsValue original = if (typeof url === "string") { url } else { url.original };
+        this.handler.fetch(url, (Http as JsValue).ResponseType.JSON, ((JsValue err, JsValue response) => {
+            if (err.truthy()) {
+                callback(`Error loading animation state graph resource: ${string(original)} [${string(err)}]`);
+            } else {
+                callback(null, response);
+            }
+        }) as JsValue, asset);
+    }
+
+    AnimStateGraph open(JsValue url, JsValue data) {
+        return new AnimStateGraph(data);
+    }
+}
+export constructor AnimStateGraphParser;

@@ -1,0 +1,282 @@
+// Port of src/framework/handlers/loader.js. Handlers are registered by type name (user data) and called as host
+// values: they are JavaScript subclasses and plain objects as often as native handlers (see handler.lil). The
+// cache and the in-flight requests are keyed by `${url}-${type}`. The application is still a host value.
+import { DataView, console, defMethod } from "../../host.lil";
+import { http } from "../../extras/net/http.lil";
+import { accessor } from "../host.lil";
+
+extern JsValue URL;
+extern JsValue Blob;
+
+Set<string>? reportedErrors = null;
+
+debug void errorOnce(string message) {
+    Set<string> reported = reportedErrors ?? new Set();
+    reportedErrors = reported;
+    if (!reported.has(message)) {
+        reported.add(message);
+        console.error(message);
+    }
+}
+
+export class ResourceLoader {
+    JsValue _handlers;                  // type name -> handler (observed by the editor; iterated by enableRetry)
+    Map<string, JsValue[]> _requests;   // key -> callbacks waiting for the resource
+    Map<string, JsValue> _cache;        // key -> loaded resource
+    JsValue _app;
+
+    init(JsValue app) {
+        this._handlers = object {};
+        this._requests = new Map();
+        this._cache = new Map();
+        this._app = app;
+    }
+
+    void addHandler(string type, JsValue handler) {
+        this._handlers[type] = handler;
+        handler._loader = this as JsValue;
+    }
+
+    void removeHandler(string type) {
+        delete this._handlers[type];
+    }
+
+    JsValue getHandler(string type) {
+        return this._handlers[type];
+    }
+
+    // Loads `url` (null for assets without a file of their own, such as cubemaps) with the handler of `type`.
+    void load(JsValue url, string type, JsValue callback, JsValue asset = undefined, JsValue options = undefined) {
+        JsValue handler = this._handlers[type];
+        if (!handler.truthy()) {
+            string err = `No resource handler for asset type: '${type}' when loading [${string(url)}]`;
+            errorOnce(err);
+            callback(err);
+            return;
+        }
+        if (!url.truthy()) {
+            this._loadNull(handler, callback, asset);
+            return;
+        }
+
+        string fileUrl = url as string;
+        string key = makeKey(fileUrl, type);
+        // resources are never cached as null or undefined
+        JsValue cached = this._cache.get(key);
+        if (cached != null) {
+            callback(null, cached);
+            return;
+        }
+        JsValue[]? waiting = this._requests.get(key);
+        if (waiting != null) {
+            waiting.push(callback);
+            return;
+        }
+        this._requests.set(key, [callback]);
+
+        string normalizedUrl = fileUrl.split("?")[0];
+        JsValue app = this._app;
+        bool fromBundle = app.enableBundles.truthy() && app.bundles.hasUrl(normalizedUrl).truthy() &&
+            !(options.truthy() && options.bundlesIgnore.truthy());
+        if (!fromBundle) {
+            JsValue filename = if (asset.truthy()) { asset.file.filename } else { undefined };
+            JsValue original = if (filename.truthy()) { filename } else { url };
+            handleLoad(this, key, handler, asset, null, object { load: url, original: original });
+            return;
+        }
+        // start loading a bundle with the asset if none is loaded or loading
+        if (!app.bundles.urlIsLoadedOrLoading(normalizedUrl).truthy()) {
+            loadBundleFor(app, asset, options);
+        }
+        app.bundles.loadUrl(normalizedUrl, ((JsValue err, JsValue fileUrlFromBundle) => {
+            handleLoad(this, key, handler, asset, err, object { load: fileUrlFromBundle, original: normalizedUrl });
+        }) as JsValue);
+    }
+
+    // Loads an asset with no url, skipping bundles and the cache.
+    void _loadNull(JsValue handler, JsValue callback, JsValue asset) {
+        handler.load(null, ((JsValue err, JsValue data, JsValue extra) => {
+            if (err.truthy()) {
+                callback(err);
+                return;
+            }
+            try {
+                callback(null, handler.open(null, data, asset), extra);
+            } catch (JsValue e) {
+                callback(e);
+            }
+        }) as JsValue, asset);
+    }
+
+    // Converts raw resource data into a resource with the handler of `type`.
+    JsValue open(string type, JsValue data) {
+        JsValue handler = this._handlers[type];
+        if (!handler.truthy()) {
+            console.warn(`No resource handler found for: ${type}`);
+            return data;
+        }
+        return handler.open(null, data);
+    }
+
+    // Resolves the asset resource's dependencies on other assets.
+    void patch(JsValue asset, JsValue assets) {
+        JsValue handler = this._handlers[asset.type];
+        if (!handler.truthy()) {
+            console.warn(`No resource handler found for: ${string(asset.type)}`);
+            return;
+        }
+        if (handler.patch.truthy()) {
+            handler.patch(asset, assets);
+        }
+    }
+
+    void clearCache(JsValue url, string type) {
+        this._cache.delete(makeKey(string(url), type));
+    }
+
+    JsValue getFromCache(JsValue url, string type) {
+        JsValue cached = this._cache.get(makeKey(string(url), type));
+        return if (cached.truthy()) { cached } else { undefined };
+    }
+
+    void enableRetry(float maxRetries = 5) {
+        setHandlerRetries(this, wholeCount(maxRetries));
+    }
+
+    void disableRetry() {
+        setHandlerRetries(this, 0);
+    }
+
+    void destroy() {
+        this._handlers = object {};
+        this._requests.clear();
+        this._cache.clear();
+        this._app = null;
+    }
+}
+export constructor ResourceLoader;
+
+string makeKey(string url, string type) {
+    return `${url}-${type}`;
+}
+
+// A non-negative whole count; NaN becomes 0 and Infinity stays (upstream's `Math.max(0, Math.floor(n)) || 0`).
+float wholeCount(float value) {
+    float count = value.floor().max(0.0);
+    return if (count != count) { 0.0 } else { count };
+}
+
+// Through the handlers' public `maxRetries`, which a handler may implement with its own accessor.
+void setHandlerRetries(ResourceLoader loader, float maxRetries) {
+    JsValue handlers = loader._handlers;
+    for (string type in handlers) {
+        handlers[type].maxRetries = maxRetries;
+    }
+}
+
+float byFileSize(JsValue a, JsValue b) {
+    return float(a.file.size) - float(b.file.size);
+}
+
+// Starts loading the bundle that should provide `asset`: the one `options.bundlesFilter` picks, else the smallest.
+void loadBundleFor(JsValue app, JsValue asset, JsValue options) {
+    JsValue bundles = app.bundles.listBundlesForAsset(asset);
+    JsValue bundle = undefined;
+    if (options.truthy() && options.bundlesFilter.truthy()) {
+        bundle = options.bundlesFilter(bundles);
+    }
+    if (!bundle.truthy() && bundles != null) {
+        bundles.sort(byFileSize as JsValue);
+        bundle = bundles[0];
+    }
+    JsValue assets = app.assets;
+    if (bundle.truthy() && assets != null) {
+        assets.load(bundle);
+    }
+}
+
+// Continues a request once its data location is known: `urlObj.load` is a url or, from a bundle, a DataView.
+void handleLoad(ResourceLoader loader, string key, JsValue handler, JsValue asset, JsValue err, JsValue urlObj) {
+    if (err.truthy()) {
+        onFailure(loader, key, err);
+        return;
+    }
+    JsValue data = urlObj.load;
+    if (data instanceof DataView) {
+        if (handler.openBinary.truthy()) {
+            if (!loader._requests.has(key)) {
+                return;
+            }
+            try {
+                onSuccess(loader, key, handler.openBinary(data), undefined);
+            } catch (JsValue e) {
+                onFailure(loader, key, e);
+            }
+            return;
+        }
+        JsValue objectUrl = URL.createObjectURL(new Blob([data]));
+        urlObj.load = objectUrl;
+        if (asset.truthy()) {
+            if (asset.urlObject.truthy()) {
+                URL.revokeObjectURL(asset.urlObject);
+            }
+            asset.urlObject = objectUrl;
+        }
+    }
+    handler.load(urlObj, ((JsValue loadErr, JsValue loaded, JsValue extra) => {
+        // the loader may have been destroyed by now
+        if (!loader._requests.has(key)) {
+            return;
+        }
+        if (loadErr.truthy()) {
+            onFailure(loader, key, loadErr);
+            return;
+        }
+        try {
+            onSuccess(loader, key, handler.open(urlObj.original, loaded, asset), extra);
+        } catch (JsValue e) {
+            onFailure(loader, key, e);
+        }
+    }) as JsValue, asset);
+}
+
+void onSuccess(ResourceLoader loader, string key, JsValue result, JsValue extra) {
+    // a null or undefined resource is not cached (undefined reads as a miss either way)
+    if (result == null) {
+        loader._cache.delete(key);
+    } else {
+        loader._cache.set(key, result);
+    }
+    JsValue[]? callbacks = loader._requests.get(key);
+    if (callbacks != null) {
+        for (int i = 0; i < callbacks.length; i++) {
+            callbacks[i](null, result, extra);
+        }
+        loader._requests.delete(key);
+    }
+}
+
+void onFailure(ResourceLoader loader, string key, JsValue err) {
+    // a string message for error reporters that stringify their arguments, plus the error itself for dev tools
+    JsValue message = if (err == null || err.message == null) { err } else { err.message };
+    console.error(`Failed to load resource [${key}]: ${string(message)}`, err);
+    JsValue[]? callbacks = loader._requests.get(key);
+    if (callbacks != null) {
+        for (int i = 0; i < callbacks.length; i++) {
+            callbacks[i](err);
+        }
+        loader._requests.delete(key);
+    }
+}
+
+JsValue loaderCtor = ResourceLoader as JsValue;
+defMethod(loaderCtor, "makeKey", ((JsValue url, JsValue type) => `${string(url)}-${string(type)}`) as JsValue);
+accessor(loaderCtor, "maxConcurrentRequests", (this ResourceLoader self) => (http as JsValue).maxConcurrentRequests,
+    (this ResourceLoader self, float value) => {
+        // through the shared http layer's accessor, which also releases queued requests
+        (http as JsValue).maxConcurrentRequests = wholeCount(value);
+    });
+accessor(loaderCtor, "withCredentials", (this ResourceLoader self) => http.withCredentials,
+    (this ResourceLoader self, JsValue value) => {
+        http.withCredentials = value.truthy();
+    });

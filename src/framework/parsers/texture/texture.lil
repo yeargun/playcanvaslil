@@ -1,0 +1,22 @@
+// Port of src/framework/parsers/texture/texture.js: the base class of the texture parsers, plus the debug
+// messages they share. `handler` is assigned by the owning texture handler when the parser is registered.
+import { console, Error } from "../../../host.lil";
+
+export debug void parserError(string message) {
+    console.error(message);
+}
+
+export sealed class TextureParser {
+    JsValue handler = null;
+
+    // Loads the raw resource data of `url` ({ load, original } or a string) and reports it through `callback`.
+    virtual void load(JsValue url, JsValue callback, JsValue asset) {
+        throw new Error("not implemented");
+    }
+
+    // Converts the raw resource data into a Texture.
+    virtual JsValue open(string url, JsValue data, JsValue device, JsValue textureOptions = object {}) {
+        throw new Error("not implemented");
+    }
+}
+export constructor TextureParser;

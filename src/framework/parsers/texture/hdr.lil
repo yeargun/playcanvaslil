@@ -1,0 +1,205 @@
+// Port of src/framework/parsers/texture/hdr.js: the Radiance hdr parser. The pixels stay RGBE encoded (an RGBA8
+// texture of type rgbe). Spec: https://floyd.lbl.gov/radiance/refer/filefmts.pdf with help from
+// http://www.graphics.cornell.edu/~bjw/rgbe/rgbe.c
+import { Http } from "../../../extras/net/http.lil";
+import { ReadStream } from "../../../core/read-stream.lil";
+import { globalThis, parseInt } from "../../../host.lil";
+import {
+    ADDRESS_CLAMP_TO_EDGE, ADDRESS_REPEAT, FILTER_NEAREST, PIXELFORMAT_RGBA8,
+    TEXHINT_ASSET, TEXTURETYPE_RGBE
+} from "../../../constants/graphics.lil";
+import { Texture } from "../../../graphics/texture.lil";
+import { TextureParser, parserError } from "./texture.lil";
+
+// The decoded content of an hdr file: RGBE pixels, one level.
+export struct HdrTexture {
+    float width;
+    float height;
+    JsValue levels;
+}
+
+// The remaining bytes as a view, when they are exactly a flat width x height RGBE image.
+JsValue readPixelsFlat(ReadStream readStream, float width, float height) {
+    int remaining = (readStream.dataView.byteLength as int) - readStream.offset;
+    if (float(remaining) == width * height * 4.0) {
+        return new globalThis.Uint8Array(readStream.arraybuffer, readStream.offset);
+    }
+    return null;
+}
+
+JsValue readPixels(ReadStream readStream, float widthValue, float heightValue, bool flipY) {
+    // out of bounds
+    if (widthValue < 8.0 || widthValue > 32767.0) {
+        return readPixelsFlat(readStream, widthValue, heightValue);
+    }
+
+    // check first scanline width to determine whether the file is RLE
+    int rgbe0 = readStream.readU8();
+    int rgbe1 = readStream.readU8();
+    int rgbe2 = readStream.readU8();
+    int rgbe3 = readStream.readU8();
+    if (rgbe0 != 2 || rgbe1 != 2 || (rgbe2 & 0x80) != 0) {
+        // not RLE
+        readStream.skip(-4);
+        return readPixelsFlat(readStream, widthValue, heightValue);
+    }
+
+    // allocate texture buffer
+    JsValue buffer = new globalThis.ArrayBuffer(widthValue * heightValue * 4.0);
+    Uint8Array view = new globalThis.Uint8Array(buffer) as Uint8Array;
+    int width = widthValue.toInt();
+    int height = heightValue.toInt();
+    int rowBytes = width * 4;
+    int scanstart = if (flipY) { 0 } else { rowBytes * (height - 1) };
+
+    for (int y = 0; y < height; ++y) {
+        // read scanline width specifier
+        if (y != 0) {
+            readStream.skip(2);
+            rgbe2 = readStream.readU8();
+            rgbe3 = readStream.readU8();
+        }
+
+        // sanity check it
+        if (float((rgbe2 << 8) + rgbe3) != widthValue) {
+            parserError("radiance has invalid scanline width");
+            return null;
+        }
+
+        // each scanline is stored by channel
+        for (int channel = 0; channel < 4; ++channel) {
+            int x = 0;
+            while (x < width) {
+                int count = readStream.readU8();
+                if (count > 128) {
+                    // run of the same value
+                    count -= 128;
+                    if (x + count > width) {
+                        parserError("radiance has invalid scanline data");
+                        return null;
+                    }
+                    int value = readStream.readU8();
+                    for (int i = 0; i < count; ++i) {
+                        view[scanstart + channel + 4 * x] = value;
+                        x++;
+                    }
+                } else {
+                    // non-run
+                    if (count == 0 || x + count > width) {
+                        parserError("radiance has invalid scanline data");
+                        return null;
+                    }
+                    for (int i = 0; i < count; ++i) {
+                        view[scanstart + channel + 4 * x] = readStream.readU8();
+                        x++;
+                    }
+                }
+            }
+        }
+
+        scanstart += if (flipY) { rowBytes } else { -rowBytes };
+    }
+
+    return view as JsValue;
+}
+
+export class HdrParser extends TextureParser {
+    init() {
+        super();
+    }
+
+    bool canParse(JsValue context) {
+        return context.ext === "hdr";
+    }
+
+    override void load(JsValue url, JsValue callback, JsValue asset) {
+        this.handler.fetch(url, (Http as JsValue).ResponseType.ARRAY_BUFFER, callback, asset);
+
+        // .hdr assets should be loaded with 'rgbe' type, but historically they were not, so set a default type here
+        if (asset.data.truthy() && !asset.data.type.truthy()) {
+            asset.data.type = TEXTURETYPE_RGBE;
+        }
+    }
+
+    override JsValue open(string url, JsValue data, JsValue device, JsValue textureOptions = object {}) {
+        HdrTexture? textureData = this.parse(data);
+
+        if (textureData == null) {
+            return null;
+        }
+
+        JsValue options = object {
+            name: url,
+            profilerHint: TEXHINT_ASSET as JsValue,
+            addressU: ADDRESS_REPEAT as JsValue,
+            addressV: ADDRESS_CLAMP_TO_EDGE as JsValue,
+            minFilter: FILTER_NEAREST as JsValue,
+            magFilter: FILTER_NEAREST as JsValue,
+            width: textureData.width,
+            height: textureData.height,
+            levels: textureData.levels,
+            format: PIXELFORMAT_RGBA8 as JsValue,
+            type: TEXTURETYPE_RGBE
+        };
+        globalThis.Object.assign(options, textureOptions);
+        // requirements of RGBE encoded data, which override any asset-provided options: it
+        // must stay in a linear format, and as it can't be filtered, it cannot use mipmaps
+        options.srgb = false;
+        options.mipmaps = false;
+        Texture texture = new Texture(device, options);
+
+        texture.upload();
+
+        return texture as JsValue;
+    }
+
+    HdrTexture? parse(JsValue data) {
+        ReadStream readStream = new ReadStream(data);
+
+        // require magic
+        string magic = readStream.readLine();
+        if (!magic.startsWith("#?RADIANCE")) {
+            parserError("radiance header has invalid magic");
+            return null;
+        }
+
+        // read header variables; only FORMAT is required
+        bool hasFormat = false;
+        while (true) {
+            string line = readStream.readLine();
+            if (line.length == 0) {
+                // empty line signals end of header
+                break;
+            }
+            // a variable is `name=value`, anything else is ignored
+            int eq = line.indexOf("=");
+            if (eq == 6 && line.lastIndexOf("=") == 6 && line.startsWith("FORMAT")) {
+                hasFormat = true;
+            }
+        }
+
+        // we require FORMAT variable
+        if (!hasFormat) {
+            parserError("radiance header missing FORMAT variable");
+            return null;
+        }
+
+        // read the resolution specifier
+        string[] resolution = readStream.readLine().split(" ");
+        if (resolution.length != 4) {
+            parserError("radiance header has invalid resolution");
+            return null;
+        }
+
+        float height = parseInt(resolution[1], 10);
+        float width = parseInt(resolution[3], 10);
+        JsValue pixels = readPixels(readStream, width, height, resolution[0] == "-Y");
+
+        if (!pixels.truthy()) {
+            return null;
+        }
+
+        return HdrTexture{width, height, [pixels]};
+    }
+}
+export constructor HdrParser;

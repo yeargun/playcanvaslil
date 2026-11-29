@@ -1,0 +1,28 @@
+// Port of src/framework/handlers/text.js. The text-like handlers (text, css, html, shader) share one lazily
+// created UTF-8 decoder: decoding a whole DataView keeps no state between calls.
+import { TextParser } from "../parsers/text.lil";
+import { ResourceHandler } from "./handler.lil";
+
+extern JsValue TextDecoder;
+
+JsValue utf8Decoder = null;
+
+// The UTF-8 text of a DataView (a file inside a bundle).
+export string decodeUtf8(JsValue data) {
+    if (utf8Decoder == null) {
+        utf8Decoder = new TextDecoder("utf-8");
+    }
+    return utf8Decoder.decode(data) as string;
+}
+
+export sealed class TextHandler extends ResourceHandler {
+    init(JsValue app) {
+        super(app, "text");
+        this.addParser(new TextParser() as JsValue);
+    }
+
+    string openBinary(JsValue data) {
+        return decodeUtf8(data);
+    }
+}
+export constructor TextHandler;

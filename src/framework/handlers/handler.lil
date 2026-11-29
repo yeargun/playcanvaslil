@@ -1,0 +1,159 @@
+// Port of src/framework/handlers/handler.js: the base class of the resource handlers. Handlers are a public
+// override point: users subclass ResourceHandler in plain JavaScript and register arbitrary objects with
+// `app.loader.addHandler`, so the loader calls `load`, `open`, `patch` and `openBinary` as host calls on the
+// registered value. Parsers registered with `addParser` are user objects as well, consulted through their
+// `canParse(context)`, `load` and `open`.
+import { console } from "../../host.lil";
+import { pathGetBasename, pathGetExtension } from "../../core/path.lil";
+import { http } from "../../extras/net/http.lil";
+import { Asset } from "../asset/asset.lil";
+import { accessor, getter } from "../host.lil";
+
+// `Http.ResponseType.ARRAY_BUFFER`: fetched through `Asset.fetchArrayBuffer`, which reuses `asset.file.contents`.
+const string RESPONSE_ARRAY_BUFFER = "arraybuffer";
+
+export sealed class ResourceHandler {
+    string handlerType;
+    JsValue _app;
+    float _maxRetries;          // public through `maxRetries`; any number a caller assigns
+    JsValue[] _parsers;         // consulted newest-first
+
+    init(JsValue app, string handlerType) {
+        this.handlerType = handlerType;
+        this._app = app;
+        this._maxRetries = 0;
+        this._parsers = [];
+    }
+
+    // Registers a parser; the most recently added parser whose `canParse` claims a resource is used.
+    void addParser(JsValue parser, JsValue decider = undefined) {
+        bool conforming = parser.truthy() && typeof parser.canParse === "function";
+        assertConformingParser(conforming);
+        if (decider !== undefined) {
+            warnDeciderRemoved();
+        }
+        // a parser without canParse would make every selection of this handler's type throw
+        if (!conforming) {
+            return;
+        }
+        parser.handler = this as JsValue;
+        this._parsers.push(parser);
+    }
+
+    void removeParser(JsValue parser) {
+        int index = this._parsers.indexOf(parser);
+        if (index != -1) {
+            this._parsers.splice(index, 1);
+            parser.handler = null;
+        }
+    }
+
+    // Fetches a resource's raw data with this handler's retry settings; `url` is a string or { load, original }.
+    void fetch(JsValue url, string responseType, JsValue callback, JsValue asset = undefined) {
+        string loadUrl = if (typeof url === "string") { url as string } else { url.load as string };
+        if (responseType == RESPONSE_ARRAY_BUFFER) {
+            (Asset as JsValue).fetchArrayBuffer(loadUrl, callback, asset, this._maxRetries);
+            return;
+        }
+        // through the public `http` object, which applications and tests may patch
+        (http as JsValue).get(loadUrl, object {
+            responseType: responseType,
+            retry: this._maxRetries > 0,
+            maxRetries: this._maxRetries
+        }, callback);
+    }
+
+    // The ParserContext handed to the parsers' `canParse`: `url` is a string, { load, original } or null.
+    JsValue _makeContext(JsValue url, JsValue asset = undefined) {
+        JsValue original = if (url.truthy() && typeof url === "object") { url.original } else { url };
+        if (!original.truthy()) {
+            JsValue absent = if (original == null) { null } else { original };
+            return object { url: absent, ext: "", basename: "", asset: asset, app: this._app };
+        }
+        string clean = (original as string).split("?")[0];
+        return object {
+            url: original,
+            ext: pathGetExtension(clean).slice(1).toLowerCase(),
+            basename: pathGetBasename(clean).toLowerCase(),
+            asset: asset,
+            app: this._app
+        };
+    }
+
+    // The newest registered parser that claims `context`, or null.
+    JsValue _selectParser(JsValue context) {
+        for (int i = this._parsers.length - 1; i >= 0; i--) {
+            JsValue parser = this._parsers[i];
+            if (parser.canParse(context).truthy()) {
+                return parser;
+            }
+        }
+        return null;
+    }
+
+    // Loads through the selected parser; without parsers the base handler does nothing.
+    virtual void load(JsValue url, JsValue callback, JsValue asset = undefined) {
+        if (this._parsers.length == 0) {
+            return;
+        }
+        // parsers rely on url.load / url.original
+        JsValue request = if (typeof url === "string") { object { load: url, original: url } } else { url };
+        JsValue context = this._makeContext(request, asset);
+        JsValue parser = this._selectParser(context);
+        if (parser == null) {
+            callback(`No parser found for resource: ${string(context.url)}`);
+            return;
+        }
+        assertParserLoads(this, parser);
+        parser.load(request, callback, asset);
+    }
+
+    // Turns loaded data into the resource: the selected parser's `open` if it has one, else the data itself.
+    virtual JsValue open(JsValue url, JsValue data, JsValue asset = undefined) {
+        if (this._parsers.length == 0) {
+            return data;
+        }
+        JsValue parser = this._selectParser(this._makeContext(url, asset));
+        if (parser == null || !parser.open.truthy()) {
+            return data;
+        }
+        return parser.open(url, data, asset);
+    }
+
+    // Resolves the resource's dependencies on other assets; the base handler has none.
+    virtual void patch(JsValue asset, JsValue assets) {}
+}
+export constructor ResourceHandler;
+
+debug void assertConformingParser(bool conforming) {
+    if (!conforming) {
+        console.error("ASSERT FAILED: ", "ResourceHandler#addParser: the parser must implement canParse(context). " +
+            "The (parser, decider) form was removed - move the decider logic into the parser's canParse(context) method.");
+    }
+}
+
+bool deciderWarned = false;
+
+debug void warnDeciderRemoved() {
+    if (!deciderWarned) {
+        deciderWarned = true;
+        console.error("REMOVED: ResourceHandler#addParser(parser, decider): the \"decider\" argument was removed. " +
+            "Implement canParse(context) on the parser instead.");
+    }
+}
+
+debug void assertParserLoads(ResourceHandler handler, JsValue parser) {
+    if (typeof parser.load !== "function") {
+        console.error("ASSERT FAILED: ", `ResourceHandler('${handler.handlerType}'): the selected parser has no ` +
+            "load(url, callback, asset) method. Pre-fetch parsers that implement parse(data, ...) must be used by a " +
+            "handler that overrides load().");
+    }
+}
+
+JsValue handlerCtor = ResourceHandler as JsValue;
+getter(handlerCtor, "app", (this ResourceHandler self) => self._app);
+accessor(handlerCtor, "maxRetries", (this ResourceHandler self) => self._maxRetries,
+    (this ResourceHandler self, float value) => {
+        self._maxRetries = value;
+    });
+getter(handlerCtor, "parsers", (this ResourceHandler self) => self._parsers.slice());

@@ -1,0 +1,30 @@
+// Port of src/framework/parsers/text.js: fetches the resource as text (css, html, shader and plain text).
+import { ResourceHandler } from "../handlers/handler.lil";
+
+export class TextParser {
+    ResourceHandler? handler;   // assigned by the owning handler's addParser
+
+    init() {
+        this.handler = null;
+    }
+
+    bool canParse() {
+        return true;
+    }
+
+    void load(JsValue url, JsValue callback, JsValue asset = undefined) {
+        JsValue original = if (typeof url === "string") { url } else { url.original };
+        ResourceHandler? handler = this.handler;
+        if (handler == null) {
+            return;     // never registered: there is no handler to fetch with
+        }
+        handler.fetch(url, "text", ((JsValue err, JsValue response) => {
+            if (err.truthy()) {
+                callback(`Error loading ${handler.handlerType} resource: ${string(original)} [${string(err)}]`);
+            } else {
+                callback(null, response);
+            }
+        }) as JsValue, asset);
+    }
+}
+export constructor TextParser;
