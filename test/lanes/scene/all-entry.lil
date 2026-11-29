@@ -8,10 +8,16 @@ import { CompressUtils } from "../../../src/scene/compress/compress-utils.lil";
 import { Decompress } from "../../../src/scene/compress/decompress.lil";
 import { ClipPlanes, MAX_CLIP_PLANES } from "../../../src/scene/clip-planes.lil";
 import { LineWriter } from "../../../src/scene/immediate/line-writer.lil";
+import { AreaLightLuts } from "../../../src/scene/area-light-luts.lil";
+import { FisheyeProjection } from "../../../src/scene/graphics/fisheye-projection.lil";
+import { LightmapCache } from "../../../src/scene/graphics/lightmap-cache.lil";
+import { getBlueNoiseTexture } from "../../../src/scene/graphics/noise-textures.lil";
+import { MeshInstanceSorter } from "../../../src/scene/renderer/mesh-instance-sorter.lil";
 
 export {
   NumericIds, PickerId, lightMaskToShaderDefs, shaderDefsToLightMask,
-  CompressUtils, Decompress, ClipPlanes, MAX_CLIP_PLANES, LineWriter
+  CompressUtils, Decompress, ClipPlanes, MAX_CLIP_PLANES, LineWriter, AreaLightLuts,
+  FisheyeProjection, LightmapCache, getBlueNoiseTexture, MeshInstanceSorter
 };
 // PickerId is a NumericIds instance: its methods exist only when the class is exported.
 export constructor NumericIds;
@@ -19,3 +25,7 @@ export constructor CompressUtils;
 export constructor Decompress;
 export constructor ClipPlanes;
 export constructor LineWriter;
+export constructor AreaLightLuts;
+export constructor FisheyeProjection;
+export constructor LightmapCache;
+export constructor MeshInstanceSorter;

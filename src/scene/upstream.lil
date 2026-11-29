@@ -1,8 +1,28 @@
 // Unconverted upstream modules used by the `scene` lane (one copy of every class).
 // Replaced with native `src/graphics/**`, `src/shaderlib/**`, `src/framework/**` imports once those lanes merge.
 
+// upstream tests stub `Debug.assert` with sinon; scene asserts call it until core/debug.js joins the package
+import extern { Debug as UpstreamDebug } from "../../upstream/engine/src/core/debug.js";
 import extern { Texture } from "../../upstream/engine/src/platform/graphics/texture.js";
 import extern { DeviceCache } from "../../upstream/engine/src/platform/graphics/device-cache.js";
+import extern { IndexBuffer } from "../../upstream/engine/src/platform/graphics/index-buffer.js";
+import extern { VertexBuffer } from "../../upstream/engine/src/platform/graphics/vertex-buffer.js";
+import extern { VertexFormat } from "../../upstream/engine/src/platform/graphics/vertex-format.js";
+import extern { VertexIterator } from "../../upstream/engine/src/platform/graphics/vertex-iterator.js";
+import extern { SceneColorMapHandle } from "../../upstream/engine/src/platform/graphics/scene-color-map-handle.js";
+import extern { SceneDepthMapHandle } from "../../upstream/engine/src/platform/graphics/scene-depth-map-handle.js";
+// the grab passes extend graphics' FramePass, which LilScript cannot extend yet (extras lane issue C1)
+import extern { FramePassColorGrab } from "../../upstream/engine/src/scene/graphics/frame-pass-color-grab.js";
+import extern { FramePassDepthGrab } from "../../upstream/engine/src/scene/graphics/frame-pass-depth-grab.js";
 
+export extern JsValue UpstreamDebug;
 export extern JsValue Texture;
 export extern JsValue DeviceCache;
+export extern JsValue IndexBuffer;
+export extern JsValue VertexBuffer;
+export extern JsValue VertexFormat;
+export extern JsValue VertexIterator;
+export extern JsValue SceneColorMapHandle;
+export extern JsValue SceneDepthMapHandle;
+export extern JsValue FramePassColorGrab;
+export extern JsValue FramePassDepthGrab;

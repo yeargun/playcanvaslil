@@ -1,0 +1,34 @@
+// Port of src/scene/graphics/noise-textures.js (playcanvas v2.24.3).
+import { blueNoiseData } from "../../core/math/blue-noise.lil";
+import { ADDRESS_REPEAT, FILTER_NEAREST, PIXELFORMAT_RGBA8, TEXTURETYPE_DEFAULT } from "../../constants/graphics.lil";
+import { DeviceCache, Texture } from "../upstream.lil";
+
+JsValue createTexture(JsValue device, string namePrefix, int size, Uint8Array data) {
+  JsValue texture = new Texture(device, object {
+    name: namePrefix + size,
+    width: size,
+    height: size,
+    format: PIXELFORMAT_RGBA8,
+    addressU: ADDRESS_REPEAT,
+    addressV: ADDRESS_REPEAT,
+    type: TEXTURETYPE_DEFAULT,
+    magFilter: FILTER_NEAREST,
+    minFilter: FILTER_NEAREST,
+    anisotropy: 1,
+    mipmaps: false
+  });
+  texture.lock().set(data);
+  texture.unlock();
+  return texture;
+}
+
+// the blue noise texture of each device
+JsValue deviceCacheBlueNoise = new DeviceCache();
+
+export JsValue getBlueNoiseTexture(JsValue device) {
+  return deviceCacheBlueNoise.get(device, () => {
+    Uint8Array data = blueNoiseData();
+    int size = (float(data.length) / 4.0).sqrt().toInt();
+    return createTexture(device, "BlueNoise", size, data);
+  });
+}
