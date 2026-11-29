@@ -104,7 +104,8 @@ export class StandardMaterialOptionsBuilder {
     litOpts.ssao = ssaoVal;
     options.useAO = ssaoVal;
 
-    litOpts.lightMapEnabled = bool(options.lightMap) || bool(options.lightVertexColor);
+    // JavaScript `||`: the generation key spells `undefined` when neither is set, as upstream does
+    litOpts.lightMapEnabled = if (bool(options.lightMap)) { options.lightMap } else { options.lightVertexColor };
     litOpts.dirLightMapEnabled = options.dirLightMap;
     litOpts.useHeights = options.heightMap;
 
@@ -113,7 +114,8 @@ export class StandardMaterialOptionsBuilder {
     options.parallaxSelfShadow = pMode == PARALLAX_OCCLUSION && (stdMat.parallaxShadowSamples as float) > 0.0;
     litOpts.useNormals = options.normalMap;
     litOpts.useClearCoatNormals = options.clearCoatNormalMap;
-    litOpts.useAo = bool(options.aoMap) || bool(options.aoVertexColor) || bool(ssaoVal);
+    // JavaScript `||` again: the last operand when none is set
+    litOpts.useAo = if (bool(options.aoMap)) { options.aoMap } else { if (bool(options.aoVertexColor)) { options.aoVertexColor } else { ssaoVal } };
   }
 
   void _updateTexOptions(JsValue options, JsValue stdMat, string p, JsValue vertexFormat, bool hasVcolor, bool minimalOptions, JsValue textureIdentifiers) {
