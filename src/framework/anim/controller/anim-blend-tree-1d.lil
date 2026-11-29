@@ -1,0 +1,57 @@
+// Port of src/framework/anim/controller/anim-blend-tree-1d.js: a blend tree over one parameter. The
+// children sit at points on its axis and the two that bracket the value share the weight (chapter 6 of
+// Rune Skovbo Johansen's thesis).
+import { between } from "../../../core/math/math.lil";
+import { AnimTrack } from "../evaluator/anim-track.lil";
+import { AnimNode, absoluteSpeed } from "./anim-node.lil";
+import { AnimBlendTree, weightedDuration } from "./anim-blend-tree.lil";
+import { AnimState } from "./anim-state.lil";
+
+export class AnimBlendTree1D extends AnimBlendTree {
+    init(AnimState state, AnimNode? parent, string name, JsValue point, string[] parameters, JsValue children,
+         JsValue syncAnimations, JsValue createTree, JsValue findParameter) {
+        super(state, parent, name, point, parameters, sortByPoint(children), syncAnimations, createTree, findParameter);
+    }
+
+    override void calculateWeights() {
+        if (this.updateParameterValues()) return;
+        AnimNode[] children = this._children;
+        float value = this._parameterValues[0];
+        float weightedDurationSum = 0.0;
+        children[0]._weight = 0.0;
+        for (int i = 0; i < children.length; ++i) {
+            AnimNode c1 = children[i];
+            if (i != children.length - 1) {
+                AnimNode c2 = children[i + 1];
+                float p1 = c1._pointLength;
+                float p2 = c2._pointLength;
+                if (p1 == p2) {
+                    c1._weight = 0.5;
+                    c2._weight = 0.5;
+                } else if (between(value, p1, p2, true)) {
+                    float child2Distance = (p1 - p2).abs();
+                    float parameterDistance = (p1 - value).abs();
+                    float weight = (child2Distance - parameterDistance) / child2Distance;
+                    c1._weight = weight;
+                    c2._weight = 1.0 - weight;
+                } else {
+                    c2._weight = 0.0;
+                }
+            }
+            if (this._syncAnimations) {
+                weightedDurationSum += weightedDuration(c1);
+            }
+        }
+        if (this._syncAnimations) {
+            for (AnimNode child of children) {
+                child._weightedSpeed = (child._animTrack as AnimTrack)._duration / absoluteSpeed(child) / weightedDurationSum;
+            }
+        }
+    }
+}
+export constructor AnimBlendTree1D;
+
+// Orders the child data by point, in place, before the base constructor builds the nodes.
+JsValue sortByPoint(JsValue children) {
+    return children.sort((JsValue a, JsValue b) => (a.point as float) - (b.point as float));
+}
