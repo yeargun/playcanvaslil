@@ -7,9 +7,9 @@
 // An optional tag (`test-entry.mjs mesh`) writes .tmp/lanes/scene-test-mesh.mjs instead, so parallel work doesn't collide.
 // An optional second argument names a work-in-progress entry (`test/lanes/scene/wip-mesh.lil`) appended after the
 // lane internals: a slice exports its new files there until they are wired into src/scene/index.lil.
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { resolve, join } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 
 const root = resolve(new URL('../../..', import.meta.url).pathname);
 const dir = join(root, '.tmp/lane-scene');
@@ -25,6 +25,32 @@ const file = join(dir, `test-entry${tag}.lil`);
 // The lane's upstream externals evaluate before any source initializer (compiler issue 18), like shaderlib's.
 const externals = ""; // the entry imports src/externs.lil first (scripts/lane-entry.mjs)
 writeFileSync(file, `${externals}${entry}\n// --- scene lane internals (test/lanes/scene/all-entry.lil) ---\n${internal}${wip}`);
-const r = spawnSync(process.execPath, ['scripts/build.mjs', '--dev', '--entry', file, '--out', `.tmp/lanes/scene-test${tag}.mjs`],
-  { cwd: root, stdio: 'inherit' });
+// Compiled here rather than through scripts/build.mjs: the lane test entry (internal entry, lane internals, work in
+// progress) outgrew the compiler's default retained-bytes ceiling (`MemoryExhausted(Baseline)`), so this config is
+// lilscript.toml with this entry, in development mode like `build.mjs --dev`, and the CLI gets a 4 GiB service
+// ceiling (`--retained-bytes`; TOML can only lower the CLI's 256 MB default).
+const outFile = join(root, `.tmp/lanes/scene-test${tag}.mjs`);
+const outDir = join(dir, `out${tag}`);
+const config = join(dir, `test-entry${tag}.toml`);
+const toml = readFileSync(join(root, 'lilscript.toml'), 'utf8')
+  .replace(/^public = ".*"$/m, `public = ${JSON.stringify(file)}`)
+  // keeps `debug` declarations, like build.mjs does for the internal entry: upstream's tests check warnings and asserts
+  .replace(/^strip_debug = true$/m, 'strip_debug = false');
+  ;
+writeFileSync(config, toml);
+rmSync(outDir, { recursive: true, force: true });
+const compiler = process.env.LILSCRIPT_COMPILER ?? 'lilscript';
+const started = performance.now();
+const r = spawnSync(compiler, ['--config', config, '--retained-bytes', '4294967296', '--target', 'js-module',
+  '--mode', 'development', '--out-dir', outDir],
+  { cwd: root, stdio: ['ignore', 'inherit', 'pipe'], encoding: 'utf8', maxBuffer: 1 << 28 });
+const err = (r.stderr ?? '').split('\n').filter((l) => !/policy\.tactics/.test(l)).join('\n').trim();
+if (err) console.error(err);
+const seconds = ((performance.now() - started) / 1000).toFixed(2);
+if (r.status === 0) {
+  mkdirSync(dirname(outFile), { recursive: true });
+  copyFileSync(join(outDir, 'playcanvaslil.mjs'), outFile);
+  console.log(`built ${relative(root, outFile)} in ${seconds} s`);
+} else console.error(`FAILED ${relative(root, outFile)} in ${seconds} s`);
+rmSync(outDir, { recursive: true, force: true });
 process.exit(r.status ?? 1);

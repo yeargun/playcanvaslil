@@ -15,7 +15,7 @@ import { WorldClusters as UpWorldClusters } from '../../../upstream/engine/src/s
 import { Debug } from '../../../upstream/engine/src/core/debug.js';
 import { NullGraphicsDevice } from '../../../upstream/engine/src/platform/graphics/null/null-graphics-device.js';
 
-const lane = await import(pathToFileURL(resolve(process.argv[2] ?? '.tmp/lanes/scene-test-lighting.mjs')).href);
+const lane = await import(pathToFileURL(resolve(process.argv[2] ?? '.tmp/lanes/scene-test.mjs')).href);
 const PROGRAMS = Number(process.argv[3] ?? 200);
 const FRAMES = Number(process.argv[4] ?? 12);
 

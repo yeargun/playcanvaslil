@@ -29,6 +29,8 @@ const ln = { Light: lane.Light, GraphNode: lane.GraphNode, Vec2: lane.Vec2, Vec3
 // the mask setter asserts on extra bits: count the calls on both sides
 let asserts = 0;
 Debug.assert = (cond) => { if (!cond) asserts++; };
+// the lane's Light asserts through the native Debug the build exports
+if (lane.Debug) lane.Debug.assert = Debug.assert;
 
 function rng(seed) {
     return () => {

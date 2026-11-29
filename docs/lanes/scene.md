@@ -18,6 +18,18 @@ Status (2026-11-29, round 6): converted **49 / 103 files, 400,879 / 1,229,493 B*
 `npm run native-audit` (scene): 52 files, 6,478 lines, 517 `JsValue`, 7 string comparisons, 8 string matches,
 0 unions, 148 optionals.
 
+Round 7 slice C (2026-11-30): converted **61 / 103 files, 622,554 / 1,229,493 B** (+12 files, 221,675 B):
+`mesh-instance`, `renderer/view-textures`, `layer`, `composition/layer-composition`, `graphics/light-cube`,
+`renderer/{shadow-map,shadow-map-cache,world-clusters-allocator}`, `lighting/{lights-buffer,world-clusters,
+light-slot-uniforms,light-texture-atlas}`, on main's native `BindGroup`/`UniformBuffer`/`UniformFormat`,
+`DepthState`, `BlendState`, `debug-graphics` and `getDefaultMaterial`. Gate: `node scripts/lanes/scene/test-entry.mjs`
+(internal entry + lane internals, development, debug kept, `--retained-bytes 4G`, ~14 s) then the whole ledger
+`node scripts/test-upstream.mjs --build .tmp/lanes/scene-test.mjs --also <wip>`: 4,774 passed / 44 pending / 0 failed,
+373 files redirected, same list as upstream (request 12). Differentials bit-exact: clusters 52,765,668 values
+(200 programs, 56,331 lights), light 2,778,517, graph-node 8,216,285, skeleton 1,313,400, leaves 865,542, geometry
+213,464. Follow-ups: MeshInstance carries 157 `JsValue`; mesh-instance debug checks can become `debug` blocks;
+lighting copies of Light getters go once request 14 lands.
+
 Round 7 (2026-11-29), the size row (integrator note of round 4: 1.409 / 1.489 / 1.446 for 24 names):
 - `node scripts/size-groups.mjs lane-scene` no longer builds (request 9), so `scripts/lanes/scene/size-row.mjs`
   builds the row lane-side, same method ((core-math + scene) − core-math, effort 16, 34 names now that
@@ -415,6 +427,14 @@ Found in round 7 (size row; `node scripts/lanes/scene/attribute.mjs` maps output
     of program classes (data, not host getters), so the order cannot be observed. 81 sites / 100 temporaries in
     the effort-16 scene row, about 660 B raw (GraphNode `_cloneInternal`, `Light.setColor`, `getBoundingBox`, ...).
 
+16. **Typed `T[].splice` takes only two arguments.** `int[] a = []; a.splice(0, 0, 1);` is refused (arity), so an
+    insertion needs `splice` + manual shifting or a JsValue view. Met in `layer.lil` (instance insertion).
+17. **Methods of a class reached only from JS are not emitted.** `class S { JsValue f() { return null; } }
+    export constructor S;` — `new S().f` is undefined in the bundle when no LilScript code calls `f`. Worked around
+    with `defMethod(...)` on the prototype (lighting helpers called by upstream renderer code).
+18. Friction, not bugs: JsValue `.length` reads as `float`; expression-`if` has no `else if` chain; `Math.floor`
+    is missing from `host.lil`.
+
 ## 7. Requests to the integrator
 
 1. (round 4) **Internal modules are untested by `--lane` runs.** `test/redirect-loader.mjs` silently serves a
@@ -452,6 +472,19 @@ Found in round 7 (size row; `node scripts/lanes/scene/attribute.mjs` maps output
    option so the published lane rows are fair both ways.
 11. (round 7) The core-math base grew from 34,422 to 54,379 B raw on `main` (best original 31,308): it now pulls
    `graphics/shader-definition-utils.lil` and an 8.9 KB GLSL output chunk through `shaderlib/upstream.lil`.
+12. (round 7, slice C) **`--lane` mode no longer tests a lane in isolation.** `main` went native for shaderlib and
+   graphics, so redirecting only integrator + lane files mixes native and upstream halves of one subsystem (e.g.
+   `lights-buffer` writes the native `ShaderChunks`, upstream `ProgramLibrary` reads upstream's: "Include
+   lightBufferDefinesPS not resolved"; native `SceneDepthMapHandle` fails upstream `instanceof`: 61 failures).
+   The lane gate is now the whole ledger: `node scripts/lanes/scene/test-entry.mjs && node scripts/test-upstream.mjs
+   --build .tmp/lanes/scene-test.mjs --also <wip files>`. Please make `--lane` redirect every lane's converted files
+   (or document whole-ledger as the lane gate).
+13. (round 7) The internal entry exceeds the compiler's default 256 MB retained-bytes budget
+   (`Candidate(Budget(MemoryExhausted(Baseline)))`); `[policy.resources]` can only lower it, so the lane build passes
+   `--retained-bytes 4294967296` on the CLI. `scripts/build.mjs --lane` needs the same.
+14. (round 7) Export the Light/LightCamera helper getters (`castShadows`, `cascadeCount`, `atlasViewport`,
+   `numShadowFaces`, camera far clip, `DEG_TO_RAD`) from `light.lil`/`light-camera.lil` as module functions — the
+   lane will do it next round; noted so other lanes do not copy them too.
 4. Done, thanks: scaffolding, shared constants, `--lane` test option with one exit code.
 
 ## Upstream moves
