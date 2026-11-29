@@ -1,0 +1,24 @@
+// Port of src/platform/graphics/multi-sampled-texture-cache.js (playcanvas v2.24.3).
+// Per-device ref-counted cache of multisampled depth buffers, shared by the render targets of a device.
+import { RefCountedKeyCache } from "../core/ref-counted-key-cache.lil";
+import { DeviceCache } from "./device-cache.lil";
+
+// The cache is used by name from the still-upstream WebGL/WebGPU render targets and by `DeviceCache` on device
+// loss, so it crosses as a host object with upstream's method names. Called once per device, never per frame.
+JsValue createMultisampledTextureCache() {
+  RefCountedKeyCache cache = new RefCountedKeyCache();
+  return object {
+    get: (JsValue key) => cache.get(key),
+    set: (JsValue key, JsValue value) => cache.set(key, value),
+    release: (JsValue key) => cache.release(key),
+    clear: () => cache.clear(),
+    destroy: () => cache.destroy(),
+    loseContext: (JsValue device) => cache.clear()
+  };
+}
+
+DeviceCache multisampledTextureCache = new DeviceCache();
+
+export JsValue getMultisampledTextureCache(JsValue device) {
+  return multisampledTextureCache.get(device, () => createMultisampledTextureCache());
+}

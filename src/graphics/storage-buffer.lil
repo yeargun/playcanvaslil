@@ -1,0 +1,100 @@
+// Port of src/platform/graphics/storage-buffer.js (playcanvas v2.24.3).
+import { debugAssert, debugErrorOnce, debugTrace } from "../core/debug.lil";
+import { TRACEID_VRAM_SB } from "../constants/core.lil";
+import { BUFFERUSAGE_COPY_DST, BUFFERUSAGE_COPY_SRC, BUFFERUSAGE_STORAGE } from "../constants/graphics.lil";
+
+int nextId = 0;
+
+export class StorageBuffer {
+  int id;
+  JsValue device;
+  int byteSize;
+  int bufferUsage;
+  JsValue impl;
+
+  init(JsValue graphicsDevice, int byteSize, int bufferUsage = 0, bool addStorageUsage = true) {
+    this.id = nextId;
+    nextId++;
+    this.device = graphicsDevice;
+    this.byteSize = byteSize;
+    this.bufferUsage = bufferUsage;
+
+    int usage = if (addStorageUsage) { BUFFERUSAGE_STORAGE | bufferUsage } else { bufferUsage };
+    this.impl = graphicsDevice.createBufferImpl(usage);
+    this.impl.allocate(graphicsDevice, byteSize);
+
+    graphicsDevice.buffers.add(this);
+
+    this.adjustVramSizeTracking(graphicsDevice._vram, this.byteSize);
+  }
+
+  void destroy() {
+    JsValue device = this.device;
+    device.buffers.delete(this);
+    this.impl.destroy(device);
+    this.adjustVramSizeTracking(device._vram, -this.byteSize);
+  }
+
+  void loseContext() {
+    this.impl.loseContext();
+  }
+
+  void restoreContext() {
+    this.impl.allocate(this.device, this.byteSize);
+  }
+
+  void adjustVramSizeTracking(JsValue vram, int size) {
+    float cur = vram.sb as float;
+    debugTrace(TRACEID_VRAM_SB, "" + this.id + " size: " + size + " vram.sb: " + cur + " => " + (cur + float(size)));
+    vram.sb = cur + float(size);
+  }
+
+  JsValue read(int offset = 0, JsValue size = undefined, JsValue data = null, bool immediate = false) {
+    int sz = if (size === undefined) { this.byteSize } else { size as int };
+    if ((this.bufferUsage & BUFFERUSAGE_COPY_SRC) == 0) {
+      JsValue label = (this as JsValue).name;
+      string lbl = if (label !== undefined && label !== null) { label as string } else { "" + this.id };
+      debugErrorOnce("StorageBuffer " + lbl + ": reading the buffer requires it to be created with BUFFERUSAGE_COPY_SRC.", this);
+    }
+    return this.impl.read(this.device, offset, sz, data, immediate);
+  }
+
+  void write(int bufferOffset = 0, JsValue data = undefined, int dataOffset = 0, JsValue size = undefined) {
+    if ((this.bufferUsage & BUFFERUSAGE_COPY_DST) == 0) {
+      JsValue label = (this as JsValue).name;
+      string lbl = if (label !== undefined && label !== null) { label as string } else { "" + this.id };
+      debugErrorOnce("StorageBuffer " + lbl + ": writing to the buffer requires it to be created with BUFFERUSAGE_COPY_DST.", this);
+    }
+    this.impl.write(this.device, bufferOffset, data, dataOffset, size);
+  }
+
+  void clear(int offset = 0, JsValue size = undefined) {
+    int sz = if (size === undefined) { this.byteSize } else { size as int };
+    if ((this.bufferUsage & BUFFERUSAGE_COPY_DST) == 0) {
+      JsValue label = (this as JsValue).name;
+      string lbl = if (label !== undefined && label !== null) { label as string } else { "" + this.id };
+      debugErrorOnce("StorageBuffer " + lbl + ": clearing the buffer requires it to be created with BUFFERUSAGE_COPY_DST.", this);
+    }
+    this.impl.clear(this.device, offset, sz);
+  }
+
+  void copy(StorageBuffer srcBuffer, int srcOffset = 0, int dstOffset = 0, JsValue size = undefined) {
+    int sz = if (size === undefined) { srcBuffer.byteSize - srcOffset } else { size as int };
+    debugAssert(srcOffset + sz <= srcBuffer.byteSize, "Source copy range exceeds buffer size");
+    debugAssert(dstOffset + sz <= this.byteSize, "Destination copy range exceeds buffer size");
+    if ((srcBuffer.bufferUsage & BUFFERUSAGE_COPY_SRC) == 0) {
+      JsValue label = (srcBuffer as JsValue).name;
+      string lbl = if (label !== undefined && label !== null) { label as string } else { "" + srcBuffer.id };
+      debugErrorOnce("StorageBuffer " + lbl + ": copying from the buffer requires it to be created with BUFFERUSAGE_COPY_SRC.", srcBuffer);
+    }
+    if ((this.bufferUsage & BUFFERUSAGE_COPY_DST) == 0) {
+      JsValue label = (this as JsValue).name;
+      string lbl = if (label !== undefined && label !== null) { label as string } else { "" + this.id };
+      debugErrorOnce("StorageBuffer " + lbl + ": copying to the buffer requires it to be created with BUFFERUSAGE_COPY_DST.", this);
+    }
+
+    JsValue commandEncoder = this.device.getCommandEncoder();
+    commandEncoder.copyBufferToBuffer(srcBuffer.impl.buffer, srcOffset, this.impl.buffer, dstOffset, sz);
+  }
+}
+export constructor StorageBuffer;
