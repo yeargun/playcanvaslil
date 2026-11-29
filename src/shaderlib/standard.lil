@@ -1,0 +1,393 @@
+// Port of upstream scene/shader-lib/programs/standard.js.
+import { Object } from "../host";
+import { Debug } from "../core/debug";
+import { ShaderDefinitionUtils } from "./upstream";
+import { SHADERTAG_MATERIAL } from "../constants/graphics";
+import {
+  BLEND_NONE, DITHER_NONE, ditherNames,
+  PARALLAX_OFFSET, SHADER_FORWARD,
+  SPRITE_RENDERMODE_SLICED, SPRITE_RENDERMODE_TILED,
+  instanceLightmapUniformNames, parallaxNames
+} from "../constants/scene";
+import { shaderPassOf, ShaderPassInfo } from "./shader-pass";
+import { LitShader } from "./lit-shader";
+import { decodeFunc } from "./chunk-utils";
+import { StandardMaterialOptions } from "./standard-material-options";
+import { generateKey as generateLitKey } from "./lit-options-utils";
+import { ShaderGenerator, definesHash } from "./shader-generator";
+import { mergeMaps } from "./maps";
+import { sortNames } from "./sort";
+
+export Map<string, int> _matTex2D = new Map<string, int>();
+
+string[] buildPropertiesList(JsValue options) {
+  string[] raw = Object.keys(options) as string[];
+  string[] out = [];
+  for (int i = 0; i < raw.length; i++) {
+    string k = raw[i];
+    if (k != "litOptions") out.push(k);
+  }
+  sortNames(out);
+  return out;
+}
+
+debug void debugValidateMapChunk(JsValue chunkCode, string propNameCaps, string chunkName, bool vertexColorOption) {
+  if (!bool(chunkCode)) {
+    (Debug as JsValue).assert(false, `Shader chunk ${chunkName} not found.`);
+    return;
+  }
+  string code = chunkCode as string;
+  if (vertexColorOption) {
+    if (code.indexOf("gammaCorrectInputVec3(saturate3(vVertexColor.") >= 0 || code.indexOf("gammaCorrectInput(saturate(vVertexColor.") >= 0) {
+      (Debug as JsValue).errorOnce(`Shader chunk ${chunkName} contains gamma correction code which is incompatible with vertexColorGamma=true. Please remove gamma correction calls from the chunk.`, object { code: code });
+    }
+  }
+}
+
+export class ShaderGeneratorStandard extends ShaderGenerator {
+  StandardMaterialOptions optionsContext = new StandardMaterialOptions();
+  StandardMaterialOptions optionsContextMin = new StandardMaterialOptions();
+  string[]? props = null;
+  string[]? propsMin = null;
+
+  init() {
+    super();
+  }
+
+  string generateKey(JsValue options) {
+    string[] list;
+    if (options === (this.optionsContextMin as JsValue)) {
+      string[]? cached = this.propsMin;
+      if (cached != null) {
+        list = cached;
+      } else {
+        list = buildPropertiesList(options);
+        this.propsMin = list;
+      }
+    } else if (options === (this.optionsContext as JsValue)) {
+      string[]? cached = this.props;
+      if (cached != null) {
+        list = cached;
+      } else {
+        list = buildPropertiesList(options);
+        this.props = list;
+      }
+    } else {
+      list = buildPropertiesList(options);
+    }
+
+    int defHash = definesHash(options.defines as Map<string, JsValue>);
+    string key = `standard:\n${defHash}\n`;
+    for (int i = 0; i < list.length; i++) {
+      if (i > 0) key += "\n";
+      string p = list[i];
+      key += (p as JsValue + options[p]) as string;
+    }
+    key += generateLitKey(options.litOptions);
+    return key;
+  }
+
+  string _getUvSourceExpression(string transformPropName, string uVPropName, JsValue options, bool allowParallaxOffset = true) {
+    int transformId = options[transformPropName] as int;
+    int uvChannel = options[uVPropName] as int;
+    JsValue litOpts = options.litOptions;
+    bool isMainPass = (litOpts.pass as int) == SHADER_FORWARD;
+    int nineSliced = litOpts.nineSlicedMode as int;
+
+    if (isMainPass && (nineSliced == SPRITE_RENDERMODE_SLICED || nineSliced == SPRITE_RENDERMODE_TILED)) {
+      return "nineSlicedUv";
+    }
+    string expression = if (transformId == 0) { `vUv${uvChannel}` } else { `vUV${uvChannel}_${transformId}` };
+    if (isMainPass && allowParallaxOffset && bool(options.heightMap) && transformPropName != "heightMapTransform") {
+      expression += " + dUvOffset";
+    }
+    return expression;
+  }
+
+  void _addMapDefines(Map<string, JsValue> fDefines, string propName, string chunkName, JsValue options, Map<string, JsValue> chunks, JsValue mapping, JsValue encoding = null, JsValue samplerName = null) {
+    string mapPropName = `${propName}Map`;
+    string propNameCaps = propName.toUpperCase();
+    string uVPropName = `${mapPropName}Uv`;
+    string identifierPropName = `${mapPropName}Identifier`;
+    string transformPropName = `${mapPropName}Transform`;
+    string channelPropName = `${mapPropName}Channel`;
+    string vertexColorChannelPropName = `${propName}VertexColorChannel`;
+    string tintPropName = `${propName}Tint`;
+    string vertexColorPropName = `${propName}VertexColor`;
+    string detailModePropName = `${propName}Mode`;
+    string invertName = `${propName}Invert`;
+
+    JsValue tintOption = options[tintPropName];
+    JsValue vertexColorOption = options[vertexColorPropName];
+    JsValue textureOption = options[mapPropName];
+    JsValue textureIdentifier = options[identifierPropName];
+    JsValue detailModeOption = options[detailModePropName];
+
+    JsValue chunkCode = chunks.get(chunkName);
+    debugValidateMapChunk(chunkCode, propNameCaps, chunkName, bool(vertexColorOption));
+
+    if (bool(textureOption)) {
+      fDefines.set(`STD_${propNameCaps}_TEXTURE`, "");
+      string uv = this._getUvSourceExpression(transformPropName, uVPropName, options);
+      fDefines.set(`{STD_${propNameCaps}_TEXTURE_UV}`, uv);
+      JsValue channel = options[channelPropName];
+      if (bool(channel)) {
+        fDefines.set(`{STD_${propNameCaps}_TEXTURE_CHANNEL}`, channel);
+      }
+
+      string textureId = `{STD_${propNameCaps}_TEXTURE_NAME}`;
+      if (bool(chunkCode) && (chunkCode as string).indexOf(textureId) >= 0) {
+        string name;
+        if (bool(samplerName)) {
+          name = samplerName as string;
+          fDefines.set(`STD_${propNameCaps}_TEXTURE_ALLOCATE`, "");
+        } else {
+          name = `texture_${mapPropName}`;
+          JsValue alias = mapping[textureIdentifier];
+          if (bool(alias)) {
+            name = alias as string;
+          } else {
+            mapping[textureIdentifier] = name;
+            fDefines.set(`STD_${propNameCaps}_TEXTURE_ALLOCATE`, "");
+          }
+        }
+        fDefines.set(textureId, name);
+      }
+
+      if (bool(encoding)) {
+        string textureDecode = if (channel === "aaa") { "passThrough" } else { decodeFunc(encoding as string) };
+        fDefines.set(`{STD_${propNameCaps}_TEXTURE_DECODE}`, textureDecode);
+      }
+    }
+
+    if (bool(vertexColorOption)) {
+      fDefines.set(`STD_${propNameCaps}_VERTEX`, "");
+      fDefines.set(`{STD_${propNameCaps}_VERTEX_CHANNEL}`, options[vertexColorChannelPropName]);
+    }
+    if (bool(detailModeOption)) {
+      fDefines.set(`{STD_${propNameCaps}_DETAILMODE}`, detailModeOption);
+    }
+    if (bool(tintOption)) {
+      fDefines.set(`STD_${propNameCaps}_CONSTANT`, "");
+    }
+    if (bool(options[invertName])) {
+      fDefines.set(`STD_${propNameCaps}_INVERT`, "");
+    }
+  }
+
+  JsValue _correctChannel(string p, string chan, Map<string, int> matTex2D) {
+    int? countOpt = matTex2D.get(p);
+    if (countOpt != null && countOpt > 0) {
+      int channelCount = countOpt;
+      int len = chan.length;
+      if (channelCount < len) {
+        return chan.slice(0, channelCount);
+      } else if (channelCount > len) {
+        string str = chan;
+        string chr = str.slice(len - 1, len);
+        int addLen = channelCount - len;
+        for (int i = 0; i < addLen; i++) str += chr;
+        return str;
+      }
+      return chan;
+    }
+    return undefined;
+  }
+
+  void createVertexShader(LitShader litShader, JsValue options) {
+    JsValue useUv = [] as JsValue;
+    JsValue useUnmodifiedUv = [] as JsValue;
+    JsValue mapTransforms = [] as JsValue;
+
+    (_matTex2D as JsValue).forEach((int _ch, string p) => {
+      string mapName = `${p}Map`;
+
+      if (bool(options[`${p}VertexColor`])) {
+        string colorChannelName = `${p}VertexColorChannel`;
+        options[colorChannelName] = this._correctChannel(p, options[colorChannelName] as string, _matTex2D);
+      }
+
+      if (bool(options[mapName])) {
+        string channelName = `${mapName}Channel`;
+        string transformName = `${mapName}Transform`;
+        string uvName = `${mapName}Uv`;
+
+        int uvSet = options[uvName] as int;
+        if (uvSet > 7) uvSet = 7;
+        options[uvName] = uvSet;
+        options[channelName] = this._correctChannel(p, options[channelName] as string, _matTex2D);
+
+        useUv[uvSet] = true;
+        useUnmodifiedUv[uvSet] = bool(useUnmodifiedUv[uvSet]) || (bool(options[mapName]) && !bool(options[transformName]));
+
+        if (bool(options[transformName])) {
+          mapTransforms.push(object {
+            name: p,
+            id: options[transformName],
+            uv: uvSet
+          });
+        }
+      }
+    });
+
+    if (bool(options.forceUv1)) {
+      useUv[1] = true;
+      if (useUnmodifiedUv[1] === undefined) useUnmodifiedUv[1] = true;
+    }
+
+    litShader.generateVertexShader(useUv, useUnmodifiedUv, mapTransforms);
+  }
+
+  void prepareFragmentDefines(JsValue options, Map<string, JsValue> fDefines, ShaderPassInfo shaderPassInfo) {
+    JsValue litOpts = options.litOptions;
+    if (bool(options.lightMap)) fDefines.set("STD_LIGHTMAP", "");
+    if (bool(options.lightVertexColor)) fDefines.set("STD_LIGHT_VERTEX_COLOR", "");
+    if (bool(options.dirLightMap) && bool(litOpts.useSpecular)) fDefines.set("STD_LIGHTMAP_DIR", "");
+    if (bool(options.heightMap)) fDefines.set("STD_HEIGHT_MAP", "");
+    JsValue pMode = options.parallaxMode;
+    fDefines.set("STD_PARALLAX", parallaxNames[if (pMode == null) { PARALLAX_OFFSET as JsValue } else { pMode }]);
+    if (bool(options.parallaxSelfShadow)) fDefines.set("STD_PARALLAX_SELF_SHADOW", "");
+    if (bool(options.useSpecularColor)) {
+      fDefines.set("STD_SPECULAR_COLOR", "");
+      if (bool(litOpts.useSpecular) || bool(litOpts.useRefraction)) fDefines.set("STD_SPECULAR_CONSTANT", "");
+    }
+    if (bool(options.aoMap) || bool(options.aoVertexColor) || bool(options.useAO)) fDefines.set("STD_AO", "");
+    fDefines.set("STD_OPACITY_DITHER", ditherNames[if (shaderPassInfo.isForward) { litOpts.opacityDither } else { litOpts.opacityShadowDither }]);
+  }
+
+  JsValue createShaderDefinition(JsValue device, JsValue options) {
+    JsValue litOpts = options.litOptions;
+    ShaderPassInfo shaderPassInfo = shaderPassOf(device).getByIndex(litOpts.pass as int);
+    bool isForwardPass = shaderPassInfo.isForward;
+    LitShader litShader = new LitShader(device, litOpts);
+
+    this.createVertexShader(litShader, options);
+
+    JsValue textureMapping = object {};
+    Map<string, JsValue> fDefines = litShader.fDefines;
+    this.prepareFragmentDefines(options, fDefines, shaderPassInfo);
+
+    string lightingUv = "";
+
+    if (isForwardPass) {
+      if (bool(options.heightMap)) {
+        this._addMapDefines(fDefines, "height", "parallaxPS", options, litShader.chunks, textureMapping);
+      }
+
+      if ((litOpts.blendType as int) != BLEND_NONE || bool(litOpts.alphaTest) || bool(litOpts.alphaToCoverage) || (litOpts.opacityDither as string) != DITHER_NONE) {
+        this._addMapDefines(fDefines, "opacity", "opacityPS", options, litShader.chunks, textureMapping);
+      }
+
+      if (litShader.needsNormal) {
+        if (bool(options.normalMap) || bool(options.clearCoatNormalMap) || bool(options.heightMap)) {
+          if (!bool(litOpts.hasTangents)) {
+            string baseName = if (bool(options.normalMap)) { "normalMap" } else { if (bool(options.clearCoatNormalMap)) { "clearCoatNormalMap" } else { "heightMap" } };
+            lightingUv = this._getUvSourceExpression(`${baseName}Transform`, `${baseName}Uv`, options, false);
+          }
+        }
+        this._addMapDefines(fDefines, "normalDetail", "normalMapPS", options, litShader.chunks, textureMapping, if (bool(options.normalDetailPackedNormal)) { "xy" } else { "xyz" });
+        this._addMapDefines(fDefines, "normal", "normalMapPS", options, litShader.chunks, textureMapping, if (bool(options.packedNormal)) { "xy" } else { "xyz" });
+      }
+
+      if (bool(options.diffuseDetail)) {
+        this._addMapDefines(fDefines, "diffuseDetail", "diffusePS", options, litShader.chunks, textureMapping, options.diffuseDetailEncoding);
+      }
+      this._addMapDefines(fDefines, "diffuse", "diffusePS", options, litShader.chunks, textureMapping, options.diffuseEncoding);
+
+      if (bool(litOpts.useDiffuseTransmission)) {
+        this._addMapDefines(fDefines, "diffuseTransmission", "diffuseTransmissionPS", options, litShader.chunks, textureMapping);
+        this._addMapDefines(fDefines, "diffuseTransmissionColor", "diffuseTransmissionColorPS", options, litShader.chunks, textureMapping, options.diffuseTransmissionColorEncoding);
+      }
+
+      if (bool(litOpts.useRefraction)) {
+        this._addMapDefines(fDefines, "refraction", "transmissionPS", options, litShader.chunks, textureMapping);
+        this._addMapDefines(fDefines, "thickness", "thicknessPS", options, litShader.chunks, textureMapping);
+        if (!bool(litOpts.useMetalness)) {
+          this._addMapDefines(fDefines, "ior", "iorPS", options, litShader.chunks, textureMapping);
+        }
+      }
+
+      if (bool(litOpts.useIridescence)) {
+        this._addMapDefines(fDefines, "iridescence", "iridescencePS", options, litShader.chunks, textureMapping);
+        this._addMapDefines(fDefines, "iridescenceThickness", "iridescenceThicknessPS", options, litShader.chunks, textureMapping);
+      }
+
+      if ((litShader.lighting && bool(litOpts.useSpecular)) || litShader.reflections || bool(litOpts.useRefraction)) {
+        if (bool(litOpts.useSheen)) {
+          this._addMapDefines(fDefines, "sheen", "sheenPS", options, litShader.chunks, textureMapping, options.sheenEncoding);
+          this._addMapDefines(fDefines, "sheenGloss", "sheenGlossPS", options, litShader.chunks, textureMapping);
+        }
+        if (bool(litOpts.useMetalness)) {
+          this._addMapDefines(fDefines, "metalness", "metalnessPS", options, litShader.chunks, textureMapping);
+          this._addMapDefines(fDefines, "ior", "iorPS", options, litShader.chunks, textureMapping);
+        }
+        if (bool(litOpts.useSpecularityFactor)) {
+          this._addMapDefines(fDefines, "specularityFactor", "specularityFactorPS", options, litShader.chunks, textureMapping);
+        }
+        if (bool(options.useSpecularColor)) {
+          this._addMapDefines(fDefines, "specular", "specularPS", options, litShader.chunks, textureMapping, options.specularEncoding);
+        }
+        this._addMapDefines(fDefines, "gloss", "glossPS", options, litShader.chunks, textureMapping);
+      }
+
+      if (bool(options.aoDetail)) {
+        this._addMapDefines(fDefines, "aoDetail", "aoPS", options, litShader.chunks, textureMapping);
+      }
+      if (bool(options.aoMap) || bool(options.aoVertexColor) || bool(options.useAO)) {
+        this._addMapDefines(fDefines, "ao", "aoPS", options, litShader.chunks, textureMapping);
+      }
+
+      this._addMapDefines(fDefines, "emissive", "emissivePS", options, litShader.chunks, textureMapping, options.emissiveEncoding);
+
+      if (bool(litOpts.useClearCoat)) {
+        this._addMapDefines(fDefines, "clearCoat", "clearCoatPS", options, litShader.chunks, textureMapping);
+        this._addMapDefines(fDefines, "clearCoatGloss", "clearCoatGlossPS", options, litShader.chunks, textureMapping);
+        this._addMapDefines(fDefines, "clearCoatNormal", "clearCoatNormalPS", options, litShader.chunks, textureMapping, if (bool(options.clearCoatPackedNormal)) { "xy" } else { "xyz" });
+      }
+
+      if (bool(litOpts.enableGGXSpecular)) {
+        this._addMapDefines(fDefines, "anisotropy", "anisotropyPS", options, litShader.chunks, textureMapping);
+      }
+
+      if (bool(options.lightMap) || bool(options.lightVertexColor)) {
+        JsValue samplerName = if (bool(options.useInstanceLightMap)) { instanceLightmapUniformNames[0] } else { null };
+        this._addMapDefines(fDefines, "light", "lightmapPS", options, litShader.chunks, textureMapping, options.lightMapEncoding, samplerName);
+      }
+    } else {
+      if (bool(litOpts.alphaTest) || bool(litOpts.opacityShadowDither)) {
+        this._addMapDefines(fDefines, "opacity", "opacityPS", options, litShader.chunks, textureMapping);
+      }
+    }
+
+    litShader.generateFragmentShader(litShader.chunks.get("stdDeclarationPS"), litShader.chunks.get("stdFrontEndPS"), lightingUv);
+
+    Map<string, JsValue> includes = mergeMaps(litShader.chunks as JsValue, litShader.includes as JsValue);
+
+    Map<string, JsValue> vDefines = litShader.vDefines;
+    options.defines.forEach((JsValue value, string key) => {
+      vDefines.set(key, value);
+      fDefines.set(key, value);
+    });
+
+    JsValue definition = ShaderDefinitionUtils.createDefinition(device, object {
+      name: "StandardShader",
+      attributes: litShader.attributes,
+      shaderLanguage: litShader.shaderLanguage,
+      vertexCode: litShader.vshader,
+      fragmentCode: litShader.fshader,
+      vertexIncludes: includes,
+      fragmentIncludes: includes,
+      fragmentDefines: fDefines,
+      vertexDefines: vDefines,
+      useDualSourceBlending: options.useDualSourceBlending
+    });
+
+    if (litShader.shaderPassInfo.isForward) {
+      definition.tag = SHADERTAG_MATERIAL;
+    }
+
+    return definition;
+  }
+}
+
+export ShaderGeneratorStandard standard = new ShaderGeneratorStandard();

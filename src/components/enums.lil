@@ -1,16 +1,171 @@
-// Constant families the components lane needs before the integrator's shared constant modules land on `main`.
-// Values are upstream's public ABI; switch these to the shared modules once they exist.
+// Internal int/flag enums owned by the `components` lane (public constant families come from `src/constants/`).
+// Public string values are parsed once at setters and stored as int enums internally.
 
-// scene/constants.js ORIENTATION_*
-export enum Orientation: int {
-  Horizontal = 0,
-  Vertical = 1,
+import { LightType, LIGHTTYPE_DIRECTIONAL, LIGHTTYPE_OMNI, LIGHTTYPE_SPOT } from "../constants/scene.lil";
+
+// RenderComponent / ModelComponent primitive & asset type
+export enum RenderType: int {
+  Asset = 0,
+  Box = 1,
+  Capsule = 2,
+  Cone = 3,
+  Cylinder = 4,
+  Plane = 5,
+  Sphere = 6,
+  Torus = 7,
+  Unknown = 8,
 }
 
-// framework/components/layout-group/constants.js FITTING_*
-export enum Fitting: int {
+const string[] renderTypeNames = [
+  "asset", "box", "capsule", "cone", "cylinder", "plane", "sphere", "torus"
+];
+
+export RenderType parseRenderType(string s) {
+  int idx = renderTypeNames.indexOf(s);
+  if (idx >= 0) {
+    RenderType? v = RenderType.from(idx);
+    if (v != null) return v;
+  }
+  return RenderType.Unknown;
+}
+
+export string renderTypeName(RenderType t) {
+  int idx = t.abi;
+  if (idx >= 0 && idx < renderTypeNames.length) return renderTypeNames[idx];
+  return "";
+}
+
+export enum ModelType: int {
+  Asset = 0,
+  Box = 1,
+  Capsule = 2,
+  Cone = 3,
+  Cylinder = 4,
+  Plane = 5,
+  Sphere = 6,
+  Torus = 7,
+  Unknown = 8,
+}
+
+export ModelType parseModelType(string s) {
+  int idx = renderTypeNames.indexOf(s);
+  if (idx >= 0) {
+    ModelType? v = ModelType.from(idx);
+    if (v != null) return v;
+  }
+  return ModelType.Unknown;
+}
+
+export string modelTypeName(ModelType t) {
+  int idx = t.abi;
+  if (idx >= 0 && idx < renderTypeNames.length) return renderTypeNames[idx];
+  return "";
+}
+
+// CollisionComponent shape type
+export enum CollisionType: int {
+  Box = 0,
+  Sphere = 1,
+  Capsule = 2,
+  Cylinder = 3,
+  Cone = 4,
+  Mesh = 5,
+  Compound = 6,
+  Unknown = 7,
+}
+
+const string[] collisionTypeNames = [
+  "box", "sphere", "capsule", "cylinder", "cone", "mesh", "compound"
+];
+
+export CollisionType parseCollisionType(string s) {
+  int idx = collisionTypeNames.indexOf(s);
+  if (idx >= 0) {
+    CollisionType? v = CollisionType.from(idx);
+    if (v != null) return v;
+  }
+  return CollisionType.Unknown;
+}
+
+export string collisionTypeName(CollisionType t) {
+  int idx = t.abi;
+  if (idx >= 0 && idx < collisionTypeNames.length) return collisionTypeNames[idx];
+  return "";
+}
+
+// LightComponent.type string <-> LightType enum (constants/scene.lil)
+const string[] lightTypeAbiNames = ["directional", "omni", "spot"];
+
+export LightType? parseLightType(string s) {
+  if (s == "directional") return LightType.Directional;
+  if (s == "omni" || s == "point") return LightType.Omni;
+  if (s == "spot") return LightType.Spot;
+  return null;
+}
+
+export string lightTypeName(LightType t) {
+  int idx = t.abi;
+  if (idx >= 0 && idx < lightTypeAbiNames.length) return lightTypeAbiNames[idx];
+  return "directional";
+}
+
+export int lightTypeToInt(string s) {
+  if (s == "directional") return LIGHTTYPE_DIRECTIONAL;
+  if (s == "omni" || s == "point") return LIGHTTYPE_OMNI;
+  if (s == "spot") return LIGHTTYPE_SPOT;
+  return -1;
+}
+
+// LightComponent cookie channel
+export enum CookieChannel: int {
+  R = 0,
+  G = 1,
+  B = 2,
+  A = 3,
+  Rgb = 4,
+  Unknown = 5,
+}
+
+const string[] cookieChannelNames = ["r", "g", "b", "a", "rgb"];
+
+export CookieChannel parseCookieChannel(string s) {
+  int idx = cookieChannelNames.indexOf(s);
+  if (idx >= 0) {
+    CookieChannel? v = CookieChannel.from(idx);
+    if (v != null) return v;
+  }
+  return CookieChannel.Unknown;
+}
+
+export string cookieChannelName(CookieChannel c) {
+  int idx = c.abi;
+  if (idx >= 0 && idx < cookieChannelNames.length) return cookieChannelNames[idx];
+  return "rgb";
+}
+
+// ButtonComponent internal visual state
+export enum ButtonVisualState: int {
+  Default = 0,
+  Hover = 1,
+  Pressed = 2,
+  Inactive = 3,
+}
+
+// Drag / UI axis enums
+export enum DragAxis: int {
   None = 0,
-  Stretch = 1,
-  Shrink = 2,
-  Both = 3,
+  X = 1,
+  Y = 2,
+}
+
+export enum Axis: int {
+  X = 0,
+  Y = 1,
+}
+
+// ParticleSystem setter behavior flags
+export flags enum ParticleSetterKind: int {
+  ResetMaterial = 1,
+  Rebuild = 2,
+  Graph = 4,
 }

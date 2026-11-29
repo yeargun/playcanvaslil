@@ -1,0 +1,41 @@
+// Port of src/framework/components/layout-child/system.js (playcanvas v2.24.3).
+import { ComponentSystem, baseInitComponentData } from "../system.lil";
+import { LayoutChildComponent } from "./component.lil";
+
+export class LayoutChildComponentSystem extends ComponentSystem {
+  init(JsValue app) {
+    super(app);
+    this.id = "layoutchild";
+    this.ComponentType = LayoutChildComponent as JsValue;
+  }
+
+  override void initializeComponentData(JsValue component, JsValue data = undefined, JsValue properties = undefined) {
+    if (data === undefined) data = object {};
+    if (data.enabled !== undefined) component.enabled = data.enabled;
+    if (data.minWidth !== undefined) component.minWidth = data.minWidth;
+    if (data.minHeight !== undefined) component.minHeight = data.minHeight;
+    if (data.maxWidth !== undefined) component.maxWidth = data.maxWidth;
+    if (data.maxHeight !== undefined) component.maxHeight = data.maxHeight;
+    if (data.fitWidthProportion !== undefined) component.fitWidthProportion = data.fitWidthProportion;
+    if (data.fitHeightProportion !== undefined) component.fitHeightProportion = data.fitHeightProportion;
+    if (data.excludeFromLayout !== undefined) component.excludeFromLayout = data.excludeFromLayout;
+
+    // Pass empty properties list since enabled is initialized above.
+    baseInitComponentData(this, component, data, []);
+  }
+
+  override JsValue cloneComponent(JsValue entity, JsValue clone) {
+    LayoutChildComponent lc = entity.layoutchild as LayoutChildComponent;
+    return this.addComponent(clone, object {
+      enabled: lc._enabled,
+      minWidth: lc._minWidth,
+      minHeight: lc._minHeight,
+      maxWidth: lc._maxWidth,
+      maxHeight: lc._maxHeight,
+      fitWidthProportion: lc._fitWidthProportion,
+      fitHeightProportion: lc._fitHeightProportion,
+      excludeFromLayout: lc._excludeFromLayout
+    });
+  }
+}
+export constructor LayoutChildComponentSystem;

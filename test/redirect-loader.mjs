@@ -3,6 +3,9 @@
 // Every import (from tests or from still-upstream src files) that resolves to a listed upstream file,
 // and every bare `playcanvas` import, is served by a generated module re-exporting the build, so a single
 // copy of each converted class exists. Unlisted files load from upstream unchanged.
+// The build's own upstream externals (scaffolding until their owner lane converts them) are the exception: what
+// they import, transitively, resolves to the upstream originals. Redirecting those back into the build would form
+// an ESM cycle the half-evaluated build cannot satisfy (TDZ on its constants). They import only leaf modules.
 import { readFileSync } from 'node:fs';
 import { resolve as resolvePath } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -14,6 +17,7 @@ const upstreamSrc = pathToFileURL(resolvePath(root, 'upstream/engine')).href + '
 const redirected = new Set((config?.files ?? []).map((f) => upstreamSrc + f));
 const buildUrl = config?.build ? pathToFileURL(config.build).href : null;
 const SHIM = 'playcanvaslil-shim:';
+const externalClosure = new Set();
 
 const buildNames = config?.build ? exportNames(config.build) : new Set();
 // Public `playcanvas` names must come from the build: a redirected file may fall back to upstream only for internals.
@@ -24,6 +28,12 @@ export async function resolve(specifier, context, nextResolve) {
     if (specifier === 'playcanvas') return { url: `${SHIM}playcanvas`, shortCircuit: true };
     if (specifier.startsWith('.') && context.parentURL?.startsWith('file:')) {
       const url = new URL(specifier, context.parentURL).href;
+      const parent = context.parentURL.replace(/\?upstream$/, '');
+      if (parent === buildUrl || externalClosure.has(parent)) {
+        externalClosure.add(url);
+        if (redirected.has(url)) return { url: url + '?upstream', shortCircuit: true };
+        return nextResolve(specifier, context);
+      }
       if (redirected.has(url)) return { url: `${SHIM}${url.slice(upstreamSrc.length)}`, shortCircuit: true };
     }
   }

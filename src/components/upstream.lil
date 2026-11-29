@@ -1,0 +1,47 @@
+// Clean lane bridge for unconverted upstream modules (framework, scene, graphics, sound, shaderlib).
+// Lazily resolves the single upstream ESM copy through Node's module loader (sharing exact class identity
+// and redirect-loader hooks, with zero ESM TDZ cycles against core/components in single-file builds).
+// During merge, replace each getter here with native cross-lane LilScript imports.
+
+import { globalThis } from "../host.lil";
+
+JsValue _req = null;
+
+JsValue getReq() {
+  if (_req !== null) return _req;
+  JsValue proc = globalThis.process;
+  if (!proc.truthy()) return null;
+  JsValue mod = proc.getBuiltinModule("module");
+  JsValue fs = proc.getBuiltinModule("fs");
+  string cwd = proc.cwd() as string;
+  string entry = cwd + "/src/index.js";
+  if (!(fs.existsSync(entry) as bool)) {
+    entry = cwd + "/upstream/engine/src/index.js";
+  }
+  _req = mod.createRequire(entry);
+  return _req;
+}
+
+export JsValue loadUpstream(string relPath, string exportName) {
+  JsValue bridge = globalThis.__pcUpstream;
+  if (bridge.truthy() && bridge[exportName] !== undefined) {
+    return bridge[exportName];
+  }
+  JsValue req = getReq();
+  if (req === null) return undefined;
+  return req(relPath)[exportName];
+}
+
+// --- Cached upstream exports (framework / scene / graphics / sound / shaderlib) ---
+
+JsValue _Asset = null;
+export JsValue upstreamAsset() {
+  if (_Asset === null) _Asset = loadUpstream("./framework/asset/asset.js", "Asset");
+  return _Asset;
+}
+
+JsValue _Debug = null;
+export JsValue upstreamDebug() {
+  if (_Debug === null) _Debug = loadUpstream("./core/debug.js", "Debug");
+  return _Debug;
+}

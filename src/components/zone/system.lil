@@ -1,0 +1,42 @@
+// Port of src/framework/components/zone/system.js (playcanvas v2.24.3).
+import { Array } from "../../host.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { ComponentSystem } from "../system.lil";
+import { ZoneComponent } from "./component.lil";
+
+export class ZoneComponentSystem extends ComponentSystem {
+  init(JsValue app) {
+    super(app);
+    this.id = "zone";
+    this.ComponentType = ZoneComponent as JsValue;
+    this.on("beforeremove", (this as JsValue).onBeforeRemove, this as JsValue);
+  }
+
+  override void initializeComponentData(JsValue component, JsValue data = undefined, JsValue properties = undefined) {
+    if (data === undefined) data = object {};
+    bool hasEnabled = data.hasOwnProperty("enabled").truthy();
+    component.enabled = if (hasEnabled) { data.enabled.truthy() } else { true };
+
+    JsValue size = data.size;
+    if (size.truthy()) {
+      if (size instanceof Vec3) {
+        (component as ZoneComponent)._size.copy(size as Vec3);
+      } else if (size instanceof Array && (size["length"] as float) >= 3.0) {
+        (component as ZoneComponent)._size.set(size[0] as float, size[1] as float, size[2] as float);
+      }
+    }
+  }
+
+  override JsValue cloneComponent(JsValue entity, JsValue clone) {
+    JsValue z = entity.zone;
+    return this.addComponent(clone, object {
+      enabled: z.enabled,
+      size: z.size
+    });
+  }
+
+  void onBeforeRemove(JsValue entity, JsValue component) {
+    component.onBeforeRemove();
+  }
+}
+export constructor ZoneComponentSystem;

@@ -1,0 +1,16 @@
+// Port of upstream scene/materials/lit-material-options.js: the options LitMaterial generates its
+// shader from. Public data; the builder (lit-material-options-builder) fills every field.
+
+import { LitShaderOptions } from "./lit-shader-options";
+
+export class LitMaterialOptions {
+  // fields upstream declares without a value: own properties holding undefined until built
+  /** Which UV channels the material uses (bool per channel). */
+  JsValue usedUvs = undefined;
+  /** The material's GLSL shader chunk. */
+  JsValue shaderChunkGLSL = undefined;
+  /** The material's WGSL shader chunk. */
+  JsValue shaderChunkWGSL = undefined;
+  LitShaderOptions litOptions = new LitShaderOptions();
+}
+export constructor LitMaterialOptions;

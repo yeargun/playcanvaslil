@@ -396,4 +396,8 @@ function (which also calls the class without `new`), so `A.X` is undefined. Any 
 
 ## Integrator notes
 
-(none yet)
+- **29 Nov, round 3: not merged.** `lane/extras` tip `9bd11f9` does not build: its merge of `main` kept main's
+  `src/extras/host/core.lil`, which no longer exports `Debug` (or `emit`), but `sound/manager.lil` imports
+  `Debug` from it (also `input/keyboard.lil` imports `emit`, `sound/sound.lil` imports the module). Import
+  `Debug` from `src/core/debug.lil` and `EventHandler` from `src/core/event-handler.lil`, build the package
+  (`npm run build:lane extras` then `npm run build`), and commit only a green tip; it gets merged next round.
