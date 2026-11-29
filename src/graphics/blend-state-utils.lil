@@ -1,0 +1,31 @@
+// Port of src/platform/graphics/blend-state-utils.js (playcanvas v2.24.3).
+import { BlendState } from "./blend-state.lil";
+
+BlendState _noWrite = new BlendState();
+Map<int, BlendState>?[] _caches = [];
+
+export BlendState getSingleAttachmentBlendState(BlendState blendState, int attachmentCount) {
+  if (blendState.attachment0 < 0) {
+    return blendState;
+  }
+
+  while (_caches.length <= attachmentCount) _caches.push(null);
+  Map<int, BlendState> cache = _caches[attachmentCount] ?? new Map<int, BlendState>();
+  _caches[attachmentCount] = cache;
+
+  int key = blendState.getKey();
+  BlendState? masked = cache.get(key);
+  if (masked == null) {
+    _noWrite.copy(blendState);
+    _noWrite.setColorWrite(false, false, false, false);
+
+    BlendState created = blendState.clone() as BlendState;
+    for (int i = 1; i < attachmentCount; i++) {
+      created.setAttachment(i, _noWrite);
+    }
+    cache.set(key, created);
+    return created;
+  }
+
+  return masked;
+}

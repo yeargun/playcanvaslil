@@ -1,0 +1,21 @@
+// Port of src/platform/graphics/webgl/webgl-bind-group.js (playcanvas v2.24.3).
+export class WebglBindGroup {
+  JsValue[] buffers = [];
+
+  init() {}
+
+  void update(JsValue bindGroup) {
+    JsValue uniformBuffers = bindGroup.uniformBuffers;
+    int len = uniformBuffers["length"] as int;
+    this.buffers.length = len;
+    for (int i = 0; i < len; i++) {
+      JsValue ub = uniformBuffers[i];
+      this.buffers[i] = if (ub.persistent.truthy()) { ub.impl } else { ub.allocation.gpuBuffer };
+    }
+  }
+
+  void destroy() {
+    this.buffers.length = 0;
+  }
+}
+export constructor WebglBindGroup;

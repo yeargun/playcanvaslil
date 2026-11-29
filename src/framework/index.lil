@@ -1,2 +1,30 @@
 // Lane barrel of `framework`: every public name this lane exports. scripts/lane-entry.mjs re-exports them from the
 // package entry. Add `import { ... } from "./..."; export { ... }; export constructor X;` here, nowhere else.
+
+// anim/evaluator. AnimCache and AnimTargetValue are internal upstream (not in src/index.js); they are exported
+// so the upstream tests that import them by path test these classes (see "Requests to the integrator").
+import { AnimData } from "./anim/evaluator/anim-data.lil";
+import { AnimCurve } from "./anim/evaluator/anim-curve.lil";
+import { AnimCache } from "./anim/evaluator/anim-cache.lil";
+import { AnimEvents } from "./anim/evaluator/anim-events.lil";
+import { AnimSnapshot } from "./anim/evaluator/anim-snapshot.lil";
+import { AnimTrack } from "./anim/evaluator/anim-track.lil";
+import { AnimClip } from "./anim/evaluator/anim-clip.lil";
+import { AnimTarget } from "./anim/evaluator/anim-target.lil";
+import { AnimTargetValue } from "./anim/evaluator/anim-target-value.lil";
+import { AnimEvaluator } from "./anim/evaluator/anim-evaluator.lil";
+export { AnimData, AnimCurve, AnimCache, AnimEvents, AnimSnapshot, AnimTrack, AnimClip, AnimTarget, AnimTargetValue, AnimEvaluator };
+export constructor AnimData;
+export constructor AnimCurve;
+export constructor AnimCache;
+export constructor AnimEvents;
+export constructor AnimSnapshot;
+export constructor AnimTrack;
+export constructor AnimClip;
+export constructor AnimTarget;
+export constructor AnimTargetValue;
+export constructor AnimEvaluator;
+
+// i18n/utils (internal upstream; exported for the path redirect of utils.js, which asset.js imports)
+import { getLang, replaceLang, findAvailableLocale, getPluralFn } from "./i18n/utils.lil";
+export { getLang, replaceLang, findAvailableLocale, getPluralFn };

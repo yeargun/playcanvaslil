@@ -1,0 +1,184 @@
+// Port of src/framework/i18n/utils.js. Plural forms follow the CLDR rules
+// (https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html); each language maps
+// to one PluralRule and pluralIndex evaluates it. getPluralFn keeps upstream's function-returning API.
+import { DEFAULT_LOCALE } from "../../constants/i18n.lil";
+
+// Number.isInteger: `%` gives NaN for NaN and ±Infinity, so only finite integral values pass.
+bool isInteger(float n) { return n % 1.0 == 0.0; }
+
+export enum PluralRule: int {
+    Other = 0,          // ja, ko, th, vi, zh, id: one form
+    ZeroToOne = 1,      // fa, hi: one for 0 <= n <= 1
+    BelowTwo = 2,       // fr, pt: one for 0 <= n < 2
+    Danish = 3,         // da
+    One = 4,            // de, en, it, ...: one for n === 1 (the default)
+    EastSlavic = 5,     // ru, uk: one, few, many, other
+    Polish = 6,         // pl: one, few, many, other
+    Arabic = 7          // ar: zero, one, two, few, many, other
+}
+
+// The DEFAULT_LOCALE_FALLBACKS entry for a locale or language, or null (the table, as a match).
+export string? defaultLocaleFallback(string locale) {
+    return match(locale) {
+        "en" => "en-US",
+        "es" => "es-ES",
+        "zh" => "zh-CN",
+        "zh-HK" => "zh-TW",
+        "zh-TW" => "zh-HK",
+        "zh-MO" => "zh-HK",
+        "fr" => "fr-FR",
+        "de" => "de-DE",
+        "it" => "it-IT",
+        "ru" => "ru-RU",
+        "ja" => "ja-JP",
+        _ => null
+    };
+}
+
+// Gets the language portion of a locale.
+export string getLang(string locale) {
+    int idx = locale.indexOf("-");
+    if (idx != -1) {
+        return locale.slice(0, idx);
+    }
+    return locale;
+}
+
+// Replaces the language in the specified locale and returns the result.
+export string replaceLang(string locale, string desiredLang) {
+    int idx = locale.indexOf("-");
+    if (idx != -1) {
+        return desiredLang + locale.slice(idx);
+    }
+    return desiredLang;
+}
+
+// `availableLocales` is a host dictionary (e.g. Asset#_i18n) tested for truthy entries. A missing default
+// fallback is looked up as the key "undefined", as upstream's `availableLocales[undefined]` does.
+export string findAvailableLocale(string desiredLocale, JsValue availableLocales) {
+    if (availableLocales[desiredLocale].truthy()) {
+        return desiredLocale;
+    }
+
+    string? fallback = defaultLocaleFallback(desiredLocale);
+    if (fallback != null && availableLocales[fallback].truthy()) {
+        return fallback;
+    }
+
+    string lang = getLang(desiredLocale);
+
+    fallback = defaultLocaleFallback(lang);
+    if (availableLocales[fallback ?? "undefined"].truthy()) {
+        return fallback ?? "undefined";
+    }
+
+    if (availableLocales[lang].truthy()) {
+        return lang;
+    }
+
+    return DEFAULT_LOCALE;
+}
+
+// The plural rule of a language; languages without one use the default locale's (en).
+export PluralRule pluralRuleOf(string lang) {
+    return match(lang) {
+        "ja" => PluralRule.Other,
+        "ko" => PluralRule.Other,
+        "th" => PluralRule.Other,
+        "vi" => PluralRule.Other,
+        "zh" => PluralRule.Other,
+        "id" => PluralRule.Other,
+        "fa" => PluralRule.ZeroToOne,
+        "hi" => PluralRule.ZeroToOne,
+        "fr" => PluralRule.BelowTwo,
+        "pt" => PluralRule.BelowTwo,
+        "da" => PluralRule.Danish,
+        "ru" => PluralRule.EastSlavic,
+        "uk" => PluralRule.EastSlavic,
+        "pl" => PluralRule.Polish,
+        "ar" => PluralRule.Arabic,
+        _ => PluralRule.One
+    };
+}
+
+// The index of the plural form of `n` under `rule`.
+export int pluralIndex(PluralRule rule, float n) {
+    return match(rule) {
+        PluralRule.Other => 0,
+        PluralRule.ZeroToOne => if (n >= 0.0 && n <= 1.0) { 0 } else { 1 },
+        PluralRule.BelowTwo => if (n >= 0.0 && n < 2.0) { 0 } else { 1 },
+        PluralRule.Danish => if (n == 1.0 || !isInteger(n) && n >= 0.0 && n <= 1.0) { 0 } else { 1 },
+        PluralRule.One => if (n == 1.0) { 0 } else { 1 },
+        PluralRule.EastSlavic => eastSlavicIndex(n),
+        PluralRule.Polish => polishIndex(n),
+        PluralRule.Arabic => arabicIndex(n)
+    };
+}
+
+int eastSlavicIndex(float n) {
+    if (isInteger(n)) {
+        float mod10 = n % 10.0;
+        float mod100 = n % 100.0;
+        if (mod10 == 1.0 && mod100 != 11.0) {
+            return 0; // one
+        } else if (mod10 >= 2.0 && mod10 <= 4.0 && (mod100 < 12.0 || mod100 > 14.0)) {
+            return 1; // few
+        } else if (mod10 == 0.0 || mod10 >= 5.0 && mod10 <= 9.0 || mod100 >= 11.0 && mod100 <= 14.0) {
+            return 2; // many
+        }
+    }
+    return 3; // other
+}
+
+int polishIndex(float n) {
+    if (isInteger(n)) {
+        if (n == 1.0) {
+            return 0; // one
+        }
+        float mod10 = n % 10.0;
+        float mod100 = n % 100.0;
+        if (mod10 >= 2.0 && mod10 <= 4.0 && (mod100 < 12.0 || mod100 > 14.0)) {
+            return 1; // few
+        } else if (mod10 >= 0.0 && mod10 <= 1.0 || mod10 >= 5.0 && mod10 <= 9.0 || mod100 >= 12.0 && mod100 <= 14.0) {
+            return 2; // many
+        }
+    }
+    return 3; // other
+}
+
+int arabicIndex(float n) {
+    if (n == 0.0) {
+        return 0; // zero
+    } else if (n == 1.0) {
+        return 1; // one
+    } else if (n == 2.0) {
+        return 2; // two
+    }
+    if (isInteger(n)) {
+        float mod100 = n % 100.0;
+        if (mod100 >= 3.0 && mod100 <= 10.0) {
+            return 3; // few
+        } else if (mod100 >= 11.0 && mod100 <= 99.0) {
+            return 4; // many
+        }
+    }
+    return 5; // other
+}
+
+// One published function per rule, built once (getPluralFn returns the same function for a language, as
+// upstream's table does).
+(func(float)->int)[] pluralFns = [
+    (float n) => pluralIndex(PluralRule.Other, n),
+    (float n) => pluralIndex(PluralRule.ZeroToOne, n),
+    (float n) => pluralIndex(PluralRule.BelowTwo, n),
+    (float n) => pluralIndex(PluralRule.Danish, n),
+    (float n) => pluralIndex(PluralRule.One, n),
+    (float n) => pluralIndex(PluralRule.EastSlavic, n),
+    (float n) => pluralIndex(PluralRule.Polish, n),
+    (float n) => pluralIndex(PluralRule.Arabic, n)
+];
+
+// Gets the function that converts a number to a plural form index for a language.
+export func(float)->int getPluralFn(string lang) {
+    return pluralFns[pluralRuleOf(lang).abi];
+}
