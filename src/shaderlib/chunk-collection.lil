@@ -1,0 +1,12 @@
+// The public face of upstream's chunk collections (`shaderChunksGLSL`, `particleChunksWGSL`, ...): plain objects
+// keyed by chunk name, in upstream's key order, which apps and tests hand to `ShaderChunkMap#add`. Native code
+// reads the parallel name/code tables in `chunks/<lang>/collections.lil` instead (`ShaderChunkMap#addChunks`).
+import { Object } from "../host";
+
+export JsValue chunkCollection(string[] names, string[] code) {
+  JsValue collection = Object.create(Object.prototype);
+  for (int i = 0; i < names.length; i++) {
+    collection[names[i]] = code[i];
+  }
+  return collection;
+}

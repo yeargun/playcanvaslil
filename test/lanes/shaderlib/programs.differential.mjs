@@ -39,8 +39,11 @@ const up = {
     LitMaterial: (await load('src/scene/materials/lit-material.js')).LitMaterial,
     CameraShaderParams: (await load('src/scene/camera-shader-params.js')).CameraShaderParams
 };
-const { shaderChunksGLSL } = await load('src/scene/shader-lib/glsl/collections/shader-chunks-glsl.js');
-const { shaderChunksWGSL } = await load('src/scene/shader-lib/wgsl/collections/shader-chunks-wgsl.js');
+// our side registers the build's own collections (program generation then runs on our chunk data); builds
+// from before round 9 do not export them and fall back to upstream's strings
+const ownCollections = Boolean(ours.shaderChunksGLSL && ours.shaderChunksWGSL);
+const { shaderChunksGLSL } = ownCollections ? ours : await load('src/scene/shader-lib/glsl/collections/shader-chunks-glsl.js');
+const { shaderChunksWGSL } = ownCollections ? ours : await load('src/scene/shader-lib/wgsl/collections/shader-chunks-wgsl.js');
 
 let seed = arg('--seed', 20261129) >>> 0;
 const rand = () => { // mulberry32
@@ -60,7 +63,6 @@ const scene = app.scene;
 if (webgpu) device.isWebGPU = true;
 
 // our side of the device setup the application does for upstream: chunk maps and the program library
-// (the chunk strings are upstream's; chunks.differential.mjs proves ours byte-identical)
 ours.ShaderChunks.get(device, gc.SHADERLANGUAGE_GLSL).add(shaderChunksGLSL);
 ours.ShaderChunks.get(device, gc.SHADERLANGUAGE_WGSL).add(shaderChunksWGSL);
 ours.setProgramLibrary(device, new ours.ProgramLibrary(device));
@@ -336,7 +338,7 @@ const classes = upToOurs.size;
 app.destroy();
 jsdomTeardown();
 
-console.log(`programs differential (${webgpu ? 'WGSL' : 'GLSL'}, ${clustered ? 'clustered' : 'non-clustered'}): ${iterations} settings (${kinds.standard} standard, ${kinds.lit} lit), ${shadersCompared} shaders compared (${replays} replays), ${classes} distinct shaders, ${checks} checks, ${failures.length} differ`);
+console.log(`programs differential (${webgpu ? 'WGSL' : 'GLSL'}, ${clustered ? 'clustered' : 'non-clustered'}, ${ownCollections ? 'our chunk collections' : 'upstream chunk strings'}): ${iterations} settings (${kinds.standard} standard, ${kinds.lit} lit), ${shadersCompared} shaders compared (${replays} replays), ${classes} distinct shaders, ${checks} checks, ${failures.length} differ`);
 if (failures.length) {
     for (const f of failures.slice(0, verbose ? 50 : 5)) console.log(f);
     process.exit(1);

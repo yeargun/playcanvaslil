@@ -30,6 +30,9 @@ export const REDIRECTED = [
     'src/core/math/vec3.js',
     'src/core/math/mat4.js',
     'src/core/shape/bounding-box.js',
+    'src/platform/graphics/scope-id.js',
+    'src/platform/graphics/scope-space.js',
+    'src/platform/graphics/texture.js',
     'src/scene/shader-lib/shader-chunks.js',
     'src/scene/shader-lib/get-program-library.js',
     'src/scene/shader-lib/programs/shader-generator.js',
@@ -62,7 +65,15 @@ export const REDIRECTED = [
     'src/scene/materials/standard-material-parameters.js',
     'src/scene/materials/standard-material-textures.js',
     'src/scene/materials/standard-material-validator.js',
-    'src/scene/materials/standard-material.js'
+    'src/scene/materials/standard-material.js',
+    'src/scene/shader-lib/glsl/collections/shader-chunks-glsl.js',
+    'src/scene/shader-lib/glsl/collections/compose-chunks-glsl.js',
+    'src/scene/shader-lib/glsl/collections/gsplat-chunks-glsl.js',
+    'src/scene/shader-lib/glsl/collections/particle-chunks-glsl.js',
+    'src/scene/shader-lib/wgsl/collections/shader-chunks-wgsl.js',
+    'src/scene/shader-lib/wgsl/collections/compose-chunks-wgsl.js',
+    'src/scene/shader-lib/wgsl/collections/gsplat-chunks-wgsl.js',
+    'src/scene/shader-lib/wgsl/collections/particle-chunks-wgsl.js'
 ];
 
 // The entry's external imports are rebased to its directory, so the build sits at the same depth.
