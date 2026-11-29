@@ -1,0 +1,106 @@
+// Port of src/scene/gsplat-unified/gsplat-placement-state-tracker.js (playcanvas v2.24.3): tracks placement state
+// changes for a GSplatManager - format version, modifier hash, numSplats, centersVersion and the anti-aliasing
+// flag (stored per splat in the work buffer).
+
+// The parts of upstream's GSplatPlacement, its resource, format and work-buffer modifier read here; they stay
+// upstream's classes until this lane converts them.
+extern class TrackedFormat {
+  float? extraStreamsVersion;
+}
+
+extern class TrackedResource {
+  TrackedFormat? format;
+  float? numSplats;
+  float centersVersion;
+  bool antiAlias;
+}
+
+extern class TrackedModifier {
+  float? hash;
+}
+
+extern class TrackedPlacement {
+  TrackedResource? resource;
+  TrackedModifier? workBufferModifier;
+}
+
+// The last seen state of a placement.
+shape PlacementState {
+  data float formatVersion;
+  data float modifierHash;
+  data float numSplats;
+  data float centersVersion;
+  data bool antiAlias;
+}
+
+// A WeakMap from placement to its state, so states go with their placements.
+extern class PlacementStates {
+  PlacementState? get(TrackedPlacement placement);
+  void set(TrackedPlacement placement, PlacementState state);
+}
+
+extern JsValue WeakMap;
+
+PlacementStates newPlacementStates() {
+  return new WeakMap() as PlacementStates;
+}
+
+class GSplatPlacementStateTracker {
+  PlacementStates _states = newPlacementStates();
+  // Set by hasChanges when the anti-aliasing flag of an already tracked placement's resource changed: every
+  // splat needs to be copied again (a full rebuild). Cleared by the caller.
+  bool antiAliasChanged = false;
+
+  // Checks if any of `placements` (an iterable of placements) changed state, and records their states.
+  bool hasChanges(JsValue placements) {
+    bool changed = false;
+
+    for (JsValue item of placements) {
+      TrackedPlacement p = item as TrackedPlacement;
+      TrackedResource? resource = p.resource;
+      if (resource != null && trackPlacement(this, p, resource)) changed = true;
+    }
+
+    return changed;
+  }
+}
+
+// Records the state of one placement with a resource; true when it is new or changed.
+bool trackPlacement(GSplatPlacementStateTracker tracker, TrackedPlacement p, TrackedResource resource) {
+  TrackedFormat? format = resource.format;
+  float formatVersion = 0.0;
+  if (format != null) formatVersion = format.extraStreamsVersion ?? 0.0;
+  TrackedModifier? modifier = p.workBufferModifier;
+  float modifierHash = 0.0;
+  if (modifier != null) modifierHash = modifier.hash ?? 0.0;
+  float numSplats = resource.numSplats ?? 0.0;
+  float centersVersion = resource.centersVersion;
+  bool antiAlias = resource.antiAlias;
+
+  PlacementState? state = tracker._states.get(p);
+  if (state == null) {
+    // first time seeing this placement
+    tracker._states.set(p, PlacementState{
+      formatVersion: formatVersion,
+      modifierHash: modifierHash,
+      numSplats: numSplats,
+      centersVersion: centersVersion,
+      antiAlias: antiAlias
+    });
+    return true;
+  }
+  if (state.formatVersion == formatVersion && state.modifierHash == modifierHash &&
+      state.numSplats == numSplats && state.centersVersion == centersVersion && state.antiAlias == antiAlias) {
+    return false;
+  }
+  if (state.antiAlias != antiAlias) tracker.antiAliasChanged = true;
+  state.formatVersion = formatVersion;
+  state.modifierHash = modifierHash;
+  state.numSplats = numSplats;
+  state.centersVersion = centersVersion;
+  state.antiAlias = antiAlias;
+  return true;
+}
+
+export { GSplatPlacementStateTracker };
+export constructor GSplatPlacementStateTracker;
