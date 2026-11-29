@@ -1,0 +1,44 @@
+// Port of src/platform/graphics/webgl/webgl-shader-input.js (playcanvas v2.24.3).
+// A uniform or sampler of a linked WebGL program. The device commits values through `value` (the last committed
+// one) and texture units through `array`, by upstream's names.
+import { UniformType } from "../../constants/graphics.lil";
+import { ScopeId } from "../scope-id.lil";
+import { ScopeSpace } from "../scope-space.lil";
+import { Version } from "../version.lil";
+
+// The commit type of an array uniform (declared `name[0]`) of `type`, or `type` when it has none.
+int arrayCommitType(int type) {
+  UniformType? kind = UniformType.from(type);
+  if (kind == null) return type;
+  UniformType arrayType = match (kind) {
+    UniformType.Float => UniformType.Floatarray, UniformType.Int => UniformType.Intarray,
+    UniformType.Uint => UniformType.Uintarray, UniformType.Bool => UniformType.Boolarray,
+    UniformType.Vec2 => UniformType.Vec2array, UniformType.Ivec2 => UniformType.Ivec2array,
+    UniformType.Uvec2 => UniformType.Uvec2array, UniformType.Bvec2 => UniformType.Bvec2array,
+    UniformType.Vec3 => UniformType.Vec3array, UniformType.Ivec3 => UniformType.Ivec3array,
+    UniformType.Uvec3 => UniformType.Uvec3array, UniformType.Bvec3 => UniformType.Bvec3array,
+    UniformType.Vec4 => UniformType.Vec4array, UniformType.Ivec4 => UniformType.Ivec4array,
+    UniformType.Uvec4 => UniformType.Uvec4array, UniformType.Bvec4 => UniformType.Bvec4array,
+    _ => kind
+  };
+  return arrayType.abi;
+}
+
+export class WebglShaderInput {
+  // the WebGLUniformLocation
+  JsValue locationId;
+  ScopeId scopeId;
+  Version version = new Version();
+  // UNIFORMTYPE_* selecting the device's commit function
+  int dataType;
+  JsValue value = [null, null, null, null];
+  // texture units of a sampler array
+  int[] array = [];
+
+  init(JsValue graphicsDevice, string name, int type, JsValue locationId) {
+    this.locationId = locationId;
+    this.scopeId = (graphicsDevice.scope as ScopeSpace).resolve(name);
+    this.dataType = if (name.endsWith("[0]")) { arrayCommitType(type) } else { type };
+  }
+}
+export constructor WebglShaderInput;

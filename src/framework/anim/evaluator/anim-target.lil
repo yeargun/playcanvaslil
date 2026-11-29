@@ -1,5 +1,5 @@
 // Port of src/framework/anim/evaluator/anim-target.js: what the evaluator needs to write one target.
-import { truthy, getter } from "../../host.lil";
+import { getter } from "../../host.lil";
 
 export class AnimTarget {
     JsValue _set;
@@ -11,13 +11,10 @@ export class AnimTarget {
     bool _isWeight;
 
     init(JsValue fn, string type, int components, string targetPath) {
-        if (truthy(fn.set)) {
-            this._set = fn.set;
-            this._get = fn.get;
-        } else {
-            this._set = fn;
-            this._get = undefined;
-        }
+        // an object with set/get, or the setter itself
+        bool accessors = fn.set.truthy();
+        this._set = if (accessors) { fn.set } else { fn };
+        this._get = if (accessors) { fn.get } else { undefined };
         this._type = type;
         this._components = components;
         this._targetPath = targetPath;

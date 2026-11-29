@@ -5,6 +5,8 @@
 import { BindGroupFormat, BindTextureFormat, BindUniformBufferFormat, DeviceCache, UniformBufferFormat, UniformFormat } from "./upstream";
 import { SHADERSTAGE_FRAGMENT, SHADERSTAGE_VERTEX, UNIFORM_BUFFER_DEFAULT_SLOT_NAME } from "../constants/graphics";
 import { MaterialProperty } from "./material-property";
+import { Debug } from "../core/debug";
+import { TypeError } from "../host";
 
 export class MaterialUniformBufferLayout {
   /** The layout key (getMaterialLayoutKey). */
@@ -68,6 +70,19 @@ MaterialProperty[] sortProperties(MaterialProperty[] properties) {
   return sorted;
 }
 
+// the texture descriptors, an omitted list meaning none; null fails as upstream's `textures.map`
+JsValue textureList(JsValue textures) {
+  if (textures === undefined) return [] as JsValue;
+  if (textures === null) throw new TypeError("Cannot read properties of null (reading 'map')");
+  return textures;
+}
+
+bool hasUniqueUniformNames(MaterialProperty[] properties) {
+  Set<string> names = new Set<string>();
+  for (MaterialProperty property of properties) names.add(property.uniformName);
+  return names.size == properties.length;
+}
+
 string layoutKey(MaterialProperty[] sorted, JsValue textures) {
   string key = "";
   for (int i = 0; i < sorted.length; i++) {
@@ -75,11 +90,9 @@ string layoutKey(MaterialProperty[] sorted, JsValue textures) {
     key += sorted[i].key;
   }
   key += "|";
-  if (textures != null) {
-    for (int i = 0; i < (textures.length as JsValue as int); i++) {
-      if (i > 0) key += ",";
-      key += textures[i].name as string;
-    }
+  for (int i = 0; i < (textures.length as JsValue as int); i++) {
+    if (i > 0) key += ",";
+    key += textures[i].name as string;
   }
   return key;
 }
@@ -89,17 +102,19 @@ string layoutKey(MaterialProperty[] sorted, JsValue textures) {
  * properties, dependent on the order of the textures (their slots).
  */
 export string getMaterialLayoutKey(MaterialProperty[] properties, JsValue textures = undefined) {
-  return layoutKey(sortProperties(properties), textures);
+  return layoutKey(sortProperties(properties), textureList(textures));
 }
 
 /** The shared layout of these properties and textures on `device`, created on first use. */
 export MaterialUniformBufferLayout getMaterialLayout(JsValue device, MaterialProperty[] properties, JsValue textures = undefined) {
-  JsValue list = if (textures === undefined) { [] as JsValue } else { textures };
   MaterialLayoutCache cache = layoutCache.get(device, () => new MaterialLayoutCache() as JsValue) as MaterialLayoutCache;
   MaterialProperty[] sorted = sortProperties(properties);
+  JsValue list = textureList(textures);
   string key = layoutKey(sorted, list);
   MaterialUniformBufferLayout? existing = cache.layouts.get(key);
   if (existing != null) return existing;
+  // through the public Debug.assert, which the upstream suite observes
+  (Debug as JsValue).assert(hasUniqueUniformNames(sorted), "Material properties must use unique uniform names.", sorted);
   MaterialUniformBufferLayout layout = new MaterialUniformBufferLayout(device, key, sorted, list);
   cache.layouts.set(key, layout);
   return layout;

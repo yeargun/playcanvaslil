@@ -1,0 +1,147 @@
+// Port of src/platform/graphics/null/null-graphics-device.js (playcanvas v2.24.3).
+// A device that records nothing: every resource gets an empty implementation and every state setter is a no-op.
+import { DEVICETYPE_NULL } from "../../constants/graphics.lil";
+import { BlendState } from "../blend-state.lil";
+import { DepthState } from "../depth-state.lil";
+import { GraphicsDevice } from "../graphics-device.lil";
+import { RenderTarget } from "../render-target.lil";
+import { NullDynamicBuffers } from "./null-dynamic-buffers.lil";
+import {
+  NullBindGroup, NullBindGroupFormat, NullDrawCommands, NullIndexBuffer, NullRenderTarget, NullShader, NullTexture,
+  NullUniformBuffer, NullVertexBuffer
+} from "./null-leaves.lil";
+
+export class NullGraphicsDevice extends GraphicsDevice {
+  bool disableParticleSystem = false;
+  string maxPrecision = "";
+  int maxTextures = 0;
+  bool supportsAreaLights = false;
+  bool supportsGpuParticles = false;
+  bool supportsImageBitmap = false;
+
+  init(JsValue canvas = object { width: 1, height: 1 }, JsValue options = object {}) {
+    super(canvas, options);
+
+    this.isNull = true;
+    this._deviceType = DEVICETYPE_NULL;
+    this.samples = 1;
+
+    this.backBuffer = new RenderTarget(object {
+      name: "Framebuffer",
+      graphicsDevice: this as JsValue,
+      depth: this.initOptions.depth,
+      stencil: this.supportsStencil,
+      samples: this.samples
+    });
+
+    this.initDeviceCaps();
+    this.dynamicBuffers = new NullDynamicBuffers(this as JsValue);
+    this.postInit();
+  }
+
+  void initDeviceCaps() {
+    this.disableParticleSystem = true;
+    this.precision = "highp";
+    this.maxPrecision = "highp";
+    this.maxSamples = 4;
+    this.maxTextures = 16;
+    this.maxTextureSize = 4096;
+    this.maxCubeMapSize = 4096;
+    this.maxVolumeSize = 4096;
+    this.maxColorAttachments = 8;
+    this._maxPixelRatio = 1.0;
+    this.maxAnisotropy = 16;
+    this.usesMeshBindGroups = false;
+    this.supportsAreaLights = true;
+    this.supportsGpuParticles = false;
+    this.textureFloatRenderable = true;
+    this.textureHalfFloatRenderable = true;
+    this.supportsImageBitmap = false;
+  }
+
+  NullVertexBuffer createVertexBufferImpl(JsValue vertexBuffer, JsValue format) {
+    return new NullVertexBuffer(vertexBuffer, format);
+  }
+
+  NullIndexBuffer createIndexBufferImpl(JsValue indexBuffer) {
+    return new NullIndexBuffer(indexBuffer);
+  }
+
+  NullShader createShaderImpl(JsValue shader) {
+    return new NullShader(shader);
+  }
+
+  NullUniformBuffer createUniformBufferImpl(JsValue uniformBuffer) {
+    return new NullUniformBuffer();
+  }
+
+  NullBindGroup createBindGroupImpl(JsValue bindGroup) {
+    return new NullBindGroup();
+  }
+
+  NullBindGroupFormat createBindGroupFormatImpl(JsValue bindGroupFormat) {
+    return new NullBindGroupFormat();
+  }
+
+  NullTexture createTextureImpl(JsValue texture) {
+    return new NullTexture(texture);
+  }
+
+  NullRenderTarget createRenderTargetImpl(JsValue renderTarget) {
+    return new NullRenderTarget(renderTarget);
+  }
+
+  NullDrawCommands createDrawCommandImpl(JsValue drawCommands) {
+    return new NullDrawCommands();
+  }
+
+  JsValue createUploadStreamImpl(JsValue uploadStream) {
+    return null;
+  }
+
+  override void debugLoseContext(int delay = 100) {}
+
+  void updateBegin() {}
+
+  void updateEnd() {}
+
+  void readPixels(int x, int y, int w, int h, JsValue pixels) {}
+
+  void setBindGroup(int index, JsValue bindGroup, JsValue offsets = undefined) {}
+
+  override void draw(JsValue primitive, JsValue indexBuffer, int numInstances, JsValue drawCommands, bool first = true,
+    bool last = true, int firstInstance = 0) {}
+
+  void setShader(JsValue shader, bool asyncCompile = false) {}
+
+  override void setBlendState(BlendState blendState) {}
+
+  override void setDepthState(DepthState depthState) {}
+
+  override void setStencilState(JsValue stencilFront = undefined, JsValue stencilBack = undefined) {}
+
+  override void setBlendColor(float r, float g, float b, float a) {}
+
+  override void setCullMode(int cullMode) {}
+
+  override void setFrontFace(int frontFace) {}
+
+  void setAlphaToCoverage(bool state) {}
+
+  void clear(JsValue options) {}
+
+  void setViewport(int x, int y, int w, int h) {}
+
+  void setScissor(int x, int y, int w, int h) {}
+
+  bool copyRenderTarget(JsValue source, JsValue dest, bool color, bool depth) {
+    return true;
+  }
+
+  override void generateMipmaps(JsValue texture) {}
+
+  void pushMarker(string name) {}
+
+  void popMarker() {}
+}
+export constructor NullGraphicsDevice;

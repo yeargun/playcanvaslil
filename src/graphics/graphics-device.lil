@@ -1,0 +1,867 @@
+// Port of src/platform/graphics/graphics-device.js (playcanvas v2.24.3).
+// The upstream WebGL and WebGPU devices still extend this class in JavaScript and override most of its state
+// setters, so calls from here to a method they override go through the instance (`self.x()`): a sealed virtual
+// call would dispatch on the native subclasses only and skip the JavaScript override.
+import { Object, defAccessor, globalThis } from "../host.lil";
+import { version } from "../core/core.lil";
+import { debugAssert, debugDeprecated, debugError, debugErrorOnce, debugLog } from "../core/debug.lil";
+import { EventHandler, emit } from "../core/event-handler.lil";
+import { platform } from "../core/platform.lil";
+import { now } from "../core/time.lil";
+import { Tracing } from "../core/tracing.lil";
+import { Color } from "../core/math/color.lil";
+import { Vec2 } from "../core/math/vec2.lil";
+import { TRACEID_BUFFERS, TRACEID_TEXTURES } from "../constants/core.lil";
+import {
+  BUFFER_STATIC, CLEARFLAG_COLOR, CLEARFLAG_DEPTH, CULLFACE_BACK, CULLFACE_NONE, DISPLAYFORMAT_LDR, FRONTFACE_CCW,
+  INDEXFORMAT_UINT16, PIXELFORMAT_RG11B10F, PIXELFORMAT_RGBA16F, PIXELFORMAT_RGBA32F, PixelFormat,
+  SEMANTIC_POSITION, TYPE_FLOAT32
+} from "../constants/graphics.lil";
+import { BlendState } from "./blend-state.lil";
+import { BuiltInTextures } from "./built-in-textures.lil";
+import { debugGraphicsToString } from "./debug-graphics.lil";
+import { DepthState } from "./depth-state.lil";
+import { DynamicBuffers } from "./dynamic-buffers.lil";
+import { GpuProfiler } from "./gpu-profiler.lil";
+import { IndexBuffer } from "./index-buffer.lil";
+import { MeshInstanceStorage } from "./mesh-instance-storage.lil";
+import { RenderTarget } from "./render-target.lil";
+import { ScopeId } from "./scope-id.lil";
+import { ScopeSpace } from "./scope-space.lil";
+import { StencilParameters } from "./stencil-parameters.lil";
+import { StorageBuffer } from "./storage-buffer.lil";
+import { Texture, textureGpuSize } from "./texture.lil";
+import { UniformBuffer } from "./uniform-buffer.lil";
+import { VertexBuffer } from "./vertex-buffer.lil";
+import { VertexFormat } from "./vertex-format.lil";
+
+const string EVENT_RESIZE = "resizecanvas";
+
+BlendState noBlend = (BlendState as JsValue).NOBLEND as BlendState;
+DepthState noDepth = (DepthState as JsValue).NODEPTH as DepthState;
+BlendState tempBlendState = new BlendState();
+DepthState tempDepthState = new DepthState();
+int[] defaultHdrFormats = [PIXELFORMAT_RG11B10F, PIXELFORMAT_RGBA16F, PIXELFORMAT_RGBA32F];
+
+// Bytes of video memory per resource category (upstream `device._vram`).
+class VramStats {
+  float texShadow = 0.0;
+  float texAsset = 0.0;
+  float texLightmap = 0.0;
+  float tex = 0.0;
+  float vb = 0.0;
+  float ib = 0.0;
+  float ub = 0.0;
+  float sb = 0.0;
+}
+
+// Shader compilation counters (upstream `device._shaderStats`).
+class ShaderStats {
+  int vsCompiled = 0;
+  int fsCompiled = 0;
+  int linked = 0;
+  int materialShaders = 0;
+  float compileTime = 0.0;
+}
+
+class ClientRect {
+  float width = 0.0;
+  float height = 0.0;
+}
+
+// The clear applied when the caller's options leave a value out.
+class DeviceClearOptions {
+  float[] color = [0.0, 0.0, 0.0, 1.0];
+  float depth = 1.0;
+  int stencil = 0;
+  int flags = CLEARFLAG_COLOR | CLEARFLAG_DEPTH;
+}
+
+// The float formats `getRenderableHdrFormat` picks from, by the capability each one needs.
+enum HdrFormatClass { None, SmallFloat, HalfFloat, Float }
+
+HdrFormatClass hdrFormatClass(int format) {
+  PixelFormat? pixelFormat = PixelFormat.from(format);
+  if (pixelFormat == null) return HdrFormatClass.None;
+  return match (pixelFormat) {
+    PixelFormat.Rg11b10f => HdrFormatClass.SmallFloat,
+    PixelFormat.R16f => HdrFormatClass.HalfFloat,
+    PixelFormat.Rg16f => HdrFormatClass.HalfFloat,
+    PixelFormat.Rgba16f => HdrFormatClass.HalfFloat,
+    PixelFormat.R32f => HdrFormatClass.Float,
+    PixelFormat.Rg32f => HdrFormatClass.Float,
+    PixelFormat.Rgba32f => HdrFormatClass.Float,
+    _ => HdrFormatClass.None
+  };
+}
+
+bool isInstanceOfGlobal(JsValue value, JsValue ctor) {
+  return ctor !== undefined && value instanceof ctor;
+}
+
+bool isImageElement(JsValue value) { return isInstanceOfGlobal(value, globalThis.HTMLImageElement); }
+bool isCanvasElement(JsValue value) { return isInstanceOfGlobal(value, globalThis.HTMLCanvasElement); }
+bool isVideoElement(JsValue value) { return isInstanceOfGlobal(value, globalThis.HTMLVideoElement); }
+
+float devicePixelRatio() {
+  return if (platform.browser.truthy()) { globalThis.window.devicePixelRatio as float } else { 1.0 };
+}
+
+JsValue absentOr(JsValue value, JsValue fallback) {
+  return if (value == null) { fallback } else { value };
+}
+
+export sealed class GraphicsDevice extends EventHandler {
+  JsValue canvas = null;
+  RenderTarget? backBuffer = null;
+  Vec2 backBufferSize = new Vec2();
+  // -1 until the device knows the format of its back buffer
+  int backBufferFormat = -1;
+  bool backBufferAntialias = false;
+  bool isWebGPU = false;
+  bool isWebGL2 = false;
+  bool isNull = false;
+  bool isHdr = false;
+  ScopeSpace? scope = null;
+  int maxIndirectDrawCount = 1024;
+  int maxIndirectDispatchCount = 256;
+  int maxAnisotropy = 0;
+  int maxCubeMapSize = 0;
+  int maxTextureSize = 0;
+  int maxVolumeSize = 0;
+  int maxColorAttachments = 1;
+  string precision = "";
+  int samples = 0;
+  int maxSamples = 1;
+  bool supportsStencil = false;
+  bool supportsMultiDraw = true;
+  bool supportsIndirectDraw = false;
+  bool supportsMeshInstanceStorage = false;
+  MeshInstanceStorage? meshInstanceStorage = null;
+  bool supportsCompute = false;
+  bool supportsStorageTextureRead = false;
+  bool supportsSubgroups = false;
+  bool supportsSubgroupSizeControl = false;
+  bool supportsSubgroupUniformity = false;
+  bool supportsSubgroupId = false;
+  bool supportsLinearIndexing = false;
+  bool supportsPointerCompositeAccess = false;
+  bool supportsPacked4x8IntegerDotProduct = false;
+  bool supportsTextureAndSamplerLet = false;
+  bool supportsUnrestrictedPointerParameters = false;
+  int maxSubgroupSize = 0;
+  int minSubgroupSize = 0;
+  RenderTarget? renderTarget = null;
+  JsValue[] shaders = [];
+  Set<Texture> textures = new Set<Texture>();
+  Set<Texture> texturesToUpload = new Set<Texture>();
+  Set<RenderTarget> targets = new Set<RenderTarget>();
+  int renderVersion = 0;
+  int renderPassIndex = 0;
+  bool insideRenderPass = false;
+  bool usesMeshBindGroups = false;
+  bool supportsClipDistances = false;
+  bool supportsTransientAttachments = false;
+  bool supportsTextureFormatsTier1 = false;
+  bool supportsTextureFormatsTier2 = false;
+  bool supportsPrimitiveIndex = false;
+  bool supportsDualSourceBlending = false;
+  bool supportsIndependentBlending = false;
+  bool supportsShaderF16 = false;
+  bool supportsHtmlTextures = false;
+  bool textureFloatRenderable = false;
+  bool textureHalfFloatRenderable = false;
+  bool textureRG11B10Renderable = false;
+  bool textureFloatFilterable = false;
+  bool textureFloatBlendable = false;
+  VertexBuffer? quadVertexBuffer = null;
+  IndexBuffer? quadIndexBuffer = null;
+  BuiltInTextures? builtInTextures = null;
+  BlendState blendState = new BlendState();
+  DepthState depthState = new DepthState();
+  bool stencilEnabled = false;
+  StencilParameters stencilFront = new StencilParameters();
+  StencilParameters stencilBack = new StencilParameters();
+  DynamicBuffers? dynamicBuffers = null;
+  GpuProfiler? gpuProfiler = null;
+  bool _destroyed = false;
+  DeviceClearOptions defaultClearOptions = new DeviceClearOptions();
+  ClientRect clientRect = new ClientRect();
+  bool _shadersDirty = false;
+  Map<string, string> capsDefines = new Map<string, string>();
+  int drawCommandsVersion = 0;
+
+  // the options the device was created with, defaults filled in; a copy of the user's bag
+  JsValue initOptions = null;
+  string _deviceType = "";
+  float _maxPixelRatio = 1.0;
+  // VertexBuffer, IndexBuffer, UniformBuffer and StorageBuffer instances
+  Set<JsValue> buffers = new Set<JsValue>();
+  VramStats _vram = new VramStats();
+  ShaderStats _shaderStats = new ShaderStats();
+  bool contextLost = false;
+
+  // context caches, see initializeContextCaches
+  VertexBuffer[] vertexBuffers = [];
+  JsValue shader = null;
+  // undefined until the current shader has been validated
+  JsValue shaderValid = undefined;
+  bool shaderAsyncCompile = false;
+
+  // render state, see initializeRenderState
+  int cullMode = CULLFACE_BACK;
+  int frontFace = FRONTFACE_CCW;
+  bool alphaToCoverage = false;
+  int vx = 0;
+  int vy = 0;
+  int vw = 0;
+  int vh = 0;
+  int sx = 0;
+  int sy = 0;
+  int sw = 0;
+  int sh = 0;
+  Color blendColor = new Color(0.0, 0.0, 0.0, 0.0);
+
+  int _drawCallsPerFrame = 0;
+  int _shaderSwitchesPerFrame = 0;
+  int _computeDispatchesPerFrame = 0;
+  int _computePassesPerFrame = 0;
+  int _primitiveCount = 0;
+  float _renderTargetCreationTime = 0.0;
+  ScopeId? textureBias = null;
+
+  init(JsValue canvas, JsValue options) {
+    super();
+    this.canvas = canvas;
+    if ("setAttribute" in canvas) {
+      canvas.setAttribute("data-engine", "PlayCanvas " + version);
+    }
+
+    JsValue opts = Object.assign(object {}, options);
+    opts.alpha = absentOr(opts.alpha, true);
+    opts.depth = absentOr(opts.depth, true);
+    opts.stencil = absentOr(opts.stencil, true);
+    opts.antialias = absentOr(opts.antialias, true);
+    opts.powerPreference = absentOr(opts.powerPreference, "high-performance");
+    opts.displayFormat = absentOr(opts.displayFormat, DISPLAYFORMAT_LDR);
+    opts.transientColor = absentOr(opts.transientColor, false);
+    opts.transientDepth = absentOr(opts.transientDepth, false);
+    if (opts.xrCompatible == null) {
+      opts.xrCompatible = platform.browser.truthy() && globalThis.navigator.xr.truthy();
+    }
+    this.initOptions = opts;
+
+    this._maxPixelRatio = if (platform.browser.truthy()) { (1.0).min(globalThis.window.devicePixelRatio as float) } else { 1.0 };
+
+    (this as JsValue).initializeContextCaches();
+
+    ScopeSpace scope = new ScopeSpace("Device");
+    this.scope = scope;
+    ScopeId textureBias = scope.resolve("textureBias");
+    this.textureBias = textureBias;
+    textureBias.setValue(0.0);
+
+    this.updateClientRect();
+  }
+
+  void postInit() {
+    JsValue self = this as JsValue;
+    VertexFormat vertexFormat = new VertexFormat(self, [
+      object { semantic: SEMANTIC_POSITION, components: 2, type: TYPE_FLOAT32 }
+    ]);
+    float[] quadPositions = [-1.0, -1.0, 1.0, -1.0, -1.0, 1.0, 1.0, 1.0];
+    Float32Array positions = new Float32Array(8);
+    for (int i = 0; i < 8; i++) positions[i] = quadPositions[i];
+    this.quadVertexBuffer = new VertexBuffer(self, vertexFormat, 4, object { data: positions as JsValue });
+
+    int[] quadIndices = [0, 1, 2, 2, 1, 3];
+    Uint16Array indices = new Uint16Array(6);
+    for (int i = 0; i < 6; i++) indices[i] = quadIndices[i];
+    this.quadIndexBuffer = new IndexBuffer(self, INDEXFORMAT_UINT16, 6, BUFFER_STATIC, (indices as JsValue).buffer);
+
+    this.builtInTextures = new BuiltInTextures(self);
+  }
+
+  void initCapsDefines() {
+    Map<string, string> capsDefines = this.capsDefines;
+    capsDefines.clear();
+    if (this.textureFloatFilterable) capsDefines.set("CAPS_TEXTURE_FLOAT_FILTERABLE", "");
+    if (this.textureFloatRenderable) capsDefines.set("CAPS_TEXTURE_FLOAT_RENDERABLE", "");
+    if (this.supportsMultiDraw) capsDefines.set("CAPS_MULTI_DRAW", "");
+    if (this.supportsDualSourceBlending) capsDefines.set("CAPS_DUAL_SOURCE_BLENDING", "");
+    if (this.supportsPrimitiveIndex) capsDefines.set("CAPS_PRIMITIVE_INDEX", "");
+    if (this.supportsShaderF16) capsDefines.set("CAPS_SHADER_F16", "");
+    if (this.supportsSubgroups) capsDefines.set("CAPS_SUBGROUPS", "");
+    if (this.supportsSubgroupSizeControl) capsDefines.set("CAPS_SUBGROUP_SIZE_CONTROL", "");
+    if (this.supportsSubgroupId) capsDefines.set("CAPS_SUBGROUP_ID", "");
+    if (this.supportsLinearIndexing) capsDefines.set("CAPS_LINEAR_INDEXING", "");
+    if (this.supportsUnrestrictedPointerParameters) capsDefines.set("CAPS_UNRESTRICTED_POINTER_PARAMETERS", "");
+    if (this.supportsPointerCompositeAccess) capsDefines.set("CAPS_POINTER_COMPOSITE_ACCESS", "");
+    if (this.supportsPacked4x8IntegerDotProduct) capsDefines.set("CAPS_PACKED_4X8_INTEGER_DOT_PRODUCT", "");
+    if (this.supportsTextureAndSamplerLet) capsDefines.set("CAPS_TEXTURE_AND_SAMPLER_LET", "");
+    if (this.supportsStorageTextureRead) capsDefines.set("CAPS_STORAGE_TEXTURE_READ", "");
+    if (platform.desktop.truthy()) capsDefines.set("PLATFORM_DESKTOP", "");
+    if (platform.mobile.truthy()) capsDefines.set("PLATFORM_MOBILE", "");
+    if (platform.android.truthy()) capsDefines.set("PLATFORM_ANDROID", "");
+    if (platform.ios.truthy()) capsDefines.set("PLATFORM_IOS", "");
+  }
+
+  void getResourceCounts(JsValue counts) {
+    int vertexBuffers = 0;
+    int indexBuffers = 0;
+    DynamicBuffers? dynamicBuffers = this.dynamicBuffers;
+    int uniformBuffers = if (dynamicBuffers != null) { (dynamicBuffers as JsValue).bufferCount as int } else { 0 };
+    int storageBuffers = 0;
+    for (JsValue buffer of this.buffers) {
+      if (buffer instanceof VertexBuffer) vertexBuffers++;
+      else if (buffer instanceof IndexBuffer) indexBuffers++;
+      else if (buffer instanceof UniformBuffer) uniformBuffers++;
+      else if (buffer instanceof StorageBuffer) storageBuffers++;
+      else debugAssert(false);
+    }
+    counts.set("vertexBuffers", vertexBuffers);
+    counts.set("indexBuffers", indexBuffers);
+    counts.set("uniformBuffers", uniformBuffers);
+    counts.set("storageBuffers", storageBuffers);
+    counts.set("textures", this.textures.size);
+    counts.set("renderTargets", this.targets.size);
+    counts.set("shaders", this.shaders.length);
+  }
+
+  void destroy() {
+    emit(this, "destroy");
+
+    VertexBuffer? quadVertexBuffer = this.quadVertexBuffer;
+    if (quadVertexBuffer != null) quadVertexBuffer.destroy();
+    this.quadVertexBuffer = null;
+
+    IndexBuffer? quadIndexBuffer = this.quadIndexBuffer;
+    if (quadIndexBuffer != null) quadIndexBuffer.destroy();
+    this.quadIndexBuffer = null;
+
+    BuiltInTextures? builtInTextures = this.builtInTextures;
+    if (builtInTextures != null) builtInTextures.destroy();
+    this.builtInTextures = null;
+
+    // the WebGPU dynamic buffers and the device profilers are JavaScript subclasses
+    DynamicBuffers? dynamicBuffers = this.dynamicBuffers;
+    if (dynamicBuffers != null) (dynamicBuffers as JsValue).destroy();
+    this.dynamicBuffers = null;
+
+    GpuProfiler? gpuProfiler = this.gpuProfiler;
+    if (gpuProfiler != null) (gpuProfiler as JsValue).destroy();
+    this.gpuProfiler = null;
+
+    MeshInstanceStorage? meshInstanceStorage = this.meshInstanceStorage;
+    if (meshInstanceStorage != null) meshInstanceStorage.destroy();
+    this.meshInstanceStorage = null;
+
+    this._destroyed = true;
+  }
+
+  void onDestroyShader(JsValue shader) {
+    emit(this, "destroy:shader", shader);
+    int idx = this.shaders.indexOf(shader);
+    if (idx != -1) {
+      this.shaders.splice(idx, 1);
+    }
+  }
+
+  void onTextureDestroyed(Texture texture) {
+    this.textures.delete(texture);
+    this.texturesToUpload.delete(texture);
+    ScopeSpace? scope = this.scope;
+    if (scope != null) scope.removeValue(texture as JsValue);
+  }
+
+  void postDestroy() {
+    this.scope = null;
+    this.canvas = null;
+  }
+
+  void loseContext() {
+    debugLog("GraphicsDevice: Graphics context lost.");
+    this.contextLost = true;
+    this.backBufferSize.set(-1.0, -1.0);
+    for (Texture texture of this.textures) {
+      texture.loseContext();
+    }
+    for (JsValue buffer of this.buffers) {
+      buffer.loseContext();
+    }
+    for (RenderTarget target of this.targets) {
+      target.loseContext();
+    }
+    GpuProfiler? gpuProfiler = this.gpuProfiler;
+    if (gpuProfiler != null) (gpuProfiler as JsValue).loseContext();
+  }
+
+  void restoreContext() {
+    debugLog("GraphicsDevice: Graphics context restored.");
+    this.contextLost = false;
+    JsValue self = this as JsValue;
+    self.initializeRenderState();
+    self.initializeContextCaches();
+    for (JsValue buffer of this.buffers) {
+      buffer.restoreContext();
+    }
+    GpuProfiler? gpuProfiler = this.gpuProfiler;
+    if (gpuProfiler != null) {
+      JsValue profiler = gpuProfiler as JsValue;
+      if (profiler.restoreContext != null) profiler.restoreContext();
+    }
+  }
+
+  bool isContextLost() {
+    return this.contextLost || this._destroyed;
+  }
+
+  virtual void debugLoseContext(int delay = 100) {}
+
+  JsValue toJSON(JsValue key) {
+    return undefined;
+  }
+
+  void initializeContextCaches() {
+    this.vertexBuffers = [];
+    this.shader = null;
+    this.shaderValid = undefined;
+    this.shaderAsyncCompile = false;
+    this.renderTarget = null;
+  }
+
+  void initializeRenderState() {
+    this.blendState = new BlendState();
+    this.depthState = new DepthState();
+    this.cullMode = CULLFACE_BACK;
+    this.frontFace = FRONTFACE_CCW;
+    this.alphaToCoverage = false;
+    this.vx = 0;
+    this.vy = 0;
+    this.vw = 0;
+    this.vh = 0;
+    this.sx = 0;
+    this.sy = 0;
+    this.sw = 0;
+    this.sh = 0;
+    this.blendColor = new Color(0.0, 0.0, 0.0, 0.0);
+  }
+
+  void setBlendFunction(int blendSrc, int blendDst) {
+    debugDeprecated("GraphicsDevice#setBlendFunction is deprecated, use GraphicsDevice.setBlendState instead.");
+    JsValue current = this.blendState as JsValue;
+    tempBlendState.copy(this.blendState);
+    tempBlendState.setColorBlend(current.colorOp as int, blendSrc, blendDst);
+    tempBlendState.setAlphaBlend(current.alphaOp as int, blendSrc, blendDst);
+    (this as JsValue).setBlendState(tempBlendState);
+  }
+
+  void setBlendFunctionSeparate(int blendSrc, int blendDst, int blendSrcAlpha, int blendDstAlpha) {
+    debugDeprecated("GraphicsDevice#setBlendFunctionSeparate is deprecated, use GraphicsDevice.setBlendState instead.");
+    JsValue current = this.blendState as JsValue;
+    tempBlendState.copy(this.blendState);
+    tempBlendState.setColorBlend(current.colorOp as int, blendSrc, blendDst);
+    tempBlendState.setAlphaBlend(current.alphaOp as int, blendSrcAlpha, blendDstAlpha);
+    (this as JsValue).setBlendState(tempBlendState);
+  }
+
+  void setBlendEquation(int blendEquation) {
+    debugDeprecated("GraphicsDevice#setBlendEquation is deprecated, use GraphicsDevice.setBlendState instead.");
+    JsValue current = this.blendState as JsValue;
+    tempBlendState.copy(this.blendState);
+    tempBlendState.setColorBlend(blendEquation, current.colorSrcFactor as int, current.colorDstFactor as int);
+    tempBlendState.setAlphaBlend(blendEquation, current.alphaSrcFactor as int, current.alphaDstFactor as int);
+    (this as JsValue).setBlendState(tempBlendState);
+  }
+
+  void setBlendEquationSeparate(int blendEquation, int blendAlphaEquation) {
+    debugDeprecated("GraphicsDevice#setBlendEquationSeparate is deprecated, use GraphicsDevice.setBlendState instead.");
+    JsValue current = this.blendState as JsValue;
+    tempBlendState.copy(this.blendState);
+    tempBlendState.setColorBlend(blendEquation, current.colorSrcFactor as int, current.colorDstFactor as int);
+    tempBlendState.setAlphaBlend(blendAlphaEquation, current.alphaSrcFactor as int, current.alphaDstFactor as int);
+    (this as JsValue).setBlendState(tempBlendState);
+  }
+
+  void setColorWrite(bool redWrite, bool greenWrite, bool blueWrite, bool alphaWrite) {
+    debugDeprecated("GraphicsDevice#setColorWrite is deprecated, use GraphicsDevice.setBlendState instead.");
+    tempBlendState.copy(this.blendState);
+    tempBlendState.setColorWrite(redWrite, greenWrite, blueWrite, alphaWrite);
+    (this as JsValue).setBlendState(tempBlendState);
+  }
+
+  JsValue getBlending() {
+    return (this.blendState as JsValue).blend;
+  }
+
+  void setBlending(JsValue blending) {
+    debugDeprecated("GraphicsDevice#setBlending is deprecated, use GraphicsDevice.setBlendState instead.");
+    tempBlendState.copy(this.blendState);
+    (tempBlendState as JsValue).blend = blending;
+    (this as JsValue).setBlendState(tempBlendState);
+  }
+
+  void setDepthWrite(JsValue write) {
+    debugDeprecated("GraphicsDevice#setDepthWrite is deprecated, use GraphicsDevice.setDepthState instead.");
+    tempDepthState.copy(this.depthState);
+    (tempDepthState as JsValue).write = write;
+    (this as JsValue).setDepthState(tempDepthState);
+  }
+
+  void setDepthFunc(JsValue depthFunc) {
+    debugDeprecated("GraphicsDevice#setDepthFunc is deprecated, use GraphicsDevice.setDepthState instead.");
+    tempDepthState.copy(this.depthState);
+    (tempDepthState as JsValue)["func"] = depthFunc;
+    (this as JsValue).setDepthState(tempDepthState);
+  }
+
+  void setDepthTest(JsValue test) {
+    debugDeprecated("GraphicsDevice#setDepthTest is deprecated, use GraphicsDevice.setDepthState instead.");
+    tempDepthState.copy(this.depthState);
+    (tempDepthState as JsValue).test = test;
+    (this as JsValue).setDepthState(tempDepthState);
+  }
+
+  int getCullMode() {
+    return this.cullMode;
+  }
+
+  virtual void setStencilState(JsValue stencilFront = undefined, JsValue stencilBack = undefined) {
+    debugAssert(false);
+  }
+
+  virtual void generateMipmaps(JsValue texture) {
+    debugAssert(false);
+  }
+
+  virtual void setBlendState(BlendState blendState) {
+    debugAssert(false);
+  }
+
+  virtual void setBlendColor(float r, float g, float b, float a) {
+    debugAssert(false);
+  }
+
+  virtual void setDepthState(DepthState depthState) {
+    debugAssert(false);
+  }
+
+  virtual void setCullMode(int cullMode) {
+    debugAssert(false);
+  }
+
+  virtual void setFrontFace(int frontFace) {
+    debugAssert(false);
+  }
+
+  void setDrawStates(BlendState blendState = noBlend, DepthState depthState = noDepth, int cullMode = CULLFACE_NONE,
+    int frontFace = FRONTFACE_CCW, JsValue stencilFront = undefined, JsValue stencilBack = undefined) {
+    JsValue self = this as JsValue;
+    self.setBlendState(blendState);
+    self.setDepthState(depthState);
+    self.setCullMode(cullMode);
+    self.setFrontFace(frontFace);
+    self.setStencilState(stencilFront, stencilBack);
+  }
+
+  void setRenderTarget(RenderTarget? renderTarget) {
+    this.renderTarget = renderTarget;
+  }
+
+  void setVertexBuffer(VertexBuffer? vertexBuffer) {
+    if (vertexBuffer != null) {
+      this.vertexBuffers.push(vertexBuffer);
+    }
+  }
+
+  // empties the list in place: the device and its callers hold on to it
+  void clearVertexBuffer() {
+    VertexBuffer[] vertexBuffers = this.vertexBuffers;
+    while (vertexBuffers.length > 0) {
+      vertexBuffers.pop();
+    }
+  }
+
+  int getIndirectDrawSlot(int count = 1) {
+    return 0;
+  }
+
+  int getIndirectDispatchSlot(int count = 1) {
+    return 0;
+  }
+
+  RenderTarget? getRenderTarget() {
+    return this.renderTarget;
+  }
+
+  void initRenderTarget(RenderTarget target) {
+    if (target.impl.initialized.truthy()) return;
+
+    float startTime = now() as float;
+    emit(this, "fbo:create", object { timestamp: startTime, target: this as JsValue });
+
+    target.initRt();
+    this.targets.add(target);
+
+    this._renderTargetCreationTime += (now() as float) - startTime;
+  }
+
+  virtual void draw(JsValue primitive, JsValue indexBuffer, int numInstances, JsValue drawCommands, bool first = true,
+    bool last = true, int firstInstance = 0) {
+    debugAssert(false);
+  }
+
+  bool _isBrowserInterface(JsValue texture) {
+    return this._isImageBrowserInterface(texture) ||
+      this._isImageCanvasInterface(texture) ||
+      this._isImageVideoInterface(texture) ||
+      this._isHTMLElementInterface(texture);
+  }
+
+  bool _isImageBrowserInterface(JsValue texture) {
+    return isInstanceOfGlobal(texture, globalThis.ImageBitmap) || isImageElement(texture);
+  }
+
+  bool _isImageCanvasInterface(JsValue texture) {
+    return isCanvasElement(texture);
+  }
+
+  bool _isImageVideoInterface(JsValue texture) {
+    return isVideoElement(texture);
+  }
+
+  bool _isHTMLElementInterface(JsValue texture) {
+    return isInstanceOfGlobal(texture, globalThis.HTMLElement) &&
+      !isImageElement(texture) && !isCanvasElement(texture) && !isVideoElement(texture);
+  }
+
+  void resizeCanvas(float width, float height) {
+    float pixelRatio = this._maxPixelRatio.min(devicePixelRatio());
+    float w = (width * pixelRatio).floor();
+    float h = (height * pixelRatio).floor();
+    if (w == 0.0 || h == 0.0) {
+      return;
+    }
+    JsValue canvas = this.canvas;
+    if (canvas.width !== w || canvas.height !== h) {
+      this.setResolution(w, h);
+    }
+  }
+
+  void setResolution(float width, float height) {
+    this.canvas.width = width;
+    this.canvas.height = height;
+    emit(this, EVENT_RESIZE, width, height);
+  }
+
+  void update() {
+    this.updateClientRect();
+  }
+
+  void updateClientRect() {
+    JsValue canvas = this.canvas;
+    ClientRect clientRect = this.clientRect;
+    if (typeof canvas.getBoundingClientRect === "function") {
+      JsValue rect = canvas.getBoundingClientRect();
+      clientRect.width = rect.width as float;
+      clientRect.height = rect.height as float;
+    } else {
+      clientRect.width = absentOr(canvas.width, 0) as float;
+      clientRect.height = absentOr(canvas.height, 0) as float;
+    }
+  }
+
+  void startRenderPass(JsValue renderPass) {}
+
+  void endRenderPass(JsValue renderPass) {}
+
+  void startComputePass(JsValue name) {}
+
+  void endComputePass() {}
+
+  void frameStart() {
+    this.renderPassIndex = 0;
+    this.renderVersion++;
+    traceTextures(this.textures);
+    traceBuffers(this.buffers);
+  }
+
+  void frameEnd() {
+    this.drawCommandsVersion++;
+  }
+
+  void computeDispatch(JsValue computes, JsValue name = "Unnamed") {}
+
+  // the first format of the list the device can render to with the asked capabilities, undefined when none
+  JsValue getRenderableHdrFormat(int[] formats = defaultHdrFormats, bool filterable = true, int samples = 1, bool blendable = false) {
+    for (int format of formats) {
+      bool supported = match (hdrFormatClass(format)) {
+        HdrFormatClass.SmallFloat => this.textureRG11B10Renderable,
+        HdrFormatClass.HalfFloat => this.textureHalfFloatRenderable,
+        HdrFormatClass.Float => !(this.isWebGPU && samples > 1) && this.textureFloatRenderable &&
+          (!filterable || this.textureFloatFilterable) && (!blendable || this.textureFloatBlendable),
+        HdrFormatClass.None => false
+      };
+      if (supported) return format;
+    }
+    return undefined;
+  }
+
+  void validateAttributes(JsValue shader, JsValue vertexBuffers) {
+    debugValidateAttributes(shader, vertexBuffers);
+  }
+}
+export constructor GraphicsDevice;
+
+string megabytes(float bytes) {
+  return ((bytes / 1024.0 / 1024.0) as JsValue).toFixed(2) as string;
+}
+
+debug void traceTextures(Set<Texture> textureSet) {
+  if (!(Tracing as JsValue).get(TRACEID_TEXTURES).truthy()) return;
+  Texture[] textures = [];
+  for (Texture texture of textureSet) textures.push(texture);
+  (textures as JsValue).sort((Texture a, Texture b) => textureGpuSize(b) - textureGpuSize(a));
+  debugLog("Textures: " + textures.length);
+  float textureTotal = 0.0;
+  for (int index = 0; index < textures.length; index++) {
+    Texture texture = textures[index];
+    float textureSize = float(textureGpuSize(texture));
+    textureTotal += textureSize;
+    debugLog(index + ". Id: " + texture.id + " " + texture.name + " " + texture._width + "x" + texture._height +
+      " VRAM: " + megabytes(textureSize) + " MB");
+  }
+  debugLog("Total: " + megabytes(textureTotal) + "MB");
+}
+
+enum BufferKind: int { Vertex = 0, Index = 1, Storage = 2, Other = 3 }
+
+class BufferEntry {
+  JsValue buffer;
+  BufferKind kind;
+  string label;
+  float size;
+
+  init(JsValue buffer, BufferKind kind, string label, float size) {
+    this.buffer = buffer;
+    this.kind = kind;
+    this.label = label;
+    this.size = size;
+  }
+}
+
+// `storage?.byteLength ?? numBytes ?? byteSize ?? 0`
+float bufferBytes(JsValue buffer) {
+  JsValue storage = buffer.storage;
+  JsValue storageBytes = if (storage != null) { storage.byteLength } else { undefined };
+  return absentOr(storageBytes, absentOr(buffer.numBytes, absentOr(buffer.byteSize, 0))) as float;
+}
+
+BufferEntry bufferEntry(JsValue buffer) {
+  if (buffer instanceof VertexBuffer) return new BufferEntry(buffer, BufferKind.Vertex, "VB", bufferBytes(buffer));
+  if (buffer instanceof IndexBuffer) return new BufferEntry(buffer, BufferKind.Index, "IB", bufferBytes(buffer));
+  if (buffer instanceof StorageBuffer) return new BufferEntry(buffer, BufferKind.Storage, "SB", absentOr(buffer.byteSize, 0) as float);
+  JsValue ctor = buffer.constructor;
+  string label = absentOr(if (ctor != null) { ctor.name } else { undefined }, "?") as string;
+  return new BufferEntry(buffer, BufferKind.Other, label, bufferBytes(buffer));
+}
+
+debug void traceBuffers(Set<JsValue> buffers) {
+  if (!(Tracing as JsValue).get(TRACEID_BUFFERS).truthy()) return;
+  BufferEntry[] entries = [];
+  for (JsValue buffer of buffers) entries.push(bufferEntry(buffer));
+  (entries as JsValue).sort((BufferEntry a, BufferEntry b) => b.size - a.size);
+  debugLog("Buffers: " + entries.length);
+  float total = 0.0;
+  // bytes per BufferKind, by ordinal
+  float[] totals = [0.0, 0.0, 0.0, 0.0];
+  for (int index = 0; index < entries.length; index++) {
+    BufferEntry entry = entries[index];
+    float size = entry.size;
+    total += size;
+    totals[entry.kind.ordinal] += size;
+    JsValue name = entry.buffer.name;
+    string namePart = if (name.truthy()) { " " + name } else { "" };
+    debugLog(index + ". " + entry.label + " Id: " + entry.buffer.id + namePart + " VRAM: " + megabytes(size) + " MB");
+  }
+  float totalVB = totals[BufferKind.Vertex.ordinal];
+  float totalIB = totals[BufferKind.Index.ordinal];
+  float totalSB = totals[BufferKind.Storage.ordinal];
+  debugLog("Total VB: " + totalVB + " bytes (" + megabytes(totalVB) + " MB)");
+  debugLog("Total IB: " + totalIB + " bytes (" + megabytes(totalIB) + " MB)");
+  debugLog("Total SB: " + totalSB + " bytes (" + megabytes(totalSB) + " MB)");
+  debugLog("Total: " + total + " bytes (" + megabytes(total) + " MB)");
+}
+
+Set<int> presentLocations = new Set<int>();
+
+debug void debugValidateAttributes(JsValue shader, JsValue vertexBuffers) {
+  presentLocations.clear();
+  int count = vertexBuffers["length"] as int;
+  for (int i = 0; i < count; i++) {
+    JsValue vertexBuffer = vertexBuffers[i];
+    if (vertexBuffer != null) {
+      Int32Array slots = (vertexBuffer.format as VertexFormat).colSlot;
+      for (int j = 0; j < slots.length; j++) presentLocations.add(slots[j]);
+    }
+  }
+  shader.attributes.forEach((JsValue name, JsValue location) => {
+    if (!presentLocations.has(location as int)) {
+      debugErrorOnce("Vertex attribute [" + name + "] at location " + location +
+        " required by the shader is not present in the currently assigned vertex buffers, while rendering [" +
+        debugGraphicsToString() + "]", object { shader: shader, vertexBuffers: vertexBuffers });
+    }
+  });
+}
+
+void defDeprecatedTrue(JsValue proto, string name, string message) {
+  defAccessor(proto, name, () => {
+    debugDeprecated(message);
+    return true;
+  });
+}
+
+JsValue gdCtor = GraphicsDevice as JsValue;
+gdCtor.EVENT_RESIZE = EVENT_RESIZE;
+gdCtor.EVENT_DEVICELOST = "devicelost";
+gdCtor.EVENT_DEVICERESTORED = "devicerestored";
+gdCtor.EVENT_DEVICERESTOREFAILED = "devicerestorefailed";
+
+JsValue gdProto = gdCtor.prototype;
+defAccessor(gdProto, "boneLimit", () => {
+  debugDeprecated("GraphicsDevice#boneLimit is deprecated and the limit has been removed.");
+  return 1024;
+});
+defAccessor(gdProto, "webgl2", (this GraphicsDevice self) => {
+  debugDeprecated("GraphicsDevice#webgl2 is deprecated, use GraphicsDevice#isWebGL2 instead.");
+  return self.isWebGL2;
+});
+defDeprecatedTrue(gdProto, "textureFloatHighPrecision", "GraphicsDevice#textureFloatHighPrecision is deprecated and always returns true.");
+defDeprecatedTrue(gdProto, "extBlendMinmax", "GraphicsDevice#extBlendMinmax is deprecated as it is always true.");
+defDeprecatedTrue(gdProto, "extTextureHalfFloat", "GraphicsDevice#extTextureHalfFloat is deprecated as it is always true.");
+defDeprecatedTrue(gdProto, "extTextureLod", "GraphicsDevice#extTextureLod is deprecated as it is always true.");
+defDeprecatedTrue(gdProto, "textureHalfFloatFilterable", "GraphicsDevice#textureHalfFloatFilterable is deprecated as it is always true.");
+defDeprecatedTrue(gdProto, "supportsMrt", "GraphicsDevice#supportsMrt is deprecated as it is always true.");
+defDeprecatedTrue(gdProto, "supportsVolumeTextures", "GraphicsDevice#supportsVolumeTextures is deprecated as it is always true.");
+defDeprecatedTrue(gdProto, "supportsInstancing", "GraphicsDevice#supportsInstancing is deprecated as it is always true.");
+defDeprecatedTrue(gdProto, "textureHalfFloatUpdatable", "GraphicsDevice#textureHalfFloatUpdatable is deprecated as it is always true.");
+defDeprecatedTrue(gdProto, "extTextureFloat", "GraphicsDevice#extTextureFloat is deprecated as it is always true");
+defDeprecatedTrue(gdProto, "extStandardDerivatives", "GraphicsDevice#extStandardDerivatives is deprecated as it is always true.");
+defAccessor(gdProto, "indirectDrawBuffer", () => null);
+defAccessor(gdProto, "indirectDispatchBuffer", () => null);
+defAccessor(gdProto, "width", (this GraphicsDevice self) => self.canvas.width);
+defAccessor(gdProto, "height", (this GraphicsDevice self) => self.canvas.height);
+defAccessor(gdProto, "fullscreen",
+  () => {
+    debugError("GraphicsDevice.fullscreen is not implemented on current device.");
+    return false;
+  },
+  (JsValue fullscreen) => {
+    debugError("GraphicsDevice.fullscreen is not implemented on current device.");
+  });
+defAccessor(gdProto, "maxPixelRatio",
+  (this GraphicsDevice self) => self._maxPixelRatio,
+  (this GraphicsDevice self, float ratio) => {
+    self._maxPixelRatio = ratio;
+  });
+defAccessor(gdProto, "deviceType", (this GraphicsDevice self) => self._deviceType);

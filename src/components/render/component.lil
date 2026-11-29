@@ -1,0 +1,735 @@
+// The public RenderComponent (upstream framework/components/render/component.js).
+//
+// The primitive type is a `RenderType` int enum, parsed once at the `type` setter; the getter returns the ABI
+// string. Shadow, lightmap and batching state is scalar fields, the layer list an `int[]` that keeps its identity
+// (the getter hands it out), the clipping a native `ClipPlanes`. Mesh instances, materials, assets and layers are
+// the scene and framework lanes' upstream objects, reached through the typed views of upstream-render.lil.
+// Setters with side effects are module functions the system shares; the prototype carries only upstream's names.
+// Hierarchy and layer listeners are the public prototype methods, read from the instance as upstream does, so `off`
+// finds what `on` registered; the asset listeners are module functions with the component as receiver.
+
+import { defAccessor } from "../../host.lil";
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+import { RenderStyle, LAYERID_WORLD, SHADOW_CASCADE_ALL } from "../../constants/scene.lil";
+import { ClipPlanes, MAX_CLIP_PLANES } from "../../scene/clip-planes.lil";
+import { Component } from "../component.lil";
+import { RenderType, parseRenderType, renderTypeName } from "../enums.lil";
+import { upstreamAsset, upstreamDebug } from "../upstream.lil";
+import {
+  upstreamAssetReference, upstreamGetShapePrimitive, upstreamGraphNode, upstreamMeshInstance, upstreamMorphInstance,
+  upstreamSkinInstanceCache, AppHost, AssetHost, EntityHost, EventHandleHost, GraphNodeHost, LayerCompositionHost,
+  LayerHost, MaterialHost, MeshHost, MeshInstanceHost, MorphHost, MorphInstanceHost, SkinHost, SkinInstanceHost,
+  SystemsHost, addToLayerList, batchInsert, batchMarkDirty, batchRemove, copyLayerList, offHandle,
+  removeFromLayerList, setShadowCasting, setVisible
+} from "./upstream-render.lil";
+
+// `BatchGroup.RENDER`, the batcher's key for render components.
+const string BATCH_GROUP_RENDER = "render";
+
+extern class RenderResourceHost {
+  MeshHost[]? meshes;
+  EventHandleHost on(string name, JsValue callback, JsValue scope);
+}
+
+extern class AssetReferenceHost {
+  JsValue id;
+  AssetHost? asset;
+}
+
+extern class RenderSystemHost {
+  AppHost app;
+  MaterialHost defaultMaterial;
+}
+
+// Asset listeners, registered with the component as scope (the asset references call them with
+// `(propertyName, parent, asset)`).
+JsValue onRenderAssetAdded = (this RenderComponent self) => { renderAssetAdded(self); };
+JsValue onRenderAssetLoad = (this RenderComponent self) => { renderAssetLoad(self); };
+JsValue onRenderAssetRemove = (this RenderComponent self) => { renderAssetRemove(self); };
+JsValue onRenderAssetUnload = (this RenderComponent self) => { renderAssetUnload(self); };
+JsValue onSetMeshes = (this RenderComponent self, MeshHost[]? meshes) => { cloneMeshes(self, meshes); };
+JsValue onMaterialAdded = (this RenderComponent self, int index, JsValue component, AssetHost asset) => {
+  materialAdded(self, index, asset);
+};
+JsValue onMaterialLoad = (this RenderComponent self, int index, JsValue component, AssetHost asset) => {
+  setMeshMaterial(self, index, asset.resource as MaterialHost);
+};
+JsValue onMaterialCleared = (this RenderComponent self, int index) => {
+  setMeshMaterial(self, index, self._system().defaultMaterial);
+};
+
+export class RenderComponent extends Component {
+  RenderType _type = RenderType.Asset;
+  // The assigned name when it is not a primitive: the getter returns it, getShapePrimitive throws on it.
+  string _unknownType = "";
+  bool _castShadows = true;
+  int _shadowCascadeMask = SHADOW_CASCADE_ALL;
+  bool _receiveShadows = true;
+  bool _castShadowsLightmap = true;
+  bool _lightmapped = false;
+  float _lightmapSizeMultiplier = 1.0;
+  bool isStatic = false;
+  int _batchGroupId = -1;
+  int[] _layers = [LAYERID_WORLD];
+  RenderStyle _renderStyle = RenderStyle.Solid;
+  ClipPlanes? _clipPlanes = null;
+  MeshInstanceHost[] _meshInstances = [];
+  BoundingBox? _customAabb = null;
+  // The primitive's lightmap area, read by the lightmapper.
+  JsValue _area = null;
+  AssetReferenceHost? _assetReference = null;
+  AssetReferenceHost[] _materialReferences = [];
+  MaterialHost? _material = null;
+  GraphNodeHost? _rootBone = null;
+  EventHandleHost? _evtLayersChanged = null;
+  EventHandleHost? _evtLayerAdded = null;
+  EventHandleHost? _evtLayerRemoved = null;
+  EventHandleHost? _evtSetMeshes = null;
+
+  init(JsValue system, JsValue entity) {
+    super(system, entity);
+    this._material = (system as RenderSystemHost).defaultMaterial;
+    this._reference();
+
+    // handle events when the entity is directly (or indirectly as a child of sub-hierarchy) added or removed from
+    // the parent
+    JsValue self = this as JsValue;
+    entity.on("remove", self.onRemoveChild, self);
+    entity.on("removehierarchy", self.onRemoveChild, self);
+    entity.on("insert", self.onInsertChild, self);
+    entity.on("inserthierarchy", self.onInsertChild, self);
+  }
+
+  // The render asset reference. It takes the component as parent and scope, so it is made once the fields are set.
+  AssetReferenceHost _reference() {
+    AssetReferenceHost? existing = this._assetReference;
+    if (existing != null) return existing;
+    JsValue self = this as JsValue;
+    JsValue AssetReference = upstreamAssetReference();
+    AssetReferenceHost created = new AssetReference("asset", self, this._system().app.assets, object {
+      add: onRenderAssetAdded,
+      load: onRenderAssetLoad,
+      remove: onRenderAssetRemove,
+      unload: onRenderAssetUnload
+    }, self) as AssetReferenceHost;
+    this._assetReference = created;
+    return created;
+  }
+
+  RenderSystemHost _system() {
+    return this.system as RenderSystemHost;
+  }
+
+  AppHost _app() {
+    return this._system().app;
+  }
+
+  EntityHost _owner() {
+    return this.entity as EntityHost;
+  }
+
+  bool _active() {
+    return this._enabled && this._owner().enabled;
+  }
+
+  void addToLayers() {
+    addToLayerList(this._app(), this._layers, this._meshInstances);
+  }
+
+  void removeFromLayers() {
+    if (this._meshInstances.length > 0) {
+      removeFromLayerList(this._app(), this._layers, this._meshInstances);
+    }
+  }
+
+  void destroyMeshInstances() {
+    releaseMeshInstances(this);
+    meshInstancesChanged(this);
+  }
+
+  void onRemoveChild() {
+    this.removeFromLayers();
+  }
+
+  void onInsertChild() {
+    if (this._active()) this.addToLayers();
+  }
+
+  void onBeforeRemove() {
+    // removing a component does not disable it first, so undo what onEnable set up
+    if (this._active()) this.onDisable();
+
+    this.destroyMeshInstances();
+    setAsset(this, null);
+    // upstream clears a `materialAsset` the render component does not have, leaving the property on the instance
+    (this as JsValue).materialAsset = null;
+    this._reference().id = null;
+    AssetReferenceHost[] refs = this._materialReferences;
+    for (int i = 0; i < refs.length; i++) {
+      refs[i].id = null;
+    }
+
+    JsValue self = this as JsValue;
+    EntityHost entity = this._owner();
+    entity.off("remove", self.onRemoveChild, self);
+    entity.off("removehierarchy", self.onRemoveChild, self);
+    entity.off("insert", self.onInsertChild, self);
+    entity.off("inserthierarchy", self.onInsertChild, self);
+  }
+
+  void onLayersChanged(JsValue oldComp, LayerCompositionHost newComp) {
+    this.addToLayers();
+
+    // store the new handles, so that onDisable can unsubscribe from the current composition
+    JsValue self = this as JsValue;
+    offHandle(this._evtLayerAdded);
+    this._evtLayerAdded = newComp.on("add", self.onLayerAdded, self);
+    offHandle(this._evtLayerRemoved);
+    this._evtLayerRemoved = newComp.on("remove", self.onLayerRemoved, self);
+  }
+
+  void onLayerAdded(LayerHost layer) {
+    if (this._layers.indexOf(layer.id) < 0) return;
+    layer.addMeshInstances(this._meshInstances);
+  }
+
+  void onLayerRemoved(LayerHost layer) {
+    if (this._layers.indexOf(layer.id) < 0) return;
+    layer.removeMeshInstances(this._meshInstances);
+  }
+
+  override void onEnable() {
+    AppHost app = this._app();
+    LayerCompositionHost? layers = app.scene.layers;
+    JsValue self = this as JsValue;
+
+    if (this._rootBone != null) cloneSkinInstances(this);
+
+    this._evtLayersChanged = app.scene.on("set:layers", self.onLayersChanged, self);
+    if (layers != null) {
+      this._evtLayerAdded = layers.on("add", self.onLayerAdded, self);
+      this._evtLayerRemoved = layers.on("remove", self.onLayerRemoved, self);
+    }
+
+    if (this._meshInstances.length > 0) {
+      this.addToLayers();
+    } else if (this._type == RenderType.Asset && this._reference().id.truthy()) {
+      renderAssetAdded(this);
+    }
+
+    // load materials
+    AssetReferenceHost[] refs = this._materialReferences;
+    for (int i = 0; i < refs.length; i++) {
+      AssetHost? asset = refs[i].asset;
+      if (asset != null) app.assets.load(asset);
+    }
+
+    if (this._batchGroupId >= 0) {
+      batchInsert(app, BATCH_GROUP_RENDER, this._batchGroupId, this.entity);
+    }
+  }
+
+  override void onDisable() {
+    AppHost app = this._app();
+    LayerCompositionHost? layers = app.scene.layers;
+
+    offHandle(this._evtLayersChanged);
+    this._evtLayersChanged = null;
+
+    if (this._rootBone != null) clearSkinInstances(this);
+
+    if (layers != null) {
+      offHandle(this._evtLayerAdded);
+      this._evtLayerAdded = null;
+      offHandle(this._evtLayerRemoved);
+      this._evtLayerRemoved = null;
+    }
+
+    if (this._batchGroupId >= 0) {
+      batchRemove(app, BATCH_GROUP_RENDER, this._batchGroupId, this.entity);
+    }
+
+    this.removeFromLayers();
+  }
+
+  void hide() {
+    setVisible(this._meshInstances, false);
+  }
+
+  void show() {
+    setVisible(this._meshInstances, true);
+  }
+
+  void assignAsset(JsValue asset) {
+    this._reference().id = assetId(asset);
+  }
+
+  void resolveDuplicatedEntityReferenceProperties(RenderComponent oldRender, JsValue duplicatedIdsMap) {
+    GraphNodeHost? oldRootBone = oldRender._rootBone;
+    if (oldRootBone != null) {
+      setRootBone(this, duplicatedIdsMap[oldRootBone.guid]);
+    }
+  }
+}
+export constructor RenderComponent;
+
+// An asset's id, or the value itself when it is an id already.
+export JsValue assetId(JsValue value) {
+  if (value instanceof upstreamAsset()) return value.id;
+  return value;
+}
+
+// --- mesh instances ---
+
+// Removes the mesh instances from the layers and destroys them, without announcing the change.
+void releaseMeshInstances(RenderComponent c) {
+  MeshInstanceHost[] meshInstances = c._meshInstances;
+  c.removeFromLayers();
+  // destroy mesh instances separately to allow them to be removed from the cache
+  clearSkinInstances(c);
+  for (int i = 0; i < meshInstances.length; i++) {
+    meshInstances[i].destroy();
+  }
+  meshInstances.length = 0;
+}
+
+void meshInstancesChanged(RenderComponent c) {
+  AppHost app = c._app();
+  // the batches of the batch group hold the replaced mesh instances, so they are built again
+  if (c._batchGroupId >= 0 && c._active()) batchMarkDirty(app, c._batchGroupId);
+
+  // the systems registry is torn down before assets are unloaded when the app is destroyed, and by then there is
+  // nothing left to notify
+  if (!c._owner()._destroying) {
+    SystemsHost? systems = app.systems;
+    if (systems != null) systems.fire("meshInstancesChange", c as JsValue);
+  }
+}
+
+export void setMeshInstances(RenderComponent c, MeshInstanceHost[] value) {
+  // don't notify yet, the change is announced once the new mesh instances are in place
+  releaseMeshInstances(c);
+  c._meshInstances = value;
+  for (int i = 0; i < value.length; i++) {
+    MeshInstanceHost mi = value[i];
+    // if mesh instance was created without a node, assign it here
+    if (!mi.node.truthy()) mi.node = c.entity;
+    mi.castShadows = c._castShadows;
+    mi.shadowCascadeMask = c._shadowCascadeMask;
+    mi.receiveShadows = c._receiveShadows;
+    mi.renderStyle = c._renderStyle;
+    mi.setLightmapped(c._lightmapped);
+    mi.setCustomAabb(c._customAabb);
+    // the clipping of the component replaces that of the mesh instance
+    mi._setClipPlanes(c._clipPlanes);
+  }
+  if (c._active()) c.addToLayers();
+  meshInstancesChanged(c);
+}
+
+// The material of material asset `index` when it is loaded.
+MaterialHost? loadedMaterial(RenderComponent c, int index) {
+  AssetReferenceHost[] refs = c._materialReferences;
+  if (index < refs.length) {
+    AssetHost? asset = refs[index].asset;
+    if (asset != null && asset.resource.truthy()) return asset.resource as MaterialHost;
+  }
+  return null;
+}
+
+MeshInstanceHost newMeshInstance(RenderComponent c, JsValue mesh, MaterialHost? material) {
+  JsValue MeshInstance = upstreamMeshInstance();
+  return new MeshInstance(mesh, material ?? c._system().defaultMaterial, c.entity) as MeshInstanceHost;
+}
+
+// One mesh instance per mesh, with the material of the material asset at the same index.
+export void cloneMeshes(RenderComponent c, MeshHost[]? meshes) {
+  if (meshes != null && meshes.length > 0) {
+    MeshInstanceHost[] meshInstances = [];
+    JsValue MorphInstance = upstreamMorphInstance();
+    for (int i = 0; i < meshes.length; i++) {
+      MeshHost mesh = meshes[i];
+      MeshInstanceHost meshInst = newMeshInstance(c, mesh as JsValue, loadedMaterial(c, i));
+      meshInstances.push(meshInst);
+      MorphHost? morph = mesh.morph;
+      if (morph != null) meshInst.morphInstance = new MorphInstance(morph) as MorphInstanceHost;
+    }
+    setMeshInstances(c, meshInstances);
+
+    // try to create skin instances if rootBone has been set, otherwise this executes when rootBone is set later
+    cloneSkinInstances(c);
+  }
+}
+
+void clearSkinInstances(RenderComponent c) {
+  MeshInstanceHost[] meshInstances = c._meshInstances;
+  JsValue cache = upstreamSkinInstanceCache();
+  for (int i = 0; i < meshInstances.length; i++) {
+    MeshInstanceHost meshInstance = meshInstances[i];
+    // remove it from the cache
+    cache.removeCachedSkinInstance(meshInstance.skinInstance);
+    meshInstance.skinInstance = null;
+  }
+}
+
+void cloneSkinInstances(RenderComponent c) {
+  MeshInstanceHost[] meshInstances = c._meshInstances;
+  GraphNodeHost? rootBone = c._rootBone;
+  if (meshInstances.length > 0 && rootBone != null) {
+    JsValue cache = upstreamSkinInstanceCache();
+    for (int i = 0; i < meshInstances.length; i++) {
+      MeshInstanceHost meshInstance = meshInstances[i];
+      SkinHost? skin = meshInstance.mesh.skin;
+      // if skinned but does not have instance created yet
+      if (skin != null && meshInstance.skinInstance == null) {
+        meshInstance.skinInstance = cache.createCachedSkinInstance(skin, rootBone, c.entity) as SkinInstanceHost;
+      }
+    }
+  }
+}
+
+// --- clipping ---
+
+ClipPlanes clipPlanesOf(RenderComponent c) {
+  ClipPlanes? existing = c._clipPlanes;
+  if (existing != null) return existing;
+  ClipPlanes created = new ClipPlanes();
+  c._clipPlanes = created;
+  return created;
+}
+
+void updateClipPlanes(RenderComponent c) {
+  // whether the mesh instances are clipped, also by planes assigned to them directly
+  MeshInstanceHost[] meshInstances = c._meshInstances;
+  bool wasClipped = false;
+  for (int i = 0; i < meshInstances.length; i++) {
+    if (!wasClipped) wasClipped = meshInstances[i].clipped;
+    meshInstances[i]._setClipPlanes(c._clipPlanes);
+  }
+
+  // clipped meshes are excluded from batching, so the batch is rebuilt without them, or with them once they are no
+  // longer clipped
+  ClipPlanes? clipPlanes = c._clipPlanes;
+  bool clipped = clipPlanes != null && clipPlanes.assigned.length > 0;
+  if (c._batchGroupId >= 0 && wasClipped != clipped) batchMarkDirty(c._app(), c._batchGroupId);
+}
+
+export void setClippingPlanes(RenderComponent c, JsValue value) {
+  upstreamDebug().assert(!value.truthy() || value.length <= float(MAX_CLIP_PLANES),
+    `RenderComponent#clippingPlanes supports up to ${MAX_CLIP_PLANES} planes, the rest are ignored.`);
+  // the assigned planes can be the ones the getter returned, changed since. Without planes assigned before or now,
+  // the component has none to keep
+  if (c._clipPlanes != null || (value != null && value.length > 0.0)) clipPlanesOf(c).set(value);
+  updateClipPlanes(c);
+}
+
+export void setClipIntersection(RenderComponent c, bool value) {
+  if (c._clipPlanes != null || value) clipPlanesOf(c).intersection = value;
+  updateClipPlanes(c);
+}
+
+// --- render asset ---
+
+void renderAssetAdded(RenderComponent c) {
+  AssetHost? asset = c._reference().asset;
+  if (asset == null) return;
+  if (asset.resource.truthy()) {
+    renderAssetLoad(c);
+  } else if (c._active()) {
+    c._app().assets.load(asset);
+  }
+}
+
+void renderAssetLoad(RenderComponent c) {
+  // remove existing instances
+  c.destroyMeshInstances();
+  AssetHost? asset = c._reference().asset;
+  if (asset != null) {
+    RenderResourceHost render = asset.resource as RenderResourceHost;
+    offHandle(c._evtSetMeshes);
+    c._evtSetMeshes = render.on("set:meshes", onSetMeshes, c as JsValue);
+    cloneMeshes(c, render.meshes);
+  }
+}
+
+void renderAssetUnload(RenderComponent c) {
+  // when unloading asset, only remove asset mesh instances (type could have been already changed to 'box' or similar)
+  if (c._type == RenderType.Asset) c.destroyMeshInstances();
+}
+
+void renderAssetRemove(RenderComponent c) {
+  offHandle(c._evtSetMeshes);
+  c._evtSetMeshes = null;
+  renderAssetUnload(c);
+}
+
+export void setAsset(RenderComponent c, JsValue value) {
+  JsValue id = assetId(value);
+  AssetReferenceHost ref = c._reference();
+  if (ref.id === id) return;
+
+  AssetHost? current = ref.asset;
+  if (current != null && current.resource.truthy()) renderAssetRemove(c);
+
+  ref.id = id;
+  if (ref.asset != null) renderAssetAdded(c);
+}
+
+// --- material assets ---
+
+// The first material is also the component's `material`, which primitives use.
+void setMeshMaterial(RenderComponent c, int index, MaterialHost? material) {
+  if (index < c._meshInstances.length) c._meshInstances[index].material = material;
+  if (index == 0) setMaterial(c, material);
+}
+
+void materialAdded(RenderComponent c, int index, AssetHost asset) {
+  if (asset.resource.truthy()) {
+    setMeshMaterial(c, index, asset.resource as MaterialHost);
+  } else if (c._active()) {
+    c._app().assets.load(asset);
+  }
+}
+
+AssetReferenceHost newMaterialReference(RenderComponent c, int index) {
+  JsValue self = c as JsValue;
+  JsValue AssetReference = upstreamAssetReference();
+  return new AssetReference(index, self, c._app().assets, object {
+    add: onMaterialAdded,
+    load: onMaterialLoad,
+    remove: onMaterialCleared,
+    unload: onMaterialCleared
+  }, self) as AssetReferenceHost;
+}
+
+export void setMaterialAssets(RenderComponent c, JsValue value) {
+  JsValue assets = if (value === undefined) { [] } else { value };
+  int count = assets.length.toInt();
+  AssetReferenceHost[] refs = c._materialReferences;
+  if (refs.length > count) {
+    for (int i = count; i < refs.length; i++) {
+      refs[i].id = null;
+    }
+    refs.length = count;
+  }
+
+  for (int i = 0; i < count; i++) {
+    if (i == refs.length) refs.push(newMaterialReference(c, i));
+    AssetReferenceHost ref = refs[i];
+    JsValue item = assets[i];
+    if (item.truthy()) {
+      JsValue id = assetId(item);
+      if (ref.id !== id) ref.id = id;
+      AssetHost? asset = ref.asset;
+      if (asset != null) materialAdded(c, i, asset);
+    } else {
+      ref.id = null;
+      if (i < c._meshInstances.length) c._meshInstances[i].material = c._system().defaultMaterial;
+    }
+  }
+}
+
+JsValue[] materialAssetIds(RenderComponent c) {
+  AssetReferenceHost[] refs = c._materialReferences;
+  JsValue[] ids = [];
+  for (int i = 0; i < refs.length; i++) {
+    ids.push(refs[i].id);
+  }
+  return ids;
+}
+
+// --- property setters ---
+
+export void setMaterial(RenderComponent c, MaterialHost? value) {
+  if (c._material != value) {
+    c._material = value;
+    if (c._type != RenderType.Asset) {
+      MeshInstanceHost[] meshInstances = c._meshInstances;
+      for (int i = 0; i < meshInstances.length; i++) {
+        meshInstances[i].material = value;
+      }
+    }
+  }
+}
+
+export void setType(RenderComponent c, string value) {
+  RenderType type = parseRenderType(value);
+  if (type == c._type && (type != RenderType.Unknown || value == c._unknownType)) return;
+
+  c._area = null;
+  c._type = type;
+  c._unknownType = if (type == RenderType.Unknown) { value } else { "" };
+  c.destroyMeshInstances();
+
+  if (type != RenderType.Asset) {
+    RenderSystemHost system = c._system();
+    MaterialHost? material = c._material;
+    if (material == null || material == system.defaultMaterial) material = loadedMaterial(c, 0);
+
+    // getShapePrimitive throws on a name that is not a primitive
+    JsValue primData = upstreamGetShapePrimitive()(system.app.graphicsDevice, value);
+    c._area = primData.area;
+    setMeshInstances(c, [newMeshInstance(c, primData.mesh, material)]);
+  }
+}
+
+string typeName(RenderComponent c) {
+  if (c._type == RenderType.Unknown) return c._unknownType;
+  return renderTypeName(c._type);
+}
+
+export void setRenderStyle(RenderComponent c, RenderStyle value) {
+  if (c._renderStyle != value) {
+    c._renderStyle = value;
+    upstreamMeshInstance()._prepareRenderStyleForArray(c._meshInstances, value);
+  }
+}
+
+export void setCustomAabb(RenderComponent c, BoundingBox? value) {
+  c._customAabb = value;
+  MeshInstanceHost[] meshInstances = c._meshInstances;
+  for (int i = 0; i < meshInstances.length; i++) {
+    meshInstances[i].setCustomAabb(value);
+  }
+}
+
+export void setLightmapped(RenderComponent c, bool value) {
+  if (value != c._lightmapped) {
+    c._lightmapped = value;
+    MeshInstanceHost[] meshInstances = c._meshInstances;
+    for (int i = 0; i < meshInstances.length; i++) {
+      meshInstances[i].setLightmapped(value);
+    }
+  }
+}
+
+export void setCastShadows(RenderComponent c, bool value) {
+  if (c._castShadows != value) {
+    setShadowCasting(c._app(), c._layers, c._meshInstances, c._castShadows, value);
+    c._castShadows = value;
+  }
+}
+
+export void setShadowCascadeMask(RenderComponent c, int value) {
+  if (c._shadowCascadeMask != value) {
+    c._shadowCascadeMask = value;
+    MeshInstanceHost[] meshInstances = c._meshInstances;
+    for (int i = 0; i < meshInstances.length; i++) {
+      meshInstances[i].shadowCascadeMask = value;
+    }
+  }
+}
+
+export void setReceiveShadows(RenderComponent c, bool value) {
+  if (c._receiveShadows != value) {
+    c._receiveShadows = value;
+    MeshInstanceHost[] meshInstances = c._meshInstances;
+    for (int i = 0; i < meshInstances.length; i++) {
+      meshInstances[i].receiveShadows = value;
+    }
+  }
+}
+
+export void setLayers(RenderComponent c, int[] value) {
+  AppHost app = c._app();
+  // remove all mesh instances from old layers
+  removeFromLayerList(app, c._layers, c._meshInstances);
+  copyLayerList(c._layers, value);
+  // don't add into layers until we're enabled
+  if (c._active()) addToLayerList(app, c._layers, c._meshInstances);
+}
+
+export void setBatchGroupId(RenderComponent c, int value) {
+  if (c._batchGroupId != value) {
+    AppHost app = c._app();
+    // a disabled component is not in its batch group, onEnable inserts it
+    if (c._active() && c._batchGroupId >= 0) batchRemove(app, BATCH_GROUP_RENDER, c._batchGroupId, c.entity);
+    if (c._active() && value >= 0) batchInsert(app, BATCH_GROUP_RENDER, value, c.entity);
+    // re-add render to scene, in case it was removed by batching
+    if (value < 0 && c._batchGroupId >= 0 && c._active()) c.addToLayers();
+    c._batchGroupId = value;
+  }
+}
+
+export void setRootBone(RenderComponent c, JsValue value) {
+  GraphNodeHost? current = c._rootBone;
+  if ((current as JsValue) === value) return;
+
+  bool isString = typeof value === "string";
+  if (current != null && isString && current.guid === value) return;
+  if (current != null) clearSkinInstances(c);
+
+  if (value instanceof upstreamGraphNode()) {
+    c._rootBone = value as GraphNodeHost;
+  } else if (isString) {
+    JsValue found = c._app().getEntityFromIndex(value as string);
+    c._rootBone = if (found.truthy()) { found as GraphNodeHost } else { null };
+    if (c._rootBone == null) upstreamDebug().warn("Failed to find rootBone Entity by GUID");
+  } else {
+    c._rootBone = null;
+  }
+
+  if (c._rootBone != null) cloneSkinInstances(c);
+}
+
+JsValue renderProto = (RenderComponent as JsValue).prototype;
+defAccessor(renderProto, "renderStyle",
+  (this RenderComponent self) => self._renderStyle,
+  (this RenderComponent self, RenderStyle value) => { setRenderStyle(self, value); });
+defAccessor(renderProto, "customAabb",
+  (this RenderComponent self) => self._customAabb,
+  (this RenderComponent self, BoundingBox? value) => { setCustomAabb(self, value); });
+defAccessor(renderProto, "type",
+  (this RenderComponent self) => typeName(self),
+  (this RenderComponent self, string value) => { setType(self, value); });
+defAccessor(renderProto, "meshInstances",
+  (this RenderComponent self) => self._meshInstances,
+  (this RenderComponent self, JsValue value) => {
+    upstreamDebug().assert(value.isArray(), "MeshInstances set to a Render component must be an array.");
+    setMeshInstances(self, value as MeshInstanceHost[]);
+  });
+defAccessor(renderProto, "lightmapped",
+  (this RenderComponent self) => self._lightmapped,
+  (this RenderComponent self, bool value) => { setLightmapped(self, value); });
+defAccessor(renderProto, "castShadows",
+  (this RenderComponent self) => self._castShadows,
+  (this RenderComponent self, bool value) => { setCastShadows(self, value); });
+defAccessor(renderProto, "shadowCascadeMask",
+  (this RenderComponent self) => self._shadowCascadeMask,
+  (this RenderComponent self, int value) => { setShadowCascadeMask(self, value); });
+defAccessor(renderProto, "receiveShadows",
+  (this RenderComponent self) => self._receiveShadows,
+  (this RenderComponent self, bool value) => { setReceiveShadows(self, value); });
+defAccessor(renderProto, "clippingPlanes",
+  (this RenderComponent self) => clipPlanesOf(self).returned,
+  (this RenderComponent self, JsValue value) => { setClippingPlanes(self, value); });
+defAccessor(renderProto, "clipIntersection",
+  (this RenderComponent self) => {
+    ClipPlanes? clipPlanes = self._clipPlanes;
+    return clipPlanes != null && clipPlanes.intersection;
+  },
+  (this RenderComponent self, bool value) => { setClipIntersection(self, value); });
+defAccessor(renderProto, "castShadowsLightmap",
+  (this RenderComponent self) => self._castShadowsLightmap,
+  (this RenderComponent self, bool value) => { self._castShadowsLightmap = value; });
+defAccessor(renderProto, "lightmapSizeMultiplier",
+  (this RenderComponent self) => self._lightmapSizeMultiplier,
+  (this RenderComponent self, float value) => { self._lightmapSizeMultiplier = value; });
+defAccessor(renderProto, "layers",
+  (this RenderComponent self) => self._layers,
+  (this RenderComponent self, int[] value) => { setLayers(self, value); });
+defAccessor(renderProto, "batchGroupId",
+  (this RenderComponent self) => self._batchGroupId,
+  (this RenderComponent self, int value) => { setBatchGroupId(self, value); });
+defAccessor(renderProto, "material",
+  (this RenderComponent self) => self._material,
+  (this RenderComponent self, MaterialHost? value) => { setMaterial(self, value); });
+defAccessor(renderProto, "materialAssets",
+  (this RenderComponent self) => materialAssetIds(self),
+  (this RenderComponent self, JsValue value) => { setMaterialAssets(self, value); });
+defAccessor(renderProto, "asset",
+  (this RenderComponent self) => self._reference().id,
+  (this RenderComponent self, JsValue value) => { setAsset(self, value); });
+defAccessor(renderProto, "rootBone",
+  (this RenderComponent self) => self._rootBone,
+  (this RenderComponent self, JsValue value) => { setRootBone(self, value); });

@@ -1,0 +1,230 @@
+// Upstream classes the render and model components build on (scene and framework lanes, still upstream). Resolved
+// once through the lane bridge, so `instanceof` and the static caches are the ones the rest of the engine uses;
+// replace each getter with the owning lane's native import when it lands.
+import { loadUpstream } from "../upstream.lil";
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+import { RenderStyle } from "../../constants/scene.lil";
+import { ClipPlanes } from "../../scene/clip-planes.lil";
+import { GraphNode } from "../../scene/graph-node.lil";
+import { MorphInstance } from "../../scene/morph-instance.lil";
+import { SkinInstanceCache } from "../../scene/skin-instance-cache.lil";
+
+// Converted by the scene lane: the native classes, as the dynamic values the components still use.
+export JsValue upstreamGraphNode() { return GraphNode as JsValue; }
+export JsValue upstreamMorphInstance() { return MorphInstance as JsValue; }
+export JsValue upstreamSkinInstanceCache() { return SkinInstanceCache as JsValue; }
+
+
+JsValue _MeshInstance = null;
+export JsValue upstreamMeshInstance() {
+  if (_MeshInstance === null) _MeshInstance = loadUpstream("./scene/mesh-instance.js", "MeshInstance");
+  return _MeshInstance;
+}
+
+
+
+JsValue _Model = null;
+export JsValue upstreamModel() {
+  if (_Model === null) _Model = loadUpstream("./scene/model.js", "Model");
+  return _Model;
+}
+
+JsValue _AssetReference = null;
+export JsValue upstreamAssetReference() {
+  if (_AssetReference === null) {
+    _AssetReference = loadUpstream("./framework/asset/asset-reference.js", "AssetReference");
+  }
+  return _AssetReference;
+}
+
+JsValue _getShapePrimitive = null;
+export JsValue upstreamGetShapePrimitive() {
+  if (_getShapePrimitive === null) {
+    _getShapePrimitive = loadUpstream("./framework/graphics/primitive-cache.js", "getShapePrimitive");
+  }
+  return _getShapePrimitive;
+}
+
+
+// Typed views of the upstream objects both components talk to. Names are the upstream ABI.
+
+export extern class EventHandleHost { void off(); }
+
+export extern class GraphNodeHost { string guid; }
+
+export extern class MaterialHost {}
+
+export extern class SkinHost {}
+
+export extern class MorphHost {}
+
+export extern class SkinInstanceHost {}
+
+export extern class MorphInstanceHost {}
+
+export extern class MeshHost {
+  SkinHost? skin;
+  MorphHost? morph;
+}
+
+export extern class MeshInstanceHost {
+  JsValue node;
+  MeshHost mesh;
+  MaterialHost? material;
+  bool castShadows;
+  int shadowCascadeMask;
+  bool receiveShadows;
+  RenderStyle renderStyle;
+  bool visible;
+  bool clipped;
+  int mask;
+  int layer;
+  SkinInstanceHost? skinInstance;
+  MorphInstanceHost? morphInstance;
+  void setLightmapped(bool value);
+  void setCustomAabb(BoundingBox? aabb);
+  void _setClipPlanes(ClipPlanes? clipPlanes);
+  void destroy();
+}
+
+export extern class LayerHost {
+  int id;
+  void addMeshInstances(MeshInstanceHost[]? meshInstances);
+  void removeMeshInstances(MeshInstanceHost[]? meshInstances);
+  void addShadowCasters(MeshInstanceHost[] meshInstances);
+  void removeShadowCasters(MeshInstanceHost[] meshInstances);
+}
+
+export extern class LayerCompositionHost {
+  LayerHost? getLayerById(int id);
+  EventHandleHost on(string name, JsValue callback, JsValue scope);
+}
+
+export extern class SceneHost {
+  LayerCompositionHost? layers;
+  EventHandleHost on(string name, JsValue callback, JsValue scope);
+}
+
+export extern class AssetHost {
+  JsValue id;
+  JsValue resource;
+  JsValue data;
+  string getAbsoluteUrl(JsValue path);
+  void on(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+}
+
+export extern class AssetRegistryHost {
+  AssetHost? get(JsValue id);
+  AssetHost? getByUrl(string url);
+  void load(AssetHost asset);
+  void on(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+}
+
+export extern class BatcherHost {
+  void insert(string type, int groupId, JsValue node);
+  void remove(string type, int groupId, JsValue node);
+  void markGroupDirty(int groupId);
+}
+
+export extern class SystemsHost { void fire(string name, JsValue arg); }
+
+export extern class AppHost {
+  SceneHost scene;
+  AssetRegistryHost assets;
+  JsValue graphicsDevice;
+  BatcherHost? batcher;
+  SystemsHost? systems;
+  JsValue getEntityFromIndex(string guid);
+}
+
+export extern class EntityHost {
+  bool enabled;
+  bool _destroying;
+  string guid;
+  JsValue animation;
+  JsValue anim;
+  void on(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+  void addChild(JsValue node);
+}
+
+export LayerCompositionHost sceneLayers(AppHost app) {
+  return app.scene.layers as JsValue as LayerCompositionHost;
+}
+
+// Adds or removes the mesh instances on each layer of the list that exists, in list order. A model component without
+// a model passes null, which the layer rejects as upstream's does.
+export void addToLayerList(AppHost app, int[] layerIds, MeshInstanceHost[]? meshInstances) {
+  LayerCompositionHost layers = sceneLayers(app);
+  for (int i = 0; i < layerIds.length; i++) {
+    LayerHost? layer = layers.getLayerById(layerIds[i]);
+    if (layer != null) layer.addMeshInstances(meshInstances);
+  }
+}
+
+export void removeFromLayerList(AppHost app, int[] layerIds, MeshInstanceHost[]? meshInstances) {
+  LayerCompositionHost layers = sceneLayers(app);
+  for (int i = 0; i < layerIds.length; i++) {
+    LayerHost? layer = layers.getLayerById(layerIds[i]);
+    if (layer != null) layer.removeMeshInstances(meshInstances);
+  }
+}
+
+// The shadow casters move with castShadows: removed from the layers before the mesh instances stop casting, added
+// after they start, as upstream orders it.
+export void setShadowCasting(AppHost app, int[] layerIds, MeshInstanceHost[] meshInstances, bool wasCasting,
+                              bool value) {
+  LayerCompositionHost layers = sceneLayers(app);
+  if (wasCasting && !value) {
+    for (int i = 0; i < layerIds.length; i++) {
+      LayerHost? layer = layers.getLayerById(layerIds[i]);
+      if (layer != null) layer.removeShadowCasters(meshInstances);
+    }
+  }
+  for (int i = 0; i < meshInstances.length; i++) {
+    meshInstances[i].castShadows = value;
+  }
+  if (!wasCasting && value) {
+    for (int i = 0; i < layerIds.length; i++) {
+      LayerHost? layer = layers.getLayerById(layerIds[i]);
+      if (layer != null) layer.addShadowCasters(meshInstances);
+    }
+  }
+}
+
+// Replaces the contents of `target` with `source`, keeping the array the getter hands out.
+export void copyLayerList(int[] target, int[] source) {
+  target.length = 0;
+  for (int i = 0; i < source.length; i++) {
+    target.push(source[i]);
+  }
+}
+
+export void offHandle(EventHandleHost? handle) {
+  if (handle != null) handle.off();
+}
+
+export void setVisible(MeshInstanceHost[] meshInstances, bool visible) {
+  for (int i = 0; i < meshInstances.length; i++) {
+    meshInstances[i].visible = visible;
+  }
+}
+
+// The batcher calls for a component's batch group (`BatchGroup.RENDER` or `MODEL` as `group`); `app.batcher` is null
+// when the app has no batch manager.
+export void batchInsert(AppHost app, string group, int groupId, JsValue entity) {
+  BatcherHost? batcher = app.batcher;
+  if (batcher != null) batcher.insert(group, groupId, entity);
+}
+
+export void batchRemove(AppHost app, string group, int groupId, JsValue entity) {
+  BatcherHost? batcher = app.batcher;
+  if (batcher != null) batcher.remove(group, groupId, entity);
+}
+
+export void batchMarkDirty(AppHost app, int groupId) {
+  BatcherHost? batcher = app.batcher;
+  if (batcher != null) batcher.markGroupDirty(groupId);
+}

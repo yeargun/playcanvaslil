@@ -23,8 +23,8 @@ import { debugGraphicsToString } from "../graphics/debug-graphics";
 import { shaderPassOf, ShaderPassInfo } from "./shader-pass";
 import { getProgramLibrary } from "./get-program-library";
 import { _matTex2D, standard } from "./standard";
-import { Material, materialCopy, materialDestroy, materialUpdate } from "./material";
-import { MaterialProperty, convertBoolean, convertColorToLinear, convertFloat } from "./material-property";
+import { Material, installTypedUniformWriter, materialCopy, materialDestroy, materialUpdate, writeCustomUniform } from "./material";
+import { Convert, MaterialProperty, convertBoolean, convertColorToLinear, convertFloat, typedMaterialProperty } from "./material-property";
 import { getMaterialLayout, MaterialUniformBufferLayout } from "./material-uniform-buffer-layout";
 import { getTextureDescriptors, getTextureIdentifiers, getTextureSharing } from "./standard-material-textures";
 import { StandardMaterialMapTransforms } from "./standard-material-map-transforms";
@@ -39,89 +39,136 @@ const float DEG_TO_RAD = 3.141592653589793 / 180.0;
 
 // ---- uniform properties (upstream `_properties`, same order: it orders the uniform buffer layout)
 
-MaterialProperty colorProp(string name) {
-  return new MaterialProperty(name, `material_${name}`, UNIFORMTYPE_VEC3,
-    (JsValue v, Float32Array s, int o, JsValue m) => convertColorToLinear(v as Color, s, o));
+// The typed readers of the uniform values, indexed by `MaterialProperty.slot`.
+(func(StandardMaterial) -> Color)[] colorReaders = [];
+(func(StandardMaterial) -> float)[] floatReaders = [];
+(func(StandardMaterial) -> bool)[] boolReaders = [];
+
+MaterialProperty colorProp(string name, func(StandardMaterial) -> Color read) {
+  colorReaders.push(read);
+  return typedMaterialProperty(name, `material_${name}`, UNIFORMTYPE_VEC3, Convert.ColorToLinear, colorReaders.length - 1);
 }
 
-MaterialProperty floatProp(string name) {
-  return new MaterialProperty(name, `material_${name}`, UNIFORMTYPE_FLOAT,
-    (JsValue v, Float32Array s, int o, JsValue m) => convertFloat(v as float, s, o));
+MaterialProperty floatUniform(string name, string uniformName, int type, Convert convert, func(StandardMaterial) -> float read) {
+  floatReaders.push(read);
+  return typedMaterialProperty(name, uniformName, type, convert, floatReaders.length - 1);
 }
 
-MaterialProperty boolProp(string name) {
-  return new MaterialProperty(name, `material_${name}`, UNIFORMTYPE_FLOAT,
-    (JsValue v, Float32Array s, int o, JsValue m) => convertBoolean(bool(v), s, o));
+MaterialProperty floatProp(string name, func(StandardMaterial) -> float read) {
+  return floatUniform(name, `material_${name}`, UNIFORMTYPE_FLOAT, Convert.Float, read);
 }
 
-void writeBoxCorner(JsValue box, bool max, Float32Array storage, int offset) {
-  Vec3 corner = (Vec3 as JsValue).ZERO as Vec3;
-  if (bool(box)) corner = if (max) { (box as BoundingBox).getMax() } else { (box as BoundingBox).getMin() };
+MaterialProperty boolProp(string name, func(StandardMaterial) -> bool read) {
+  boolReaders.push(read);
+  return typedMaterialProperty(name, `material_${name}`, UNIFORMTYPE_FLOAT, Convert.Boolean, boolReaders.length - 1);
+}
+
+// the anisotropy direction as the cosine and sine of the rotation given in degrees
+void convertDegreesToDirection(float degrees, Float32Array storage, int offset) {
+  float radians = degrees * DEG_TO_RAD;
+  storage[offset] = radians.cos();
+  storage[offset + 1] = radians.sin();
+}
+
+// the absorption rate of the medium, an attenuation distance of 0 meaning no absorption
+void convertToInverse(float distance, Float32Array storage, int offset) {
+  storage[offset] = if (distance == 0.0) { 0.0 } else { 1.0 / distance };
+}
+
+// the total height range of the height map in uv units
+void convertHeightMapFactor(float factor, Float32Array storage, int offset) {
+  storage[offset] = factor * 0.1;
+}
+
+// the dither shader does dAlpha * scale; the dither alpha falls back to the opacity
+void convertAlphaDitherScale(StandardMaterial material, Float32Array storage, int offset) {
+  float opacity = material._opacity;
+  JsValue alphaDither = material._alphaDither;
+  float dither = if (alphaDither == null) { opacity } else { alphaDither as float };
+  storage[offset] = if (opacity > 0.0) { dither / opacity } else { 1.0 };
+}
+
+// the uniform writer of the typed StandardMaterial properties, matched on the conversion kind
+void writeStandardUniform(Material material, MaterialProperty p, Float32Array storage, int offset) {
+  StandardMaterial? s = material as? StandardMaterial;
+  if (s == null) return;
+  match (p.kind) {
+    Convert.ColorToLinear => convertColorToLinear(colorReaders[p.slot](s), storage, offset),
+    Convert.Float => convertFloat(floatReaders[p.slot](s), storage, offset),
+    Convert.Boolean => convertBoolean(boolReaders[p.slot](s), storage, offset),
+    Convert.DegreesToDirection => convertDegreesToDirection(floatReaders[p.slot](s), storage, offset),
+    Convert.Inverse => convertToInverse(floatReaders[p.slot](s), storage, offset),
+    Convert.HeightMapFactor => convertHeightMapFactor(floatReaders[p.slot](s), storage, offset),
+    Convert.AlphaDitherScale => convertAlphaDitherScale(s, storage, offset),
+    Convert.BoxMin => writeBoxCorner(s._cubeMapProjectionBox, false, storage, offset),
+    Convert.BoxMax => writeBoxCorner(s._cubeMapProjectionBox, true, storage, offset),
+    Convert.Custom => writeCustomUniform(s, p, storage, offset)
+  };
+}
+
+// a corner of the cube map projection box, zero without a box
+void writeBoxCorner(BoundingBox? box, bool max, Float32Array storage, int offset) {
+  if (box == null) {
+    storage[offset] = 0.0;
+    storage[offset + 1] = 0.0;
+    storage[offset + 2] = 0.0;
+    return;
+  }
+  Vec3 corner = if (max) { box.getMax() } else { box.getMin() };
   storage[offset] = corner.x;
   storage[offset + 1] = corner.y;
   storage[offset + 2] = corner.z;
 }
 
-MaterialProperty pDiffuse = colorProp("diffuse");
-MaterialProperty pEmissive = colorProp("emissive");
-MaterialProperty pEmissiveIntensity = floatProp("emissiveIntensity");
-MaterialProperty pAmbient = colorProp("ambient");
-MaterialProperty pSpecular = colorProp("specular");
-MaterialProperty pSheen = colorProp("sheen");
-MaterialProperty pAttenuation = colorProp("attenuation");
-MaterialProperty pDiffuseTransmissionColor = colorProp("diffuseTransmissionColor");
-MaterialProperty pSpecularityFactor = floatProp("specularityFactor");
-MaterialProperty pSheenGloss = floatProp("sheenGloss");
-MaterialProperty pGloss = floatProp("gloss");
-MaterialProperty pAoIntensity = floatProp("aoIntensity");
-MaterialProperty pHeightMapBase = floatProp("heightMapBase");
-MaterialProperty pParallaxSamples = floatProp("parallaxSamples");
-MaterialProperty pParallaxShadowSamples = floatProp("parallaxShadowSamples");
-MaterialProperty pOpacity = floatProp("opacity");
-MaterialProperty pAlphaFade = floatProp("alphaFade");
-MaterialProperty pBumpiness = floatProp("bumpiness");
-MaterialProperty pNormalDetailMapBumpiness = floatProp("normalDetailMapBumpiness");
-MaterialProperty pReflectivity = floatProp("reflectivity");
-MaterialProperty pOccludeSpecularIntensity = floatProp("occludeSpecularIntensity");
-MaterialProperty pOccludeDirect = boolProp("occludeDirect");
-MaterialProperty pTwoSidedLighting = boolProp("twoSidedLighting");
-MaterialProperty pRefraction = floatProp("refraction");
-MaterialProperty pRefractionIndex = floatProp("refractionIndex");
-MaterialProperty pDispersion = floatProp("dispersion");
-MaterialProperty pThickness = floatProp("thickness");
-MaterialProperty pMetalness = floatProp("metalness");
-MaterialProperty pAnisotropyIntensity = floatProp("anisotropyIntensity");
-MaterialProperty pClearCoat = floatProp("clearCoat");
-MaterialProperty pClearCoatGloss = floatProp("clearCoatGloss");
-MaterialProperty pClearCoatBumpiness = floatProp("clearCoatBumpiness");
-MaterialProperty pIridescence = floatProp("iridescence");
-MaterialProperty pIridescenceRefractionIndex = floatProp("iridescenceRefractionIndex");
-MaterialProperty pIridescenceThicknessMin = floatProp("iridescenceThicknessMin");
-MaterialProperty pIridescenceThicknessMax = floatProp("iridescenceThicknessMax");
-MaterialProperty pDiffuseTransmission = floatProp("diffuseTransmission");
-MaterialProperty pAnisotropyRotation = new MaterialProperty("anisotropyRotation", "material_anisotropyRotation", UNIFORMTYPE_VEC2,
-  (JsValue v, Float32Array s, int o, JsValue m) => {
-    float radians = (v as float) * DEG_TO_RAD;
-    s[o] = radians.cos();
-    s[o + 1] = radians.sin();
-  });
-MaterialProperty pAttenuationDistance = new MaterialProperty("attenuationDistance", "material_invAttenuationDistance", UNIFORMTYPE_FLOAT,
-  (JsValue v, Float32Array s, int o, JsValue m) => {
-    float distance = v as float;
-    s[o] = if (distance == 0.0) { 0.0 } else { 1.0 / distance };
-  });
-MaterialProperty pHeightMapFactor = new MaterialProperty("heightMapFactor", "material_heightMapFactor", UNIFORMTYPE_FLOAT,
-  (JsValue v, Float32Array s, int o, JsValue m) => { s[o] = (v as float) * 0.1; });
-MaterialProperty pAlphaDither = new MaterialProperty("alphaDither", "material_alphaDitherScale", UNIFORMTYPE_FLOAT,
-  (JsValue v, Float32Array s, int o, JsValue m) => {
-    float opacity = m._opacity as float;
-    float dither = if (v == null) { opacity } else { v as float };
-    s[o] = if (opacity > 0.0) { dither / opacity } else { 1.0 };
-  });
-MaterialProperty pEnvBoxMin = new MaterialProperty("cubeMapProjectionBox", "envBoxMin", UNIFORMTYPE_VEC3,
-  (JsValue v, Float32Array s, int o, JsValue m) => writeBoxCorner(v, false, s, o));
-MaterialProperty pEnvBoxMax = new MaterialProperty("cubeMapProjectionBox", "envBoxMax", UNIFORMTYPE_VEC3,
-  (JsValue v, Float32Array s, int o, JsValue m) => writeBoxCorner(v, true, s, o));
+MaterialProperty pDiffuse = colorProp("diffuse", (StandardMaterial s) => s._diffuse);
+MaterialProperty pEmissive = colorProp("emissive", (StandardMaterial s) => s._emissive);
+MaterialProperty pEmissiveIntensity = floatProp("emissiveIntensity", (StandardMaterial s) => s._emissiveIntensity);
+MaterialProperty pAmbient = colorProp("ambient", (StandardMaterial s) => s._ambient);
+MaterialProperty pSpecular = colorProp("specular", (StandardMaterial s) => s._specular);
+MaterialProperty pSheen = colorProp("sheen", (StandardMaterial s) => s._sheen);
+MaterialProperty pAttenuation = colorProp("attenuation", (StandardMaterial s) => s._attenuation);
+MaterialProperty pDiffuseTransmissionColor = colorProp("diffuseTransmissionColor", (StandardMaterial s) => s._diffuseTransmissionColor);
+MaterialProperty pSpecularityFactor = floatProp("specularityFactor", (StandardMaterial s) => s._specularityFactor);
+MaterialProperty pSheenGloss = floatProp("sheenGloss", (StandardMaterial s) => s._sheenGloss);
+MaterialProperty pGloss = floatProp("gloss", (StandardMaterial s) => s._gloss);
+MaterialProperty pAoIntensity = floatProp("aoIntensity", (StandardMaterial s) => s._aoIntensity);
+MaterialProperty pHeightMapBase = floatProp("heightMapBase", (StandardMaterial s) => s._heightMapBase);
+MaterialProperty pParallaxSamples = floatProp("parallaxSamples", (StandardMaterial s) => s._parallaxSamples);
+MaterialProperty pParallaxShadowSamples = floatProp("parallaxShadowSamples", (StandardMaterial s) => s._parallaxShadowSamples);
+MaterialProperty pOpacity = floatProp("opacity", (StandardMaterial s) => s._opacity);
+MaterialProperty pAlphaFade = floatProp("alphaFade", (StandardMaterial s) => s._alphaFade);
+MaterialProperty pBumpiness = floatProp("bumpiness", (StandardMaterial s) => s._bumpiness);
+MaterialProperty pNormalDetailMapBumpiness = floatProp("normalDetailMapBumpiness", (StandardMaterial s) => s._normalDetailMapBumpiness);
+MaterialProperty pReflectivity = floatProp("reflectivity", (StandardMaterial s) => s._reflectivity);
+MaterialProperty pOccludeSpecularIntensity = floatProp("occludeSpecularIntensity", (StandardMaterial s) => s._occludeSpecularIntensity);
+MaterialProperty pOccludeDirect = boolProp("occludeDirect", (StandardMaterial s) => s._occludeDirect);
+MaterialProperty pTwoSidedLighting = boolProp("twoSidedLighting", (StandardMaterial s) => s._twoSidedLighting);
+MaterialProperty pRefraction = floatProp("refraction", (StandardMaterial s) => s._refraction);
+MaterialProperty pRefractionIndex = floatProp("refractionIndex", (StandardMaterial s) => s._refractionIndex);
+MaterialProperty pDispersion = floatProp("dispersion", (StandardMaterial s) => s._dispersion);
+MaterialProperty pThickness = floatProp("thickness", (StandardMaterial s) => s._thickness);
+MaterialProperty pMetalness = floatProp("metalness", (StandardMaterial s) => s._metalness);
+MaterialProperty pAnisotropyIntensity = floatProp("anisotropyIntensity", (StandardMaterial s) => s._anisotropyIntensity);
+MaterialProperty pClearCoat = floatProp("clearCoat", (StandardMaterial s) => s._clearCoat);
+MaterialProperty pClearCoatGloss = floatProp("clearCoatGloss", (StandardMaterial s) => s._clearCoatGloss);
+MaterialProperty pClearCoatBumpiness = floatProp("clearCoatBumpiness", (StandardMaterial s) => s._clearCoatBumpiness);
+MaterialProperty pIridescence = floatProp("iridescence", (StandardMaterial s) => s._iridescence);
+MaterialProperty pIridescenceRefractionIndex = floatProp("iridescenceRefractionIndex", (StandardMaterial s) => s._iridescenceRefractionIndex);
+MaterialProperty pIridescenceThicknessMin = floatProp("iridescenceThicknessMin", (StandardMaterial s) => s._iridescenceThicknessMin);
+MaterialProperty pIridescenceThicknessMax = floatProp("iridescenceThicknessMax", (StandardMaterial s) => s._iridescenceThicknessMax);
+MaterialProperty pDiffuseTransmission = floatProp("diffuseTransmission", (StandardMaterial s) => s._diffuseTransmission);
+// uniforms derived from the property
+MaterialProperty pAnisotropyRotation = floatUniform("anisotropyRotation", "material_anisotropyRotation", UNIFORMTYPE_VEC2,
+  Convert.DegreesToDirection, (StandardMaterial s) => s._anisotropyRotation);
+MaterialProperty pAttenuationDistance = floatUniform("attenuationDistance", "material_invAttenuationDistance", UNIFORMTYPE_FLOAT,
+  Convert.Inverse, (StandardMaterial s) => s._attenuationDistance);
+MaterialProperty pHeightMapFactor = floatUniform("heightMapFactor", "material_heightMapFactor", UNIFORMTYPE_FLOAT,
+  Convert.HeightMapFactor, (StandardMaterial s) => s._heightMapFactor);
+MaterialProperty pAlphaDither = typedMaterialProperty("alphaDither", "material_alphaDitherScale", UNIFORMTYPE_FLOAT,
+  Convert.AlphaDitherScale, -1);
+// the two corners of the cube map projection box: both are named after the box and read it
+MaterialProperty pEnvBoxMin = typedMaterialProperty("cubeMapProjectionBox", "envBoxMin", UNIFORMTYPE_VEC3, Convert.BoxMin, -1);
+MaterialProperty pEnvBoxMax = typedMaterialProperty("cubeMapProjectionBox", "envBoxMax", UNIFORMTYPE_VEC3, Convert.BoxMax, -1);
 
 MaterialProperty[] propertyList = [
   pDiffuse, pEmissive, pEmissiveIntensity, pAmbient, pSpecular, pSheen, pAttenuation, pDiffuseTransmissionColor,
@@ -465,12 +512,8 @@ export class StandardMaterial extends Material {
     resetTracking(this);
   }
 
-  override JsValue getUniformBufferProperty(string name) {
-    MaterialProperty? p = propertiesByUniform.get(name);
-    if (p != null) return p as JsValue;
-    MaterialProperty? t = this._mapTransforms.getUniformProperty(name);
-    if (t == null) return undefined;
-    return t as JsValue;
+  override MaterialProperty? getUniformBufferProperty(string name) {
+    return propertiesByUniform.get(name) ?? this._mapTransforms.getUniformProperty(name);
   }
 
   void _collectUnappliedChanges(string[] names) {
@@ -486,9 +529,7 @@ export class StandardMaterial extends Material {
     }
     this._alphaDither = source._alphaDither;
     Map<JsValue, JsValue> attributes = new Map<JsValue, JsValue>();
-    source.userAttributes.forEach((JsValue name, JsValue semantic) => {
-      attributes.set(semantic, name);
-    });
+    for (JsValue semantic, JsValue name of (source as StandardMaterial).userAttributes) attributes.set(semantic, name);
     this.userAttributes = attributes;
     JsValue pendingSource = if (bool(source._pendingCopies)) { source } else { source._pendingSource };
     JsValue pendingCopies = if (bool(pendingSource)) { pendingSource._pendingCopies } else { undefined };
@@ -537,9 +578,9 @@ export class StandardMaterial extends Material {
   void _processParameters() {
     Set<string> prev = this._activeParams;
     JsValue parameters = this.parameters;
-    (prev as JsValue).forEach((string param) => {
+    for (string param of prev) {
       if (!pendingParams.has(param)) delete parameters[param];
-    });
+    }
     this._activeParams = pendingParams;
     pendingParams = prev;
     pendingParams.clear();
@@ -558,7 +599,7 @@ export class StandardMaterial extends Material {
       debugWarnOnce(`Emissive map is set but emissive color is black, making the map invisible. Set emissive color to white to make the map visible. Rendering [${debugGraphicsToString()}]`, this as JsValue);
     }
 
-    (_matTex2D as JsValue).forEach((int _channels, string p) => this._updateMap(p));
+    for (string p, int _channels of _matTex2D) this._updateMap(p);
 
     if (bool(this._ambientSH)) this._setParameter("ambientSH[0]", this._ambientSH);
 
@@ -601,7 +642,9 @@ export class StandardMaterial extends Material {
       this.shaderOptBuilder.updateRef(options, params.scene, params.cameraShaderParams, this as JsValue, params.objDefs, pass, params.lightList, params.vertexFormat);
     }
 
-    bool dualSource = passInfo.isForward && bool(this._blendState.usesDualSourceBlending);
+    // upstream's `isForward && usesDualSourceBlending` is undefined outside the forward pass, whose
+    // info is the only one with `isForward`, and the generation key spells it
+    JsValue dualSource = if (passInfo.isForward) { this._blendState.usesDualSourceBlending } else { undefined };
     options.useDualSourceBlending = dualSource;
     if (!this._useFog) options.defines.set("FOG", "NONE");
     int toneMap = if (minimal) { TONEMAP_NONE } else { options.litOptions.toneMap as int };
@@ -911,9 +954,9 @@ void resetBacking(StandardMaterial self) {
 }
 
 void resetTracking(StandardMaterial self) {
-  Map<JsValue, JsValue>? mutable = self._mutableProperties;
+  Map<MaterialProperty, JsValue>? mutable = self._mutableProperties;
   if (mutable != null) mutable.clear();
-  for (MaterialProperty p of propertyList) self._markPropertyModified(p as JsValue);
+  for (MaterialProperty p of propertyList) self._markPropertyModified(p);
   self._mapTransforms.reset();
   self._markLayoutDirty();
 }
@@ -926,15 +969,16 @@ void registerProp(string name, bool copyFromBacking) {
 }
 
 void markModified(StandardMaterial self, MaterialProperty p) {
-  self._markPropertyModified(p as JsValue);
+  self._markPropertyModified(p);
 }
 
 void markMutable(StandardMaterial self, MaterialProperty p, JsValue value) {
-  self._markPropertyMutable(p as JsValue, value);
+  self._markPropertyMutable(p, value);
 }
 
 // A color uniform: compare-and-copy on set, snapshot on get (the caller may mutate it in place).
-void defineColor(JsValue proto, string name, MaterialProperty p, func(StandardMaterial) -> Color slot) {
+void defineColor(JsValue proto, string name, MaterialProperty p) {
+  func(StandardMaterial) -> Color slot = colorReaders[p.slot];
   registerProp(name, true);
   defAccessor(proto, name,
     (this StandardMaterial self) => {
@@ -963,9 +1007,9 @@ bool dirtyByFloat(Dirty rule, float a, float b) {
   };
 }
 
-// A float uniform whose backing field `_<name>` the closure pair reads and writes.
-void defineFloat(JsValue proto, string name, MaterialProperty p, Dirty rule,
-    func(StandardMaterial) -> float get, func(StandardMaterial, float) -> void set) {
+// A float uniform: its typed reader, and the closure writing its backing field `_<name>`.
+void defineFloat(JsValue proto, string name, MaterialProperty p, Dirty rule, func(StandardMaterial, float) -> void set) {
+  func(StandardMaterial) -> float get = floatReaders[p.slot];
   registerProp(name, false);
   defAccessor(proto, name,
     (this StandardMaterial self) => get(self),
@@ -1120,10 +1164,10 @@ void setCubeMapProjectionBox(StandardMaterial self, BoundingBox? value) {
   markModified(self, pEnvBoxMin);
   markModified(self, pEnvBoxMax);
   if (value == null) {
-    Map<JsValue, JsValue>? mutable = self._mutableProperties;
+    Map<MaterialProperty, JsValue>? mutable = self._mutableProperties;
     if (mutable != null) {
-      mutable.delete(pEnvBoxMin as JsValue);
-      mutable.delete(pEnvBoxMax as JsValue);
+      mutable.delete(pEnvBoxMin);
+      mutable.delete(pEnvBoxMax);
     }
   }
 }
@@ -1163,29 +1207,21 @@ void installAccessors() {
   defAccessor(proto, "textureIdentifiers", (this StandardMaterial self) => getTextureIdentifiers(self as JsValue));
 
   // The explicit accessors, in upstream's registerProp order.
-  defineColor(proto, "diffuse", pDiffuse, (StandardMaterial s) => s._diffuse);
-  defineColor(proto, "emissive", pEmissive, (StandardMaterial s) => s._emissive);
-  defineFloat(proto, "emissiveIntensity", pEmissiveIntensity, Dirty.Never,
-    (StandardMaterial s) => s._emissiveIntensity, (StandardMaterial s, float v) => { s._emissiveIntensity = v; });
-  defineColor(proto, "ambient", pAmbient, (StandardMaterial s) => s._ambient);
-  defineColor(proto, "specular", pSpecular, (StandardMaterial s) => s._specular);
-  defineColor(proto, "sheen", pSheen, (StandardMaterial s) => s._sheen);
-  defineColor(proto, "attenuation", pAttenuation, (StandardMaterial s) => s._attenuation);
-  defineColor(proto, "diffuseTransmissionColor", pDiffuseTransmissionColor, (StandardMaterial s) => s._diffuseTransmissionColor);
-  defineFloat(proto, "specularityFactor", pSpecularityFactor, Dirty.Positive,
-    (StandardMaterial s) => s._specularityFactor, (StandardMaterial s, float v) => { s._specularityFactor = v; });
-  defineFloat(proto, "sheenGloss", pSheenGloss, Dirty.Never,
-    (StandardMaterial s) => s._sheenGloss, (StandardMaterial s, float v) => { s._sheenGloss = v; });
-  defineFloat(proto, "gloss", pGloss, Dirty.Never,
-    (StandardMaterial s) => s._gloss, (StandardMaterial s, float v) => { s._gloss = v; });
-  defineFloat(proto, "aoIntensity", pAoIntensity, Dirty.Never,
-    (StandardMaterial s) => s._aoIntensity, (StandardMaterial s, float v) => { s._aoIntensity = v; });
-  defineFloat(proto, "heightMapBase", pHeightMapBase, Dirty.Never,
-    (StandardMaterial s) => s._heightMapBase, (StandardMaterial s, float v) => { s._heightMapBase = v; });
-  defineFloat(proto, "parallaxSamples", pParallaxSamples, Dirty.Never,
-    (StandardMaterial s) => s._parallaxSamples, (StandardMaterial s, float v) => { s._parallaxSamples = v; });
-  defineFloat(proto, "parallaxShadowSamples", pParallaxShadowSamples, Dirty.Zero,
-    (StandardMaterial s) => s._parallaxShadowSamples, (StandardMaterial s, float v) => { s._parallaxShadowSamples = v; });
+  defineColor(proto, "diffuse", pDiffuse);
+  defineColor(proto, "emissive", pEmissive);
+  defineFloat(proto, "emissiveIntensity", pEmissiveIntensity, Dirty.Never, (StandardMaterial s, float v) => { s._emissiveIntensity = v; });
+  defineColor(proto, "ambient", pAmbient);
+  defineColor(proto, "specular", pSpecular);
+  defineColor(proto, "sheen", pSheen);
+  defineColor(proto, "attenuation", pAttenuation);
+  defineColor(proto, "diffuseTransmissionColor", pDiffuseTransmissionColor);
+  defineFloat(proto, "specularityFactor", pSpecularityFactor, Dirty.Positive, (StandardMaterial s, float v) => { s._specularityFactor = v; });
+  defineFloat(proto, "sheenGloss", pSheenGloss, Dirty.Never, (StandardMaterial s, float v) => { s._sheenGloss = v; });
+  defineFloat(proto, "gloss", pGloss, Dirty.Never, (StandardMaterial s, float v) => { s._gloss = v; });
+  defineFloat(proto, "aoIntensity", pAoIntensity, Dirty.Never, (StandardMaterial s, float v) => { s._aoIntensity = v; });
+  defineFloat(proto, "heightMapBase", pHeightMapBase, Dirty.Never, (StandardMaterial s, float v) => { s._heightMapBase = v; });
+  defineFloat(proto, "parallaxSamples", pParallaxSamples, Dirty.Never, (StandardMaterial s, float v) => { s._parallaxSamples = v; });
+  defineFloat(proto, "parallaxShadowSamples", pParallaxShadowSamples, Dirty.Zero, (StandardMaterial s, float v) => { s._parallaxShadowSamples = v; });
   registerProp("opacity", false);
   defAccessor(proto, "opacity", (this StandardMaterial self) => self._opacity, (this StandardMaterial self, float v) => {
     if (self._opacity != v) {
@@ -1194,26 +1230,16 @@ void installAccessors() {
       markModified(self, pAlphaDither);
     }
   });
-  defineFloat(proto, "alphaFade", pAlphaFade, Dirty.Never,
-    (StandardMaterial s) => s._alphaFade, (StandardMaterial s, float v) => { s._alphaFade = v; });
-  defineFloat(proto, "bumpiness", pBumpiness, Dirty.Never,
-    (StandardMaterial s) => s._bumpiness, (StandardMaterial s, float v) => { s._bumpiness = v; });
-  defineFloat(proto, "normalDetailMapBumpiness", pNormalDetailMapBumpiness, Dirty.Never,
-    (StandardMaterial s) => s._normalDetailMapBumpiness, (StandardMaterial s, float v) => { s._normalDetailMapBumpiness = v; });
-  defineFloat(proto, "reflectivity", pReflectivity, Dirty.Never,
-    (StandardMaterial s) => s._reflectivity, (StandardMaterial s, float v) => { s._reflectivity = v; });
-  defineFloat(proto, "occludeSpecularIntensity", pOccludeSpecularIntensity, Dirty.Never,
-    (StandardMaterial s) => s._occludeSpecularIntensity, (StandardMaterial s, float v) => { s._occludeSpecularIntensity = v; });
-  defineFloat(proto, "refraction", pRefraction, Dirty.NonZero,
-    (StandardMaterial s) => s._refraction, (StandardMaterial s, float v) => { s._refraction = v; });
-  defineFloat(proto, "refractionIndex", pRefractionIndex, Dirty.Never,
-    (StandardMaterial s) => s._refractionIndex, (StandardMaterial s, float v) => { s._refractionIndex = v; });
-  defineFloat(proto, "dispersion", pDispersion, Dirty.Positive,
-    (StandardMaterial s) => s._dispersion, (StandardMaterial s, float v) => { s._dispersion = v; });
-  defineFloat(proto, "thickness", pThickness, Dirty.Never,
-    (StandardMaterial s) => s._thickness, (StandardMaterial s, float v) => { s._thickness = v; });
-  defineFloat(proto, "metalness", pMetalness, Dirty.Never,
-    (StandardMaterial s) => s._metalness, (StandardMaterial s, float v) => { s._metalness = v; });
+  defineFloat(proto, "alphaFade", pAlphaFade, Dirty.Never, (StandardMaterial s, float v) => { s._alphaFade = v; });
+  defineFloat(proto, "bumpiness", pBumpiness, Dirty.Never, (StandardMaterial s, float v) => { s._bumpiness = v; });
+  defineFloat(proto, "normalDetailMapBumpiness", pNormalDetailMapBumpiness, Dirty.Never, (StandardMaterial s, float v) => { s._normalDetailMapBumpiness = v; });
+  defineFloat(proto, "reflectivity", pReflectivity, Dirty.Never, (StandardMaterial s, float v) => { s._reflectivity = v; });
+  defineFloat(proto, "occludeSpecularIntensity", pOccludeSpecularIntensity, Dirty.Never, (StandardMaterial s, float v) => { s._occludeSpecularIntensity = v; });
+  defineFloat(proto, "refraction", pRefraction, Dirty.NonZero, (StandardMaterial s, float v) => { s._refraction = v; });
+  defineFloat(proto, "refractionIndex", pRefractionIndex, Dirty.Never, (StandardMaterial s, float v) => { s._refractionIndex = v; });
+  defineFloat(proto, "dispersion", pDispersion, Dirty.Positive, (StandardMaterial s, float v) => { s._dispersion = v; });
+  defineFloat(proto, "thickness", pThickness, Dirty.Never, (StandardMaterial s, float v) => { s._thickness = v; });
+  defineFloat(proto, "metalness", pMetalness, Dirty.Never, (StandardMaterial s, float v) => { s._metalness = v; });
   registerProp("anisotropyIntensity", false);
   defAccessor(proto, "anisotropyIntensity", (this StandardMaterial self) => self._anisotropyIntensity, (this StandardMaterial self, float v) => {
     float old = self._anisotropyIntensity;
@@ -1232,10 +1258,8 @@ void installAccessors() {
       markModified(self, pClearCoat);
     }
   });
-  defineFloat(proto, "clearCoatGloss", pClearCoatGloss, Dirty.Never,
-    (StandardMaterial s) => s._clearCoatGloss, (StandardMaterial s, float v) => { s._clearCoatGloss = v; });
-  defineFloat(proto, "clearCoatBumpiness", pClearCoatBumpiness, Dirty.Never,
-    (StandardMaterial s) => s._clearCoatBumpiness, (StandardMaterial s, float v) => { s._clearCoatBumpiness = v; });
+  defineFloat(proto, "clearCoatGloss", pClearCoatGloss, Dirty.Never, (StandardMaterial s, float v) => { s._clearCoatGloss = v; });
+  defineFloat(proto, "clearCoatBumpiness", pClearCoatBumpiness, Dirty.Never, (StandardMaterial s, float v) => { s._clearCoatBumpiness = v; });
   registerProp("iridescence", false);
   defAccessor(proto, "iridescence", (this StandardMaterial self) => self._iridescence, (this StandardMaterial self, float v) => {
     float old = self._iridescence;
@@ -1245,20 +1269,13 @@ void installAccessors() {
       markModified(self, pIridescence);
     }
   });
-  defineFloat(proto, "iridescenceRefractionIndex", pIridescenceRefractionIndex, Dirty.Never,
-    (StandardMaterial s) => s._iridescenceRefractionIndex, (StandardMaterial s, float v) => { s._iridescenceRefractionIndex = v; });
-  defineFloat(proto, "iridescenceThicknessMin", pIridescenceThicknessMin, Dirty.Never,
-    (StandardMaterial s) => s._iridescenceThicknessMin, (StandardMaterial s, float v) => { s._iridescenceThicknessMin = v; });
-  defineFloat(proto, "iridescenceThicknessMax", pIridescenceThicknessMax, Dirty.Never,
-    (StandardMaterial s) => s._iridescenceThicknessMax, (StandardMaterial s, float v) => { s._iridescenceThicknessMax = v; });
-  defineFloat(proto, "diffuseTransmission", pDiffuseTransmission, Dirty.Positive,
-    (StandardMaterial s) => s._diffuseTransmission, (StandardMaterial s, float v) => { s._diffuseTransmission = v; });
-  defineFloat(proto, "anisotropyRotation", pAnisotropyRotation, Dirty.Never,
-    (StandardMaterial s) => s._anisotropyRotation, (StandardMaterial s, float v) => { s._anisotropyRotation = v; });
-  defineFloat(proto, "attenuationDistance", pAttenuationDistance, Dirty.Never,
-    (StandardMaterial s) => s._attenuationDistance, (StandardMaterial s, float v) => { s._attenuationDistance = v; });
-  defineFloat(proto, "heightMapFactor", pHeightMapFactor, Dirty.Never,
-    (StandardMaterial s) => s._heightMapFactor, (StandardMaterial s, float v) => { s._heightMapFactor = v; });
+  defineFloat(proto, "iridescenceRefractionIndex", pIridescenceRefractionIndex, Dirty.Never, (StandardMaterial s, float v) => { s._iridescenceRefractionIndex = v; });
+  defineFloat(proto, "iridescenceThicknessMin", pIridescenceThicknessMin, Dirty.Never, (StandardMaterial s, float v) => { s._iridescenceThicknessMin = v; });
+  defineFloat(proto, "iridescenceThicknessMax", pIridescenceThicknessMax, Dirty.Never, (StandardMaterial s, float v) => { s._iridescenceThicknessMax = v; });
+  defineFloat(proto, "diffuseTransmission", pDiffuseTransmission, Dirty.Positive, (StandardMaterial s, float v) => { s._diffuseTransmission = v; });
+  defineFloat(proto, "anisotropyRotation", pAnisotropyRotation, Dirty.Never, (StandardMaterial s, float v) => { s._anisotropyRotation = v; });
+  defineFloat(proto, "attenuationDistance", pAttenuationDistance, Dirty.Never, (StandardMaterial s, float v) => { s._attenuationDistance = v; });
+  defineFloat(proto, "heightMapFactor", pHeightMapFactor, Dirty.Never, (StandardMaterial s, float v) => { s._heightMapFactor = v; });
   registerProp("alphaDither", false);
   defAccessor(proto, "alphaDither",
     (this StandardMaterial self) => if (self._alphaDither == null) { self._opacity as JsValue } else { self._alphaDither },
@@ -1400,3 +1417,4 @@ void installAccessors() {
   defineDeprecatedAlias(proto, "clearCoatGloss", "clearCoatGlossiness");
 }
 installAccessors();
+installTypedUniformWriter(writeStandardUniform);

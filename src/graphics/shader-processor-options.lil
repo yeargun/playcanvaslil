@@ -1,0 +1,98 @@
+// Port of src/platform/graphics/shader-processor-options.js (playcanvas v2.24.3).
+// The uniform buffer and bind group formats a shader is processed against, indexed by bind group. Callers fill
+// the arrays by index (a hole is an absent format), and the vertex format is a host value as callers pass any
+// object with the vertex format's fields.
+import { debugWarnOnce } from "../core/debug.lil";
+import { BindGroupFormat, BindTextureFormat } from "./bind-group-format.lil";
+import { UniformBufferFormat } from "./uniform-buffer-format.lil";
+
+// Whether `name` matches /^light\d+_/, the per-light uniforms of the clustered and forward lighting.
+bool isLightUniform(string name) {
+  if (!name.startsWith("light")) return false;
+  int i = 5;
+  while (i < name.length && name.codeUnitAt(i) >= 48 && name.codeUnitAt(i) <= 57) i++;
+  return i > 5 && i < name.length && name.codeUnitAt(i) == 95;
+}
+
+export class ShaderProcessorOptions {
+  UniformBufferFormat?[] uniformFormats = [];
+  BindGroupFormat?[] bindGroupFormats = [];
+  JsValue vertexFormat = undefined;
+  Set<string>? viewTextures = null;
+
+  init(UniformBufferFormat? viewUniformFormat = null, JsValue vertexFormat = undefined, Set<string>? viewTextures = null) {
+    // the view format is at BINDGROUP_VIEW (0)
+    this.uniformFormats.push(viewUniformFormat);
+    this.vertexFormat = vertexFormat;
+    if (viewUniformFormat != null && viewTextures != null) {
+      this.viewTextures = viewTextures;
+    }
+  }
+
+  bool hasUniform(string name) {
+    return this.getUniformBindGroup(name) >= 0;
+  }
+
+  int getUniformBindGroup(string name) {
+    for (int i = 0; i < this.uniformFormats.length; i++) {
+      UniformBufferFormat? format = this.uniformFormats[i];
+      if (format != null && format.map.has(name)) return i;
+    }
+    return -1;
+  }
+
+  bool hasTexture(string name) {
+    return this.getTexture(name) != null;
+  }
+
+  BindTextureFormat? getTexture(string name) {
+    for (int i = 0; i < this.bindGroupFormats.length; i++) {
+      BindGroupFormat? groupFormat = this.bindGroupFormats[i];
+      if (groupFormat != null) {
+        BindTextureFormat? texture = groupFormat.getTexture(name);
+        if (texture != null) return texture;
+      }
+    }
+    return null;
+  }
+
+  void debugCheckMeshUniform(string name) {
+    if (this.uniformFormats[0] != null && isLightUniform(name)) {
+      debugWarnOnce("Light uniform '" + name + "' is not part of the view uniform buffer format and is uploaded per draw. Add it to LightSlotUniforms#appendFormats.");
+    }
+  }
+
+  // The element of the vertex format for `semantic`, or undefined.
+  JsValue getVertexElement(string semantic) {
+    JsValue vertexFormat = this.vertexFormat;
+    if (vertexFormat === undefined || vertexFormat === null) return undefined;
+    for (JsValue element of vertexFormat.elements) {
+      if (element.name === semantic) return element;
+    }
+    return undefined;
+  }
+
+  string generateKey(JsValue device) {
+    // the formats key their layout, and the bind group index they are assigned to is part of the declaration
+    string key = "";
+    for (int i = 0; i < this.uniformFormats.length; i++) {
+      UniformBufferFormat? format = this.uniformFormats[i];
+      if (format != null) key += "|u" + i + ":" + format.key;
+    }
+    for (int i = 0; i < this.bindGroupFormats.length; i++) {
+      BindGroupFormat? format = this.bindGroupFormats[i];
+      if (format != null) key += "|b" + i + ":" + format.key;
+    }
+
+    // WebGPU shaders are processed per vertex format, and the view textures move to the view bind group, whose
+    // format follows from the view uniform format and the source, so only the flag is needed
+    if (device.isWebGPU.truthy()) {
+      JsValue vertexFormat = this.vertexFormat;
+      JsValue hash = if (vertexFormat === undefined || vertexFormat === null) { undefined } else { vertexFormat.shaderProcessingHashString };
+      key += "|v:" + string(hash);
+      if (this.viewTextures != null) key += "|vt";
+    }
+    return key;
+  }
+}
+export constructor ShaderProcessorOptions;

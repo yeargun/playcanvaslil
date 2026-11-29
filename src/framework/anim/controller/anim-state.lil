@@ -1,6 +1,6 @@
 // Port of src/framework/anim/controller/anim-state.js: one state of an anim controller layer, holding
 // its animation nodes (a single AnimNode, or a blend tree built from the state graph's data).
-import { truthy, getter, accessor } from "../../host.lil";
+import { getter, accessor } from "../../host.lil";
 import { Anim, animFrom, ANIM_CONTROL_STATES } from "../../../constants/anim-controller.lil";
 import { AnimTrack } from "../evaluator/anim-track.lil";
 import { AnimNode, AnimBlendTree, nodePath, nodeTrack } from "./anim-node.lil";
@@ -27,7 +27,7 @@ export class AnimState {
         this._hasAnimations = false;
         this._blendTree = null;
         this._animationList = [];
-        if (truthy(blendTree)) {
+        if (blendTree.truthy()) {
             this._blendTree = createBlendTree(string(blendTree.type), this, null, name, 1.0, treeParameters(blendTree),
                 blendTree.children, blendTree.syncAnimations, undefined, controller.findParameter);
         } else {
@@ -124,7 +124,7 @@ export AnimBlendTree? createBlendTree(string type, AnimState state, AnimNode? pa
 
 // The parameter names of blend tree data: its single `parameter`, or its `parameters`.
 export string[] treeParameters(JsValue blendTree) {
-    JsValue parameters = if (truthy(blendTree.parameter)) { [blendTree.parameter] } else { blendTree.parameters };
+    JsValue parameters = if (blendTree.parameter.truthy()) { [blendTree.parameter] } else { blendTree.parameters };
     return parameters as string[];
 }
 
@@ -158,7 +158,7 @@ bool looping(AnimState state) {
     if (state._animationList.length > 0) {
         AnimTrack track = nodeTrack(state._animationList[0]);
         JsValue trackClip = state._controller.animEvaluator.findClip(`${state._name}.${track._name}`);
-        if (truthy(trackClip)) {
+        if (trackClip.truthy()) {
             return trackClip.loop as bool;
         }
     }

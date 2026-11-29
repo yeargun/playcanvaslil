@@ -216,7 +216,13 @@ copies.
    typed accessors for the colors and uniform floats (`defineColor`/`defineFloat`, `Dirty` int rule), and one
    table-driven setter (`PropSpec` with `ShaderRule`/`SetHook` int enums) for maps, flags and objects. That leaves
    every non-chunk file in the lane converted.
-5. Next: the program-source differential (StandardMaterial/LitMaterial option matrix, vshader/fshader bytes equal),
+5. Round 6–8: the program-source and material differentials moved every non-chunk file (33, 395,530 B) to
+   `verified`. Round 8 also typed the uniform path: `enum Convert: int` in MaterialProperty, matched by a module
+   `writeUniform` (StandardMaterial's `writeStandardUniform` reads through typed reader slots),
+   `Set<MaterialProperty>`/`Map<MaterialProperty, JsValue>` walked with typed for-of (no per-prepare closures),
+   native `DepthState`. JsValue (native-audit) shaderlib 1,000 → 958: material 150 → 126, standard-material
+   173 → 143.
+6. (was 5) Next: the program-source differential (StandardMaterial/LitMaterial option matrix, vshader/fshader bytes equal),
    which moves the 26 converted files to `verified`; then the chunk redirect (532 generated files, R7b); then drive
    JsValue down in `standard-material` (171), `material` (150) and the options builder (78) by giving
    `MaterialProperty` a `Convert` enum and typed `Material._updateProperties`.
@@ -239,8 +245,18 @@ copies.
   `LIT_FRESNEL_MODEL` came out empty for SCHLICK (R8). The harness mirrors chunks that scene-lane code
   (`lights-buffer.js`) adds to upstream's `ShaderChunks` at runtime into ours; in the package that code
   calls ours directly.
-  Not covered yet: user chunk overrides (`material.shaderChunks`, so `chunk-validation`), particle,
-  `ShaderMaterial`/`shader-generator-shader`, uniform upload.
+- Materials (round 8): `materials.differential.mjs` (GLSL and `--webgpu`: ShaderMaterial programs, LitMaterial
+  option fields and user chunks, StandardMaterial user chunks through `chunk-validation` and the lit shader,
+  particle generator, Material state, material-debug) and `materials-api.differential.mjs` (MaterialProperty and
+  converters, uniform-buffer layouts, StandardMaterialValidator, parameter/texture tables, map transforms,
+  default material), sharing `diff-harness.mjs`. `SHADERLIB_BUILD` picks the build (default the leaves build).
+  Round 8: 43,059 + 43,072 + 27,979 checks, 0 differ. They found 9 bugs, all fixed: chunk-validation version
+  parsing, 4 missing `Debug.assert`s in shader-utils, validator enum/halfExtents checks, default-material
+  DeviceCache asserts, unknown `blendType` assert + TypeError, the duplicate-uniform assert and null-texture
+  throw in the layout, and three generation-key fields that must keep JavaScript `||`/`undefined` values
+  (`useDualSourceBlending`, `lightMapEnabled`, `useAo`). The harness calls `Preprocessor.run('')` before each
+  side: upstream's global `KEYWORD` regex keeps `lastIndex` after a failed run (an upstream bug).
+  `MaterialProperty` is internal, so its check compares upstream's own fields (ours adds `kind`/`slot`).
 - Benchmarks (`benchmarks/lanes/shaderlib/`): `getShaderVariant` cache-hit and key-miss rate on 10k
   materials, `generateKey` for the shared options, cold program generation for 200 variants,
   `StandardMaterial.update()` + uniform upload for 10k materials.
@@ -311,9 +327,16 @@ Workarounds for C3–C5 are in the converted leaves; each goes away when the lan
   (`runHook` in `standard-material.lil`).
 - **C12. `new Map<K, V>(iterable)` is refused** ("`Map` constructor expects 0 arguments, found 1"); upstream's
   `new Map(source.userAttributes)` copies by `forEach` instead.
-- **C13. `Map` has no `keys()`/`values()`/`entries()` and `for ... of` over a `Map`/`Set` does not check** ("map has
+- **C13 (retired round 8): typed `for (K k, V v of map)` and `for (T x of set)` now compile.** Old note:
+  `Map` has no `keys()`/`values()`/`entries()` and `for ... of` over a `Map`/`Set` does not check** ("map has
   no member `keys`"). Workaround: `(m as JsValue).forEach(...)`, which also costs a closure per call on
   `StandardMaterial.updateUniforms` (27 maps per material per frame-prepare).
+- **C14. A sealed-class virtual overridden in a subclass crashes the bundle at load** ("Cannot access 'a'
+  before initialization"; the integrator's issue 20). Hit by an overridden `Material._writeUniform`;
+  workaround: a module function `writeUniform(Material, MaterialProperty, Float32Array, int)` that StandardMaterial
+  replaces through a typed writer.
+- **C15. A `JsValue?` cannot be interpolated in a template string**; workaround: test for null first, or view
+  it as `JsValue`.
 - **C9. R12 forms that do not parse or check yet:** `int(v)` on a `JsValue` ("expected expression";
   R12 lists `T(v)` as the explicit conversion), `v.a?.b` on a `JsValue` ("optional access requires a
   nullable receiver"), and `v.length as int` ("view it as `JsValue` first"; `length` is still typed
@@ -454,3 +477,8 @@ Workarounds for C3–C5 are in the converted leaves; each goes away when the lan
   barrel, 4 public names over core/math). Per the never-worse rule this lane fixes the loss before converting
   more: rebuild the row with `node scripts/size-groups.mjs lane-shaderlib` and attribute the bytes (externals
   pulled in, accessor installs, chunk tables).
+- Round 6 (30 Nov): `src/shaderlib/upstream.lil` now binds `UniformBufferFormat`, `UniformFormat`, `BindGroup`,
+  `UniformBuffer`, `Texture` to the native graphics classes. Still upstream: `Shader`, `ShaderProcessorOptions`,
+  `BindGroupFormat` (+ texture/uniform-buffer formats), `view-textures.js`. Merge `main`.
+- Round 7 (merged `9729179`): `src/shaderlib/upstream.lil` now takes `Shader`, `ShaderProcessorOptions` and the
+  bind-group formats from the native graphics modules (no more `import extern` of those three upstream files).

@@ -154,3 +154,19 @@ key, as JavaScript's own NamedEvaluation does for class members.
     Round 5: worked around on `main` to merge extras (`SoundInstance` builds the 3D graph from a constructor flag; no
     virtual override reached from the base constructor). The compiler issue stands: any sealed hierarchy with an
     override can hit it in the merged package.
+21. **Raw objective: a pooled float literal is declared after a module initializer that reads it: TDZ at load**
+    (`62a4d082`, `[objective] codecs = "raw"`, effort 16, production). `src/core/math/math.lil`'s
+    `export JsValue math = object { DEG_TO_RAD: 3.141592653589793 / 180.0, ... }` compiles to
+    `qF={DEG_TO_RAD:Ha,...}` at byte ~105k of `dist/playcanvaslil.raw.mjs`, while the pool declaration
+    `...,U="beforeremove",o="number",Ha=.017453292519943295,...` sits at byte ~357k, so importing the raw build throws
+    `ReferenceError: Cannot access 'Ha' before initialization`. The brotli and gzip builds of the same source load
+    (they don't pool that literal). Naming it `const float DEG_TO_RAD = ...` before the object literal gives the same
+    output. A one-module and a two-module repro (the literal in an object literal plus three uses in methods) don't
+    pool it, so it needs the package's pool size. Reproduce: `node scripts/build.mjs --engine --codec raw`, then
+    `node -e 'import("./dist/playcanvaslil.raw.mjs")'`. Cost: no loadable raw-objective build, so the speed rows
+    (which must run on raw) can't be measured; round 6 ran them on the brotli build and labelled them so.
+
+    Round 7: worked around in `scripts/build.mjs`: the raw objective builds with `[mangle] pool_strings = false`
+    (literals stay inline, which is also the speed-first choice), and `dist/playcanvaslil.raw.mjs` loads (907,560 B,
+    1,141 exports). The compiler issue stands for the pooled objectives: the pool's declaration can land after a
+    module initializer that reads it.

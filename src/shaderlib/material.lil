@@ -1,5 +1,5 @@
 // Port of upstream scene/materials/material.js.
-import { Object, defAccessor } from "../host";
+import { Object, TypeError, defAccessor } from "../host";
 import { Debug } from "../core/debug";
 import {
   BLENDMODE_ZERO, BLENDMODE_ONE, BLENDMODE_SRC_COLOR,
@@ -14,15 +14,20 @@ import {
   BLEND_MULTIPLICATIVE, BLEND_ADDITIVEALPHA, BLEND_MULTIPLICATIVE2X, BLEND_SCREEN,
   BLEND_MIN, BLEND_MAX, BLEND_SUBTRACTIVE
 } from "../constants/scene";
-import { BlendState, DepthState, BindGroup, UniformBuffer, isViewTexture } from "./upstream";
+import { BlendState, BindGroup, UniformBuffer, isViewTexture } from "./upstream";
+import { DepthState } from "../graphics/depth-state";
 import { getMaterialLayout, MaterialUniformBufferLayout } from "./material-uniform-buffer-layout";
-import { MaterialProperty } from "./material-property";
+import { Convert, MaterialProperty } from "./material-property";
 import {
   getUnappliedMaterialProperties, initMaterialDebug, recordMaterialChange, warnUnappliedMaterialProperties
 } from "./material-debug";
 import { getDefaultMaterial } from "./default-material";
 import { ShaderChunks } from "./shader-chunks";
 import { sortNames } from "./sort";
+
+// The public Debug: its methods are called through it, as upstream does, since users and the upstream
+// suite replace them.
+JsValue publicDebug = Debug as JsValue;
 
 // Flat blend mode tables indexed by BLEND_* (0..10): src, dst, op, alphaSrc (-1 = same as src).
 Int8Array blendSrc = new Int8Array(11);
@@ -84,16 +89,17 @@ debug void debugResetWarned(Material m) {
 
 debug void debugWarnSetParamSimple(Material m, string name, JsValue data) {
   if (data === undefined) {
-    (Debug as JsValue).warnOnce(`Material#setParameter: Attempting to set undefined data for parameter "${name}", this is likely not expected.`, m);
+    publicDebug.warnOnce(`Material#setParameter: Attempting to set undefined data for parameter "${name}", this is likely not expected.`, m);
   }
 }
 
 debug void debugWarnSetParam(Material m, string name) {
+  // dynamic: JavaScript subclasses override it
   if (bool((m as JsValue).getUniformBufferProperty(name))) {
-    (Debug as JsValue).warnOnce(`Material#setParameter: '${name}' is the uniform of a typed material property, stored in the material uniform buffer, and is ignored as a parameter. Set the material property instead.`, m);
+    publicDebug.warnOnce(`Material#setParameter: '${name}' is the uniform of a typed material property, stored in the material uniform buffer, and is ignored as a parameter. Set the material property instead.`, m);
   }
   if (m._usesViewTextures && isViewTexture(name)) {
-    (Debug as JsValue).warnOnce(`Material#setParameter: '${name}' is a texture the renderer supplies once per pass, and a value set per material is ignored on WebGPU.`, m);
+    publicDebug.warnOnce(`Material#setParameter: '${name}' is a texture the renderer supplies once per pass, and a value set per material is ignored on WebGPU.`, m);
   }
 }
 
@@ -113,7 +119,7 @@ export sealed class Material {
   bool alphaToCoverage = false;
   JsValue _blendState;
   JsValue _sceneTexturesWrite = undefined;
-  JsValue _depthState;
+  DepthState _depthState = new DepthState();
   int cull = CULLFACE_BACK;
   int frontFace = FRONTFACE_CCW;
   JsValue stencilFront = null;
@@ -126,8 +132,11 @@ export sealed class Material {
   JsValue _scene = null;
   int _updateVersion = 0;
   int _preparedVersion = -1;
-  Set<JsValue>? _modifiedProperties = null;
-  Map<JsValue, JsValue>? _mutableProperties = null;
+  // The typed properties whose value changed since the last write to the uniform buffer, and the
+  // snapshots of the aggregate values handed out by getters (in-place mutations are found by
+  // comparing). Both are read by the debug report of unapplied changes.
+  Set<MaterialProperty>? _modifiedProperties = null;
+  Map<MaterialProperty, JsValue>? _mutableProperties = null;
   JsValue _uniformBuffer = null;
   JsValue _uniformBufferBindGroup = null;
   MaterialUniformBufferLayout? _layout = null;
@@ -141,9 +150,8 @@ export sealed class Material {
   init() {
     this.id = nextMaterialId++;
     this._blendState = new BlendState();
-    this._depthState = new DepthState();
     if ((this as JsValue).constructor === (Material as JsValue)) {
-      (Debug as JsValue).error("Material class cannot be instantiated, use ShaderMaterial instead");
+      publicDebug.error("Material class cannot be instantiated, use ShaderMaterial instead");
     }
     debugInitMaterial(this);
   }
@@ -161,7 +169,7 @@ export sealed class Material {
     return if (shaderLanguage == SHADERLANGUAGE_GLSL) { chunks.glsl } else { chunks.wgsl };
   }
 
-  virtual JsValue getUniformBufferProperty(string name) {
+  virtual MaterialProperty? getUniformBufferProperty(string name) {
     return null;
   }
 
@@ -182,10 +190,8 @@ export sealed class Material {
   }
 
   void _updateTransparency() {
-    bool tr = bool(this._blendState.blend);
-    (this.meshInstances as JsValue).forEach((JsValue meshInstance) => {
-      meshInstance.transparent = tr;
-    });
+    bool transparent = bool(this._blendState.blend);
+    for (JsValue meshInstance of this.meshInstances) meshInstance.transparent = transparent;
   }
 
   virtual Material copy(JsValue source) {
@@ -198,9 +204,7 @@ export sealed class Material {
   }
 
   void _updateMeshInstanceKeys() {
-    (this.meshInstances as JsValue).forEach((JsValue meshInstance) => {
-      meshInstance.updateKey();
-    });
+    for (JsValue meshInstance of this.meshInstances) meshInstance.updateKey();
   }
 
   void _clearVariantsIfDirty() {
@@ -214,55 +218,59 @@ export sealed class Material {
     this._clearVariantsIfDirty();
   }
 
-  void _markPropertyModified(JsValue property) {
-    Set<JsValue> mod = this._modifiedProperties ?? new Set<JsValue>();
-    this._modifiedProperties = mod;
-    mod.add(property);
+  void _markPropertyModified(MaterialProperty property) {
+    Set<MaterialProperty> modified = this._modifiedProperties ?? new Set<MaterialProperty>();
+    this._modifiedProperties = modified;
+    modified.add(property);
     debugRecordChange(this);
   }
 
-  void _markPropertyMutable(JsValue property, JsValue value) {
-    Map<JsValue, JsValue> mut = this._mutableProperties ?? new Map<JsValue, JsValue>();
-    this._mutableProperties = mut;
-    if (!mut.has(property)) {
-      mut.set(property, value.clone());
+  // `value` is what the getter returned: an object with clone, equals and copy (a Color or a
+  // BoundingBox for the engine's properties, any such object for a JavaScript subclass).
+  void _markPropertyMutable(MaterialProperty property, JsValue value) {
+    Map<MaterialProperty, JsValue> mutable = this._mutableProperties ?? new Map<MaterialProperty, JsValue>();
+    this._mutableProperties = mutable;
+    if (!mutable.has(property)) {
+      mutable.set(property, value.clone());
     }
     debugRecordChange(this);
   }
 
   void _updateProperties() {
-    Map<JsValue, JsValue>? mutable = this._mutableProperties;
+    Map<MaterialProperty, JsValue>? mutable = this._mutableProperties;
     if (mutable != null) {
-      JsValue selfJs = this as JsValue;
-      (mutable as JsValue).forEach((JsValue snapshot, JsValue property) => {
-        JsValue value = selfJs[property.backingName];
+      // the snapshot's equals/copy and the backing field are those of the value the getter handed out
+      JsValue self = this as JsValue;
+      for (MaterialProperty property, JsValue snapshot of mutable) {
+        JsValue value = self[property.backingName];
         if (!bool(snapshot.equals(value))) {
           snapshot.copy(value);
           this._markPropertyModified(property);
         }
-      });
+      }
     }
 
-    Set<JsValue>? modified = this._modifiedProperties;
+    Set<MaterialProperty>? modified = this._modifiedProperties;
     JsValue uniformBuffer = this._uniformBuffer;
-    if (modified != null && ((modified as JsValue).size as int) > 0 && bool(uniformBuffer)) {
-      JsValue storage = uniformBuffer.storageFloat32;
+    if (modified != null && modified.size > 0 && bool(uniformBuffer)) {
+      Float32Array storage = uniformBuffer.storageFloat32 as Float32Array;
       JsValue format = uniformBuffer.format;
-      JsValue selfJs = this as JsValue;
-      (modified as JsValue).forEach((JsValue property) => {
+      for (MaterialProperty property of modified) {
+        // a uniform not in the buffer yet is written when the next preparation moves the values to
+        // the buffer of the changed layout, which writes every property
         JsValue uniform = format.get(property.uniformName);
-        if (bool(uniform)) {
-          property.convert(selfJs[property.backingName], storage, uniform.offset, this);
-        }
-      });
+        if (bool(uniform)) writeUniform(this, property, storage, uniform.offset as int);
+      }
       modified.clear();
       this._uniformDataVersion++;
     }
   }
 
   void _prepareUniformBuffer(JsValue device) {
+    // a public getter (JavaScript subclasses define their own)
     JsValue properties = (this as JsValue).propertyDescriptors;
     if (!bool(properties)) return;
+    MaterialProperty[] descriptors = properties as MaterialProperty[];
 
     if (this._resolvedTextureVersion != this._textureAssignmentVersion) {
       this._resolvedTextureVersion = this._textureAssignmentVersion;
@@ -272,7 +280,7 @@ export sealed class Material {
     JsValue uniformBuffer = this._uniformBuffer;
     if (!bool(uniformBuffer) || this._layoutDirty) {
       this._layoutDirty = false;
-      MaterialUniformBufferLayout layout = getMaterialLayout(device, properties as MaterialProperty[], (this as JsValue).getTextureDescriptors(device));
+      MaterialUniformBufferLayout layout = getMaterialLayout(device, descriptors, (this as JsValue).getTextureDescriptors(device));
       this._layout = layout;
 
       JsValue curBg = this._uniformBufferBindGroup;
@@ -290,12 +298,9 @@ export sealed class Material {
 
         this._layoutVersion++;
 
-        Set<JsValue> mod = this._modifiedProperties ?? new Set<JsValue>();
-        this._modifiedProperties = mod;
-        float pLen = properties.length;
-        for (int i = 0; i < pLen; i++) {
-          mod.add(properties[i]);
-        }
+        Set<MaterialProperty> modified = this._modifiedProperties ?? new Set<MaterialProperty>();
+        this._modifiedProperties = modified;
+        for (MaterialProperty property of descriptors) modified.add(property);
         this._updateProperties();
         this._uniformUploadedVersion = -1;
 
@@ -335,7 +340,7 @@ export sealed class Material {
   }
 
   virtual JsValue getShaderVariant(JsValue params) {
-    (Debug as JsValue).assert(false, "Not implemented");
+    publicDebug.assert(false, "Not implemented");
     return undefined;
   }
 
@@ -353,9 +358,7 @@ export sealed class Material {
 
   void clearVariants() {
     this.variants.clear();
-    (this.meshInstances as JsValue).forEach((JsValue meshInstance) => {
-      meshInstance.clearShaders();
-    });
+    for (JsValue meshInstance of this.meshInstances) meshInstance.clearShaders();
   }
 
   JsValue getParameter(string name) {
@@ -458,25 +461,51 @@ export sealed class Material {
 }
 export constructor Material;
 
-export Material materialCopy(Material dst, JsValue source) {
-  dst.name = source.name as string;
-  (dst as JsValue).alphaTest = source.alphaTest;
-  dst.alphaToCoverage = bool(source.alphaToCoverage);
-  dst._blendState.copy(source._blendState);
-  dst._depthState.copy(source._depthState);
-  dst._sceneTexturesWrite = source._sceneTexturesWrite;
-  dst.cull = source.cull as int;
-  dst.frontFace = source.frontFace as int;
+// The writer of the typed properties (every `Convert` kind but `Custom`), installed by the material
+// class that declares them. A module function rather than a virtual method: see the lane's compiler
+// issue on the sealed-dispatch tag binding.
+func(Material, MaterialProperty, Float32Array, int) -> void writeTypedUniform = writeCustomUniform;
 
-  JsValue sf = source.stencilFront;
+export void installTypedUniformWriter(func(Material, MaterialProperty, Float32Array, int) -> void writer) {
+  writeTypedUniform = writer;
+}
+
+/** Writes the uniform data of `property` at `offset`. */
+void writeUniform(Material material, MaterialProperty property, Float32Array storage, int offset) {
+  if (property.kind == Convert.Custom) {
+    writeCustomUniform(material, property, storage, offset);
+  } else {
+    writeTypedUniform(material, property, storage, offset);
+  }
+}
+
+/** Writes a property defined by JavaScript code: its conversion function applied to the backing field. */
+export void writeCustomUniform(Material material, MaterialProperty property, Float32Array storage, int offset) {
+  JsValue self = material as JsValue;
+  property.convert(self[property.backingName], storage, offset, self);
+}
+
+export Material materialCopy(Material dst, JsValue source) {
+  Material src = source as Material;
+  dst.name = src.name;
+  // through the accessors, which subclasses define with their own bookkeeping
+  (dst as JsValue).alphaTest = source.alphaTest;
+  dst.alphaToCoverage = src.alphaToCoverage;
+  dst._blendState.copy(src._blendState);
+  dst._depthState.copy(src._depthState);
+  dst._sceneTexturesWrite = src._sceneTexturesWrite;
+  dst.cull = src.cull;
+  dst.frontFace = src.frontFace;
+
+  JsValue sf = src.stencilFront;
   dst.stencilFront = if (bool(sf)) { sf.clone() } else { undefined };
-  JsValue sb = source.stencilBack;
+  JsValue sb = src.stencilBack;
   if (bool(sb)) {
     dst.stencilBack = if (sf === sb) { dst.stencilFront } else { sb.clone() };
   }
 
   dst.clearParameters();
-  JsValue srcParams = source.parameters;
+  JsValue srcParams = src.parameters;
   for (string name in srcParams) {
     if (bool(srcParams.hasOwnProperty(name))) {
       dst._setParameterSimple(name, srcParams[name].data);
@@ -484,15 +513,14 @@ export Material materialCopy(Material dst, JsValue source) {
   }
 
   dst.defines.clear();
-  source.defines.forEach((JsValue value, string key) => {
-    dst.defines.set(key, value);
-  });
+  for (string key, JsValue value of src.defines) dst.defines.set(key, value);
   dst._definesKey = null;
 
-  if (bool(source.hasShaderChunks)) {
-    ShaderChunks sc = new ShaderChunks();
-    sc.copy(source._shaderChunks as ShaderChunks);
-    dst._shaderChunks = sc;
+  ShaderChunks? chunks = src._shaderChunks;
+  if (chunks != null) {
+    ShaderChunks copied = new ShaderChunks();
+    copied.copy(chunks);
+    dst._shaderChunks = copied;
   } else {
     dst._shaderChunks = null;
   }
@@ -531,7 +559,7 @@ export void materialDestroy(Material self) {
   if (bool(self._uniformBuffer)) self._uniformBuffer.destroy();
   self._uniformBuffer = null;
 
-  (self.meshInstances as JsValue).forEach((JsValue meshInstance) => {
+  for (JsValue meshInstance of self.meshInstances) {
     meshInstance.clearShaders();
     meshInstance._material = null;
     if (bool(meshInstance.mesh)) {
@@ -540,9 +568,9 @@ export void materialDestroy(Material self) {
         meshInstance.material = defaultMaterial;
       }
     } else {
-      (Debug as JsValue).warn("Material: MeshInstance.mesh is null, default material cannot be assigned to the MeshInstance");
+      publicDebug.warn("Material: MeshInstance.mesh is null, default material cannot be assigned to the MeshInstance");
     }
-  });
+  }
   self.meshInstances.clear();
 }
 
@@ -550,22 +578,33 @@ string computeDefinesKey(Material self) {
   string? existing = self._definesKey;
   if (existing != null) return existing;
   string[] keys = [];
-  (self.defines as JsValue).forEach((JsValue _v, string k) => {
-    keys.push(k);
-  });
+  for (string key, JsValue _value of self.defines) keys.push(key);
   sortNames(keys);
   string out = "";
   for (int i = 0; i < keys.length; i++) {
     if (i > 0) out += ",";
     string k = keys[i];
-    JsValue v = (self.defines as JsValue).get(k);
-    out += `${k}=${v}`;
+    JsValue value = (self.defines as JsValue).get(k);
+    out += `${k}=${value}`;
   }
   self._definesKey = out;
   return out;
 }
 
-void setBlendType(Material self, int type) {
+// the BLEND_* mode `value` names, -1 for none
+int blendModeOf(JsValue value) {
+  for (int mode = 0; mode < 11; mode++) {
+    if (value === mode) return mode;
+  }
+  return -1;
+}
+
+void setBlendType(Material self, JsValue value) {
+  int type = blendModeOf(value);
+  // upstream asserts the table entry, undefined for an unknown mode
+  publicDebug.assert(if (type >= 0) { true as JsValue } else { undefined }, `Unknown blend mode ${value}`);
+  // upstream reads the mode's fields from the missing table entry
+  if (type < 0) throw new TypeError("Cannot read properties of undefined (reading 'op')");
   JsValue bs = self._blendState;
   bool wasDualSource = bool(bs.usesDualSourceBlending);
   int src = blendSrc[type];
@@ -619,23 +658,23 @@ void installMaterialAccessors() {
     (this Material self, string v) => { self._ensureShaderChunks().version = v; });
   defAccessor(proto, "chunks",
     (this Material self) => {
-      (Debug as JsValue).deprecated("Material.chunks has been removed, please use Material.getShaderChunks instead. For example: material.getShaderChunks(SHADERLANGUAGE_GLSL).set(\"chunkName\", \"chunkCode\")");
+      publicDebug.deprecated("Material.chunks has been removed, please use Material.getShaderChunks instead. For example: material.getShaderChunks(SHADERLANGUAGE_GLSL).set(\"chunkName\", \"chunkCode\")");
       Object.assign(self._oldChunks, Object.fromEntries(self._ensureShaderChunks().glsl));
       return self._oldChunks;
     },
     (this Material self, JsValue v) => {
-      (Debug as JsValue).deprecated("Material.chunks has been removed, please use Material.getShaderChunks instead. For example: material.getShaderChunks(SHADERLANGUAGE_GLSL).set(\"chunkName\", \"chunkCode\")");
+      publicDebug.deprecated("Material.chunks has been removed, please use Material.getShaderChunks instead. For example: material.getShaderChunks(SHADERLANGUAGE_GLSL).set(\"chunkName\", \"chunkCode\")");
       self._oldChunks = v;
     });
   defAccessor(proto, "alphaTest",
     (this Material self) => self._alphaTest,
     (this Material self, float v) => { self._alphaTest = v; });
   defAccessor(proto, "depthBias",
-    (this Material self) => self._depthState.depthBias,
-    (this Material self, float v) => { self._depthState.depthBias = v; });
+    (this Material self) => self._depthState._depthBias,
+    (this Material self, float v) => { (self._depthState as JsValue).depthBias = v; });
   defAccessor(proto, "slopeDepthBias",
-    (this Material self) => self._depthState.depthBiasSlope,
-    (this Material self, float v) => { self._depthState.depthBiasSlope = v; });
+    (this Material self) => self._depthState._depthBiasSlope,
+    (this Material self, float v) => { (self._depthState as JsValue).depthBiasSlope = v; });
   Object.defineProperty(proto, "updateVersion", object { get: (this Material self) => self._updateVersion, configurable: true });
   Object.defineProperty(proto, "propertyDescriptors", object { get: (this Material self) => null, configurable: true });
   Object.defineProperty(proto, "textureDescriptors", object { get: (this Material self) => [] as JsValue, configurable: true });
@@ -645,7 +684,7 @@ void installMaterialAccessors() {
   Object.defineProperty(proto, "uniformDataVersion", object { get: (this Material self) => self._uniformDataVersion, configurable: true });
   Object.defineProperty(proto, "dirty", object {
     get: (this Material self) => {
-      (Debug as JsValue).removed("Material#dirty has been removed. Call Material#update() after modifying material properties.");
+      publicDebug.removed("Material#dirty has been removed. Call Material#update() after modifying material properties.");
       return undefined;
     },
     configurable: true
@@ -676,27 +715,27 @@ void installMaterialAccessors() {
     });
   defAccessor(proto, "blendType",
     (this Material self) => getBlendType(self),
-    (this Material self, int type) => setBlendType(self, type));
+    (this Material self, JsValue type) => setBlendType(self, type));
   defAccessor(proto, "depthState",
     (this Material self) => self._depthState,
-    (this Material self, JsValue v) => { self._depthState.copy(v); });
+    (this Material self, DepthState v) => { self._depthState.copy(v); });
   defAccessor(proto, "depthTest",
-    (this Material self) => self._depthState.test,
-    (this Material self, bool v) => { self._depthState.test = v; });
+    (this Material self) => (self._depthState as JsValue).test,
+    (this Material self, bool v) => { (self._depthState as JsValue).test = v; });
   defAccessor(proto, "depthFunc",
-    (this Material self) => self._depthState.func,
-    (this Material self, int v) => { self._depthState.func = v; });
+    (this Material self) => (self._depthState as JsValue).func,
+    (this Material self, int v) => { (self._depthState as JsValue).func = v; });
   defAccessor(proto, "depthWrite",
-    (this Material self) => self._depthState.write,
-    (this Material self, bool v) => { self._depthState.write = v; });
+    (this Material self) => (self._depthState as JsValue).write,
+    (this Material self, bool v) => { (self._depthState as JsValue).write = v; });
   Object.defineProperty(proto, "definesKey", object { get: (this Material self) => computeDefinesKey(self), configurable: true });
   defAccessor(proto, "shader",
-    (this Material self) => { (Debug as JsValue).removed("Material#shader was removed. Use ShaderMaterial instead."); return null; },
-    (this Material self, JsValue _v) => { (Debug as JsValue).removed("Material#shader was removed. Use ShaderMaterial instead."); });
+    (this Material self) => { publicDebug.removed("Material#shader was removed. Use ShaderMaterial instead."); return null; },
+    (this Material self, JsValue _v) => { publicDebug.removed("Material#shader was removed. Use ShaderMaterial instead."); });
   defAccessor(proto, "blend",
     (this Material self) => self._blendState.blend,
     (this Material self, bool v) => {
-      (Debug as JsValue).deprecated("Material#blend is deprecated, use Material.blendState.");
+      publicDebug.deprecated("Material#blend is deprecated, use Material.blendState.");
       self._blendState.blend = v;
     });
 }

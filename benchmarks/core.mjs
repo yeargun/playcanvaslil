@@ -1,6 +1,8 @@
-// Node micro benchmarks for src/core (math, events, tags): upstream release modules (npm playcanvas@2.24.2, build/playcanvas/src)
-// vs playcanvaslil. Each case runs in alternating fresh processes; median ms per batch, both sides warmed.
-//   node benchmarks/core.mjs [--build dist/playcanvaslil.mjs] [--rounds 7] [filter]
+// Node micro benchmarks for src/core (math, events, tags): upstream release modules (npm playcanvas, build/playcanvas/src)
+// vs playcanvaslil. Each case runs in alternating fresh processes, both sides warmed; the row is the minimum ms per
+// batch over the runs (the Mac is shared, so the minimum is the least-disturbed run). Speed is measured on the raw
+// objective's build (dist/playcanvaslil.raw.mjs); pass --build for another objective, and the row records it.
+//   node benchmarks/core.mjs [--build dist/playcanvaslil.raw.mjs] [--rounds 7] [--json] [filter]
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -71,7 +73,7 @@ if (process.env.PCL_BENCH_CHILD) {
   const [side, name, build] = JSON.parse(process.env.PCL_BENCH_CHILD);
   await child(side, name, build);
 } else {
-  const build = opt('--build', 'dist/playcanvaslil.mjs'), rounds = +opt('--rounds', 5);
+  const build = opt('--build', 'dist/playcanvaslil.raw.mjs'), rounds = +opt('--rounds', 5);
   const filter = argv.filter((a, i) => !a.startsWith('--') && !argv[i - 1]?.startsWith('--'));
   const lil = await import(pathToFileURL(resolve(root, build)).href);
   const rows = [];
@@ -84,9 +86,8 @@ if (process.env.PCL_BENCH_CHILD) {
       if (out.status) throw new Error(out.stderr);
       t[side].push(+out.stdout.trim());
     }
-    const med = (a) => a.sort((x, y) => x - y)[a.length >> 1];
-    const u = med(t.upstream), l = med(t.playcanvaslil);
-    rows.push({ case: name, upstreamMs: +u.toFixed(3), playcanvaslilMs: +l.toFixed(3), ratio: +(l / u).toFixed(2) });
+    const u = Math.min(...t.upstream), l = Math.min(...t.playcanvaslil);
+    rows.push({ case: name, build, upstreamMs: +u.toFixed(3), playcanvaslilMs: +l.toFixed(3), ratio: +(l / u).toFixed(2) });
   }
   console.table(rows);
   if (argv.includes('--json')) console.log(JSON.stringify(rows));

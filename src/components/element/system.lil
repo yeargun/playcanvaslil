@@ -1,0 +1,297 @@
+// ElementComponentSystem (upstream framework/components/element/system.js): creates and clones element components.
+// The default materials and the text helpers live in ElementSystemBase (element-base.lil).
+
+import { Color } from "../../core/math/color.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { ElementType } from "../../constants/components/element.lil";
+import { GraphNode } from "../../scene/graph-node.lil";
+import { baseInitComponentData, baseDestroySystem } from "../system.lil";
+import { ElementSystemBase, ImageElementHost } from "./element-base.lil";
+import { ElementComponent } from "./component.lil";
+
+JsValue onAddComponent = (this ElementComponentSystem self, JsValue entity, JsValue component) => {
+  entity.fire("element:add");
+};
+JsValue onBeforeRemove = (this ElementComponentSystem self, JsValue entity, JsValue component) => {
+  (component as ElementComponent).onBeforeRemove();
+};
+
+export class ElementComponentSystem extends ElementSystemBase {
+  init(JsValue app) {
+    super(app);
+    this.id = "element";
+    this.ComponentType = ElementComponent as JsValue;
+
+    this.on("add", onAddComponent, this as JsValue);
+    this.on("beforeremove", onBeforeRemove, this as JsValue);
+  }
+
+  override void destroy() {
+    baseDestroySystem(this);
+    this._defaultTexture.destroy();
+  }
+
+  override void initializeComponentData(JsValue component, JsValue data = undefined, JsValue properties = undefined) {
+    ElementComponent element = component as ElementComponent;
+    element._beingInitialized = true;
+
+    JsValue anchor = data.anchor;
+    if (anchor !== undefined) {
+      if (anchor instanceof Vec4) {
+        element._anchor.copy(anchor as Vec4);
+      } else {
+        element._anchor.set(anchor[0] as float, anchor[1] as float, anchor[2] as float, anchor[3] as float);
+      }
+    }
+    JsValue pivot = data.pivot;
+    if (pivot !== undefined) {
+      if (pivot instanceof Vec2) {
+        element._pivot.copy(pivot as Vec2);
+      } else {
+        element._pivot.set(pivot[0] as float, pivot[1] as float);
+      }
+    }
+
+    bool splitHorAnchors = element.hasSplitAnchorsX();
+    bool splitVerAnchors = element.hasSplitAnchorsY();
+
+    // On an axis where the anchor is a point, the entity's position places the element, so unless margins are given
+    // for that axis, derive them from the position, as setting a new size does. Do it first: applying the margins
+    // given for the other axis, or binding to a screen, places the element on both axes, and would move an entity
+    // that is already under a screen to wherever the default margins put it.
+    Vec4 margin = element._margin;
+    Vec3 position = element.node().getLocalPosition();
+    bool noMargin = data.margin === undefined;
+    if (!splitHorAnchors && noMargin && data.left === undefined && data.right === undefined) {
+      margin.x = position.x - element._calculatedWidth * element._pivot.x;
+      margin.z = -element._calculatedWidth - margin.x;
+    }
+    if (!splitVerAnchors && noMargin && data.bottom === undefined && data.top === undefined) {
+      margin.y = position.y - element._calculatedHeight * element._pivot.y;
+      margin.w = -element._calculatedHeight - margin.y;
+    }
+
+    bool marginChanged = false;
+    JsValue dataMargin = data.margin;
+    if (dataMargin !== undefined) {
+      if (dataMargin instanceof Vec4) {
+        margin.copy(dataMargin as Vec4);
+      } else {
+        margin.set(dataMargin[0] as float, dataMargin[1] as float, dataMargin[2] as float, dataMargin[3] as float);
+      }
+      marginChanged = true;
+    }
+    if (data.left !== undefined) {
+      margin.x = data.left as float;
+      marginChanged = true;
+    }
+    if (data.bottom !== undefined) {
+      margin.y = data.bottom as float;
+      marginChanged = true;
+    }
+    if (data.right !== undefined) {
+      margin.z = data.right as float;
+      marginChanged = true;
+    }
+    if (data.top !== undefined) {
+      margin.w = data.top as float;
+      marginChanged = true;
+    }
+    if (marginChanged) {
+      // force update
+      element.setMargin(margin);
+    }
+
+    bool forceSetAnchor = false;
+    if (data.width !== undefined && !splitHorAnchors) {
+      // force update
+      element.setWidth(data.width as float);
+    } else if (splitHorAnchors) {
+      forceSetAnchor = true;
+    }
+    if (data.height !== undefined && !splitVerAnchors) {
+      // force update
+      element.setHeight(data.height as float);
+    } else if (splitVerAnchors) {
+      forceSetAnchor = true;
+    }
+    if (forceSetAnchor) {
+      element.anchorChanged();
+    }
+
+    if (data.enabled !== undefined) component.enabled = data.enabled;
+    if (data.useInput !== undefined) element.setUseInput(data.useInput.truthy());
+    if (data.fitMode !== undefined) element.setFitMode(data.fitMode);
+
+    JsValue batchGroupId = data.batchGroupId;
+    if (batchGroupId === undefined || batchGroupId === null) {
+      element.setBatchGroupId(-1);
+    } else {
+      element.setBatchGroupId(batchGroupId as int);
+    }
+
+    JsValue layers = data.layers;
+    if (layers.truthy() && layers.isArray()) {
+      element.setLayers(layers.slice(0) as int[]);
+    }
+
+    if (data.type !== undefined) component.type = data.type;
+
+    if (element._type == ElementType.Image) {
+      initImageData(component, data);
+    } else if (element._type == ElementType.Text) {
+      initTextData(component, data);
+    }
+    // OTHERWISE: group
+
+    // find screen; done here, not in the constructor, so that the component is already added to the entity
+    GraphNode? screen = element.findScreen();
+    if (screen != null) {
+      element._updateScreen(screen);
+    }
+
+    // pass an empty properties list as the enabled state is initialized above
+    baseInitComponentData(this, component, data, []);
+
+    element._beingInitialized = false;
+
+    ImageElementHost? image = element._image;
+    if (element._type == ElementType.Image && image != null && image._meshDirty) {
+      image._updateMesh(image.mesh);
+    }
+  }
+
+  override JsValue cloneComponent(JsValue entity, JsValue clone) {
+    JsValue source = entity.element;
+    JsValue data = object {
+      enabled: source.enabled,
+      width: source.width,
+      height: source.height,
+      anchor: source.anchor.clone(),
+      pivot: source.pivot.clone(),
+      margin: source.margin.clone(),
+      alignment: cloneOrSelf(source.alignment),
+      autoWidth: source.autoWidth,
+      autoHeight: source.autoHeight,
+      type: source.type,
+      rect: cloneOrSelf(source.rect),
+      rtlReorder: source.rtlReorder,
+      unicodeConverter: source.unicodeConverter,
+      materialAsset: source.materialAsset,
+      material: source.material,
+      color: cloneOrSelf(source.color),
+      opacity: source.opacity,
+      textureAsset: source.textureAsset,
+      texture: source.texture,
+      spriteAsset: source.spriteAsset,
+      sprite: source.sprite,
+      spriteFrame: source.spriteFrame,
+      pixelsPerUnit: source.pixelsPerUnit,
+      spacing: source.spacing,
+      letterSpacing: source.letterSpacing,
+      lineHeight: source.lineHeight,
+      wrapLines: source.wrapLines,
+      justify: source.justify,
+      layers: source.layers,
+      fontSize: source.fontSize,
+      minFontSize: source.minFontSize,
+      maxFontSize: source.maxFontSize,
+      autoFitWidth: source.autoFitWidth,
+      autoFitHeight: source.autoFitHeight,
+      maxLines: source.maxLines,
+      fontAsset: source.fontAsset,
+      font: source.font,
+      useInput: source.useInput,
+      fitMode: source.fitMode,
+      batchGroupId: source.batchGroupId,
+      mask: source.mask,
+      outlineColor: cloneOrSelf(source.outlineColor),
+      outlineThickness: source.outlineThickness,
+      shadowColor: cloneOrSelf(source.shadowColor),
+      shadowOffset: cloneOrSelf(source.shadowOffset),
+      enableMarkup: source.enableMarkup
+    };
+
+    JsValue key = source.key;
+    if (key !== undefined && key !== null) {
+      data.key = key;
+    } else {
+      data.text = source.text;
+    }
+
+    return this.addComponent(clone, data);
+  }
+}
+export constructor ElementComponentSystem;
+
+
+
+// upstream's `value && value.clone() || value`
+JsValue cloneOrSelf(JsValue value) {
+  if (value.truthy()) {
+    JsValue copy = value.clone();
+    if (copy.truthy()) return copy;
+  }
+  return value;
+}
+
+// A color from data: a Color as is, else an [r, g, b] array.
+JsValue dataColor(JsValue color) {
+  if (color instanceof Color) return color;
+  return new Color(color[0] as float, color[1] as float, color[2] as float);
+}
+
+// The image element's properties, through the component's forwarding accessors (user data, set in upstream order).
+void initImageData(JsValue component, JsValue data) {
+  if (data.rect !== undefined) component.rect = data.rect;
+  if (data.color !== undefined) component.color = dataColor(data.color);
+  if (data.opacity !== undefined) component.opacity = data.opacity;
+  if (data.textureAsset !== undefined) component.textureAsset = data.textureAsset;
+  if (data.texture.truthy()) component.texture = data.texture;
+  if (data.spriteAsset !== undefined) component.spriteAsset = data.spriteAsset;
+  if (data.sprite.truthy()) component.sprite = data.sprite;
+  if (data.spriteFrame !== undefined) component.spriteFrame = data.spriteFrame;
+  if (data.pixelsPerUnit !== undefined && data.pixelsPerUnit !== null) component.pixelsPerUnit = data.pixelsPerUnit;
+  if (data.materialAsset !== undefined) component.materialAsset = data.materialAsset;
+  if (data.material.truthy()) component.material = data.material;
+  if (data.mask !== undefined) component.mask = data.mask;
+}
+
+// The text element's properties, as initImageData.
+void initTextData(JsValue component, JsValue data) {
+  if (data.autoWidth !== undefined) component.autoWidth = data.autoWidth;
+  if (data.autoHeight !== undefined) component.autoHeight = data.autoHeight;
+  if (data.rtlReorder !== undefined) component.rtlReorder = data.rtlReorder;
+  if (data.unicodeConverter !== undefined) component.unicodeConverter = data.unicodeConverter;
+  if (data.text !== null && data.text !== undefined) {
+    component.text = data.text;
+  } else if (data.key !== null && data.key !== undefined) {
+    component.key = data.key;
+  }
+  if (data.color !== undefined) component.color = dataColor(data.color);
+  if (data.opacity !== undefined) component.opacity = data.opacity;
+  if (data.spacing !== undefined) component.spacing = data.spacing;
+  if (data.letterSpacing !== undefined) component.letterSpacing = data.letterSpacing;
+  if (data.fontSize !== undefined) {
+    component.fontSize = data.fontSize;
+    if (!data.lineHeight.truthy()) component.lineHeight = data.fontSize;
+  }
+  if (data.lineHeight !== undefined) component.lineHeight = data.lineHeight;
+  if (data.maxLines !== undefined) component.maxLines = data.maxLines;
+  if (data.wrapLines !== undefined) component.wrapLines = data.wrapLines;
+  if (data.justify !== undefined) component.justify = data.justify;
+  if (data.minFontSize !== undefined) component.minFontSize = data.minFontSize;
+  if (data.maxFontSize !== undefined) component.maxFontSize = data.maxFontSize;
+  if (data.autoFitWidth.truthy()) component.autoFitWidth = data.autoFitWidth;
+  if (data.autoFitHeight.truthy()) component.autoFitHeight = data.autoFitHeight;
+  if (data.fontAsset !== undefined) component.fontAsset = data.fontAsset;
+  if (data.font !== undefined) component.font = data.font;
+  if (data.alignment !== undefined) component.alignment = data.alignment;
+  if (data.outlineColor !== undefined) component.outlineColor = data.outlineColor;
+  if (data.outlineThickness !== undefined) component.outlineThickness = data.outlineThickness;
+  if (data.shadowColor !== undefined) component.shadowColor = data.shadowColor;
+  if (data.shadowOffset !== undefined) component.shadowOffset = data.shadowOffset;
+  if (data.enableMarkup !== undefined) component.enableMarkup = data.enableMarkup;
+}

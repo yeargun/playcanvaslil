@@ -1,0 +1,201 @@
+// The public ScriptComponentSystem (upstream framework/components/script/system.js).
+//
+// Script components are kept in two `SortedLoopArray`s ordered by `_executionOrder` (every component, and the enabled
+// ones on enabled entities), safe to change while a frame loops through them. Upstream's ScriptRegistry loops
+// `_components` itself to create the scripts that were awaiting their class, so it keeps its name and shape. Each
+// app phase calls its component method through a `match` on `Phase`, not `component[name](dt)`, and the app's
+// phase listeners are module functions with the system as receiver.
+
+import { Object } from "../../host.lil";
+import { SortedLoopArray } from "../../core/sorted-loop-array.lil";
+import { ComponentSystem, baseDestroySystem } from "../system.lil";
+import { ScriptComponent, ScriptEntry, ScriptHost } from "./component.lil";
+
+extern class ScriptSystemEntityHost {
+  bool enabled;
+  ScriptComponent script;
+}
+
+// The component methods the system calls each app phase.
+enum Phase: int { InitializeAttributes = 0, Initialize = 1, PostInitialize = 2, Update = 3, PostUpdate = 4 }
+
+void runPhase(SortedLoopArray components, Phase phase, float dt) {
+  for (components.loopIndex = 0; components.loopIndex < components.length; components.loopIndex++) {
+    ScriptComponent component = components.items[components.loopIndex] as ScriptComponent;
+    match (phase) {
+      Phase.InitializeAttributes => component._onInitializeAttributes(),
+      Phase.Initialize => component._onInitialize(),
+      Phase.PostInitialize => component._onPostInitialize(),
+      Phase.Update => component._onUpdate(dt),
+      Phase.PostUpdate => component._onPostUpdate(dt)
+    };
+  }
+}
+
+// Ever-increasing execution order of new script components. Not the position in the components array: removing a
+// component would renumber every later one. Renumbered from 0 before it would overflow.
+int executionOrderCounter = 0;
+const int maxExecutionOrder = 2147483647;
+
+JsValue onAppInitialize = (this ScriptComponentSystem self) => {
+  self.preloading = false;
+  // attributes of every component, then initialize on the enabled ones
+  runPhase(self._components, Phase.InitializeAttributes, 0.0);
+  runPhase(self._enabledComponents, Phase.Initialize, 0.0);
+};
+
+JsValue onAppPostInitialize = (this ScriptComponentSystem self) => {
+  runPhase(self._enabledComponents, Phase.PostInitialize, 0.0);
+};
+
+JsValue onAppUpdate = (this ScriptComponentSystem self, float dt) => {
+  runPhase(self._enabledComponents, Phase.Update, dt);
+};
+
+JsValue onAppPostUpdate = (this ScriptComponentSystem self, float dt) => {
+  runPhase(self._enabledComponents, Phase.PostUpdate, dt);
+};
+
+JsValue onSystemBeforeRemove = (this ScriptComponentSystem self, JsValue entity, JsValue component) => {
+  if (self._components.items.indexOf(component) >= 0) (component as ScriptComponent).onBeforeRemove();
+  self._removeComponentFromEnabled(component);
+  self._components.remove(component);
+};
+
+bool hasOwn(JsValue data, string name) {
+  return data.hasOwnProperty(name) as bool;
+}
+
+// The clone data of one script: its enabled state and attributes (the component's attribute data, then the
+// instance's own attribute values on top).
+JsValue cloneScriptData(ScriptComponent source, ScriptHost script, string scriptName) {
+  JsValue attributes = object {};
+  // a copy: the map holds the source component's own attribute data
+  JsValue? stored = source._attributeDataMap.get(scriptName);
+  if (stored != null) Object.assign(attributes, stored);
+  JsValue own = script.__attributes;
+  for (string key in own) attributes[key] = own[key];
+  return object { enabled: script._enabled, attributes: attributes };
+}
+
+export class ScriptComponentSystem extends ComponentSystem {
+  // Every script component, and the enabled ones (whose entities are enabled too), by execution order.
+  SortedLoopArray _components = new SortedLoopArray(object { sortBy: "_executionOrder" });
+  SortedLoopArray _enabledComponents = new SortedLoopArray(object { sortBy: "_executionOrder" });
+  // True while scripts are being preloaded (written by the scene and hierarchy loaders).
+  bool preloading = true;
+
+  init(JsValue app) {
+    super(app);
+    this.id = "script";
+    this.ComponentType = ScriptComponent as JsValue;
+    // 'order' goes with 'scripts' in initializeComponentData, it is not a component property
+    this.extraDataProperties = ["order"];
+
+    JsValue self = this as JsValue;
+    this.on("beforeremove", onSystemBeforeRemove, self);
+    JsValue systems = this.app.systems;
+    systems.on("initialize", onAppInitialize, self);
+    systems.on("postInitialize", onAppPostInitialize, self);
+    systems.on("update", onAppUpdate, self);
+    systems.on("postUpdate", onAppPostUpdate, self);
+  }
+
+  override void initializeComponentData(JsValue component, JsValue data = undefined, JsValue properties = undefined) {
+    ScriptComponent script = component as ScriptComponent;
+    // new components run last: append them with the next execution order
+    script._executionOrder = executionOrderCounter;
+    executionOrderCounter++;
+    this._components.append(component);
+    if (executionOrderCounter >= maxExecutionOrder) this._resetExecutionOrder();
+
+    component.enabled = if (hasOwn(data, "enabled")) { data.enabled.truthy() } else { true };
+    // its execution order is above every other's, so appending keeps the enabled list sorted
+    if (script._enabled && (script.entity as ScriptSystemEntityHost).enabled) this._enabledComponents.append(component);
+
+    if (hasOwn(data, "order") && hasOwn(data, "scripts")) {
+      JsValue scripts = data.scripts;
+      script._scriptsData = scripts;
+      JsValue order = data.order;
+      for (int i = 0; i < (order["length"] as int); i++) {
+        JsValue name = order[i];
+        JsValue options = scripts[name];
+        script.create(name, object {
+          enabled: options.enabled,
+          attributes: options.attributes,
+          preloading: this.preloading
+        });
+      }
+    }
+  }
+
+  override JsValue cloneComponent(JsValue entity, JsValue clone) {
+    ScriptComponent source = (entity as ScriptSystemEntityHost).script;
+    string[] order = [];
+    JsValue scripts = object {};
+
+    ScriptHost[] instances = source._scripts;
+    for (int i = 0; i < instances.length; i++) {
+      ScriptHost script = instances[i];
+      string scriptName = string(script.__scriptType.__name);
+      order.push(scriptName);
+      scripts[scriptName] = cloneScriptData(source, script, scriptName);
+    }
+
+    // Scripts still awaiting their class have no instance: restore them from their declaration, directly after the
+    // script they were declared after (where ScriptRegistry#add creates them on the source). initializeComponentData
+    // needs their `scripts` entry for every name in `order`.
+    string? previousName = null;
+    string[] declared = source._declarationOrder;
+    for (int i = 0; i < declared.length; i++) {
+      string scriptName = declared[i];
+      ScriptEntry? entry = source._scriptsIndex[scriptName];
+      if (entry != null && entry.awaiting) {
+        int ind = if (previousName == null) { 0 } else { order.indexOf(previousName) + 1 };
+        (order as JsValue).splice(ind, 0, scriptName);
+        previousName = scriptName;
+        scripts[scriptName] = object {
+          enabled: entry.enabled,
+          attributes: Object.assign(object {}, entry.attributes)
+        };
+      } else if (entry != null && entry.instance != null) {
+        previousName = scriptName;
+      }
+    }
+
+    return this.addComponent(clone, object {
+      enabled: source._enabled,
+      order: order,
+      scripts: scripts
+    });
+  }
+
+  void _resetExecutionOrder() {
+    executionOrderCounter = 0;
+    SortedLoopArray components = this._components;
+    for (int i = 0; i < components.length; i++) {
+      (components.items[i] as ScriptComponent)._executionOrder = executionOrderCounter;
+      executionOrderCounter++;
+    }
+  }
+
+  // Inserts the component into the enabled list at its execution order.
+  void _addComponentToEnabled(JsValue component) {
+    this._enabledComponents.insert(component);
+  }
+
+  void _removeComponentFromEnabled(JsValue component) {
+    this._enabledComponents.remove(component);
+  }
+
+  override void destroy() {
+    baseDestroySystem(this);
+    JsValue self = this as JsValue;
+    JsValue systems = this.app.systems;
+    systems.off("initialize", onAppInitialize, self);
+    systems.off("postInitialize", onAppPostInitialize, self);
+    systems.off("update", onAppUpdate, self);
+    systems.off("postUpdate", onAppPostUpdate, self);
+  }
+}
+export constructor ScriptComponentSystem;

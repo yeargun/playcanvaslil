@@ -84,8 +84,10 @@ for (const file of files) {
         entry.evidence = `generated into src/shaderlib/chunks/${rel.split('/')[2]}/collections.lil; ${differential} (names, order, code)`;
     }
     const kept = previous[rel];
+    // a status recorded with more evidence (verified over converted) is never downgraded by the table
+    const rank = { todo: 0, converted: 1, verified: 2 };
     if (ported[rel]) [entry.status, entry.evidence] = ported[rel];
-    else if (kept && kept.status !== 'todo') Object.assign(entry, { status: kept.status, evidence: kept.evidence });
+    if (kept && rank[kept.status] > rank[entry.status]) Object.assign(entry, { status: kept.status, evidence: kept.evidence });
     out[rel] = entry;
 }
 
