@@ -1,0 +1,10 @@
+// Upstream classes the button needs from lanes that have not converted them yet (scene's GraphNode).
+// Resolved lazily through the shared `loadUpstream` bridge; replace with a native import when scene lands.
+
+import { loadUpstream } from "../upstream.lil";
+
+JsValue _GraphNode = null;
+export JsValue upstreamGraphNode() {
+  if (_GraphNode === null) _GraphNode = loadUpstream("./scene/graph-node.js", "GraphNode");
+  return _GraphNode;
+}
