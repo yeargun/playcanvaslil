@@ -416,6 +416,9 @@ console.log(m.hits); // 0: expected 0.5
 
 ## Integrator notes
 
+- **Round 5 (integrator), merged `72ffb3d`.** `anim-controller.lil` now imports `anim-state.lil` before
+  `anim-node.lil` (same rule as your barrel): the components bridge reaches `AnimController` before the framework
+  barrel, and the old order evaluated the blend-tree subclasses before `AnimBlendTree` (TDZ at load).
 - **29 Nov, round 4.** Merge fix on `main` in `src/framework/i18n/utils.lil`: the `extern class NumberHost` /
   `extern NumberHost Number` pair conflicted with other lanes' `extern JsValue Number` (one contract per global).
   `Number.isInteger(n)` is now the native `isInteger(n)` (`n % 1.0 == 0.0`, false for NaN and ±Infinity, as

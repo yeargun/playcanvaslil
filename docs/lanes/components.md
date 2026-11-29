@@ -480,6 +480,13 @@ Stable once slice A lands. Everything here is also reachable as upstream's JS su
 
 ## Integrator notes
 
+- **Round 5 (integrator), merged `dcaf40a`.** Resolved `anim/upstream-anim.lil` and `camera/upstream-camera.lil`
+  to native classes where main has them: `AnimEvaluator`, `AnimStateGraph`, `AnimController` (framework lane),
+  `Camera` (scene), `ShaderPass` (shaderlib); `DefaultAnimBinder` and `Entity` still go through `loadUpstream`.
+  **Held upstream** (`test/redirect-hold.json`): the four scrollbar/scroll-view component+system files. Redirected
+  together in the merged package they fail 29 tests (`scrollbar/component.test.mjs` 15: `handleEntity` reads back
+  null, track sizes 0; `scroll-view/component.test.mjs` 14). Reproduce: `node scripts/test-upstream.mjs --no-hold
+  scrollbar scroll-view` on `main`. Remove the entries from the hold file when they pass.
 - **29 Nov, round 4: merged `35af40a`.** Integration fix on `main`: `system.lil` and `audio-listener/system.lil`
   called `upstreamDebug()` (the upstream `Debug` loaded through `createRequire`). With the new test entry
   (`docs/lanes/README.md`, "Internal names") upstream tests get the native `Debug`, so the test clearing

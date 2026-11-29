@@ -406,6 +406,11 @@ Found in round 3 (GraphNode):
 
 ## Integrator notes
 
+- **Round 5 (integrator), merged `4428cd3`.** `src/scene/upstream.lil` conflict resolved: `DepthState`,
+  `BlendState`, `RenderTarget`, `DebugGraphics`, `DeviceCache`, `VertexFormat` are native graphics classes and
+  `ShaderUtils` is shaderlib's native one; `RenderPassShaderQuad` and the grab passes stay upstream externals.
+  Your `src/playcanvaslil.lil` edit was dropped: that file is generated (`node scripts/lane-entry.mjs`); edit only
+  `src/scene/index.lil`.
 - **29 Nov, round 4.** Size attribution (`reports/size-groups.json`, increment over core/math, 24 public
   names): ours +54,170 / 16,683 / 14,001 vs best original +38,455 / 11,205 / 9,685 (ratio 1.409 / 1.489 / 1.446): the second worst row of the package. Fix it before converting more:
   `node scripts/size-groups.mjs lane-scene` rebuilds the row; look for accessor installs, statics kept alive and

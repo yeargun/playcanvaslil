@@ -3,6 +3,7 @@
 // until the framework lane converts them.
 import { loadUpstream } from "../upstream.lil";
 import { AnimBinder } from "../../framework/anim/binder/anim-binder.lil";
+import { AnimController } from "../../framework/anim/controller/anim-controller.lil";
 import { AnimTransition } from "../../framework/anim/controller/anim-transition.lil";
 import { AnimTarget } from "../../framework/anim/evaluator/anim-target.lil";
 import { AnimTrack } from "../../framework/anim/evaluator/anim-track.lil";
@@ -24,13 +25,7 @@ export JsValue upstreamDefaultAnimBinder() {
   return _DefaultAnimBinder;
 }
 
-JsValue _AnimController = null;
-export JsValue upstreamAnimController() {
-  if (_AnimController === null) {
-    _AnimController = loadUpstream("./framework/anim/controller/anim-controller.js", "AnimController");
-  }
-  return _AnimController;
-}
+export JsValue upstreamAnimController() { return AnimController as JsValue; }
 
 JsValue _Entity = null;
 export JsValue upstreamEntity() {

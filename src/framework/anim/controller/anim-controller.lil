@@ -12,8 +12,10 @@ import {
 import { AnimClip, setClipTime, setClipSpeed } from "../evaluator/anim-clip.lil";
 import { AnimEvaluator } from "../evaluator/anim-evaluator.lil";
 import { AnimTrack } from "../evaluator/anim-track.lil";
-import { AnimNode, AnimBlendTree, nodeSpeed, nodeTrack } from "./anim-node.lil";
+// anim-state.lil before anim-node.lil: the two import each other, and the blend-tree subclasses anim-state pulls in
+// need anim-node evaluated first (same rule as src/framework/index.lil).
 import { AnimState, timelineDuration, isPlayable, isLeaf, normalizedWeight } from "./anim-state.lil";
+import { AnimNode, AnimBlendTree, nodeSpeed, nodeTrack } from "./anim-node.lil";
 import { AnimTransition, AnimTransitionCondition, hasExitTime } from "./anim-transition.lil";
 
 // The START and END states play no animation, so they have no timeline to measure the exit time of a
