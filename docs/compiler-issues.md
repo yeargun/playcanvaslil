@@ -150,3 +150,7 @@ key, as JavaScript's own NamedEvaluation does for class members.
     Workaround for the lane: no virtual override reached from the base constructor (e.g. the base constructor
     calls a module function that matches on a node-kind field, or SoundInstance3d builds its panner after
     `super()` returns).
+
+    Round 5: worked around on `main` to merge extras (`SoundInstance` builds the 3D graph from a constructor flag; no
+    virtual override reached from the base constructor). The compiler issue stands: any sealed hierarchy with an
+    override can hit it in the merged package.

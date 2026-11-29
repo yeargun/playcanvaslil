@@ -1,0 +1,85 @@
+// Port of src/platform/graphics/webgl/webgl-dynamic-buffers.js (playcanvas v2.24.3).
+import { defAccessor } from "../../host.lil";
+import { DynamicBufferAllocation, DynamicBuffers } from "../dynamic-buffers.lil";
+import { WebglDynamicBuffer } from "./webgl-dynamic-buffer.lil";
+
+// A per-size pool of whole buffers instead of the base bump allocator, so the base buffer size and
+// alignment are unused.
+export class WebglDynamicBuffers extends DynamicBuffers {
+  // byte size -> free buffers of that size
+  Map<int, WebglDynamicBuffer[]>? free = new Map<int, WebglDynamicBuffer[]>();
+  WebglDynamicBuffer[]? used = null;
+
+  init(JsValue device) {
+    super(device, 0, 0);
+    WebglDynamicBuffer[] used = [];
+    this.used = used;
+  }
+
+  override void destroy() {
+    JsValue device = this.device;
+    WebglDynamicBuffer[]? used = this.used;
+    if (used != null) {
+      for (WebglDynamicBuffer buffer of used) buffer.destroy(device);
+    }
+    Map<int, WebglDynamicBuffer[]>? free = this.free;
+    if (free != null) {
+      for (int size, WebglDynamicBuffer[] buffers of free) {
+        for (WebglDynamicBuffer buffer of buffers) buffer.destroy(device);
+      }
+    }
+    this.used = null;
+    this.free = null;
+  }
+
+  override void alloc(DynamicBufferAllocation allocation, int size) {
+    // reuse a free buffer of matching size, or create one
+    Map<int, WebglDynamicBuffer[]>? free = this.free;
+    WebglDynamicBuffer[]? pool = if (free == null) { null } else { free.get(size) };
+    WebglDynamicBuffer? reused = if (pool != null && pool.length > 0) { pool.pop() } else { null };
+    WebglDynamicBuffer buffer = reused ?? new WebglDynamicBuffer(this.device, size);
+    WebglDynamicBuffer[]? used = this.used;
+    if (used != null) used.push(buffer);
+
+    // a whole buffer per allocation: the offset is always zero
+    allocation.gpuBuffer = buffer;
+    allocation.offset = 0;
+    allocation.storageBuffer = buffer;
+    allocation.storageOffset = 0;
+  }
+
+  void onFrameEnd() {
+    WebglDynamicBuffer[]? used = this.used;
+    Map<int, WebglDynamicBuffer[]>? free = this.free;
+    if (used == null || free == null) return;
+    for (int i = 0; i < used.length; i++) {
+      WebglDynamicBuffer buffer = used[i];
+      WebglDynamicBuffer[] pool = free.get(buffer.size) ?? [];
+      if (!free.has(buffer.size)) {
+        free.set(buffer.size, pool);
+      }
+      pool.push(buffer);
+    }
+    used.length = 0;
+  }
+
+  void loseContext() {
+    this.onFrameEnd();
+    Map<int, WebglDynamicBuffer[]>? free = this.free;
+    if (free == null) return;
+    for (int size, WebglDynamicBuffer[] buffers of free) {
+      for (WebglDynamicBuffer buffer of buffers) buffer.loseContext();
+    }
+  }
+}
+export constructor WebglDynamicBuffers;
+
+defAccessor((WebglDynamicBuffers as JsValue).prototype, "bufferCount", (this WebglDynamicBuffers self) => {
+  WebglDynamicBuffer[]? used = self.used;
+  int count = if (used == null) { 0 } else { used.length };
+  Map<int, WebglDynamicBuffer[]>? free = self.free;
+  if (free != null) {
+    for (int size, WebglDynamicBuffer[] buffers of free) count += buffers.length;
+  }
+  return count;
+});

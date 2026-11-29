@@ -19,26 +19,29 @@ The repository download contains the checked build of this checkout. npm publica
 ## Full-engine port: status
 
 playcanvaslil is becoming the complete PlayCanvas engine (`playcanvas@2.24.3`) in LilScript. **Converted so far:
-17 / 1,391 upstream files (242,659 / 9,697,694 bytes)**: `core/math` (Vec2/3/4, Quat, Mat3/4, Color, Curve,
-CurveSet, math, FloatPacking, Kernel), `EventHandler`/`EventHandle` and `Tags`, plus 861 public scalar constants
-from every `constants.js` as int/flag enums; see [PORT_STATUS.md](PORT_STATUS.md). Seven lanes convert the other
-subsystems in parallel ([docs/lanes/README.md](docs/lanes/README.md)). It is not the complete engine.
+317 / 1,391 upstream files (2,544,819 / 9,697,694 bytes; 17 verified, 300 converted)**: core (math, shapes, events,
+tags, utilities), every scalar constant as int/flag enums, and slices of graphics, shader-lib and materials, scene,
+components, framework (anim, i18n, assets), input/sound/net and the WebGPU/gsplat/XR lane; see
+[PORT_STATUS.md](PORT_STATUS.md). Seven lanes convert the subsystems in parallel
+([docs/lanes/README.md](docs/lanes/README.md)). Unconverted upstream modules are still external imports. It is not
+the complete engine.
 
 Upstream tests (unchanged, `npm test`): 312 files, 4,818 tests; upstream 2.24.3 passes 4,774 with 44 pending, and
-playcanvaslil with its converted files redirected gives the same list. Differential tests (`npm run
+playcanvaslil's test entry with 267 converted files redirected gives the same list (4 more are held upstream in
+[test/redirect-hold.json](test/redirect-hold.json) until their lane fixes them). Differential tests (`npm run
 test:differential`): about 1.5 million bit-exact checks, 0 differences.
 
-**Size of what is converted (a loss today).** The 876 names `dist/playcanvaslil.mjs` exports, against the same
+**Size of what is converted (a loss today).** The 981 names the package exported in round 3, against the same
 names tree-shaken from upstream sources by each original lane
 ([reports/original-lanes-converted.json](reports/original-lanes-converted.json)):
 
 | | raw | gzip -9 | Brotli 11 |
 | --- | ---: | ---: | ---: |
-| playcanvaslil (LilScript, effort 16) | 66,846 | 21,869 | 17,734 |
-| best original (esbuild + Terser) | 64,325 | 20,853 | 16,996 |
+| playcanvaslil (LilScript, effort 16) | 161,907 | 52,882 | 44,379 |
+| best original (Vite / Vite / Terser) | 150,994 | 48,603 | 41,204 |
 
-Causes being worked on: descriptor-installed statics and accessors, the `.name` repair pass and the `clone()`
-sequence ([docs/compiler-issues.md](docs/compiler-issues.md) 2, 7, 8).
+Causes being worked on: descriptor-installed statics and accessors, compound assignments on fields and the
+`.name` repair pass ([docs/compiler-issues.md](docs/compiler-issues.md) 7, 8, 17, 19).
 
 Original `playcanvas` 2.24.3 builds the complete engine has to beat (`npm run build:original`,
 [reports/original-lanes.json](reports/original-lanes.json)):

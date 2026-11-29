@@ -1,12 +1,13 @@
 // Upstream graphics classes the post-effect queue uses (platform/graphics, another lane's files). Resolved once
 // through the lane bridge; replace with native imports when that lane converts them.
 import { loadUpstream } from "../upstream.lil";
+import { DebugGraphics } from "../../graphics/debug-graphics.lil";
+import { RenderTarget } from "../../graphics/render-target.lil";
+import { Camera } from "../../scene/camera.lil";
+import { ShaderPass } from "../../shaderlib/shader-pass.lil";
 
-JsValue _RenderTarget = null;
-export JsValue upstreamRenderTarget() {
-  if (_RenderTarget === null) _RenderTarget = loadUpstream("./platform/graphics/render-target.js", "RenderTarget");
-  return _RenderTarget;
-}
+// RenderTarget and DebugGraphics are native on main (round 4 integration).
+export JsValue upstreamRenderTarget() { return RenderTarget as JsValue; }
 
 JsValue _Texture = null;
 export JsValue upstreamTexture() {
@@ -14,21 +15,8 @@ export JsValue upstreamTexture() {
   return _Texture;
 }
 
-JsValue _DebugGraphics = null;
-export JsValue upstreamDebugGraphics() {
-  if (_DebugGraphics === null) _DebugGraphics = loadUpstream("./platform/graphics/debug-graphics.js", "DebugGraphics");
-  return _DebugGraphics;
-}
+export JsValue upstreamDebugGraphics() { return DebugGraphics as JsValue; }
 
-// Scene classes the camera component wraps (scene lane, still upstream).
-JsValue _Camera = null;
-export JsValue upstreamCamera() {
-  if (_Camera === null) _Camera = loadUpstream("./scene/camera.js", "Camera");
-  return _Camera;
-}
-
-JsValue _ShaderPass = null;
-export JsValue upstreamShaderPass() {
-  if (_ShaderPass === null) _ShaderPass = loadUpstream("./scene/shader-pass.js", "ShaderPass");
-  return _ShaderPass;
-}
+// Scene classes the camera component wraps: native on main.
+export JsValue upstreamCamera() { return Camera as JsValue; }
+export JsValue upstreamShaderPass() { return ShaderPass as JsValue; }

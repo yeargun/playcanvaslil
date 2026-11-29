@@ -1,0 +1,196 @@
+// Port of src/framework/xr/xr-light-estimation.js (playcanvas v2.24.3).
+// The light probe and estimate are WebXR objects (typed extern views); the estimate is kept as typed state:
+// intensity, color, rotation and the 27 L2 spherical harmonics coefficients (flat, as upstream).
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { Color } from "../../core/math/color.lil";
+import { Mat4 } from "../../core/math/mat4.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Error, defAccessor } from "../../host.lil";
+import { XRTYPE_AR } from "../../constants/xr.lil";
+
+// DOMPointReadOnly.
+extern class XrLightPoint {
+  float x;
+  float y;
+  float z;
+}
+
+// XRLightEstimate.
+extern class XrLightEstimate {
+  XrLightPoint primaryLightIntensity;
+  XrLightPoint primaryLightDirection;
+  Float32Array sphericalHarmonicsCoefficients;
+}
+
+// XRFrame, as far as light estimation reads it.
+extern class XrLightFrame {
+  XrLightEstimate? getLightEstimate(JsValue lightProbe);
+}
+
+// XRSession, as far as light estimation reads it. `requestLightProbe` answers a host promise.
+extern class XrLightSession {
+  JsValue requestLightProbe;
+}
+
+// Upstream's XrManager (an EventHandler), as far as light estimation reads it.
+extern class XrLightManager {
+  XrLightSession? session;
+  string? type;
+  bool active;
+  JsValue on(string name, JsValue callback, JsValue scope);
+}
+
+Vec3 origin = new Vec3();
+Vec3 direction = new Vec3();
+Mat4 lookAt = new Mat4();
+Mat4 lookDown = new Mat4();
+Vec3 up = new Vec3(0.0, 1.0, 0.0);
+Vec3 right = new Vec3(1.0, 0.0, 0.0);
+
+// Math.max of two numbers: NaN if either is NaN.
+float maxOf(float a, float b) {
+  if (a != a) return a;
+  if (b != b) return b;
+  return if (a > b) { a } else { b };
+}
+
+export class XrLightEstimation extends EventHandler {
+  XrLightManager _manager;
+  bool _supported = false;
+  bool _available = false;
+  bool _lightProbeRequested = false;
+  JsValue _lightProbe = null;
+  float _intensity = 0.0;
+  Quat _rotation = new Quat();
+  Color _color = new Color();
+  Float32Array _sphericalHarmonics = new Float32Array(27);
+
+  init(XrLightManager manager) {
+    super();
+    this._manager = manager;
+    manager.on("start", () => this._onSessionStart(), this);
+    manager.on("end", () => this._onSessionEnd(), this);
+  }
+
+  void _onSessionStart() {
+    XrLightSession? session = this._manager.session;
+    if (session == null || !session.requestLightProbe.truthy()) return;
+    this._supported = true;
+  }
+
+  void _onSessionEnd() {
+    this._supported = false;
+    this._available = false;
+    this._lightProbeRequested = false;
+    this._lightProbe = null;
+  }
+
+  void start() {
+    JsValue err = undefined;
+    XrLightSession? session = this._manager.session;
+
+    if (session == null) {
+      err = new Error("XR session is not running");
+    }
+
+    if (!err.truthy() && this._manager.type != XRTYPE_AR) {
+      err = new Error("XR session type is not AR");
+    }
+
+    if (!err.truthy() && !this._supported) {
+      err = new Error("light-estimation is not supported");
+    }
+
+    // upstream's precedence: a pending request reports itself over any earlier error
+    if ((!err.truthy() && this._lightProbe.truthy()) || this._lightProbeRequested) {
+      err = new Error("light estimation is already requested");
+    }
+
+    if (err.truthy() || session == null) {
+      emit(this, "error", err);
+      return;
+    }
+
+    this._lightProbeRequested = true;
+
+    (session as JsValue).requestLightProbe().then((JsValue lightProbe) => {
+      bool wasRequested = this._lightProbeRequested;
+      this._lightProbeRequested = false;
+
+      if (this._manager.active) {
+        if (wasRequested) {
+          this._lightProbe = lightProbe;
+        }
+      } else {
+        emit(this, "error", new Error("XR session is not active"));
+      }
+    }).catch((JsValue ex) => {
+      this._lightProbeRequested = false;
+      emit(this, "error", ex);
+    });
+  }
+
+  void end() {
+    this._lightProbeRequested = false;
+    this._lightProbe = null;
+    this._available = false;
+  }
+
+  void update(XrLightFrame frame) {
+    if (!this._lightProbe.truthy()) return;
+
+    XrLightEstimate? lightEstimate = frame.getLightEstimate(this._lightProbe);
+    if (lightEstimate == null) return;
+
+    if (!this._available) {
+      this._available = true;
+      emit(this, "available");
+    }
+
+    // intensity
+    XrLightPoint pli = lightEstimate.primaryLightIntensity;
+    float intensity = maxOf(1.0, maxOf(pli.x, maxOf(pli.y, pli.z)));
+    this._intensity = intensity;
+
+    // color
+    float scale = 1.0 / intensity;
+    this._color.set(pli.x * scale, pli.y * scale, pli.z * scale);
+
+    // rotation: a directional light looks down its -y axis
+    XrLightPoint dir = lightEstimate.primaryLightDirection;
+    origin.set(0.0, 0.0, 0.0);
+    direction.set(dir.x, dir.y, dir.z);
+    lookAt.setLookAt(direction, origin, up);
+    lookDown.setFromAxisAngle(right, 90.0);
+    lookAt.mul(lookDown);
+    this._rotation.setFromMat4(lookAt);
+
+    // spherical harmonics
+    this._sphericalHarmonics.set(lightEstimate.sphericalHarmonicsCoefficients);
+  }
+}
+export constructor XrLightEstimation;
+
+JsValue lightCtor = XrLightEstimation as JsValue;
+lightCtor.EVENT_AVAILABLE = "available";
+lightCtor.EVENT_ERROR = "error";
+JsValue lightProto = lightCtor.prototype;
+defAccessor(lightProto, "supported", (this XrLightEstimation self) => self._supported);
+defAccessor(lightProto, "available", (this XrLightEstimation self) => self._available);
+defAccessor(lightProto, "intensity", (this XrLightEstimation self) => {
+  float? intensity = if (self._available) { self._intensity } else { null };
+  return intensity;
+});
+defAccessor(lightProto, "color", (this XrLightEstimation self) => {
+  Color? color = if (self._available) { self._color } else { null };
+  return color;
+});
+defAccessor(lightProto, "rotation", (this XrLightEstimation self) => {
+  Quat? rotation = if (self._available) { self._rotation } else { null };
+  return rotation;
+});
+defAccessor(lightProto, "sphericalHarmonics", (this XrLightEstimation self) => {
+  Float32Array? sphericalHarmonics = if (self._available) { self._sphericalHarmonics } else { null };
+  return sphericalHarmonics;
+});

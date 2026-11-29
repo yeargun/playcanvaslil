@@ -1,0 +1,108 @@
+// Port of src/framework/xr/xr-mesh-detection.js (playcanvas v2.24.3).
+// Meshes are indexed by their XRMesh (a WebXR object, so the index stays a Map keyed by it). `_list` holds them in
+// the index's insertion order, so the removal passes walk the array instead of iterating the Map.
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { platform } from "../../core/platform.lil";
+import { globalThis, defAccessor } from "../../host.lil";
+import { XrMesh, XrMeshOwner, XrMeshSource, XrMeshFrame } from "./xr-mesh.lil";
+
+// The WebXR edge: the part of XRSession mesh detection reads (XRFrame is xr-mesh.lil's XrMeshFrame).
+extern class XrMeshSession {
+  JsValue enabledFeatures;
+}
+
+// The upstream XrManager.
+extern class XrMeshDetectionManager {
+  XrMeshSession session;
+  void on(string name, func()->void callback, JsValue scope);
+}
+
+export class XrMeshDetection extends EventHandler {
+  XrMeshDetectionManager _manager;
+  bool _supported = platform.browser.truthy() && globalThis.window.XRMesh.truthy();
+  bool _available = false;
+  Map<JsValue, XrMesh> _index = new Map();
+  XrMesh[] _list = [];
+
+  init(XrMeshDetectionManager manager) {
+    super();
+    this._manager = manager;
+    if (this._supported) {
+      manager.on("start", () => onSessionStart(this), this as JsValue);
+      manager.on("end", () => onSessionEnd(this), this as JsValue);
+    }
+  }
+
+  void update(XrMeshFrame frame) {
+    if (!this._available) {
+      if (!this._manager.session.enabledFeatures.truthy() && frame.detectedMeshes.size.truthy()) {
+        this._available = true;
+        emit(this, "available");
+      } else {
+        return;
+      }
+    }
+
+    // add new meshes and update the indexed ones
+    for (JsValue xrMesh of frame.detectedMeshes) {
+      XrMesh? indexed = this._index.get(xrMesh);
+      if (indexed != null) {
+        indexed.update(frame);
+      } else {
+        XrMesh mesh = new XrMesh(this as JsValue as XrMeshOwner, xrMesh as XrMeshSource);
+        this._index.set(xrMesh, mesh);
+        this._list.push(mesh);
+        mesh.update(frame);
+        emit(this, "add", mesh as JsValue);
+      }
+    }
+
+    // remove meshes that are no longer detected
+    int i = 0;
+    while (i < this._list.length) {
+      XrMesh mesh = this._list[i];
+      if (frame.detectedMeshes.has(mesh._xrMesh as JsValue).truthy()) {
+        i++;
+      } else {
+        removeMesh(this, mesh);
+      }
+    }
+  }
+}
+export constructor XrMeshDetection;
+
+void removeMesh(XrMeshDetection detection, XrMesh mesh) {
+  detection._index.delete(mesh._xrMesh as JsValue);
+  detection._list.splice(detection._list.indexOf(mesh), 1);
+  mesh.destroy();
+  emit(detection, "remove", mesh as JsValue);
+}
+
+void onSessionStart(XrMeshDetection detection) {
+  JsValue features = detection._manager.session.enabledFeatures;
+  if (features.truthy() && features.indexOf("mesh-detection") !== -1) {
+    detection._available = true;
+    emit(detection, "available");
+  }
+}
+
+void onSessionEnd(XrMeshDetection detection) {
+  if (!detection._available) return;
+  detection._available = false;
+
+  while (detection._list.length > 0) {
+    removeMesh(detection, detection._list[0]);
+  }
+
+  emit(detection, "unavailable");
+}
+
+(XrMeshDetection as JsValue).EVENT_AVAILABLE = "available";
+(XrMeshDetection as JsValue).EVENT_UNAVAILABLE = "unavailable";
+(XrMeshDetection as JsValue).EVENT_ADD = "add";
+(XrMeshDetection as JsValue).EVENT_REMOVE = "remove";
+
+JsValue detectionProto = (XrMeshDetection as JsValue).prototype;
+defAccessor(detectionProto, "supported", (this XrMeshDetection self) => self._supported);
+defAccessor(detectionProto, "available", (this XrMeshDetection self) => self._available);
+defAccessor(detectionProto, "meshes", (this XrMeshDetection self) => self._list);

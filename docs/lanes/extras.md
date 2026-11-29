@@ -252,15 +252,17 @@ Until a native form lands, other lanes import the upstream module paths as they 
 (`import {A} from "./a.lil"; export {A}; export constructor A;`), and `src/extras/index.lil` re-exports the groups.
 A class is published with `export constructor C;` in its own module and again in every barrel.
 
-**Upstream code this lane does not own** comes from the one upstream copy, never an embedded one:
-- Classes to extend or construct (`EventHandler`, `Vec3`, `Mat4`, `URI`, ...): `extern class` in
-  `src/extras/host/core.lil`, put on `globalThis.__pcUpstream` by `src/extras/host/upstream-bridge.js`, and mapped by
-  `[host.javascript]` in `scripts/lanes/extras/dev.toml` (compiler issue C1). Every group imports `host/core.lil`, so
-  each mapping always has its declaration.
-- Plain functions and values (`math`, `platform`, `path`, `now`, `extend`): named exports of the bridge, used with
-  `import extern { now } from "../host/upstream-bridge.js"; extern float now();` in the module that needs them.
-- DOM globals and types: `src/extras/host/dom.lil` (`window` and `document` are read at each use; the test
-  fixtures replace them between tests).
+**Upstream code this lane does not own.** Since `main` 4490120, core (`EventHandler`, math, `URI`, `path`, `now`,
+`platform`, `Debug`) and every `constants.js` are native modules: import them from `src/core/**` and
+`src/constants/**`. The round-1 upstream bridge (`host/upstream-bridge.js`, `host/core.lil`, the `[host.javascript]`
+mappings) is gone. Classes of other lanes that are still upstream (graphics `RenderPass`, scene, framework) will need
+the integrator's bridge for C1 when slices 4+ extend them.
+- DOM and other host globals: `src/extras/host/dom.lil` (`window` and `document` are read at each use; the test
+  fixtures replace them between tests), plus `src/host.lil` from `main`.
+
+**Internal names.** The lane barrel publishes only what upstream `src/index.js` exports, plus internals that upstream
+code or tests still import from a redirected module (`getFetchCredentials`, `GamePad`, `GamePadButton`; request 6).
+`Listener` and `isMousePointerLocked` are imported natively from their modules.
 
 **Language facts that shaped the code:**
 - No `get`/`set` class accessors (threelil's issue 1). A public accessor is installed on the prototype once at module
@@ -275,31 +277,34 @@ A class is published with `export constructor C;` in its own module and again in
 - Internal helpers are module functions taking the instance, not methods: every method of a published class lands
   on its public prototype.
 
-**Each file:** native per the owner's rules (int enums, flat typed state, no string state), upstream event order and
-warnings kept, public names and arity exact. Then:
+**Each file:**
 1. `node scripts/lanes/extras/set-status.mjs src/<upstream path> module=src/extras/<group>/<file>.lil`
-2. `node scripts/lanes/extras/test-lane.mjs --group <group> --build` (builds behind the shared compiler lock,
-   runs every upstream test file that reaches the redirected files; must report `"differ":0`)
-3. `node test/lanes/extras/surface.mjs --group <group>` (open-world surface: exports, arity, public prototype and
-   static members, instance fields; must report `"problems":0`)
-4. Then `status=converted evidence=<test files>`.
+2. `LILSCRIPT_COMPILER=~/eddocu-work/playcanvaslil/lilc node scripts/build.mjs --lane extras` (whole package entry,
+   `.tmp/lanes/extras.mjs`), then `node scripts/test-upstream.mjs --lane extras` (full upstream suite; must report
+   0 differ). `scripts/lanes/extras/test-lane.mjs` builds only the lane barrel and cannot serve the shared constants
+   any more; use it only for files that import no constants.
+3. `lilc src/extras/index.lil --config scripts/lanes/extras/dev.toml --target js-module --out-dir dist/lanes/extras`,
+   then `node test/lanes/extras/surface.mjs` (open-world surface: public exports, arity, prototype and static
+   members, instance fields; must report `"problems":0`).
+4. A file no upstream test covers gets a differential test in `test/lanes/extras/` (upstream and lane driven by the
+   same script, every read compared), e.g. `controller-diff.mjs`.
+5. Then `status=converted evidence=<test files>`.
 
 ## Requests to the integrator
 
-1. **Shared constants**: `platform/input/constants.js` (`KEY_*`, `MOUSEBUTTON_*`, `PAD_*`, `XRPAD_*` as
-   `enum: int`; `ACTION_*`/`AXIS_*` strings), `platform/sound/constants.js`, and the string constant families
-   listed above, in the shared constants modules. This lane imports them from there.
-2. **Test redirect for one lane**: `scripts/test-upstream.mjs --lane extras`, which redirects only the files that
-   `docs/lanes/extras.status.json` marks `converted`/`verified`. The status file here uses
-   `{ schema: 1, lane, upstream, files: { "src/<path>": { bytes, status, evidence: [] } } }`. Adapt it to your
-   format, or tell me yours.
-3. **Upstream-class bridge** (see the compiler issue below): a generated `src/upstream-bridge.js` that imports the
-   upstream classes the lanes extend, plus `[host.javascript]` entries for them in the lane configs. Lanes can then
-   write `class Gizmo extends EventHandler` against the upstream class without a second copy.
+1. ~~Shared constants~~ (done on `main`: `src/constants/input.lil`, `sound.lil`).
+2. ~~Test redirect for one lane~~ (done: `scripts/test-upstream.mjs --lane extras`).
+3. ~~Upstream-class bridge~~ for core (done: core is native). Still needed for graphics/scene/framework classes this
+   lane extends later (`RenderPass`, `FramePass`, `RenderPassShaderQuad`, `Layer`...), see C1.
 4. **`fflate`**: the USDZ exporter needs it as an external package edge, as upstream has it.
 5. **Test port**: `upstream/engine/test/fixtures.mjs` listens on the fixed port 3210, so two lanes' mocha runs on this
    machine collide (`EADDRINUSE`, no report). `scripts/lanes/extras/test-lane.mjs` waits and retries. A shared fix
    (a loader-level port override, or one test lock like the compiler lock) belongs in the integrator's runner.
+6. **Internal-export channel.** Upstream modules export internals that `src/index.js` does not publish
+   (`getFetchCredentials` from net/http.js, read by the bundle/ply/sog loaders; `GamePad`, `GamePadButton` from
+   game-pads.js, imported by game-pads.test). The redirect loader takes them from the build, so the lane barrel
+   publishes them now: 3 names more than upstream's package. Please add a channel (e.g. a `__internal` export or a
+   second entry the loader reads) so the package surface is exactly upstream's; the lane then moves them there.
 
 ## Compiler issues
 
@@ -370,9 +375,33 @@ function (which also calls the class without `new`), so `A.X` is undefined. Any 
 - No truthiness on `JsValue`. Write `bool(v)`.
 - No class `get`/`set` accessors (threelil issue 1).
 - `import extern` cannot back an `extern class` (C1).
+- `.length` on a `JsValue` is typed `float`, so `v.length as int` is rejected ("view it as `JsValue` first"); write
+  `v.length as JsValue as int`. Either `int` typing or a direct `float`→`int` conversion would read better.
+- A derived constructor's field initializers run after `super()`, so a field the base constructor sets through a
+  virtual call (`SoundInstance3d.panner` from `_initializeNodes`) is reset; R3 then requires an initializer. The
+  port re-reads it after `super`, as JS would observe it.
+
+## Upstream version notes
+
+- v2.24.2 → v2.24.3 touches two files in this scope: `extras/gizmo/handle/handle-gizmo.js` (+20, `fillDepthBias`) and
+  `extras/gizmo/overlay/overlay-renderer.js` (+55/−5). Neither is ported yet; slice 5 ports them from v2.24.3
+  (`git -C upstream/engine show v2.24.3:src/<file>`).
+
+## Benchmarks (lane dev build, effort 4; median of 51 runs after 30 warm-ups)
+
+| Benchmark | Upstream | Lane | Speed-up |
+| --- | --- | --- | --- |
+| `Keyboard` dispatch + `isPressed`/`wasPressed`, 10k key events (`benchmarks/lanes/extras/keyboard.mjs`) | 7.8–9.0 ms | 2.1–2.8 ms | 2.8–4.4× |
+| same, round 3 (LilScript on `main` 4490120, two fresh runs) | 4.41–4.55 ms | 1.09–1.13 ms | 4.0× |
 
 ## Integrator notes
 
+- **Round 5 (integrator), merged `5caa941`.** Two merge fixes in lane files: (1) `host/dom.lil` no longer declares
+  `extern JsValue Number` / `parseFloat` (they conflicted with `framework/host.lil`'s `NumberHost Number` and graphics'
+  `parseFloat(string)`: one contract per global); `jsNumber(v)` is the `Number(v)` coercion. (2) Compiler issue 20
+  workaround: `SoundInstance` has no virtual `_initializeNodes`; its constructor takes a 4th `bool spatial = false`
+  and `initializeNodes(inst, spatial)` builds the panner graph for `SoundInstance3d` (same node creation order).
+  Upstream suite unchanged with the lane's files redirected.
 - **29 Nov, round 3: not merged.** `lane/extras` tip `9bd11f9` does not build: its merge of `main` kept main's
   `src/extras/host/core.lil`, which no longer exports `Debug` (or `emit`), but `sound/manager.lil` imports
   `Debug` from it (also `input/keyboard.lil` imports `emit`, `sound/sound.lil` imports the module). Import

@@ -1,0 +1,277 @@
+// Port of src/scene/sprite.js (playcanvas v2.24.3).
+//
+// `_frameKeys` stays the user's array: keys are strings or numbers (element tests use numbers) and are looked up
+// in the atlas' `frames` object as given.
+import { defAccessor } from "../host.lil";
+import { EventHandler, emit } from "../core/event-handler.lil";
+import { SpriteRenderMode } from "../constants/scene.lil";
+import { Mesh, meshFromGeometry } from "./mesh.lil";
+import { Geometry } from "./geometry/geometry.lil";
+import { TextureAtlas } from "./texture-atlas.lil";
+
+// normals and indices are the same for every simple mesh
+float[] spriteNormals = [
+  0.0, 0.0, 1.0,
+  0.0, 0.0, 1.0,
+  0.0, 0.0, 1.0,
+  0.0, 0.0, 1.0
+];
+int[] spriteIndices = [
+  0, 1, 3,
+  2, 3, 1
+];
+
+export class Sprite extends EventHandler {
+  JsValue _device;
+  float _pixelsPerUnit;
+  SpriteRenderMode _renderMode;
+  TextureAtlas? _atlas;
+  JsValue _frameKeys;
+  Mesh?[] _meshes = [];
+  // true while several properties are updated without re-creating the meshes
+  bool _updatingProperties = false;
+  // true when endUpdate() has to re-create the meshes
+  bool _meshesDirty = false;
+
+  init(JsValue device, JsValue options = undefined) {
+    super();
+    bool hasOptions = options.truthy();
+    this._device = device;
+    this._pixelsPerUnit = if (hasOptions && options.pixelsPerUnit !== undefined) { options.pixelsPerUnit as float } else { 1.0 };
+    this._renderMode = if (hasOptions && options.renderMode !== undefined) { renderModeOf(options.renderMode as int) } else {
+      SpriteRenderMode.Simple };
+    this._atlas = if (hasOptions && options.atlas !== undefined) { options.atlas as TextureAtlas? } else { null };
+    this._frameKeys = if (hasOptions && options.frameKeys !== undefined) { options.frameKeys } else { null };
+    if (this._atlas != null && this._frameKeys.truthy()) this._createMeshes();
+  }
+
+  void _createMeshes() {
+    // destroy the old meshes
+    Mesh?[] old = this._meshes;
+    for (int i = 0; i < old.length; i++) {
+      Mesh? mesh = old[i];
+      if (mesh != null) mesh.destroy();
+    }
+
+    JsValue frameKeys = this._frameKeys;
+    int count = frameKeys["length"] as int;
+    Mesh?[] meshes = [];
+    this._meshes = meshes;
+    bool sliced = this._renderMode == SpriteRenderMode.Sliced || this._renderMode == SpriteRenderMode.Tiled;
+    JsValue frames = spriteAtlas(this)._frames;
+    // a mesh for each frame of the sprite
+    for (int i = 0; i < count; i++) {
+      JsValue frame = frames[frameKeys[i]];
+      Mesh? mesh = null;
+      if (frame.truthy()) mesh = if (sliced) { this._create9SliceMesh() } else { this._createSimpleMesh(frame) };
+      meshes.push(mesh);
+    }
+    emit(this, "set:meshes");
+  }
+
+  Mesh _createSimpleMesh(JsValue frame) {
+    JsValue rect = frame.rect;
+    JsValue texture = spriteAtlas(this)._texture;
+    float texWidth = texture.width as float;
+    float texHeight = texture.height as float;
+    float rx = rect.x as float;
+    float ry = rect.y as float;
+    float rz = rect.z as float;
+    float rw = rect.w as float;
+
+    float w = rz / this._pixelsPerUnit;
+    float h = rw / this._pixelsPerUnit;
+    float hp = frame.pivot.x as float;
+    float vp = frame.pivot.y as float;
+
+    // positions based on the pivot and size of the frame
+    float[] positions = [
+      -hp * w, -vp * h, 0.0,
+      (1.0 - hp) * w, -vp * h, 0.0,
+      (1.0 - hp) * w, (1.0 - vp) * h, 0.0,
+      -hp * w, (1.0 - vp) * h, 0.0
+    ];
+
+    // uvs based on the frame rect
+    float lu = rx / texWidth;
+    float bv = 1.0 - ry / texHeight;
+    float ru = (rx + rz) / texWidth;
+    float tv = 1.0 - (ry + rw) / texHeight;
+    float[] uvs = [
+      lu, bv,
+      ru, bv,
+      ru, tv,
+      lu, tv
+    ];
+
+    Geometry geom = new Geometry();
+    geom.positions = positions;
+    geom.normals = spriteNormals;
+    geom.uvs = uvs;
+    geom.indices = spriteIndices;
+    return meshFromGeometry(this._device, geom as JsValue);
+  }
+
+  // A 4x4 vertex plane (half extents 1) with uvs 0 on the border and 1 inside; the shader does the slicing.
+  Mesh _create9SliceMesh() {
+    int ws = 3;
+    int ls = 3;
+    float[] positions = [];
+    float[] normals = [];
+    float[] uvs = [];
+    int[] indices = [];
+
+    int vcounter = 0;
+    for (int i = 0; i <= ws; i++) {
+      float u = if (i == 0 || i == ws) { 0.0 } else { 1.0 };
+      for (int j = 0; j <= ls; j++) {
+        float x = -1.0 + 2.0 * 1.0 * (if (i <= 1) { 0.0 } else { 3.0 }) / float(ws);
+        float y = 0.0;
+        float z = -(-1.0 + 2.0 * 1.0 * (if (j <= 1) { 0.0 } else { 3.0 }) / float(ls));
+        float v = if (j == 0 || j == ls) { 0.0 } else { 1.0 };
+
+        positions.push(-x);
+        positions.push(y);
+        positions.push(z);
+        normals.push(0.0);
+        normals.push(1.0);
+        normals.push(0.0);
+        uvs.push(u);
+        uvs.push(v);
+
+        if (i < ws && j < ls) {
+          indices.push(vcounter + ls + 1);
+          indices.push(vcounter + 1);
+          indices.push(vcounter);
+          indices.push(vcounter + ls + 1);
+          indices.push(vcounter + ls + 2);
+          indices.push(vcounter + 1);
+        }
+        vcounter++;
+      }
+    }
+
+    Geometry geom = new Geometry();
+    geom.positions = positions;
+    geom.normals = normals;
+    geom.uvs = uvs;
+    geom.indices = indices;
+    return meshFromGeometry(this._device, geom as JsValue);
+  }
+
+  void startUpdate() {
+    this._updatingProperties = true;
+    this._meshesDirty = false;
+  }
+
+  void endUpdate() {
+    this._updatingProperties = false;
+    if (this._meshesDirty && this._atlas != null && this._frameKeys.truthy()) this._createMeshes();
+    this._meshesDirty = false;
+  }
+
+  void destroy() {
+    Mesh?[] meshes = this._meshes;
+    for (int i = 0; i < meshes.length; i++) {
+      Mesh? mesh = meshes[i];
+      if (mesh != null) mesh.destroy();
+    }
+    meshes.length = 0;
+  }
+}
+export constructor Sprite;
+
+SpriteRenderMode renderModeOf(int value) {
+  return SpriteRenderMode.from(value) ?? SpriteRenderMode.Simple;
+}
+
+// Callers check that the sprite has an atlas (upstream reads `_atlas` unguarded).
+TextureAtlas spriteAtlas(Sprite sprite) {
+  return sprite._atlas as JsValue as TextureAtlas;
+}
+
+// Re-creates the meshes now, or at endUpdate() while properties are being updated.
+void meshesChanged(Sprite sprite) {
+  if (sprite._updatingProperties) sprite._meshesDirty = true;
+  else sprite._createMeshes();
+}
+
+void setMeshAt(Sprite sprite, int index, Mesh? mesh) {
+  Mesh?[] meshes = sprite._meshes;
+  while (meshes.length <= index) meshes.push(null);
+  meshes[index] = mesh;
+}
+
+// Atlas event handlers, called with the sprite as scope.
+JsValue onSetFrames = (this Sprite self, JsValue frames) => meshesChanged(self);
+
+JsValue onFrameChanged = (this Sprite self, JsValue frameKey, JsValue frame) => {
+  int idx = self._frameKeys.indexOf(frameKey) as int;
+  if (idx < 0) return;
+  if (frame.truthy()) {
+    // only simple meshes depend on the frame; 9-sliced meshes don't need it
+    if (self._renderMode == SpriteRenderMode.Simple) setMeshAt(self, idx, self._createSimpleMesh(frame));
+  } else {
+    setMeshAt(self, idx, null);
+  }
+  emit(self, "set:meshes");
+};
+
+JsValue onFrameRemoved = (this Sprite self, JsValue frameKey) => {
+  int idx = self._frameKeys.indexOf(frameKey) as int;
+  if (idx < 0) return;
+  setMeshAt(self, idx, null);
+  emit(self, "set:meshes");
+};
+
+JsValue spriteProto = (Sprite as JsValue).prototype;
+defAccessor(spriteProto, "frameKeys",
+  (this Sprite self) => self._frameKeys,
+  (this Sprite self, JsValue value) => {
+    self._frameKeys = value;
+    if (self._atlas != null && value.truthy()) meshesChanged(self);
+    emit(self, "set:frameKeys", value);
+  });
+defAccessor(spriteProto, "atlas",
+  (this Sprite self) => self._atlas,
+  (this Sprite self, TextureAtlas? value) => {
+    if (value == self._atlas) return;
+    TextureAtlas? old = self._atlas;
+    JsValue scope = self as JsValue;
+    if (old != null) {
+      old.off("set:frames", onSetFrames, scope);
+      old.off("set:frame", onFrameChanged, scope);
+      old.off("remove:frame", onFrameRemoved, scope);
+    }
+    self._atlas = value;
+    if (value != null && self._frameKeys.truthy()) {
+      value.on("set:frames", onSetFrames, scope);
+      value.on("set:frame", onFrameChanged, scope);
+      value.on("remove:frame", onFrameRemoved, scope);
+      meshesChanged(self);
+    }
+    emit(self, "set:atlas", value as JsValue);
+  });
+defAccessor(spriteProto, "pixelsPerUnit",
+  (this Sprite self) => self._pixelsPerUnit,
+  (this Sprite self, float value) => {
+    if (self._pixelsPerUnit == value) return;
+    self._pixelsPerUnit = value;
+    emit(self, "set:pixelsPerUnit", value);
+    // simple meshes are sized by pixelsPerUnit
+    if (self._atlas != null && self._frameKeys.truthy() && self._renderMode == SpriteRenderMode.Simple) meshesChanged(self);
+  });
+defAccessor(spriteProto, "renderMode",
+  (this Sprite self) => self._renderMode.abi,
+  (this Sprite self, int value) => {
+    SpriteRenderMode mode = renderModeOf(value);
+    if (self._renderMode == mode) return;
+    SpriteRenderMode prev = self._renderMode;
+    self._renderMode = mode;
+    emit(self, "set:renderMode", value);
+    // the meshes change between simple and 9-sliced
+    if (prev == SpriteRenderMode.Simple || mode == SpriteRenderMode.Simple) {
+      if (self._atlas != null && self._frameKeys.truthy()) meshesChanged(self);
+    }
+  });
+defAccessor(spriteProto, "meshes", (this Sprite self) => self._meshes);

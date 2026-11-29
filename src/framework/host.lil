@@ -20,6 +20,16 @@ export void setter<T, V>(JsValue cls, string key, func(this: T, V)->void set) {
     Object.defineProperty(cls.prototype, key, object { set: set, configurable: true });
 }
 
+// JavaScript's `Number.isInteger(n)` for a number (`Number` is declared once, by extras' dom.lil).
+export bool isInteger(float n) {
+    return isFinite(n) && n % 1.0 == 0.0;
+}
+
+// JavaScript's `Number.isInteger(value)` for a host value.
+export bool isIntegerValue(JsValue value) {
+    return typeof value === "number" && isInteger(value as float);
+}
+
 // JavaScript's `!!value` for a host value.
 export bool truthy(JsValue value) {
     return Boolean(value);

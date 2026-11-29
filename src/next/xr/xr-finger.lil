@@ -1,0 +1,26 @@
+// Port of src/framework/xr/xr-finger.js (playcanvas v2.24.3).
+// A finger of a tracked hand: its index (thumb 0 .. little 4), its joints from the wrist side to the tip, and the
+// tip joint. The hand fills `_joints` and `_tip` as it creates the joints.
+import { defAccessor } from "../../host.lil";
+import { XrHand } from "./xr-hand.lil";
+import { XrJoint } from "./xr-joint.lil";
+
+export class XrFinger {
+  int _index;
+  XrHand _hand;
+  XrJoint[] _joints = [];
+  XrJoint? _tip = null;
+
+  init(int index, XrHand hand) {
+    this._index = index;
+    this._hand = hand;
+    hand._fingers.push(this);
+  }
+}
+export constructor XrFinger;
+
+JsValue fingerProto = (XrFinger as JsValue).prototype;
+defAccessor(fingerProto, "index", (this XrFinger self) => self._index);
+defAccessor(fingerProto, "hand", (this XrFinger self) => self._hand);
+defAccessor(fingerProto, "joints", (this XrFinger self) => self._joints);
+defAccessor(fingerProto, "tip", (this XrFinger self) => self._tip);

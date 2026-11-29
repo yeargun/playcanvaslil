@@ -1,0 +1,63 @@
+// Port of src/scene/gsplat-unified/gsplat-interval-data.js (playcanvas v2.24.3): the flat interval metadata of a
+// world state, shared by the forward GPU-sort path (GSplatIntervalCompaction) and the directional-shadow path
+// (GSplatShadowRenderer).
+//
+// Each interval is a contiguous run of work-buffer splat slots for one octree node (or one whole splat in the
+// non-octree case), packed as 4 u32s: work-buffer base, splat count, bounds index (into the frustum culler's
+// per-node bounds), padding.
+
+// 4 u32 per interval: { workBufferBase, splatCount, boundsIndex, pad }
+export const int INTERVAL_STRIDE = 4;
+
+// The parts of upstream's GSplatWorldState and GSplatInfo read here; they stay upstream's classes until this
+// lane converts them. The interval lists are plain number arrays of integers.
+extern class IntervalSplat {
+  // half-open [start, end) splat ranges, two numbers per interval
+  int[] intervals;
+  int[] intervalOffsets;
+  int[] intervalNodeIndices;
+  int activeSplats;
+  int boundsBaseIndex;
+}
+
+extern class IntervalWorldState {
+  IntervalSplat[] splats;
+  int totalIntervals;
+}
+
+// Packs `worldState.totalIntervals * INTERVAL_STRIDE` u32s.
+export Uint32Array buildGSplatIntervalData(IntervalWorldState worldState) {
+  IntervalSplat[] splats = worldState.splats;
+  Uint32Array data = new Uint32Array(worldState.totalIntervals * INTERVAL_STRIDE);
+  int writeIdx = 0;
+
+  for (int s = 0; s < splats.length; s++) {
+    IntervalSplat splat = splats[s];
+    int[] intervals = splat.intervals;
+    int base = splat.boundsBaseIndex;
+
+    if (intervals.length > 0) {
+      // octree: each interval has its own offset from per-node allocation
+      int[] offsets = splat.intervalOffsets;
+      int[] nodeIndices = splat.intervalNodeIndices;
+      bool hasNodes = nodeIndices.length > 0;
+      for (int i = 0; i < intervals.length; i += 2) {
+        int k = i >> 1;
+        data[writeIdx] = offsets[k];
+        data[writeIdx + 1] = intervals[i + 1] - intervals[i];
+        data[writeIdx + 2] = base + (if (hasNodes) { nodeIndices[k] } else { 0 });
+        data[writeIdx + 3] = 0;
+        writeIdx += INTERVAL_STRIDE;
+      }
+    } else {
+      // non-octree: a single interval covering the entire splat
+      data[writeIdx] = splat.intervalOffsets[0];
+      data[writeIdx + 1] = splat.activeSplats;
+      data[writeIdx + 2] = base;
+      data[writeIdx + 3] = 0;
+      writeIdx += INTERVAL_STRIDE;
+    }
+  }
+
+  return data;
+}

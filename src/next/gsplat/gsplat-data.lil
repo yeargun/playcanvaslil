@@ -1,0 +1,580 @@
+// Port of src/scene/gsplat/gsplat-data.js (playcanvas v2.24.3).
+//
+// Uncompressed splat data. `elements` keeps upstream's public PLY shape (`{name, count, properties: [{type, name,
+// storage, byteSize}]}`): the PLY and glTF parsers build it, users and GSplatResource read it, and reorder() swaps
+// its storages. Inside, every method resolves the vertex columns it reads in one pass over the properties into a
+// `PlyCol`-indexed table (upstream's getProp does two linear searches per column, and shBands up to 72 of them);
+// the table is rebuilt per call because `elements` is public and mutable. The loops then run over Float32Arrays
+// with upstream's float operation order, so every result is bit-identical. calcMortonOrder sorts 30-bit Morton
+// codes with a stable LSD radix sort (upstream: a Map of index lists plus a sort of the distinct codes); both
+// give the indices ordered by code, ties in index order.
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { Mat4 } from "../../core/math/mat4.lil";
+import { Color } from "../../core/math/color.lil";
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+import { defAccessor, defMethod, globalThis } from "../../host.lil";
+
+export const float SH_C0 = 0.28209479177387814;
+
+// The vertex columns the methods read; f_rest_i is FRest0 + i.
+enum PlyCol: int {
+  X = 0,
+  Y = 1,
+  Z = 2,
+  Rot0 = 3,
+  Rot1 = 4,
+  Rot2 = 5,
+  Rot3 = 6,
+  Scale0 = 7,
+  Scale1 = 8,
+  Scale2 = 9,
+  FDc0 = 10,
+  FDc1 = 11,
+  FDc2 = 12,
+  Opacity = 13,
+  OpacityLinear = 14,
+  FRest0 = 15
+}
+
+const int MAX_REST = 72;
+const int NUM_COLS = 87;
+
+const string[] baseColNames = [
+  "x", "y", "z", "rot_0", "rot_1", "rot_2", "rot_3", "scale_0", "scale_1", "scale_2",
+  "f_dc_0", "f_dc_1", "f_dc_2", "opacity", "opacity_linear"
+];
+
+// Property name -> column, built once.
+Map<string, int> buildColIndex() {
+  Map<string, int> m = new Map<string, int>();
+  for (int i = 0; i < baseColNames.length; i++) m.set(baseColNames[i], i);
+  for (int i = 0; i < MAX_REST; i++) m.set("f_rest_" + i.toString(), PlyCol.FRest0.abi + i);
+  return m;
+}
+Map<string, int> colIndex = buildColIndex();
+
+// The first element named `name`, or undefined (upstream `elements.find`).
+JsValue findElement(JsValue elements, JsValue name) {
+  int n = elements.length.toInt();
+  for (int i = 0; i < n; i++) {
+    JsValue e = elements[i];
+    if (e.name === name) return e;
+  }
+  return undefined;
+}
+
+// Storage of every column of the first `vertex` element, undefined where absent. Properties are visited last to
+// first, so the first property of a name wins, as upstream's `find` (a first match without storage hides later
+// ones).
+JsValue[] resolveColumns(JsValue elements) {
+  JsValue[] cols = [];
+  for (int i = 0; i < NUM_COLS; i++) cols.push(undefined);
+  JsValue vertex = findElement(elements, "vertex");
+  if (vertex === undefined) return cols;
+  JsValue props = vertex.properties;
+  for (int i = props.length.toInt() - 1; i >= 0; i--) {
+    JsValue p = props[i];
+    int? c = colIndex.get(p.name as string);
+    if (c != null) cols[c] = p.storage;
+  }
+  return cols;
+}
+
+Float32Array column(JsValue[] cols, PlyCol c) { return cols[c.abi] as Float32Array; }
+
+// Number of leading f_rest_i columns with storage (upstream `numProps`).
+int restCount(JsValue[] cols) {
+  for (int i = 0; i < MAX_REST; i++) {
+    if (!cols[PlyCol.FRest0.abi + i].truthy()) return i;
+  }
+  return MAX_REST;
+}
+
+float sigmoid(float v) {
+  if (v > 0.0) return 1.0 / (1.0 + (-v).exp());
+  float t = v.exp();
+  return t / (1.0 + t);
+}
+
+// x - x is 0 for every finite x and NaN for NaN and the infinities.
+bool isFinite(float x) { return x - x == 0.0; }
+
+Float32Array EMPTY = new Float32Array(0);
+Vec3 ONE = new Vec3(1.0, 1.0, 1.0);
+Mat4 mat4 = new Mat4();
+Quat quat = new Quat();
+BoundingBox aabb = new BoundingBox();
+BoundingBox aabb2 = new BoundingBox();
+Color debugColor = new Color(1.0, 1.0, 0.0, 0.4);
+
+// Where a splat's alpha comes from, chosen once per iterator.
+enum AlphaSource: int { Linear = 0, Activated = 1, Sigmoid = 2 }
+
+// Iterator over uncompressed splats (upstream `SplatIterator`). The columns are taken when it is created; only
+// those of the requested targets are read.
+export class SplatIterator {
+  Vec3? p;
+  Quat? r;
+  Vec3? s;
+  Vec4? c;
+  bool activated;
+  AlphaSource alphaSource;
+  Float32Array x;
+  Float32Array y;
+  Float32Array z;
+  Float32Array rx;
+  Float32Array ry;
+  Float32Array rz;
+  Float32Array rw;
+  Float32Array sx;
+  Float32Array sy;
+  Float32Array sz;
+  Float32Array cr;
+  Float32Array cg;
+  Float32Array cb;
+  Float32Array ca;
+
+  init(GSplatData data, Vec3? p, Quat? r, Vec3? s, Vec4? c) {
+    JsValue[] cols = resolveColumns(data.elements);
+    bool activated = data.activated;
+    this.p = p;
+    this.r = r;
+    this.s = s;
+    this.c = c;
+    this.activated = activated;
+    JsValue linear = cols[PlyCol.OpacityLinear.abi];
+    bool hasLinear = linear.truthy();
+    AlphaSource alpha = AlphaSource.Sigmoid;
+    if (hasLinear) {
+      alpha = AlphaSource.Linear;
+    } else if (activated) {
+      alpha = AlphaSource.Activated;
+    }
+    this.alphaSource = alpha;
+    bool hp = p != null;
+    bool hr = r != null;
+    bool hs = s != null;
+    bool hc = c != null;
+    this.x = if (hp) { column(cols, PlyCol.X) } else { EMPTY };
+    this.y = if (hp) { column(cols, PlyCol.Y) } else { EMPTY };
+    this.z = if (hp) { column(cols, PlyCol.Z) } else { EMPTY };
+    this.rx = if (hr) { column(cols, PlyCol.Rot1) } else { EMPTY };
+    this.ry = if (hr) { column(cols, PlyCol.Rot2) } else { EMPTY };
+    this.rz = if (hr) { column(cols, PlyCol.Rot3) } else { EMPTY };
+    this.rw = if (hr) { column(cols, PlyCol.Rot0) } else { EMPTY };
+    this.sx = if (hs) { column(cols, PlyCol.Scale0) } else { EMPTY };
+    this.sy = if (hs) { column(cols, PlyCol.Scale1) } else { EMPTY };
+    this.sz = if (hs) { column(cols, PlyCol.Scale2) } else { EMPTY };
+    this.cr = if (hc) { column(cols, PlyCol.FDc0) } else { EMPTY };
+    this.cg = if (hc) { column(cols, PlyCol.FDc1) } else { EMPTY };
+    this.cb = if (hc) { column(cols, PlyCol.FDc2) } else { EMPTY };
+    Float32Array ca = EMPTY;
+    if (hc) ca = if (hasLinear) { linear as Float32Array } else { column(cols, PlyCol.Opacity) };
+    this.ca = ca;
+  }
+
+  void readSplat(int i) {
+    Vec3? p = this.p;
+    if (p != null) {
+      p.x = this.x[i];
+      p.y = this.y[i];
+      p.z = this.z[i];
+    }
+
+    Quat? r = this.r;
+    if (r != null) r.set(this.rx[i], this.ry[i], this.rz[i], this.rw[i]);
+
+    Vec3? s = this.s;
+    if (s != null) {
+      if (this.activated) {
+        s.set(this.sx[i], this.sy[i], this.sz[i]);
+      } else {
+        s.set(this.sx[i].exp(), this.sy[i].exp(), this.sz[i].exp());
+      }
+    }
+
+    Vec4? c = this.c;
+    if (c != null) {
+      float a = this.ca[i];
+      if (this.alphaSource == AlphaSource.Sigmoid) a = sigmoid(a);
+      c.set(0.5 + this.cr[i] * SH_C0, 0.5 + this.cg[i] * SH_C0, 0.5 + this.cb[i] * SH_C0, a);
+    }
+  }
+}
+
+// A splat orientation matrix from its position and rotation (upstream `calcSplatMat`).
+void calcSplatMat(Mat4 result, Vec3 p, Quat r) {
+  quat.set(r.x, r.y, r.z, r.w).normalize();
+  result.setTRS(p, quat, ONE);
+}
+
+export void calcSplatAabb(BoundingBox result, Vec3 p, Quat r, Vec3 s) {
+  calcSplatMat(mat4, p, r);
+  aabb.center.set(0.0, 0.0, 0.0);
+  aabb.halfExtents.set(s.x * 2.0, s.y * 2.0, s.z * 2.0);
+  result.setFromTransformedAabb(aabb, mat4);
+}
+
+// Morton code bits of one 10-bit coordinate (https://fgiesen.wordpress.com/2009/12/13/decoding-morton-codes/).
+int part1By2(int v) {
+  int x = v & 0x000003ff;
+  x = (x ^ (x << 16)) & 0x030000ff; // upstream 0xff0000ff; bits 26..31 are 0 here
+  x = (x ^ (x << 8)) & 0x0300f00f;
+  x = (x ^ (x << 4)) & 0x030c30c3;
+  x = (x ^ (x << 2)) & 0x09249249;
+  return x;
+}
+
+// The cell of one coordinate: Math.min(1023, Math.floor(...)) then ToInt32 (NaN and infinities give 0).
+int mortonCell(float v, float min, float size) {
+  return ((v - min) * size).floor().min(1023.0).toInt();
+}
+
+// Min and max of a whole column into bounds[o], bounds[o + 1] (upstream `calcMinMax`, over `arr.length`).
+void minMax(Float32Array a, Float64Array bounds, int o) {
+  float min = a[0];
+  float max = a[0];
+  for (int i = 1; i < a.length; i++) {
+    float v = a[i];
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  bounds[o] = min;
+  bounds[o + 1] = max;
+}
+
+// 1024 / extent, or 0 for a flat axis.
+float mortonScale(float min, float max) {
+  return if (min == max) { 0.0 } else { 1024.0 / (max - min) };
+}
+
+// Stable LSD radix sort of `n` 30-bit codes, three 10-bit digits; returns the indices in code order.
+Uint32Array sortByCode(Int32Array codes, int n) {
+  Uint32Array order = new Uint32Array(n);
+  Uint32Array orderTmp = new Uint32Array(n);
+  Int32Array keys = codes;
+  Int32Array keysTmp = new Int32Array(n);
+  Int32Array count = new Int32Array(1024);
+  for (int i = 0; i < n; i++) order[i] = i;
+  for (int shift = 0; shift < 30; shift += 10) {
+    count.fill(0);
+    for (int i = 0; i < n; i++) count[(keys[i] >> shift) & 1023]++;
+    // one digit for every code: this pass would not move anything
+    if (count[(keys[0] >> shift) & 1023] == n) continue;
+    int sum = 0;
+    for (int d = 0; d < 1024; d++) {
+      int k = count[d];
+      count[d] = sum;
+      sum += k;
+    }
+    for (int i = 0; i < n; i++) {
+      int key = keys[i];
+      int d = (key >> shift) & 1023;
+      int dst = count[d];
+      count[d] = dst + 1;
+      keysTmp[dst] = key;
+      orderTmp[dst] = order[i];
+    }
+    Int32Array tk = keys;
+    keys = keysTmp;
+    keysTmp = tk;
+    Uint32Array to = order;
+    order = orderTmp;
+    orderTmp = to;
+  }
+  return order;
+}
+
+// Reorders one storage through `order` into a buffer from `cache` (upstream's reorder helper, buffer reuse
+// included: each old buffer is handed to the next storage of the same byte length).
+JsValue reorderStorage(JsValue data, JsValue order, Map<int, JsValue> cache) {
+  int size = data.byteLength as int;
+  JsValue buffer = undefined;
+  if (cache.has(size)) {
+    buffer = cache.get(size) as JsValue;
+    cache.delete(size);
+  } else {
+    buffer = new ArrayBuffer(size) as JsValue;
+  }
+  JsValue ctor = data.constructor;
+  JsValue result = new ctor(buffer);
+
+  if (data instanceof globalThis.Float32Array && order instanceof globalThis.Uint32Array) {
+    Float32Array src = data as Float32Array;
+    Float32Array dst = result as Float32Array;
+    Uint32Array ord = order as Uint32Array;
+    int n = ord.length;
+    for (int i = 0; i < n; i++) dst[i] = src[ord[i]];
+  } else {
+    for (int i = 0; i < order.length.toInt(); i++) result[i] = data[order[i]];
+  }
+
+  JsValue old = data.buffer;
+  cache.set(old.byteLength as int, old);
+  return result;
+}
+
+// The number of spherical harmonic bands present, 0 to 4 (upstream getter `shBands`).
+int shBandsOf(GSplatData data) {
+  int n = restCount(resolveColumns(data.elements));
+  if (n == 9) return 1;
+  if (n == 24) return 2;
+  if (n == 45) return 3;
+  if (n == 72) return 4;
+  return 0;
+}
+
+export class GSplatData {
+  JsValue elements;
+  int numSplats;
+  JsValue comments;
+  bool activated = false;
+  JsValue extras = undefined;
+
+  init(JsValue elements, JsValue comments = []) {
+    this.elements = elements;
+    this.numSplats = findElement(elements, "vertex").count as int;
+    this.comments = comments;
+  }
+
+  // access a named property
+  JsValue getProp(JsValue name, JsValue elementName = "vertex") {
+    JsValue element = this.getElement(elementName);
+    if (element == null) return undefined;
+    JsValue props = element.properties;
+    int n = props.length.toInt();
+    for (int i = 0; i < n; i++) {
+      JsValue p = props[i];
+      if (p.name === name) return p.storage;
+    }
+    return undefined;
+  }
+
+  // access the named element
+  JsValue getElement(JsValue name) { return findElement(this.elements, name); }
+
+  // add a new property
+  void addProp(JsValue name, JsValue storage) {
+    this.getElement("vertex").properties.push(object { type: "float", name: name, storage: storage, byteSize: 4 });
+  }
+
+  SplatIterator createIter(Vec3? p, Quat? r, Vec3? s, Vec4? c) {
+    return new SplatIterator(this, p, r, s, c);
+  }
+
+  // Pessimistic scene aabb taking splat size into account; faster than the exact one.
+  bool calcAabb(BoundingBox result, JsValue pred) {
+    JsValue[] cols = resolveColumns(this.elements);
+    Float32Array x = column(cols, PlyCol.X);
+    Float32Array y = column(cols, PlyCol.Y);
+    Float32Array z = column(cols, PlyCol.Z);
+    Float32Array sx = column(cols, PlyCol.Scale0);
+    Float32Array sy = column(cols, PlyCol.Scale1);
+    Float32Array sz = column(cols, PlyCol.Scale2);
+    bool hasPred = pred.truthy();
+    bool activated = this.activated;
+
+    float mx = 0.0;
+    float my = 0.0;
+    float mz = 0.0;
+    float Mx = 0.0;
+    float My = 0.0;
+    float Mz = 0.0;
+    bool first = true;
+
+    for (int i = 0; i < this.numSplats; ++i) {
+      if (hasPred && !pred(i).truthy()) continue;
+
+      float px = x[i];
+      float py = y[i];
+      float pz = z[i];
+      float scale = sx[i].max(sy[i]).max(sz[i]);
+
+      if (!isFinite(px) || !isFinite(py) || !isFinite(pz) || !isFinite(scale)) continue;
+
+      float scaleVal = 2.0 * (if (activated) { scale } else { scale.exp() });
+
+      if (first) {
+        first = false;
+        mx = px - scaleVal;
+        my = py - scaleVal;
+        mz = pz - scaleVal;
+        Mx = px + scaleVal;
+        My = py + scaleVal;
+        Mz = pz + scaleVal;
+      } else {
+        mx = mx.min(px - scaleVal);
+        my = my.min(py - scaleVal);
+        mz = mz.min(pz - scaleVal);
+        Mx = Mx.max(px + scaleVal);
+        My = My.max(py + scaleVal);
+        Mz = Mz.max(pz + scaleVal);
+      }
+    }
+
+    if (!first) {
+      result.center.set((mx + Mx) * 0.5, (my + My) * 0.5, (mz + Mz) * 0.5);
+      result.halfExtents.set((Mx - mx) * 0.5, (My - my) * 0.5, (Mz - mz) * 0.5);
+    }
+
+    return !first;
+  }
+
+  // Exact scene aabb taking splat size into account.
+  bool calcAabbExact(BoundingBox result, JsValue pred) {
+    Vec3 p = new Vec3();
+    Quat r = new Quat();
+    Vec3 s = new Vec3();
+    SplatIterator iter = this.createIter(p, r, s, null);
+    bool hasPred = pred.truthy();
+    bool first = true;
+
+    for (int i = 0; i < this.numSplats; ++i) {
+      if (hasPred && !pred(i).truthy()) continue;
+
+      iter.readSplat(i);
+
+      if (first) {
+        first = false;
+        calcSplatAabb(result, p, r, s);
+      } else {
+        calcSplatAabb(aabb2, p, r, s);
+        result.add(aabb2);
+      }
+    }
+
+    return !first;
+  }
+
+  // A new Float32Array of centers (x, y, z per splat).
+  Float32Array getCenters() {
+    JsValue[] cols = resolveColumns(this.elements);
+    Float32Array x = column(cols, PlyCol.X);
+    Float32Array y = column(cols, PlyCol.Y);
+    Float32Array z = column(cols, PlyCol.Z);
+    int n = this.numSplats;
+    Float32Array result = new Float32Array(n * 3);
+    for (int i = 0; i < n; ++i) {
+      result[i * 3] = x[i];
+      result[i * 3 + 1] = y[i];
+      result[i * 3 + 2] = z[i];
+    }
+    return result;
+  }
+
+  void calcFocalPoint(Vec3 result, JsValue pred) {
+    JsValue[] cols = resolveColumns(this.elements);
+    Float32Array x = column(cols, PlyCol.X);
+    Float32Array y = column(cols, PlyCol.Y);
+    Float32Array z = column(cols, PlyCol.Z);
+    Float32Array sx = column(cols, PlyCol.Scale0);
+    Float32Array sy = column(cols, PlyCol.Scale1);
+    Float32Array sz = column(cols, PlyCol.Scale2);
+    bool hasPred = pred.truthy();
+    bool activated = this.activated;
+
+    result.x = 0.0;
+    result.y = 0.0;
+    result.z = 0.0;
+
+    float sum = 0.0;
+    for (int i = 0; i < this.numSplats; ++i) {
+      if (hasPred && !pred(i).truthy()) continue;
+
+      float px = x[i];
+      float py = y[i];
+      float pz = z[i];
+
+      if (!isFinite(px) || !isFinite(py) || !isFinite(pz)) continue;
+
+      float maxScale = sx[i].max(sy[i]).max(sz[i]);
+      float weight = 1.0 / (1.0 + (if (activated) { maxScale } else { maxScale.exp() }));
+      result.x += px * weight;
+      result.y += py * weight;
+      result.z += pz * weight;
+      sum += weight;
+    }
+    result.mulScalar(1.0 / sum);
+  }
+
+  void renderWireframeBounds(JsValue scene, Mat4 worldMat) {
+    Vec3 p = new Vec3();
+    Quat r = new Quat();
+    Vec3 s = new Vec3();
+    Vec3 min = new Vec3();
+    Vec3 max = new Vec3();
+    SplatIterator iter = this.createIter(p, r, s, null);
+
+    for (int i = 0; i < this.numSplats; ++i) {
+      iter.readSplat(i);
+
+      calcSplatMat(mat4, p, r);
+      mat4.mul2(worldMat, mat4);
+
+      min.set(s.x * -2.0, s.y * -2.0, s.z * -2.0);
+      max.set(s.x * 2.0, s.y * 2.0, s.z * 2.0);
+
+      scene.immediate.drawWireAlignedBox(min, max, debugColor, true, scene.defaultDrawLayer, mat4);
+    }
+  }
+
+  Uint32Array calcMortonOrder() {
+    JsValue[] cols = resolveColumns(this.elements);
+    Float32Array x = column(cols, PlyCol.X);
+    Float32Array y = column(cols, PlyCol.Y);
+    Float32Array z = column(cols, PlyCol.Z);
+
+    Float64Array b = new Float64Array(6);
+    minMax(x, b, 0);
+    minMax(y, b, 2);
+    minMax(z, b, 4);
+    float minX = b[0];
+    float minY = b[2];
+    float minZ = b[4];
+    float sizeX = mortonScale(minX, b[1]);
+    float sizeY = mortonScale(minY, b[3]);
+    float sizeZ = mortonScale(minZ, b[5]);
+
+    int n = this.numSplats;
+    Int32Array codes = new Int32Array(n);
+    for (int i = 0; i < n; i++) {
+      int ix = mortonCell(x[i], minX, sizeX);
+      int iy = mortonCell(y[i], minY, sizeY);
+      int iz = mortonCell(z[i], minZ, sizeZ);
+      codes[i] = (part1By2(iz) << 2) + (part1By2(iy) << 1) + part1By2(ix);
+    }
+
+    return sortByCode(codes, n);
+  }
+
+  // reorder the splat data to aid in better gpu memory access at render time
+  void reorder(JsValue order) {
+    Map<int, JsValue> cache = new Map<int, JsValue>();
+    JsValue elements = this.elements;
+    int ne = elements.length.toInt();
+    for (int e = 0; e < ne; e++) {
+      JsValue props = elements[e].properties;
+      int np = props.length.toInt();
+      for (int j = 0; j < np; j++) {
+        JsValue property = props[j];
+        if (property.storage.truthy()) property.storage = reorderStorage(property.storage, order, cache);
+      }
+    }
+  }
+
+  // reorder the splat data to aid in better gpu memory access at render time
+  void reorderData() {
+    this.reorder(this.calcMortonOrder() as JsValue);
+  }
+}
+export constructor GSplatData;
+
+JsValue gsplatDataCtor = GSplatData as JsValue;
+defMethod(gsplatDataCtor, "calcSplatAabb", calcSplatAabb);
+defAccessor(gsplatDataCtor.prototype, "isCompressed", (this GSplatData self) => false);
+defAccessor(gsplatDataCtor.prototype, "shBands", (this GSplatData self) => shBandsOf(self));
+
+// createIter's result is not a published class, so its one public method is installed under upstream's name.
+defMethod((SplatIterator as JsValue).prototype, "read", (this SplatIterator self, int i) => self.readSplat(i));

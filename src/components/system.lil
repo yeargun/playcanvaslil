@@ -9,7 +9,7 @@ import { Vec2 } from "../core/math/vec2.lil";
 import { Vec3 } from "../core/math/vec3.lil";
 import { Vec4 } from "../core/math/vec4.lil";
 import { Component } from "./component.lil";
-import { upstreamDebug } from "./upstream.lil";
+import { debugWarnOnce } from "../core/debug.lil";
 
 enum SchemaPropType: int {
   Rgb = 0,
@@ -95,7 +95,7 @@ void validateComponentOptions(ComponentSystem system, JsValue component, JsValue
     if (isSettableProperty(component, key)) {
       valid.add(key);
     } else {
-      upstreamDebug().warnOnce(`addComponent: ignoring unknown option '${key}' passed to the '${string(system.id)}' component - check for a typo.`);
+      debugWarnOnce(`addComponent: ignoring unknown option '${key}' passed to the '${string(system.id)}' component - check for a typo.`);
     }
   }
 }
@@ -205,7 +205,7 @@ export sealed class ComponentSystem extends EventHandler {
     entity[id] = component;
     entity.c[id] = component;
 
-    upstreamDebug().call(() => { validateComponentOptions(this, component, data); });
+    validateComponentOptions(this, component, data);
 
     (this as JsValue).initializeComponentData(component, data);
 

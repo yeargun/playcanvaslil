@@ -1,0 +1,18 @@
+// Port of src/framework/anim/controller/anim-blend-tree-1d.js: a blend tree over one parameter; the children sit at points on its axis.
+// Its weights are computed in anim-node.lil (NodeKind.Blend1D).
+import { AnimNode, AnimBlendTree, NodeKind } from "./anim-node.lil";
+import { AnimState } from "./anim-state.lil";
+
+export class AnimBlendTree1D extends AnimBlendTree {
+    init(AnimState state, AnimNode? parent, string name, JsValue point, string[] parameters, JsValue children,
+         JsValue syncAnimations, JsValue createTree, JsValue findParameter) {
+        super(state, parent, name, point, parameters, sortByPoint(children), syncAnimations, createTree, findParameter);
+        this._kind = NodeKind.Blend1D;
+    }
+}
+export constructor AnimBlendTree1D;
+
+// Orders the child data by point, in place, before the base constructor builds the nodes.
+JsValue sortByPoint(JsValue children) {
+    return children.sort((JsValue a, JsValue b) => (a.point as float) - (b.point as float));
+}

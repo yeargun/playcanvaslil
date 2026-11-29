@@ -1,0 +1,18 @@
+// Port of src/framework/script.js: the public `script` namespace object.
+import { getApplication } from "../globals.lil";
+
+bool createdLoadingScreen = false;
+
+// Calls `callback(app)` with the current application, once: later calls are ignored.
+void createLoadingScreen(JsValue callback) {
+    if (createdLoadingScreen) {
+        return;
+    }
+    createdLoadingScreen = true;
+    callback(getApplication());
+}
+
+export JsValue script = object {
+    app: null,
+    createLoadingScreen: createLoadingScreen as JsValue
+};

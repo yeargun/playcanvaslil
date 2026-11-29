@@ -1,6 +1,6 @@
-// The Web Audio surface the sound group touches, typed as narrowly as upstream uses it. Every value here is
-// host-owned and may be a test double, so nothing is assumed beyond the members read or called. Nullable nodes
-// are held as `JsValue` and viewed through these types after the null check.
+// The host objects the sound group touches, typed as narrowly as upstream uses them: the Web Audio nodes, and the
+// views of a manager and a sound as instances read them. Every value here is host-owned and may be a test double,
+// so nothing is assumed beyond the members read or called, and members are read through their properties.
 export extern class AudioParam {
   float value;
 }
@@ -9,36 +9,52 @@ export extern class AudioBuffer {
   float duration;
 }
 
-export extern class GainNode {
-  AudioParam gain;
+export extern class AudioNode {
   void connect(JsValue destination);
   void disconnect(JsValue destination);
 }
 
-export extern class PannerNode {
+export extern class GainNode extends AudioNode {
+  AudioParam gain;
+}
+
+// `positionX` and `setPosition` are feature-tested through `in` and a property read before use.
+export extern class PannerNode extends AudioNode {
   AudioParam positionX;
   AudioParam positionY;
   AudioParam positionZ;
-  JsValue maxDistance;
-  JsValue refDistance;
-  JsValue rolloffFactor;
-  JsValue distanceModel;
+  float maxDistance;
+  float refDistance;
+  float rolloffFactor;
+  string distanceModel;
   void setPosition(float x, float y, float z);
-  void connect(JsValue destination);
 }
 
-export extern class AudioBufferSourceNode {
-  JsValue buffer;
+export extern class AudioBufferSourceNode extends AudioNode {
+  AudioBuffer? buffer;
   AudioParam playbackRate;
   bool loop;
   float loopStart;
   float loopEnd;
-  JsValue onended;
-  void connect(JsValue destination);
-  void disconnect(JsValue destination);
+  func(JsValue)->void onended;
   // `start(when, offset)` and `start(when, offset, duration)` are distinct calls: the argument count is observable.
   void start(float when, float... offsetAndDuration);
   void stop(float when);
+}
+
+// The orientation members are feature-tested like the panner's position.
+export extern class AudioListener {
+  AudioParam positionX;
+  AudioParam positionY;
+  AudioParam positionZ;
+  AudioParam forwardX;
+  AudioParam forwardY;
+  AudioParam forwardZ;
+  AudioParam upX;
+  AudioParam upY;
+  AudioParam upZ;
+  void setPosition(float x, float y, float z);
+  void setOrientation(float x, float y, float z, float upX, float upY, float upZ);
 }
 
 export extern class AudioContext {
@@ -46,23 +62,29 @@ export extern class AudioContext {
   float currentTime;
   float sampleRate;
   JsValue destination;
-  JsValue listener;
+  AudioListener? listener;
   GainNode createGain();
   PannerNode createPanner();
   AudioBufferSourceNode createBufferSource();
-  JsValue createBuffer(int channels, int length, float sampleRate);
+  AudioBuffer createBuffer(int channels, int length, float sampleRate);
   JsValue resume();
   JsValue suspend();
   JsValue close();
 }
 
-// The sound manager as instances and the listener see it: read through its public properties, because callers
-// (the upstream tests among them) may pass any event handler with `context`, `volume` and `suspended`.
+// The sound manager as instances and the listener see it: callers (the upstream tests among them) may pass any
+// event handler with `context`, `volume` and `suspended`. Reading `context` may create the AudioContext.
 export extern class ManagerView {
-  JsValue context;
+  AudioContext? context;
   float volume;
   bool suspended;
   ManagerView on(string name, JsValue callback, JsValue scope);
   ManagerView once(string name, JsValue callback, JsValue scope);
   ManagerView off(string name, JsValue callback, JsValue scope);
+}
+
+// A sound as instances see it: `duration` is the `Sound` accessor, or any object's own value.
+export extern class SoundView {
+  AudioBuffer? buffer;
+  float duration;
 }

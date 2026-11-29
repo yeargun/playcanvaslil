@@ -1,10 +1,5 @@
-// Upstream classes the button needs from lanes that have not converted them yet (scene's GraphNode).
-// Resolved lazily through the shared `loadUpstream` bridge; replace with a native import when scene lands.
+// Classes the button needs from other lanes. Scene's GraphNode is native on main (round 4 integration), so the
+// getter returns the native class (one class for `instanceof`).
+import { GraphNode } from "../../scene/graph-node.lil";
 
-import { loadUpstream } from "../upstream.lil";
-
-JsValue _GraphNode = null;
-export JsValue upstreamGraphNode() {
-  if (_GraphNode === null) _GraphNode = loadUpstream("./scene/graph-node.js", "GraphNode");
-  return _GraphNode;
-}
+export JsValue upstreamGraphNode() { return GraphNode as JsValue; }

@@ -1,0 +1,134 @@
+// Port of upstream scene/materials/standard-material-validator.js.
+import { Array, Object, console } from "../host";
+import { Debug } from "../core/debug";
+import { Texture } from "./upstream";
+import {
+  CULLFACE_BACK, CULLFACE_FRONT, CULLFACE_FRONTANDBACK, CULLFACE_NONE,
+  FUNC_NEVER, FUNC_LESS, FUNC_EQUAL, FUNC_LESSEQUAL, FUNC_GREATER, FUNC_NOTEQUAL,
+  FUNC_GREATEREQUAL, FUNC_ALWAYS
+} from "../constants/graphics";
+import {
+  SPECOCC_AO, SPECOCC_GLOSSDEPENDENT, SPECOCC_NONE,
+  BLEND_SUBTRACTIVE, BLEND_ADDITIVE, BLEND_NORMAL, BLEND_NONE, BLEND_PREMULTIPLIED,
+  BLEND_MULTIPLICATIVE, BLEND_ADDITIVEALPHA, BLEND_MULTIPLICATIVE2X, BLEND_SCREEN,
+  BLEND_MIN, BLEND_MAX
+} from "../constants/scene";
+import { standardMaterialParameterTypes, standardMaterialRemovedParameters } from "./standard-material-parameters";
+
+func(JsValue)->bool createEnumValidator(int[] values) {
+  return (JsValue value) => {
+    if (typeof value !== "number") return false;
+    int v = value as int;
+    for (int i = 0; i < values.length; i++) {
+      if (values[i] == v) return true;
+    }
+    return false;
+  };
+}
+
+export class StandardMaterialValidator {
+  bool removeInvalid = true;
+  bool valid = true;
+  JsValue enumValidators;
+
+  init() {
+    this.enumValidators = object {
+      occludeSpecular: createEnumValidator([SPECOCC_NONE, SPECOCC_AO, SPECOCC_GLOSSDEPENDENT]),
+      cull: createEnumValidator([CULLFACE_NONE, CULLFACE_BACK, CULLFACE_FRONT, CULLFACE_FRONTANDBACK]),
+      blendType: createEnumValidator([
+        BLEND_SUBTRACTIVE, BLEND_ADDITIVE, BLEND_NORMAL, BLEND_NONE, BLEND_PREMULTIPLIED,
+        BLEND_MULTIPLICATIVE, BLEND_ADDITIVEALPHA, BLEND_MULTIPLICATIVE2X, BLEND_SCREEN,
+        BLEND_MIN, BLEND_MAX
+      ]),
+      depthFunc: createEnumValidator([
+        FUNC_NEVER, FUNC_LESS, FUNC_EQUAL, FUNC_LESSEQUAL, FUNC_GREATER, FUNC_NOTEQUAL,
+        FUNC_GREATEREQUAL, FUNC_ALWAYS
+      ])
+    };
+  }
+
+  void setInvalid(string key, JsValue data) {
+    this.valid = false;
+    (Debug as JsValue).warn(`Ignoring invalid StandardMaterial property: ${key}`, data[key]);
+    if (this.removeInvalid) {
+      delete data[key];
+    }
+  }
+
+  bool validate(JsValue data) {
+    JsValue TYPES = standardMaterialParameterTypes;
+    JsValue REMOVED = standardMaterialRemovedParameters;
+    bool pathMapping = data.mappingFormat === "path";
+
+    for (string key in data) {
+      JsValue typeVal = TYPES[key];
+      if (!bool(typeVal)) {
+        if (bool(REMOVED[key])) {
+          delete data[key];
+        } else {
+          (Debug as JsValue).warnOnce(`Ignoring unsupported input property to standard material: ${key}`);
+          this.valid = false;
+        }
+        continue;
+      }
+      string type = typeVal as string;
+      JsValue val = data[key];
+
+      if (type.startsWith("enum")) {
+        string enumType = type.slice(5);
+        JsValue fn = this.enumValidators[enumType];
+        if (bool(fn) && !bool(fn(val))) {
+          this.setInvalid(key, data);
+        }
+      } else if (type == "number") {
+        if (typeof val !== "number") this.setInvalid(key, data);
+      } else if (type == "boolean") {
+        if (typeof val !== "boolean") this.setInvalid(key, data);
+      } else if (type == "string") {
+        if (typeof val !== "string") this.setInvalid(key, data);
+      } else if (type == "vec2") {
+        if (!(val instanceof Array && val.length == 2)) this.setInvalid(key, data);
+      } else if (type == "rgb") {
+        if (!(val instanceof Array && val.length == 3)) this.setInvalid(key, data);
+      } else if (type == "texture") {
+        if (!pathMapping) {
+          if (!(typeof val === "number" || val === null)) {
+            if (!(val instanceof Texture)) this.setInvalid(key, data);
+          }
+        } else {
+          if (!(typeof val === "string" || val === null)) {
+            if (!(val instanceof Texture)) this.setInvalid(key, data);
+          }
+        }
+      } else if (type == "boundingbox") {
+        if (!(bool(val.center) && val.center instanceof Array && val.center.length == 3)) {
+          this.setInvalid(key, data);
+        }
+        if (!(bool(val.halfExtents) && val.halfExtents instanceof Array && val.halfExtents.length == 3)) {
+          this.setInvalid(key, data);
+        }
+      } else if (type == "cubemap") {
+        if (!(typeof val === "number" || val === null || val === undefined)) {
+          if (!(val instanceof Texture && bool(val.cubemap))) this.setInvalid(key, data);
+        }
+      } else if (type == "chunks") {
+        string[] chunkNames = Object.keys(val) as string[];
+        for (int i = 0; i < chunkNames.length; i++) {
+          if (typeof val[chunkNames[i]] !== "string") {
+            this.setInvalid(chunkNames[i], val);
+          }
+        }
+      } else {
+        console.error(`Unknown material type: ${type}`);
+      }
+    }
+
+    data.validated = true;
+    return this.valid;
+  }
+
+  JsValue _createEnumValidator(int[] values) {
+    return createEnumValidator(values) as JsValue;
+  }
+}
+export constructor StandardMaterialValidator;

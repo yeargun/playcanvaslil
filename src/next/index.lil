@@ -1,2 +1,87 @@
 // Lane barrel of `next`: every public name this lane exports. scripts/lane-entry.mjs re-exports them from the
 // package entry. Add `import { ... } from "./..."; export { ... }; export constructor X;` here, nowhere else.
+
+// xr group C begin
+import { XrPlane } from "./xr/xr-plane.lil";
+import { XrPlaneDetection } from "./xr/xr-plane-detection.lil";
+import { XrMesh } from "./xr/xr-mesh.lil";
+import { XrMeshDetection } from "./xr/xr-mesh-detection.lil";
+import { XrTrackedImage } from "./xr/xr-tracked-image.lil";
+import { XrImageTracking } from "./xr/xr-image-tracking.lil";
+export { XrPlane, XrPlaneDetection, XrMesh, XrMeshDetection, XrTrackedImage, XrImageTracking };
+export constructor XrPlane;
+export constructor XrPlaneDetection;
+export constructor XrMesh;
+export constructor XrMeshDetection;
+export constructor XrTrackedImage;
+export constructor XrImageTracking;
+// xr group C end
+
+// xr group A begin
+import { XrJoint } from "./xr/xr-joint.lil";
+import { XrFinger } from "./xr/xr-finger.lil";
+// XrHand (xr-hand.lil) stays internal until src/constants/xr.lil renames its enum `XrHand` (lane doc, request 6).
+import { XrInputSource } from "./xr/xr-input-source.lil";
+import { XrInput } from "./xr/xr-input.lil";
+export { XrJoint, XrFinger, XrInputSource, XrInput };
+export constructor XrJoint;
+export constructor XrFinger;
+export constructor XrInputSource;
+export constructor XrInput;
+// xr group A end
+
+// xr group B begin
+import { XrHitTestSource } from "./xr/xr-hit-test-source.lil";
+import { XrHitTest } from "./xr/xr-hit-test.lil";
+import { XrAnchor } from "./xr/xr-anchor.lil";
+import { XrAnchors } from "./xr/xr-anchors.lil";
+import { XrDomOverlay } from "./xr/xr-dom-overlay.lil";
+import { XrLightEstimation } from "./xr/xr-light-estimation.lil";
+export { XrHitTestSource, XrHitTest, XrAnchor, XrAnchors, XrDomOverlay, XrLightEstimation };
+export constructor XrHitTestSource;
+export constructor XrHitTest;
+export constructor XrAnchor;
+export constructor XrAnchors;
+export constructor XrDomOverlay;
+export constructor XrLightEstimation;
+// xr group B end
+
+// gsplat begin
+// Internal upstream class (gsplat-manager.js creates it); exported so the redirect can serve it (request 7).
+import { GSplatBudgetBalancer } from "./gsplat/budget-balancer.lil";
+export { GSplatBudgetBalancer };
+export constructor GSplatBudgetBalancer;
+// gsplat end
+
+// gsplat data begin
+import { GSplatData } from "./gsplat/gsplat-data.lil";
+// Internal upstream class (the PLY parser creates it); exported for the lane's internals build (request 7).
+import { GSplatCompressedData } from "./gsplat/gsplat-compressed-data.lil";
+export { GSplatData, GSplatCompressedData };
+export constructor GSplatData;
+export constructor GSplatCompressedData;
+// gsplat data end
+
+// gsplat unified leaves begin
+// Internal upstream modules of scene/gsplat-unified; exported for the lane's internals build (request 7).
+import { ALPHA_VISIBILITY_THRESHOLD, SPLAT_BUDGET_DEFAULT } from "./gsplat/constants.lil";
+import { GsplatAllocId } from "./gsplat/alloc-id.lil";
+import { GSplatOctreeNode } from "./gsplat/octree-node.lil";
+import { INTERVAL_STRIDE, buildGSplatIntervalData } from "./gsplat/interval-data.lil";
+import { GSplatSortBinWeights } from "./gsplat/sort-bin-weights-api.lil";
+import { LOD_DEBUG_COLORS, getLodDebugColors, lodDebugColorIndex } from "./gsplat/lod-colors.lil";
+import { buildLodTree } from "./gsplat/lod-tree.lil";
+import { GSplatPlacementStateTracker } from "./gsplat/placement-state-tracker.lil";
+export { ALPHA_VISIBILITY_THRESHOLD, SPLAT_BUDGET_DEFAULT, GsplatAllocId, GSplatOctreeNode, INTERVAL_STRIDE,
+  buildGSplatIntervalData, GSplatSortBinWeights, LOD_DEBUG_COLORS, getLodDebugColors, lodDebugColorIndex,
+  buildLodTree, GSplatPlacementStateTracker };
+export constructor GSplatOctreeNode;
+export constructor GSplatSortBinWeights;
+export constructor GSplatPlacementStateTracker;
+// gsplat unified leaves end
+
+// xr views begin
+// xr-view.lil / xr-views.lil are written but not wired: XrView extends upstream RenderView and creates upstream
+// Textures, and a foreign import reached after a source initializer fails single-file delivery
+// (docs/compiler-issues.md 18; lane doc, request 9).
+// xr views end

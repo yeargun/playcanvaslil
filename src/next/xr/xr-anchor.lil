@@ -1,0 +1,160 @@
+// Port of src/framework/xr/xr-anchor.js (playcanvas v2.24.3).
+// The XRAnchor is a typed extern view; persist/forget callbacks are user functions (JsValue).
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { Error, defAccessor } from "../../host.lil";
+import { XrAnchors } from "./xr-anchors.lil";
+
+// DOMPointReadOnly.
+extern class XrAnchorPoint {
+  float x;
+  float y;
+  float z;
+  float w;
+}
+
+extern class XrAnchorTransform {
+  XrAnchorPoint position;
+  XrAnchorPoint orientation;
+}
+
+extern class XrAnchorPose {
+  XrAnchorTransform transform;
+}
+
+// XRAnchor. `requestPersistentHandle` answers a host promise of the UUID string.
+export extern class XrAnchorHandle {
+  JsValue anchorSpace;
+  void delete();
+  JsValue requestPersistentHandle();
+}
+
+// XRFrame, as far as anchors read it.
+export extern class XrAnchorFrame {
+  XrAnchorPose? getPose(JsValue space, JsValue baseSpace);
+  JsValue createAnchor(JsValue pose, JsValue space);
+  JsValue trackedAnchors;
+}
+
+export class XrAnchor extends EventHandler {
+  Vec3 _position = new Vec3();
+  Quat _rotation = new Quat();
+  string? _uuid = null;
+  // Callbacks waiting for the persistent handle being requested, or null when none is requested.
+  JsValue[]? _uuidRequests = null;
+  XrAnchors _anchors;
+  XrAnchorHandle? _xrAnchor;
+
+  init(XrAnchors anchors, XrAnchorHandle xrAnchor, string? uuid = null) {
+    super();
+    this._anchors = anchors;
+    this._xrAnchor = xrAnchor;
+    this._uuid = uuid;
+  }
+
+  void destroy() {
+    XrAnchorHandle? xrAnchor = this._xrAnchor;
+    if (xrAnchor == null) return;
+    xrAnchor.delete();
+    this._xrAnchor = null;
+    emit(this, "destroy", xrAnchor, this);
+  }
+
+  void update(XrAnchorFrame frame) {
+    XrAnchorHandle? xrAnchor = this._xrAnchor;
+    if (xrAnchor == null) return;
+
+    XrAnchorPose? pose = frame.getPose(xrAnchor.anchorSpace, this._anchors.manager._referenceSpace);
+    if (pose == null) return;
+    XrAnchorPoint p = pose.transform.position;
+    XrAnchorPoint q = pose.transform.orientation;
+    Vec3 position = this._position;
+    Quat rotation = this._rotation;
+    if (position.x == p.x && position.y == p.y && position.z == p.z &&
+        rotation.x == q.x && rotation.y == q.y && rotation.z == q.z && rotation.w == q.w) {
+      return;
+    }
+    position.set(p.x, p.y, p.z);
+    rotation.set(q.x, q.y, q.z, q.w);
+    emit(this, "change");
+  }
+
+  Vec3 getPosition() {
+    return this._position;
+  }
+
+  Quat getRotation() {
+    return this._rotation;
+  }
+
+  void persist(JsValue callback) {
+    if (!this._anchors._persistence) {
+      if (callback != null) callback(new Error("Persistent Anchors are not supported"), null);
+      return;
+    }
+
+    string? uuid = this._uuid;
+    if (isUuid(uuid)) {
+      if (callback != null) callback(null, uuid);
+      return;
+    }
+
+    JsValue[]? pending = this._uuidRequests;
+    if (pending != null) {
+      if (callback.truthy()) pending.push(callback);
+      return;
+    }
+
+    JsValue[] requests = [];
+    this._uuidRequests = requests;
+    XrAnchorHandle? xrAnchor = this._xrAnchor;
+    if (xrAnchor == null) return;
+
+    xrAnchor.requestPersistentHandle().then((JsValue handle) => {
+      string id = handle as string;
+      this._uuid = id;
+      this._anchors._indexByUuid.set(id, this);
+      if (callback != null) callback(null, handle);
+      for (JsValue uuidRequest of requests) {
+        uuidRequest(null, handle);
+      }
+      this._uuidRequests = null;
+      emit(this, "persist", handle);
+    }).catch((JsValue ex) => {
+      if (callback != null) callback(ex, null);
+      for (JsValue uuidRequest of requests) {
+        uuidRequest(ex, null);
+      }
+      this._uuidRequests = null;
+    });
+  }
+
+  void forget(JsValue callback) {
+    string? uuid = this._uuid;
+    if (!isUuid(uuid) || uuid == null) {
+      if (callback != null) callback(new Error("Anchor is not persistent"));
+      return;
+    }
+
+    this._anchors.forget(uuid, (JsValue ex) => {
+      this._uuid = null;
+      if (callback != null) callback(ex);
+      emit(this, "forget");
+    });
+  }
+}
+export constructor XrAnchor;
+
+// A persistent UUID is a non-empty string (upstream tests its truthiness).
+export bool isUuid(string? uuid) {
+  return uuid != null && uuid.length > 0;
+}
+
+JsValue anchorCtor = XrAnchor as JsValue;
+anchorCtor.EVENT_DESTROY = "destroy";
+anchorCtor.EVENT_CHANGE = "change";
+anchorCtor.EVENT_PERSIST = "persist";
+anchorCtor.EVENT_FORGET = "forget";
+defAccessor(anchorCtor.prototype, "uuid", (this XrAnchor self) => self._uuid);
+defAccessor(anchorCtor.prototype, "persistent", (this XrAnchor self) => isUuid(self._uuid));

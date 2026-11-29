@@ -1,0 +1,48 @@
+// Port of upstream scene/materials/standard-material-textures.js.
+import { _matTex2D } from "./standard";
+
+export Map<string, string> getTextureIdentifiers(JsValue material) {
+  Map<string, string> identifiers = new Map<string, string>();
+  Map<int, string> claimedBy = new Map<int, string>();
+
+  (_matTex2D as JsValue).forEach((int _ch, string map) => {
+    JsValue texture = material[`${map}Map`];
+    if (bool(texture)) {
+      int texId = texture.id as int;
+      string? claimed = claimedBy.get(texId);
+      if (claimed == null) {
+        claimedBy.set(texId, map);
+        identifiers.set(map, map);
+      } else {
+        identifiers.set(map, claimed);
+      }
+    }
+  });
+
+  return identifiers;
+}
+
+export string getTextureSharing(JsValue material) {
+  string sharing = "";
+  (getTextureIdentifiers(material) as JsValue).forEach((string claimed, string map) => {
+    if (claimed != map) {
+      sharing += `${map}:${claimed};`;
+    }
+  });
+  return sharing;
+}
+
+export JsValue[] getTextureDescriptors(JsValue material) {
+  JsValue[] descriptors = [];
+  (getTextureIdentifiers(material) as JsValue).forEach((string claimed, string map) => {
+    if (claimed == map) {
+      string name = `texture_${map}Map`;
+      descriptors.push(object {
+        name: name,
+        samplerName: `${name}Sampler`,
+        mapName: `${map}Map`
+      });
+    }
+  });
+  return descriptors;
+}

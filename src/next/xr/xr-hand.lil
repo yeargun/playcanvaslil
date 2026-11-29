@@ -1,0 +1,214 @@
+// Port of src/framework/xr/xr-hand.js (playcanvas v2.24.3).
+// A tracked hand. Joint poses live in one Float64Array (`_poses`, a slot of 8 floats per `HandJoint`), which the
+// joints read; joints are found by `HandJoint` in a 25-entry table, so the ray and the squeeze emulation read
+// fixed slots instead of looking joints up by name every frame.
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { XRHAND_LEFT } from "../../constants/xr.lil";
+import { defAccessor } from "../../host.lil";
+import { XrFinger } from "./xr-finger.lil";
+import {
+  XrJoint, HandJoint, HAND_JOINT_COUNT, POSE_STRIDE, handJointName, handJointNameAt, handJointFrom, handJointsAvailable,
+  fingerFirstJoint, fingerJointCount, XrManagerHost, XrFrameHost, XrHandSource, XrPose
+} from "./xr-joint.lil";
+import { XrInputSource } from "./xr-input-source.lil";
+
+Vec3 vecA = new Vec3();
+Vec3 vecB = new Vec3();
+Vec3 vecC = new Vec3();
+Vec3 posWrist = new Vec3();
+Vec3 posL = new Vec3();
+Vec3 posR = new Vec3();
+Vec3 posA = new Vec3();
+Vec3 posB = new Vec3();
+
+// Loads the local position of joint slot `j` from a hand's pose table.
+Vec3 loadPosition(Float64Array poses, int j, Vec3 out) {
+  int o = j * POSE_STRIDE;
+  return out.set(poses[o], poses[o + 1], poses[o + 2]);
+}
+
+// One pose slot per joint, with the identity orientation until the first pose.
+Float64Array newPoseTable() {
+  Float64Array poses = new Float64Array(HAND_JOINT_COUNT * POSE_STRIDE);
+  for (int j = 0; j < HAND_JOINT_COUNT; j++) poses[j * POSE_STRIDE + 6] = 1.0;
+  return poses;
+}
+
+export class XrHand extends EventHandler {
+  XrManagerHost _manager;
+  XrInputSource _inputSource;
+  bool _left;
+  bool _tracking = false;
+  XrFinger[] _fingers = [];
+  XrJoint[] _joints = [];
+  XrJoint?[] _jointsByType = [];
+  XrJoint[] _tips = [];
+  XrJoint? _wrist = null;
+  Float64Array _poses = newPoseTable();
+
+  init(XrInputSource inputSource) {
+    super();
+    XrHandSource xrHand = inputSource._xrInputSource.hand as XrHandSource;
+    this._manager = inputSource._manager;
+    this._inputSource = inputSource;
+    this._left = inputSource._xrInputSource.handedness === XRHAND_LEFT;
+
+    for (int j = 0; j < HAND_JOINT_COUNT; j++) this._jointsByType.push(null);
+
+    if (xrHand.get("wrist").truthy()) {
+      XrJoint joint = new XrJoint(0, "wrist", this, null);
+      this._wrist = joint;
+      this._joints.push(joint);
+      this._jointsByType[HandJoint.Wrist.abi] = joint;
+    }
+
+    if (!handJointsAvailable) return;
+
+    for (int f = 0; f < 5; f++) {
+      XrFinger finger = new XrFinger(f, this);
+      int first = fingerFirstJoint(f);
+      int count = fingerJointCount(f);
+      for (int j = 0; j < count; j++) {
+        string jointId = handJointNameAt(first + j);
+        if (!xrHand.get(jointId).truthy()) continue;
+
+        XrJoint joint = new XrJoint(j, jointId, this, finger);
+        this._joints.push(joint);
+        this._jointsByType[first + j] = joint;
+        if (joint._tip) {
+          this._tips.push(joint);
+          finger._tip = joint;
+        }
+        finger._joints.push(joint);
+      }
+    }
+  }
+
+  void update(XrFrameHost frame) {
+    XrInputSource source = this._inputSource;
+    XrHandSource xrHand = source._xrInputSource.hand as XrHandSource;
+
+    // joints
+    for (int j = 0; j < this._joints.length; j++) {
+      XrJoint joint = this._joints[j];
+      int slot = jointSlot(joint);
+      JsValue jointSpace = xrHand.get(handJointNameAt(slot));
+      if (!jointSpace.truthy()) continue;
+
+      XrPose? pose = null;
+      if (frame.session.visibilityState !== "hidden") {
+        pose = frame.getJointPose(jointSpace, this._manager._referenceSpace);
+      }
+
+      bool isWrist = slot == HandJoint.Wrist.abi;
+      if (pose != null) {
+        joint.update(pose);
+        if (isWrist && !this._tracking) {
+          this._tracking = true;
+          emit(this, "tracking");
+        }
+      } else if (isWrist) {
+        // lost tracking
+        if (this._tracking) {
+          this._tracking = false;
+          emit(this, "trackinglost");
+        }
+        break;
+      }
+    }
+
+    // ray: from between the thumb and index tips, along the palm
+    XrJoint? wrist = this._wrist;
+    if (wrist != null && hasJoint(this, HandJoint.ThumbMetacarpal) && hasJoint(this, HandJoint.ThumbTip) &&
+        hasJoint(this, HandJoint.IndexProximal) && hasJoint(this, HandJoint.IndexTip) &&
+        hasJoint(this, HandJoint.RingProximal) && hasJoint(this, HandJoint.PinkyProximal)) {
+      Float64Array poses = this._poses;
+      source._dirtyRay = true;
+
+      // ray origin: the point between the thumb tip and the index tip
+      source._rayLocal.origin.lerp(loadPosition(poses, HandJoint.ThumbTip.abi, posA),
+        loadPosition(poses, HandJoint.IndexTip.abi, posB), 0.5);
+
+      // ray direction
+      int jointL = HandJoint.ThumbMetacarpal.abi;
+      int jointR = HandJoint.PinkyProximal.abi;
+      if (this._left) {
+        int t = jointL;
+        jointL = jointR;
+        jointR = t;
+      }
+      loadPosition(poses, HandJoint.Wrist.abi, posWrist);
+
+      // (A) the normal of the wrist, thumb metacarpal and little phalanx proximal
+      vecA.sub2(loadPosition(poses, jointL, posL), posWrist);
+      vecB.sub2(loadPosition(poses, jointR, posR), posWrist);
+      vecC.cross(vecA, vecB).normalize();
+
+      // (B) the direction from the wrist to the point between the index and ring phalanx proximal
+      vecA.lerp(loadPosition(poses, HandJoint.IndexProximal.abi, posA),
+        loadPosition(poses, HandJoint.RingProximal.abi, posB), 0.5);
+      vecA.sub(posWrist).normalize();
+
+      // mix (A) with (B)
+      source._rayLocal.direction.lerp(vecC, vecA, 0.5).normalize();
+    }
+
+    // emulate squeeze events by folding all 4 fingers
+    bool squeezing = fingerIsClosed(this, 1) && fingerIsClosed(this, 2) && fingerIsClosed(this, 3) &&
+      fingerIsClosed(this, 4);
+    JsValue sourceValue = source as JsValue;
+    if (squeezing) {
+      if (!source._squeezing) {
+        source._squeezing = true;
+        emit(source, "squeezestart");
+        this._manager.input.fire("squeezestart", sourceValue);
+      }
+    } else if (source._squeezing) {
+      source._squeezing = false;
+
+      emit(source, "squeeze");
+      this._manager.input.fire("squeeze", sourceValue);
+
+      emit(source, "squeezeend");
+      this._manager.input.fire("squeezeend", sourceValue);
+    }
+  }
+
+  XrJoint? getJointById(string id) {
+    HandJoint? type = handJointFrom(id);
+    if (type == null) return null;
+    return this._jointsByType[type.abi];
+  }
+}
+export constructor XrHand;
+
+bool hasJoint(XrHand hand, HandJoint type) {
+  return hand._jointsByType[type.abi] != null;
+}
+
+bool fingerIsClosed(XrHand hand, int index) {
+  XrJoint[] joints = hand._fingers[index]._joints;
+  Float64Array poses = hand._poses;
+  vecA.sub2(loadPosition(poses, jointSlot(joints[0]), posA), loadPosition(poses, jointSlot(joints[1]), posB))
+    .normalize();
+  vecB.sub2(loadPosition(poses, jointSlot(joints[2]), posA), loadPosition(poses, jointSlot(joints[3]), posB))
+    .normalize();
+  return vecA.dot(vecB) < -0.8;
+}
+
+// Joints in a hand's lists always have a type (the hand creates them from WebXR names).
+int jointSlot(XrJoint joint) {
+  HandJoint? type = joint._joint;
+  return if (type != null) { type.abi } else { 0 };
+}
+
+(XrHand as JsValue).EVENT_TRACKING = "tracking";
+(XrHand as JsValue).EVENT_TRACKINGLOST = "trackinglost";
+
+JsValue handProto = (XrHand as JsValue).prototype;
+defAccessor(handProto, "fingers", (this XrHand self) => self._fingers);
+defAccessor(handProto, "joints", (this XrHand self) => self._joints);
+defAccessor(handProto, "tips", (this XrHand self) => self._tips);
+defAccessor(handProto, "wrist", (this XrHand self) => self._wrist);
+defAccessor(handProto, "tracking", (this XrHand self) => self._tracking);

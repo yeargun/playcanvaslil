@@ -1,0 +1,174 @@
+// Port of src/framework/xr/xr-hit-test.js (playcanvas v2.24.3).
+// Start options and callbacks are user objects (JsValue); the reference space type is passed to WebXR as given.
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { platform } from "../../core/platform.lil";
+import { Error, globalThis, defAccessor } from "../../host.lil";
+import { Ray } from "../../core/shape/ray.lil";
+import { XRSPACE_VIEWER } from "../../constants/xr.lil";
+import {
+  XrHitTestSource, XrHitTestSourceHandle, XrHitTestFrame, XrHitTestSession, XrHitTestManager
+} from "./xr-hit-test-source.lil";
+
+extern JsValue DOMPoint;
+extern JsValue XRRay;
+
+void ignoreRejection(JsValue reason) {}
+
+// True in a browser whose XRSession can request hit test sources.
+bool hitTestSupported() {
+  if (!platform.browser.truthy()) return false;
+  JsValue session = globalThis.window.XRSession;
+  return session.truthy() && session.prototype.requestHitTestSource.truthy();
+}
+
+export class XrHitTest extends EventHandler {
+  XrHitTestManager manager;
+  bool _supported;
+  bool _available = false;
+  bool _checkingAvailability = false;
+  XrHitTestSource[] sources = [];
+
+  init(XrHitTestManager manager) {
+    super();
+    this.manager = manager;
+    this._supported = hitTestSupported();
+    if (this._supported) {
+      manager.on("start", () => this._onSessionStart(), this);
+      manager.on("end", () => this._onSessionEnd(), this);
+    }
+  }
+
+  void _onSessionStart() {
+    XrHitTestSession? session = this.manager.session;
+    if (session == null) return;
+    string[]? enabledFeatures = session.enabledFeatures;
+    if (enabledFeatures != null) {
+      if (enabledFeatures.indexOf("hit-test") == -1) return;
+      this._available = true;
+      emit(this, "available");
+    } else if (!this._checkingAvailability) {
+      this._checkingAvailability = true;
+
+      // enabledFeatures is not available: a hit test source that can be created proves the feature
+      session.requestReferenceSpace(XRSPACE_VIEWER).then((JsValue referenceSpace) => {
+        XrHitTestSession? current = this.manager.session;
+        if (current == null) return;
+        current.requestHitTestSource(object { space: referenceSpace }).then((JsValue hitTestSource) => {
+          hitTestSource.cancel();
+          if (this.manager.active) {
+            this._available = true;
+            emit(this, "available");
+          }
+        }).catch(ignoreRejection);
+      }).catch(ignoreRejection);
+    }
+  }
+
+  void _onSessionEnd() {
+    // the next session checks the availability again
+    this._checkingAvailability = false;
+
+    if (!this._available) return;
+    this._available = false;
+
+    for (int i = 0; i < this.sources.length; i++) {
+      this.sources[i].onStop();
+    }
+    this.sources = [];
+
+    emit(this, "unavailable");
+  }
+
+  void start(JsValue options = object {}) {
+    if (!this._supported) {
+      if (options.callback != null) options.callback(new Error("XR HitTest is not supported"), null);
+      return;
+    }
+
+    if (!this._available) {
+      if (options.callback != null) options.callback(new Error("XR HitTest is not available"), null);
+      return;
+    }
+
+    if (!options.profile.truthy() && !options.spaceType.truthy()) {
+      options.spaceType = XRSPACE_VIEWER;
+    }
+
+    JsValue xrRay = undefined;
+    JsValue offsetRay = options.offsetRay;
+    if (offsetRay.truthy()) {
+      Ray ray = offsetRay as Ray;
+      JsValue origin = new DOMPoint(ray.origin.x, ray.origin.y, ray.origin.z, 1.0);
+      JsValue direction = new DOMPoint(ray.direction.x, ray.direction.y, ray.direction.z, 0.0);
+      xrRay = new XRRay(origin, direction);
+    }
+
+    JsValue callback = options.callback;
+    XrHitTestSession? session = this.manager.session;
+    // available implies a running session
+    if (session == null) return;
+
+    if (options.spaceType.truthy()) {
+      session.requestReferenceSpace(options.spaceType).then((JsValue referenceSpace) => {
+        XrHitTestSession? current = this.manager.session;
+        if (current == null) {
+          failStart(this, callback, new Error("XR Session is not started (2)"));
+          return;
+        }
+        current.requestHitTestSource(object {
+          space: referenceSpace,
+          entityTypes: options.entityTypes || undefined,
+          offsetRay: xrRay
+        }).then((JsValue xrHitTestSource) => {
+          this._onHitTestSource(xrHitTestSource, false, options.inputSource, callback);
+        }).catch((JsValue ex) => failStart(this, callback, ex));
+      }).catch((JsValue ex) => failStart(this, callback, ex));
+    } else {
+      session.requestHitTestSourceForTransientInput(object {
+        profile: options.profile,
+        entityTypes: options.entityTypes || undefined,
+        offsetRay: xrRay
+      }).then((JsValue xrHitTestSource) => {
+        this._onHitTestSource(xrHitTestSource, true, options.inputSource, callback);
+      }).catch((JsValue ex) => failStart(this, callback, ex));
+    }
+  }
+
+  void _onHitTestSource(JsValue xrHitTestSource, bool transient, JsValue inputSource, JsValue callback) {
+    if (this.manager.session == null) {
+      xrHitTestSource.cancel();
+      failStart(this, callback, new Error("XR Session is not started (3)"));
+      return;
+    }
+
+    XrHitTestSource hitTestSource = new XrHitTestSource(this.manager, xrHitTestSource as XrHitTestSourceHandle,
+      transient, inputSource ?? null);
+    this.sources.push(hitTestSource);
+
+    if (callback.truthy()) callback(null, hitTestSource);
+    emit(this, "add", hitTestSource);
+  }
+
+  void update(XrHitTestFrame frame) {
+    if (!this._available) return;
+    for (int i = 0; i < this.sources.length; i++) {
+      this.sources[i].update(frame);
+    }
+  }
+}
+export constructor XrHitTest;
+
+void failStart(XrHitTest hitTest, JsValue callback, JsValue err) {
+  if (callback.truthy()) callback(err);
+  emit(hitTest, "error", err);
+}
+
+JsValue hitTestCtor = XrHitTest as JsValue;
+hitTestCtor.EVENT_AVAILABLE = "available";
+hitTestCtor.EVENT_UNAVAILABLE = "unavailable";
+hitTestCtor.EVENT_ADD = "add";
+hitTestCtor.EVENT_REMOVE = "remove";
+hitTestCtor.EVENT_RESULT = "result";
+hitTestCtor.EVENT_ERROR = "error";
+defAccessor(hitTestCtor.prototype, "supported", (this XrHitTest self) => self._supported);
+defAccessor(hitTestCtor.prototype, "available", (this XrHitTest self) => self._available);

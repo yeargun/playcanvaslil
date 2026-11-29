@@ -1,8 +1,41 @@
 // Unconverted upstream modules used by the `scene` lane (one copy of every class).
 // Replaced with native `src/graphics/**`, `src/shaderlib/**`, `src/framework/**` imports once those lanes merge.
 
-import extern { Texture } from "../../upstream/engine/src/platform/graphics/texture.js";
-import extern { DeviceCache } from "../../upstream/engine/src/platform/graphics/device-cache.js";
+// the grab passes extend graphics' FramePass, which LilScript cannot extend yet (extras lane issue C1)
+import extern { FramePassColorGrab } from "../../upstream/engine/src/scene/graphics/frame-pass-color-grab.js";
+import extern { FramePassDepthGrab } from "../../upstream/engine/src/scene/graphics/frame-pass-depth-grab.js";
+// morph-instance.lil: the morph blend pass
+import extern { RenderPassShaderQuad } from "../../upstream/engine/src/scene/graphics/render-pass-shader-quad.js";
 
-export extern JsValue Texture;
-export extern JsValue DeviceCache;
+export extern JsValue FramePassColorGrab;
+export extern JsValue FramePassDepthGrab;
+// Converted on main: the native classes, as the dynamic values the lane's code still uses.
+import { Debug } from "../core/debug.lil";
+import { DeviceCache as NativeDeviceCache } from "../graphics/device-cache.lil";
+import { VertexFormat as NativeVertexFormat } from "../graphics/vertex-format.lil";
+import { DepthState as NativeDepthState } from "../graphics/depth-state.lil";
+import { BlendState as NativeBlendState } from "../graphics/blend-state.lil";
+import { RenderTarget as NativeRenderTarget } from "../graphics/render-target.lil";
+import { DebugGraphics as NativeDebugGraphics } from "../graphics/debug-graphics.lil";
+import { Texture as NativeTexture } from "../graphics/texture.lil";
+import { IndexBuffer as NativeIndexBuffer } from "../graphics/index-buffer.lil";
+import { VertexBuffer as NativeVertexBuffer } from "../graphics/vertex-buffer.lil";
+import { VertexIterator as NativeVertexIterator } from "../graphics/vertex-iterator.lil";
+import { SceneColorMapHandle as NativeSceneColorMapHandle } from "../graphics/scene-color-map-handle.lil";
+import { SceneDepthMapHandle as NativeSceneDepthMapHandle } from "../graphics/scene-depth-map-handle.lil";
+import { ShaderUtils as NativeShaderUtils } from "../shaderlib/shader-utils.lil";
+export JsValue UpstreamDebug = Debug as JsValue;
+export JsValue DeviceCache = NativeDeviceCache as JsValue;
+export JsValue VertexFormat = NativeVertexFormat as JsValue;
+export JsValue DepthState = NativeDepthState as JsValue;
+export JsValue BlendState = NativeBlendState as JsValue;
+export JsValue RenderTarget = NativeRenderTarget as JsValue;
+export JsValue DebugGraphics = NativeDebugGraphics as JsValue;
+export JsValue ShaderUtils = NativeShaderUtils as JsValue;
+export JsValue Texture = NativeTexture as JsValue;
+export JsValue IndexBuffer = NativeIndexBuffer as JsValue;
+export JsValue VertexBuffer = NativeVertexBuffer as JsValue;
+export JsValue VertexIterator = NativeVertexIterator as JsValue;
+export JsValue SceneColorMapHandle = NativeSceneColorMapHandle as JsValue;
+export JsValue SceneDepthMapHandle = NativeSceneDepthMapHandle as JsValue;
+export extern JsValue RenderPassShaderQuad;

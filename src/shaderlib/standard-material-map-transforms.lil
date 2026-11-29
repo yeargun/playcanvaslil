@@ -1,0 +1,263 @@
+// Port of upstream scene/materials/standard-material-map-transforms.js.
+// Same value as upstream math.DEG_TO_RAD (Math.PI / 180).
+const float DEG_TO_RAD = 3.141592653589793 / 180.0;
+import { UNIFORMTYPE_VEC3 } from "../constants/graphics";
+import { _matTex2D } from "./standard";
+import { MaterialProperty } from "./material-property";
+
+Map<string, MaterialProperty[]> _transformProperties = new Map<string, MaterialProperty[]>();
+Map<string, string> _mapNamesByUniform = new Map<string, string>();
+
+MaterialProperty[] getTransformProperties(string name) {
+  MaterialProperty[]? existing = _transformProperties.get(name);
+  if (existing != null) return existing;
+  MaterialProperty p0 = new MaterialProperty(`${name}MapTransform`, `texture_${name}MapTransform0`, UNIFORMTYPE_VEC3,
+    (JsValue _value, Float32Array storage, int offset, JsValue material) => {
+      material._mapTransforms.write(name, 0, storage, offset);
+    });
+  MaterialProperty p1 = new MaterialProperty(`${name}MapTransform`, `texture_${name}MapTransform1`, UNIFORMTYPE_VEC3,
+    (JsValue _value, Float32Array storage, int offset, JsValue material) => {
+      material._mapTransforms.write(name, 1, storage, offset);
+    });
+  MaterialProperty[] props = [p0, p1];
+  _transformProperties.set(name, props);
+  _mapNamesByUniform.set(p0.uniformName, name);
+  _mapNamesByUniform.set(p1.uniformName, name);
+  return props;
+}
+
+bool transformsEqual(Float32Array a, Float32Array b) {
+  return a[0] == b[0] && a[1] == b[1] && a[2] == b[2] &&
+    a[3] == b[3] && a[4] == b[4] && a[5] == b[5];
+}
+
+class TransformGroup {
+  int id;
+  Float32Array transform;
+  init(int id, Float32Array transform) {
+    this.id = id;
+    this.transform = transform;
+  }
+}
+
+export class StandardMaterialMapTransforms {
+  bool _dirty = true;
+  bool _mutable = false;
+  Map<string, int> _ids = new Map<string, int>();
+  Map<string, Float64Array> _states = new Map<string, Float64Array>();
+  Map<string, Float32Array> _values = new Map<string, Float32Array>();
+  MaterialProperty[]? _descriptors = null;
+
+  void reset() {
+    this._ids.clear();
+    this._states.clear();
+    this._values.clear();
+    this._descriptors = null;
+    this._dirty = true;
+    this._mutable = false;
+  }
+
+  void markDirty() {
+    this._dirty = true;
+  }
+
+  void markMutable() {
+    this._dirty = true;
+    this._mutable = true;
+  }
+
+  MaterialProperty[] getDescriptors(MaterialProperty[] properties) {
+    MaterialProperty[]? cached = this._descriptors;
+    if (cached != null) return cached;
+    MaterialProperty[] descriptors = properties;
+    bool copied = false;
+    (_matTex2D as JsValue).forEach((int _ch, string p) => {
+      Float64Array? st = this._states.get(p);
+      if (st != null && st[0] == 1.0) {
+        if (!copied) {
+          descriptors = properties.slice();
+          copied = true;
+        }
+        MaterialProperty[] tp = getTransformProperties(p);
+        descriptors.push(tp[0]);
+        descriptors.push(tp[1]);
+      }
+    });
+    this._descriptors = descriptors;
+    return descriptors;
+  }
+
+  MaterialProperty? getUniformProperty(string uniformName) {
+    string? name = _mapNamesByUniform.get(uniformName);
+    if (name == null) return null;
+    Float64Array? st = this._states.get(name);
+    if (st == null || st[0] != 1.0) return null;
+    MaterialProperty[] properties = getTransformProperties(name);
+    return if (properties[0].uniformName == uniformName) { properties[0] } else { properties[1] };
+  }
+
+  void write(string name, int half, Float32Array storage, int offset) {
+    Float32Array? values = this._values.get(name);
+    if (values != null) {
+      int base = half * 3;
+      storage[offset] = values[base];
+      storage[offset + 1] = values[base + 1];
+      storage[offset + 2] = values[base + 2];
+    }
+  }
+
+  bool update(JsValue material) {
+    if (!this._dirty && !this._mutable) return false;
+    this._dirty = false;
+
+    bool transformsChanged = false;
+    bool assignedChanged = false;
+    (_matTex2D as JsValue).forEach((int _ch, string p) => {
+      float active = if (bool(material[`_${p}Map`])) { 1.0 } else { 0.0 };
+      float uv = material[`_${p}MapUv`] as float;
+      JsValue tiling = material[`_${p}MapTiling`];
+      JsValue offset = material[`_${p}MapOffset`];
+      float rotation = material[`_${p}MapRotation`] as float;
+      float tx = tiling.x as float;
+      float ty = tiling.y as float;
+      float ox = offset.x as float;
+      float oy = offset.y as float;
+
+      Float64Array? stOpt = this._states.get(p);
+      Float64Array state;
+      if (stOpt != null) {
+        state = stOpt;
+      } else {
+        state = new Float64Array(7);
+        state[0] = -1.0;
+        this._states.set(p, state);
+      }
+
+      if (state[0] != active ||
+        (active == 1.0 && (state[1] != uv ||
+          state[2] != tx || state[3] != ty ||
+          state[4] != ox || state[5] != oy ||
+          state[6] != rotation))) {
+        if ((state[0] == 1.0) != (active == 1.0)) {
+          assignedChanged = true;
+        }
+        state[0] = active;
+        state[1] = uv;
+        state[2] = tx;
+        state[3] = ty;
+        state[4] = ox;
+        state[5] = oy;
+        state[6] = rotation;
+        transformsChanged = true;
+
+        if (active == 1.0) {
+          this._compute(p, tx, ty, ox, oy, rotation);
+          MaterialProperty[] properties = getTransformProperties(p);
+          material._markPropertyModified(properties[0]);
+          material._markPropertyModified(properties[1]);
+        }
+      }
+    });
+
+    if (assignedChanged) {
+      this._descriptors = null;
+      material._markLayoutDirty();
+    }
+
+    if (!transformsChanged) return false;
+    return this._updateIds();
+  }
+
+  void collectUnapplied(JsValue material, string[] names) {
+    if (!this._dirty && !this._mutable) return;
+    (_matTex2D as JsValue).forEach((int _ch, string p) => {
+      Float64Array? state = this._states.get(p);
+      float active = if (bool(material[`_${p}Map`])) { 1.0 } else { 0.0 };
+      if (state == null || state[0] != active) {
+        names.push(`${p}Map`);
+      } else if (active == 1.0) {
+        if (state[1] != (material[`_${p}MapUv`] as float)) names.push(`${p}MapUv`);
+        JsValue tiling = material[`_${p}MapTiling`];
+        if (state[2] != (tiling.x as float) || state[3] != (tiling.y as float)) names.push(`${p}MapTiling`);
+        JsValue offset = material[`_${p}MapOffset`];
+        if (state[4] != (offset.x as float) || state[5] != (offset.y as float)) names.push(`${p}MapOffset`);
+        if (state[6] != (material[`_${p}MapRotation`] as float)) names.push(`${p}MapRotation`);
+      }
+    });
+  }
+
+  void _compute(string p, float tx, float ty, float ox, float oy, float rotation) {
+    Float32Array? vOpt = this._values.get(p);
+    Float32Array values;
+    if (vOpt != null) {
+      values = vOpt;
+    } else {
+      values = new Float32Array(6);
+      this._values.set(p, values);
+    }
+    float rad = rotation * DEG_TO_RAD;
+    float cr = rad.cos();
+    float sr = rad.sin();
+    values[0] = cr * tx;
+    values[1] = -sr * ty;
+    values[2] = ox;
+    values[3] = sr * tx;
+    values[4] = cr * ty;
+    values[5] = 1.0 - ty - oy;
+  }
+
+  bool _updateIds() {
+    Map<int, TransformGroup[]> groupsByUv = new Map<int, TransformGroup[]>();
+    Map<string, int> previousIds = this._ids;
+    Map<string, int> ids = new Map<string, int>();
+    bool groupTopologyChanged = false;
+    int mapId = 1;
+
+    (_matTex2D as JsValue).forEach((int _ch, string p) => {
+      int id = 0;
+      Float64Array? state = this._states.get(p);
+      if (state != null) {
+        bool identity = state[2] == 1.0 && state[3] == 1.0 && state[4] == 0.0 && state[5] == 0.0 && state[6] == 0.0;
+        if (state[0] == 1.0 && !identity) {
+          Float32Array? transform = this._values.get(p);
+          if (transform != null) {
+            int uv = state[1] as JsValue as int;
+            TransformGroup[]? gOpt = groupsByUv.get(uv);
+            TransformGroup[] groups;
+            if (gOpt != null) {
+              groups = gOpt;
+            } else {
+              groups = [];
+              groupsByUv.set(uv, groups);
+            }
+            int foundId = 0;
+            for (int i = 0; i < groups.length; i++) {
+              if (transformsEqual(groups[i].transform, transform)) {
+                foundId = groups[i].id;
+                break;
+              }
+            }
+            if (foundId != 0) {
+              id = foundId;
+            } else {
+              id = mapId;
+              groups.push(new TransformGroup(id, transform));
+            }
+          }
+        }
+      }
+      ids.set(p, id);
+      int prev = previousIds.get(p) ?? 0;
+      if (prev != id) groupTopologyChanged = true;
+      mapId++;
+    });
+
+    this._ids = ids;
+    return groupTopologyChanged;
+  }
+
+  int getId(string name) {
+    return this._ids.get(name) ?? 0;
+  }
+}
+export constructor StandardMaterialMapTransforms;

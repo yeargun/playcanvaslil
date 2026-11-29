@@ -1,0 +1,294 @@
+// Port of src/framework/xr/xr-input-source.js (playcanvas v2.24.3).
+// An XR input source: grip pose, target ray, velocity and select/squeeze state. Upstream creates the grip
+// vectors and matrices on the first grip pose and returns null before it; here they exist from the start and the
+// getters return null until `_grip` is set, which is the same observable state. Engine code (element input) writes
+// `_elementEntity`, the hand writes `_rayLocal`, `_dirtyRay` and `_squeezing`, and XrInput writes `_selecting`.
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { Mat4 } from "../../core/math/mat4.lil";
+import { Ray } from "../../core/shape/ray.lil";
+import { now } from "../../core/time.lil";
+import { debugDeprecated } from "../../core/debug.lil";
+import { defAccessor } from "../../host.lil";
+import { XrHand } from "./xr-hand.lil";
+import {
+  XrManagerHost, XrFrameHost, XrPose, XrPoint, XrCameraParent, cameraParent
+} from "./xr-joint.lil";
+
+// The WebXR XRInputSource (or a test's record of it).
+export extern class XrInputSourceHost {
+  JsValue handedness;
+  JsValue targetRayMode;
+  JsValue profiles;
+  JsValue gamepad;
+  JsValue hand;
+  JsValue gripSpace;
+  JsValue targetRaySpace;
+}
+
+// The XrHitTestSource methods an input source calls.
+export extern class XrHitTestSourceHost {
+  void on(string name, func(JsValue, JsValue, JsValue, JsValue)->void callback);
+  void once(string name, func()->void callback);
+  void remove();
+}
+
+Vec3 vec3A = new Vec3();
+Quat quat = new Quat();
+Vec3 one = new Vec3(1.0, 1.0, 1.0);
+int ids = 0;
+
+export class XrInputSource extends EventHandler {
+  int _id;
+  XrManagerHost _manager;
+  XrInputSourceHost _xrInputSource;
+  Ray _ray = new Ray();
+  Ray _rayLocal = new Ray();
+  bool _grip = false;
+  XrHand? _hand = null;
+  bool _velocitiesAvailable = false;
+  float _velocitiesTimestamp;
+  Mat4 _localTransform = new Mat4();
+  Mat4 _worldTransform = new Mat4();
+  Vec3 _position = new Vec3();
+  Quat _rotation = new Quat();
+  Vec3 _localPosition = new Vec3();
+  Vec3 _localPositionLast = new Vec3();
+  Quat _localRotation = new Quat();
+  Vec3 _linearVelocity = new Vec3();
+  Vec3 _localLinearVelocity = new Vec3();
+  bool _dirtyLocal = true;
+  bool _dirtyRay = false;
+  bool _selecting = false;
+  bool _squeezing = false;
+  bool _elementInput = true;
+  JsValue _elementEntity = null;
+  XrHitTestSourceHost[] _hitTestSources = [];
+
+  init(XrManagerHost manager, XrInputSourceHost xrInputSource) {
+    super();
+    ids++;
+    this._id = ids;
+    this._velocitiesTimestamp = now() as float;
+    this._manager = manager;
+    this._xrInputSource = xrInputSource;
+    if (xrInputSource.hand.truthy()) {
+      this._hand = new XrHand(this);
+    }
+  }
+
+  void update(XrFrameHost frame) {
+    XrHand? hand = this._hand;
+    if (hand != null) {
+      hand.update(frame);
+      return;
+    }
+
+    XrInputSourceHost xr = this._xrInputSource;
+    JsValue referenceSpace = this._manager._referenceSpace;
+
+    // grip
+    JsValue gripSpace = xr.gripSpace;
+    if (gripSpace.truthy()) {
+      XrPose? gripPose = frame.getPose(gripSpace, referenceSpace);
+      if (gripPose != null) {
+        this._grip = true;
+
+        float timestamp = now() as float;
+        float dt = (timestamp - this._velocitiesTimestamp) / 1000.0;
+        this._velocitiesTimestamp = timestamp;
+
+        this._dirtyLocal = true;
+
+        XrPoint p = gripPose.transform.position;
+        XrPoint q = gripPose.transform.orientation;
+        this._localPositionLast.copy(this._localPosition);
+        this._localPosition.set(p.x, p.y, p.z);
+        this._localRotation.set(q.x, q.y, q.z, q.w);
+
+        XrPoint? velocity = gripPose.linearVelocity;
+        if (this._manager.input.velocitiesSupported && velocity != null) {
+          this._localLinearVelocity.set(velocity.x, velocity.y, velocity.z);
+        } else if (!this._velocitiesAvailable) {
+          // the first pose, and the first once tracking resumes, have no previous position to estimate the
+          // velocity from
+          this._localLinearVelocity.set(0.0, 0.0, 0.0);
+        } else if (dt > 0.0) {
+          vec3A.sub2(this._localPosition, this._localPositionLast).divScalar(dt);
+          this._localLinearVelocity.lerp(this._localLinearVelocity, vec3A, 0.15);
+        }
+
+        this._velocitiesAvailable = true;
+      } else {
+        this._velocitiesAvailable = false;
+      }
+    }
+
+    // ray
+    XrPose? targetRayPose = frame.getPose(xr.targetRaySpace, referenceSpace);
+    if (targetRayPose != null) {
+      XrPoint p = targetRayPose.transform.position;
+      XrPoint q = targetRayPose.transform.orientation;
+      this._dirtyRay = true;
+      this._rayLocal.origin.set(p.x, p.y, p.z);
+      this._rayLocal.direction.set(0.0, 0.0, -1.0);
+      quat.set(q.x, q.y, q.z, q.w);
+      quat.transformVector(this._rayLocal.direction, this._rayLocal.direction);
+    }
+  }
+
+  Vec3? getPosition() {
+    if (!this._grip) return null;
+    updateTransforms(this);
+    this._worldTransform.getTranslation(this._position);
+    return this._position;
+  }
+
+  Vec3? getLocalPosition() {
+    return if (this._grip) { this._localPosition } else { null };
+  }
+
+  Quat? getRotation() {
+    if (!this._grip) return null;
+    updateTransforms(this);
+    this._rotation.setFromMat4(this._worldTransform);
+    return this._rotation;
+  }
+
+  Quat? getLocalRotation() {
+    return if (this._grip) { this._localRotation } else { null };
+  }
+
+  Vec3? getLinearVelocity() {
+    if (!this._velocitiesAvailable) return null;
+    XrCameraParent? parent = cameraParent(this._manager);
+    if (parent != null) {
+      parent.getWorldTransform().transformVector(this._localLinearVelocity, this._linearVelocity);
+    } else {
+      this._linearVelocity.copy(this._localLinearVelocity);
+    }
+    return this._linearVelocity;
+  }
+
+  Vec3 getOrigin() {
+    updateRayTransforms(this);
+    return this._ray.origin;
+  }
+
+  Vec3 getDirection() {
+    updateRayTransforms(this);
+    return this._ray.direction;
+  }
+
+  void hitTestStart(JsValue options = undefined) {
+    if (options === undefined) options = object {};
+    options.inputSource = this as JsValue;
+    options.profile = this._xrInputSource.profiles[0];
+
+    JsValue callback = options.callback;
+    options.callback = ((JsValue err, JsValue hitTestSource) => {
+      if (hitTestSource.truthy()) this.onHitTestSourceAdd(hitTestSource as XrHitTestSourceHost);
+      if (callback.truthy()) callback(err, hitTestSource);
+    }) as JsValue;
+
+    this._manager.hitTest.start(options);
+  }
+
+  void onHitTestSourceAdd(XrHitTestSourceHost hitTestSource) {
+    this._hitTestSources.push(hitTestSource);
+    JsValue source = hitTestSource as JsValue;
+
+    emit(this, "hittest:add", source);
+
+    hitTestSource.on("result", (JsValue position, JsValue rotation, JsValue inputSource, JsValue hitTestResult) => {
+      if (inputSource !== this as JsValue) return;
+      emit(this, "hittest:result", source, position, rotation, hitTestResult);
+    });
+    hitTestSource.once("remove", () => {
+      this.onHitTestSourceRemove(hitTestSource);
+      emit(this, "hittest:remove", source);
+    });
+  }
+
+  void onHitTestSourceRemove(XrHitTestSourceHost hitTestSource) {
+    int ind = this._hitTestSources.indexOf(hitTestSource);
+    if (ind != -1) this._hitTestSources.splice(ind, 1);
+  }
+}
+export constructor XrInputSource;
+
+void updateTransforms(XrInputSource s) {
+  if (s._dirtyLocal) {
+    s._dirtyLocal = false;
+    s._localTransform.setTRS(s._localPosition, s._localRotation, one);
+  }
+
+  // the camera is null once the session has ended
+  XrCameraParent? parent = cameraParent(s._manager);
+  if (parent != null) {
+    s._worldTransform.mul2(parent.getWorldTransform(), s._localTransform);
+  } else {
+    s._worldTransform.copy(s._localTransform);
+  }
+}
+
+void updateRayTransforms(XrInputSource s) {
+  bool dirty = s._dirtyRay;
+  s._dirtyRay = false;
+
+  XrCameraParent? parent = cameraParent(s._manager);
+  if (parent != null) {
+    // the full transform of the parent, as for the grip, so the ray also follows its scale
+    Mat4 parentTransform = parent.getWorldTransform();
+    parentTransform.transformPoint(s._rayLocal.origin, s._ray.origin);
+    parentTransform.transformVector(s._rayLocal.direction, s._ray.direction).normalize();
+  } else if (dirty) {
+    s._ray.origin.copy(s._rayLocal.origin);
+    s._ray.direction.copy(s._rayLocal.direction);
+  }
+}
+
+JsValue sourceCtor = XrInputSource as JsValue;
+sourceCtor.EVENT_REMOVE = "remove";
+sourceCtor.EVENT_SELECT = "select";
+sourceCtor.EVENT_SELECTSTART = "selectstart";
+sourceCtor.EVENT_SELECTEND = "selectend";
+sourceCtor.EVENT_SQUEEZE = "squeeze";
+sourceCtor.EVENT_SQUEEZESTART = "squeezestart";
+sourceCtor.EVENT_SQUEEZEEND = "squeezeend";
+sourceCtor.EVENT_HITTESTADD = "hittest:add";
+sourceCtor.EVENT_HITTESTREMOVE = "hittest:remove";
+sourceCtor.EVENT_HITTESTRESULT = "hittest:result";
+
+JsValue sourceProto = sourceCtor.prototype;
+defAccessor(sourceProto, "id", (this XrInputSource self) => self._id);
+defAccessor(sourceProto, "inputSource", (this XrInputSource self) => self._xrInputSource as JsValue);
+defAccessor(sourceProto, "targetRayMode", (this XrInputSource self) => self._xrInputSource.targetRayMode);
+defAccessor(sourceProto, "handedness", (this XrInputSource self) => self._xrInputSource.handedness);
+defAccessor(sourceProto, "profiles", (this XrInputSource self) => self._xrInputSource.profiles);
+defAccessor(sourceProto, "grip", (this XrInputSource self) => self._grip);
+defAccessor(sourceProto, "hand", (this XrInputSource self) => self._hand);
+defAccessor(sourceProto, "gamepad", (this XrInputSource self) => self._xrInputSource.gamepad || null);
+defAccessor(sourceProto, "selecting", (this XrInputSource self) => self._selecting);
+defAccessor(sourceProto, "squeezing", (this XrInputSource self) => self._squeezing);
+defAccessor(sourceProto, "elementInput", (this XrInputSource self) => self._elementInput,
+  (this XrInputSource self, bool value) => {
+    if (self._elementInput == value) return;
+    self._elementInput = value;
+    if (!value) self._elementEntity = null;
+  });
+defAccessor(sourceProto, "elementEntity", (this XrInputSource self) => self._elementEntity);
+defAccessor(sourceProto, "hitTestSources", (this XrInputSource self) => self._hitTestSources);
+defAccessor(sourceProto, "ray", (this XrInputSource self) => {
+  debugDeprecated("XrInputSource#ray is deprecated. Use XrInputSource#getOrigin and XrInputSource#getDirection instead.");
+  return self._rayLocal;
+});
+defAccessor(sourceProto, "position", (this XrInputSource self) => {
+  debugDeprecated("XrInputSource#position is deprecated. Use XrInputSource#getLocalPosition instead.");
+  return self.getLocalPosition();
+});
+defAccessor(sourceProto, "rotation", (this XrInputSource self) => {
+  debugDeprecated("XrInputSource#rotation is deprecated. Use XrInputSource#getLocalRotation instead.");
+  return self.getLocalRotation();
+});

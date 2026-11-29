@@ -1,0 +1,335 @@
+// Port of src/platform/graphics/compute.js (playcanvas v2.24.3).
+import { Object, defMethod } from "../host.lil";
+import { debugAssert, debugErrorOnce, debugWarnOnce } from "../core/debug.lil";
+import { Vec2 } from "../core/math/vec2.lil";
+import { BUFFERUSAGE_INDIRECT, isFloat32PixelFormat } from "../constants/graphics.lil";
+import { Shader } from "../shaderlib/upstream.lil";
+import { StorageBuffer } from "./storage-buffer.lil";
+import { SceneColorMapHandle } from "./scene-color-map-handle.lil";
+import { SceneDepthMapHandle } from "./scene-depth-map-handle.lil";
+
+// The resources the sceneDepthCS and sceneColorCS chunks declare. The compute instance assigns them from the
+// attached scene maps itself, so they cannot be set as parameters.
+const string DEPTH_MAP = "computeSceneDepthMap";
+const string DEPTH_CAMERA_PARAMS = "computeSceneDepthCameraParams";
+const string DEPTH_VIEW_PROJECTION_INVERSE = "computeSceneDepthViewProjectionInverse";
+const string DEPTH_VIEWPORT = "computeSceneDepthViewport";
+const string COLOR_MAP = "computeSceneColorMap";
+
+// The uniforms the dispatchThreadsCS chunk declares, assigned by setupDispatchThreads.
+const string DISPATCH_THREAD_COUNT = "computeDispatchThreadCount";
+const string DISPATCH_ROW_THREADS = "computeDispatchRowThreads";
+
+bool isSceneMapName(string name) {
+  return name == DEPTH_MAP || name == DEPTH_CAMERA_PARAMS || name == DEPTH_VIEW_PROJECTION_INVERSE ||
+    name == DEPTH_VIEWPORT || name == COLOR_MAP;
+}
+
+bool isDispatchName(string name) {
+  return name == DISPATCH_THREAD_COUNT || name == DISPATCH_ROW_THREADS;
+}
+
+Vec2 dispatchSize = new Vec2();
+
+// The bits of the key of the shader variant compiled for the attached scene maps, each matching a define the
+// chunks are compiled with.
+flags enum Variant: int {
+  DepthLinear = 1,
+  DepthReciprocal = 2,
+  ColorUnfilterable = 4,
+  ColorGamma = 8
+}
+
+void addVariantDefines(JsValue defines, int key) {
+  if ((key & Variant.DepthLinear.abi) != 0) defines.set("SCENE_DEPTHMAP_LINEAR", "");
+  if ((key & Variant.DepthReciprocal.abi) != 0) defines.set("SCENE_DEPTHMAP_RECIPROCAL", "");
+  if ((key & Variant.ColorUnfilterable.abi) != 0) defines.set("SCENE_COLORMAP_UNFILTERABLE", "");
+  if ((key & Variant.ColorGamma.abi) != 0) defines.set("SCENE_COLORMAP_GAMMA", "");
+}
+
+bool isUnfilterable(JsValue device, int format) {
+  return !device.textureFloatFilterable.truthy() && isFloat32PixelFormat(format);
+}
+
+// ceil(a / b) of a non-negative int by a positive one
+int ceilDiv(int a, int b) {
+  return (a + b - 1) / b;
+}
+
+// One named value of a compute instance. Upstream WebgpuCompute reads `parameters.get(name).value`.
+export class ComputeParameter {
+  JsValue value = undefined;
+
+  init() {}
+}
+export constructor ComputeParameter;
+
+export class Compute {
+  JsValue shader = null;
+  string name = "";
+  // the shader dispatched: `shader`, or its variant for the attached scene maps
+  JsValue activeShader = null;
+  Map<string, ComputeParameter> parameters = new Map<string, ComputeParameter>();
+  // incremented when a parameter is added or removed
+  int parametersVersion = 0;
+  JsValue _sceneDepthMap = null;
+  JsValue _sceneColorMap = null;
+  int _variantKey = 0;
+  Map<int, JsValue>? _variants = null;
+  Uint32Array _dispatchThreadCount = new Uint32Array(3);
+  int countX = 1;
+  // undefined until set up, as upstream (a WebGPU dispatch treats it as 1)
+  JsValue countY = undefined;
+  JsValue countZ = undefined;
+  int indirectSlotIndex = -1;
+  StorageBuffer? indirectBuffer = null;
+  int indirectFrameStamp = 0;
+  JsValue device = null;
+  JsValue impl = undefined;
+
+  init(JsValue graphicsDevice, JsValue shader, string name = "Unnamed") {
+    this.device = graphicsDevice;
+    this.shader = shader;
+    this.activeShader = shader;
+    this.name = name;
+
+    if (graphicsDevice.supportsCompute.truthy()) {
+      this.impl = graphicsDevice.createComputeImpl(this);
+    }
+  }
+
+  void setParameter(string name, JsValue value) {
+    debugAssert(!isSceneMapName(name), "Compute " + this.name + ": the parameter " + name + " is assigned from the scene map attached with setSceneDepthMap / setSceneColorMap, and cannot be set.", this);
+    debugAssert(!isDispatchName(name), "Compute " + this.name + ": the parameter " + name + " is assigned by setupDispatchThreads, and cannot be set.", this);
+    this._setParameter(name, value);
+  }
+
+  void _setParameter(string name, JsValue value) {
+    ComputeParameter? param = this.parameters.get(name);
+    if (param == null) {
+      ComputeParameter created = new ComputeParameter();
+      this.parameters.set(name, created);
+      this.parametersVersion++;
+      created.value = value;
+    } else {
+      param.value = value;
+    }
+  }
+
+  JsValue getParameter(string name) {
+    ComputeParameter? param = this.parameters.get(name);
+    return if (param == null) { undefined } else { param.value };
+  }
+
+  void deleteParameter(string name) {
+    if (this.parameters.delete(name)) {
+      this.parametersVersion++;
+    }
+  }
+
+  void setSceneDepthMap(JsValue handle) {
+    debugAssert(handle === null || handle instanceof SceneDepthMapHandle, "Compute " + this.name + ": setSceneDepthMap expects a SceneDepthMapHandle or null.", this);
+    debugAssert(!handle.truthy() || this._declares(DEPTH_MAP), "Compute " + this.name + ": a scene depth map is attached, but the shader does not include the sceneDepthCS chunk to access it.", this);
+    this._sceneDepthMap = handle;
+    if (!handle.truthy()) {
+      this.deleteParameter(DEPTH_MAP);
+      this.deleteParameter(DEPTH_CAMERA_PARAMS);
+      this.deleteParameter(DEPTH_VIEW_PROJECTION_INVERSE);
+      this.deleteParameter(DEPTH_VIEWPORT);
+    }
+  }
+
+  void setSceneColorMap(JsValue handle) {
+    debugAssert(handle === null || handle instanceof SceneColorMapHandle, "Compute " + this.name + ": setSceneColorMap expects a SceneColorMapHandle or null.", this);
+    debugAssert(!handle.truthy() || this._declares(COLOR_MAP), "Compute " + this.name + ": a scene color map is attached, but the shader does not include the sceneColorCS chunk to access it.", this);
+    this._sceneColorMap = handle;
+    if (!handle.truthy()) {
+      this.deleteParameter(COLOR_MAP);
+    }
+  }
+
+  // Whether the shader declares the texture `name`; true without a compute backend to check against.
+  bool _declares(string name) {
+    JsValue impl = if (this.shader == null) { undefined } else { this.shader.impl };
+    if (!impl.truthy()) return true;
+    JsValue reflected = impl.computeReflectedBindGroupFormat;
+    if (reflected != null && reflected.textureFormatsMap.has(name).truthy()) return true;
+    JsValue declared = impl.computeBindGroupFormat;
+    return declared != null && declared.textureFormatsMap.has(name).truthy();
+  }
+
+  bool _declaresUniform(string name) {
+    JsValue impl = if (this.shader == null) { undefined } else { this.shader.impl };
+    if (impl == null) return false;
+    JsValue format = impl.computeReflectedUniformBufferFormat;
+    return format != null && format.get(name).truthy();
+  }
+
+  void destroy() {
+    if (this.impl != null) this.impl.destroy();
+    this.impl = null;
+    Map<int, JsValue>? variants = this._variants;
+    if (variants != null) {
+      for (int key, JsValue variant of variants) variant.destroy();
+    }
+    this._variants = null;
+  }
+
+  // Assigns the parameters of the attached scene maps and selects the shader variant for them.
+  void prepareDispatch() {
+    JsValue depthHandle = this._sceneDepthMap;
+    JsValue colorHandle = this._sceneColorMap;
+    int key = 0;
+
+    if (depthHandle.truthy()) {
+      debugAssert(!depthHandle.destroyed.truthy(), "Compute " + this.name + ": the camera of the attached scene depth map has been destroyed. Detach it with setSceneDepthMap(null).", this);
+      debugAssert(!depthHandle.packed.truthy(), "Compute " + this.name + ": a packed scene depth map is not supported.", this);
+      if (depthHandle.linear.truthy()) key |= Variant.DepthLinear.abi;
+      if (depthHandle.reciprocal.truthy()) key |= Variant.DepthReciprocal.abi;
+      this._setParameter(DEPTH_MAP, this._sceneMapTexture(depthHandle, true));
+      this._setParameter(DEPTH_CAMERA_PARAMS, depthHandle.cameraParams);
+      this._setParameter(DEPTH_VIEW_PROJECTION_INVERSE, depthHandle.viewProjectionInverse.data);
+      this._setParameter(DEPTH_VIEWPORT, depthHandle.viewport);
+    }
+
+    if (colorHandle.truthy()) {
+      debugAssert(!colorHandle.destroyed.truthy(), "Compute " + this.name + ": the camera of the attached scene color map has been destroyed. Detach it with setSceneColorMap(null).", this);
+      JsValue texture = this._sceneMapTexture(colorHandle, false);
+      if (isUnfilterable(this.device, texture.format as int)) key |= Variant.ColorUnfilterable.abi;
+      if (colorHandle.gamma.truthy()) key |= Variant.ColorGamma.abi;
+      this._setParameter(COLOR_MAP, texture);
+    }
+
+    if (key != this._variantKey) {
+      this._setVariant(key);
+    }
+  }
+
+  // The texture of a scene map, or a built-in substitute (white depth, pink color) while it has none.
+  JsValue _sceneMapTexture(JsValue handle, bool depth) {
+    JsValue texture = handle.texture;
+    if (texture != null && texture.device.truthy()) {
+      return texture;
+    }
+    if (!texture.truthy() && !handle.destroyed.truthy()) {
+      string kind = if (depth) { "depth" } else { "color" };
+      string method = if (depth) { "Depth" } else { "Color" };
+      debugWarnOnce("Compute " + this.name + ": the camera of the attached scene " + kind + " map has not rendered it. A camera only renders it when requested, using CameraComponent#requestScene" + method + "Map, or when its CameraFrame is configured to.");
+    }
+    JsValue builtIn = this.device.builtInTextures;
+    return if (depth) { builtIn.white } else { builtIn.pink };
+  }
+
+  void _setVariant(int key) {
+    this._variantKey = key;
+
+    JsValue shader = this.shader;
+    if (key != 0) {
+      Map<int, JsValue> variants = this._variants ?? new Map<int, JsValue>();
+      this._variants = variants;
+      JsValue? cached = variants.get(key);
+      if (cached != null) {
+        shader = cached;
+      } else {
+        // compiled from the definition the shader was created with, and the variant defines
+        JsValue definition = this.shader.computeDefinition;
+        JsValue mapCtor = (variants as JsValue).constructor;
+        JsValue cdefines = new mapCtor(definition.cdefines);
+        addVariantDefines(cdefines, key);
+        JsValue variantDefinition = Object.assign(object {}, definition, object { name: "" + this.shader.name + "-" + key, cdefines: cdefines });
+        shader = new Shader(this.device, variantDefinition);
+        variants.set(key, shader);
+      }
+    }
+
+    if (shader !== this.activeShader) {
+      this.activeShader = shader;
+      if (this.impl.truthy()) {
+        this.impl.destroy();
+        this.impl = this.device.createComputeImpl(this);
+      }
+    }
+  }
+
+  void setupDispatch(int x, JsValue y = undefined, JsValue z = undefined) {
+    this.countX = x;
+    this.countY = y;
+    this.countZ = z;
+
+    // reset indirect dispatch state
+    this.indirectSlotIndex = -1;
+    this.indirectBuffer = null;
+  }
+
+  void setupDispatchThreads(int x, int y = 1, int z = 1) {
+    // no compute backend to dispatch with
+    if (!this.impl.truthy()) {
+      return;
+    }
+
+    JsValue size = this.shader.impl.computeWorkgroupSize;
+    if (!size.truthy()) {
+      debugErrorOnce("Compute " + this.name + ": setupDispatchThreads cannot determine the workgroup size of the shader. Declare it using @workgroup_size with integer literals.", this);
+      return;
+    }
+
+    int sizeX = size[0] as int;
+    int sizeY = size[1] as int;
+    int sizeZ = size[2] as int;
+    int countX = ceilDiv(x, sizeX);
+    int countY = ceilDiv(y, sizeY);
+    int countZ = ceilDiv(z, sizeZ);
+    int rowThreads = x;
+
+    // a one-dimensional dispatch needing more workgroups than a dimension holds is spread over rows
+    JsValue maxLimit = this.device.limits.maxComputeWorkgroupsPerDimension;
+    int maxDimension = if (maxLimit.truthy()) { maxLimit as int } else { 65535 };
+    if (countX > maxDimension && y == 1 && z == 1 && sizeY == 1 && sizeZ == 1) {
+      debugAssert(this._declaresUniform(DISPATCH_ROW_THREADS), "Compute " + this.name + ": the dispatch of " + x + " threads is spread over rows of workgroups, and the shader needs to include the dispatchThreadsCS chunk to index its threads.", this);
+      calcDispatchSize(countX, dispatchSize, maxDimension);
+      countX = dispatchSize.x.toInt();
+      countY = dispatchSize.y.toInt();
+      rowThreads = countX * sizeX;
+    }
+
+    debugAssert(countX <= maxDimension && countY <= maxDimension && countZ <= maxDimension, "Compute " + this.name + ": the dispatch of [" + x + ", " + y + ", " + z + "] threads needs [" + countX + ", " + countY + ", " + countZ + "] workgroups, more than the " + maxDimension + " the device supports in a dimension.", this);
+
+    if ((y == 1 && sizeY > 1) || (z == 1 && sizeZ > 1)) {
+      debugWarnOnce("Compute " + this.name + ": the workgroup size [" + sizeX + ", " + sizeY + ", " + sizeZ + "] of the shader has more dimensions than the dispatch of [" + x + ", " + y + ", " + z + "] threads, which leaves most of its threads without work.", this);
+    }
+
+    if (this._declaresUniform(DISPATCH_THREAD_COUNT)) {
+      Uint32Array count = this._dispatchThreadCount;
+      count[0] = x;
+      count[1] = y;
+      count[2] = z;
+      this._setParameter(DISPATCH_THREAD_COUNT, count);
+      this._setParameter(DISPATCH_ROW_THREADS, rowThreads);
+    }
+
+    this.setupDispatch(countX, countY, countZ);
+  }
+
+  void setupIndirectDispatch(int slotIndex, StorageBuffer? buffer = null) {
+    if (buffer != null && (buffer.bufferUsage & BUFFERUSAGE_INDIRECT) == 0) {
+      JsValue label = (buffer as JsValue).name;
+      JsValue lbl = if (label != null) { label } else { buffer.id };
+      debugErrorOnce("Compute " + this.name + ": dispatching indirectly from StorageBuffer " + lbl + " requires the buffer to be created with BUFFERUSAGE_INDIRECT.", this);
+    }
+    this.indirectSlotIndex = slotIndex;
+    this.indirectBuffer = buffer;
+    this.indirectFrameStamp = this.device.renderVersion as int;
+  }
+}
+export constructor Compute;
+
+// Splits a workgroup count over x and y when it exceeds the per-dimension limit.
+Vec2 calcDispatchSize(int count, Vec2 result, int maxDimension = 65535) {
+  if (count <= maxDimension) {
+    return result.set(float(count), 1.0);
+  }
+  int y = ceilDiv(count, maxDimension);
+  return result.set(float(ceilDiv(count, y)), float(y));
+}
+
+defMethod(Compute as JsValue, "calcDispatchSize", calcDispatchSize);

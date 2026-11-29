@@ -1,0 +1,113 @@
+// Port of src/framework/xr/xr-plane-detection.js (playcanvas v2.24.3).
+// Planes are indexed by their XRPlane (a WebXR object, so the index stays a Map keyed by it). `_planes` holds them in
+// the index's insertion order, so the removal pass walks the array instead of iterating the Map.
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { platform } from "../../core/platform.lil";
+import { globalThis, defAccessor } from "../../host.lil";
+import { XrPlane, XrPlaneOwner, XrPlaneSource, XrPlaneFrame } from "./xr-plane.lil";
+
+// The WebXR edge: the part of XRSession plane detection reads (XRFrame is xr-plane.lil's XrPlaneFrame).
+extern class XrPlaneSession {
+  JsValue enabledFeatures;
+}
+
+// The upstream XrManager.
+extern class XrPlaneDetectionManager {
+  XrPlaneSession session;
+  void on(string name, func()->void callback, JsValue scope);
+}
+
+export class XrPlaneDetection extends EventHandler {
+  XrPlaneDetectionManager _manager;
+  bool _supported = platform.browser.truthy() && globalThis.window.XRPlane.truthy();
+  bool _available = false;
+  Map<JsValue, XrPlane> _planesIndex = new Map();
+  XrPlane[] _planes = [];
+
+  init(XrPlaneDetectionManager manager) {
+    super();
+    this._manager = manager;
+    if (this._supported) {
+      manager.on("start", () => onSessionStart(this), this as JsValue);
+      manager.on("end", () => onSessionEnd(this), this as JsValue);
+    }
+  }
+
+  void update(XrPlaneFrame frame) {
+    if (!this._available) {
+      if (!this._manager.session.enabledFeatures.truthy() && frame.detectedPlanes.size.truthy()) {
+        this._available = true;
+        emit(this, "available");
+      } else {
+        return;
+      }
+    }
+
+    JsValue detectedPlanes = frame.detectedPlanes;
+
+    // remove indexed planes that are no longer detected
+    XrPlane[] planes = this._planes;
+    int i = 0;
+    while (i < planes.length) {
+      XrPlane plane = planes[i];
+      JsValue xrPlane = plane._xrPlane as JsValue;
+      if (detectedPlanes.has(xrPlane).truthy()) {
+        i++;
+      } else {
+        this._planesIndex.delete(xrPlane);
+        planes.splice(i, 1);
+        plane.destroy();
+        emit(this, "remove", plane as JsValue);
+      }
+    }
+
+    // add new planes and update the indexed ones
+    for (JsValue xrPlane of detectedPlanes) {
+      XrPlane? indexed = this._planesIndex.get(xrPlane);
+      if (indexed != null) {
+        indexed.update(frame);
+      } else {
+        XrPlane plane = new XrPlane(this as JsValue as XrPlaneOwner, xrPlane as XrPlaneSource);
+        this._planesIndex.set(xrPlane, plane);
+        planes.push(plane);
+        plane.update(frame);
+        emit(this, "add", plane as JsValue);
+      }
+    }
+  }
+}
+export constructor XrPlaneDetection;
+
+void onSessionStart(XrPlaneDetection detection) {
+  JsValue features = detection._manager.session.enabledFeatures;
+  if (features.truthy() && features.indexOf("plane-detection") !== -1) {
+    detection._available = true;
+    emit(detection, "available");
+  }
+}
+
+void onSessionEnd(XrPlaneDetection detection) {
+  XrPlane[] planes = detection._planes;
+  for (int i = 0; i < planes.length; i++) {
+    planes[i].destroy();
+    emit(detection, "remove", planes[i] as JsValue);
+  }
+
+  detection._planesIndex.clear();
+  planes.length = 0;
+
+  if (detection._available) {
+    detection._available = false;
+    emit(detection, "unavailable");
+  }
+}
+
+(XrPlaneDetection as JsValue).EVENT_AVAILABLE = "available";
+(XrPlaneDetection as JsValue).EVENT_UNAVAILABLE = "unavailable";
+(XrPlaneDetection as JsValue).EVENT_ADD = "add";
+(XrPlaneDetection as JsValue).EVENT_REMOVE = "remove";
+
+JsValue detectionProto = (XrPlaneDetection as JsValue).prototype;
+defAccessor(detectionProto, "supported", (this XrPlaneDetection self) => self._supported);
+defAccessor(detectionProto, "available", (this XrPlaneDetection self) => self._available);
+defAccessor(detectionProto, "planes", (this XrPlaneDetection self) => self._planes);

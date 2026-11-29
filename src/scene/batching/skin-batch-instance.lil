@@ -1,0 +1,29 @@
+// Port of src/scene/batching/skin-batch-instance.js (playcanvas v2.24.3).
+// A SkinInstance whose bones are the batched nodes themselves: the palette holds their world transforms.
+import { GraphNode } from "../graph-node.lil";
+import { SkinInstance, initBoneTexture, writePaletteEntry } from "../skin-instance.lil";
+
+export class SkinBatchInstance extends SkinInstance {
+  JsValue device;
+  GraphNode rootNode;
+
+  init(JsValue device, GraphNode[] nodes, GraphNode rootNode) {
+    super();
+    this.device = device;
+    this.rootNode = rootNode;
+    initBoneTexture(this, device, nodes.length);
+    // unique bones per clone
+    this.bones = nodes;
+  }
+
+  override void updateMatrices(GraphNode rootNode, int skinUpdateIndex) {}
+
+  override void updateMatrixPalette(GraphNode rootNode, int skinUpdateIndex) {
+    Float32Array palette = this.matrixPalette;
+    GraphNode[] bones = this.bones;
+    int count = bones.length;
+    for (int i = 0; i < count; i++) writePaletteEntry(palette, i * 12, bones[i].getWorldTransform().data);
+    this.uploadBones(this.device);
+  }
+}
+export constructor SkinBatchInstance;
