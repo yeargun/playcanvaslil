@@ -1,0 +1,19 @@
+// Upstream core/map-utils.js `MapUtils.merge` for two maps, as the lane uses it (integrator-owned
+// core; switch to the native module when core/map-utils is converted).
+
+/** A new map with the entries of `base`, then those of `overrides` (either may be absent). */
+export Map<string, JsValue> mergeMaps(JsValue base, JsValue overrides) {
+  Map<string, JsValue> result = new Map<string, JsValue>();
+  if (base.truthy()) {
+    for (string key, JsValue value of base as Map<string, JsValue>) result.set(key, value);
+  }
+  if (overrides.truthy()) {
+    for (string key, JsValue value of overrides as Map<string, JsValue>) result.set(key, value);
+  }
+  return result;
+}
+
+/** A copy of `source`, which may be absent (upstream's `new Map(source)`). */
+export Map<string, JsValue> copyMap(JsValue source) {
+  return mergeMaps(source, undefined);
+}

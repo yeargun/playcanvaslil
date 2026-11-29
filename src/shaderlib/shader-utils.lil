@@ -1,0 +1,178 @@
+// Port of upstream scene/shader-lib/shader-utils.js: `ShaderUtils`, the user-facing way to create
+// shaders (GLSL/WGSL selection, chunk includes, caching by unique name), plus the defines every
+// material shader starts from.
+
+import { Object } from "../host";
+import { Shader, ShaderDefinitionUtils } from "./upstream";
+import { SHADERLANGUAGE_GLSL, SHADERLANGUAGE_WGSL } from "../constants/graphics";
+import { ShaderDef } from "../constants/scene";
+import { getProgramLibrary } from "./get-program-library";
+import { ShaderGenerator } from "./shader-generator";
+import { shaderPassOf } from "./shader-pass";
+import { chunksOf } from "./shader-chunks";
+import { copyMap, mergeMaps } from "./maps";
+import { deprecated, removed } from "./debug";
+
+// the generator of an existing shader's definition: the same shader, processed differently
+class ShaderGeneratorPassThrough extends ShaderGenerator {
+  string key;
+  JsValue shaderDefinition;
+
+  init(string key, JsValue shaderDefinition) {
+    super();
+    this.key = key;
+    this.shaderDefinition = shaderDefinition;
+  }
+
+  string generateKey(JsValue options) {
+    return this.key;
+  }
+
+  JsValue createShaderDefinition(JsValue device, JsValue options) {
+    return this.shaderDefinition;
+  }
+}
+
+/**
+ * `ShaderUtils.createShader`: the shader named `options.uniqueName`, created on first use. WGSL on
+ * WebGPU when both stages have WGSL code or a named chunk; GLSL otherwise.
+ */
+export JsValue createUniqueShader(JsValue device, JsValue options) {
+  JsValue library = getProgramLibrary(device);
+  string uniqueName = options.uniqueName as string;
+  JsValue shader = library.getCachedShader(uniqueName);
+  if (shader.truthy()) return shader;
+
+  bool wgsl = device.isWebGPU.truthy() &&
+    (options.vertexWGSL.truthy() || options.vertexChunk.truthy()) &&
+    (options.fragmentWGSL.truthy() || options.fragmentChunk.truthy());
+  string language = if (wgsl) { SHADERLANGUAGE_WGSL } else { SHADERLANGUAGE_GLSL };
+  JsValue chunks = chunksOf(device, language);
+
+  JsValue vertexCode = if (wgsl) { options.vertexWGSL } else { options.vertexGLSL };
+  if (options.vertexChunk.truthy()) vertexCode = chunks.get(options.vertexChunk);
+  JsValue fragmentCode = if (wgsl) { options.fragmentWGSL } else { options.fragmentGLSL };
+  if (options.fragmentChunk.truthy()) fragmentCode = chunks.get(options.fragmentChunk);
+
+  shader = new Shader(device, ShaderDefinitionUtils.createDefinition(device, object {
+    name: uniqueName,
+    shaderLanguage: language,
+    attributes: options.attributes,
+    vertexCode: vertexCode,
+    fragmentCode: fragmentCode,
+    useTransformFeedback: options.useTransformFeedback,
+    // the registered chunks, overridden by the user's includes
+    vertexIncludes: mergeMaps(chunks, options.vertexIncludes),
+    vertexDefines: options.vertexDefines,
+    fragmentIncludes: mergeMaps(chunks, options.fragmentIncludes),
+    fragmentDefines: options.fragmentDefines,
+    fragmentOutputTypes: options.fragmentOutputTypes,
+    useDualSourceBlending: options.useDualSourceBlending
+  }));
+  library.setCachedShader(uniqueName, shader);
+  return shader;
+}
+
+/** The defines of a material's shader variant: material, camera, then pass defines. */
+export Map<string, JsValue> getCoreDefines(JsValue material, JsValue params) {
+  Map<string, JsValue> defines = copyMap(material.defines);
+  JsValue device = params.device;
+  for (string key, JsValue value of params.cameraShaderParams.defines as Map<string, JsValue>) defines.set(key, value);
+  for (string key, string value of shaderPassOf(device).getByIndex(params.pass as int).defines) defines.set(key, value);
+
+  // model and normal matrices come from the mesh instance storage, indexed by the draw's first
+  // instance, unless the draw uses the instance index for its own data or batching reads bones
+  int ownIndex = (ShaderDef.Instancing | ShaderDef.Batch | ShaderDef.Instanceindex).abi;
+  if (device.supportsMeshInstanceStorage.truthy() && ((params.objDefs as int) & ownIndex) == 0) {
+    defines.set("MESH_INSTANCE_STORAGE", "");
+  }
+  return defines;
+}
+
+/** The processed variant of `shader` for these processing options, cached by the program library. */
+export JsValue processShader(JsValue shader, JsValue processingOptions) {
+  JsValue definition = shader.definition;
+  string name = if (definition.name == null) { "shader" } else { definition.name as string };
+  ShaderGeneratorPassThrough shaderGenerator = new ShaderGeneratorPassThrough(`${name}-id-${shader.id}`, definition);
+
+  // a temporary generator registration, so the processed shader is cached like any other
+  JsValue library = getProgramLibrary(shader.device);
+  library.register("shader", shaderGenerator);
+  JsValue variant = library.getProgram("shader", object {}, processingOptions);
+  library.unregister("shader");
+  return variant;
+}
+
+/**
+ * The key of the defines addScreenDepthChunkDefines adds: shaders using them include it in their
+ * unique name, as the shader cache is keyed by that name alone. Empty when nothing is added.
+ */
+export string getScreenDepthChunkKey(JsValue cameraShaderParams) {
+  if (!cameraShaderParams.sceneDepthMapLinear.truthy()) return "";
+  if (cameraShaderParams.sceneDepthMapPacked.truthy()) return "-linearPacked";
+  if (cameraShaderParams.sceneDepthMapReciprocal.truthy()) return "-linearReciprocal";
+  return "-linear";
+}
+
+/** Adds the defines describing the encoding of the camera's scene depth map; returns their key. */
+export string addScreenDepthChunkDefines(JsValue cameraShaderParams, Map<string, JsValue> defines) {
+  if (cameraShaderParams.sceneDepthMapLinear.truthy()) {
+    defines.set("SCENE_DEPTHMAP_LINEAR", "");
+    // nested: the screenDepth chunk's decode relies on the packed and reciprocal defines never
+    // appearing without the linear one
+    if (cameraShaderParams.sceneDepthMapPacked.truthy()) defines.set("SCENE_DEPTHMAP_PACKED", "");
+    if (cameraShaderParams.sceneDepthMapReciprocal.truthy()) defines.set("SCENE_DEPTHMAP_RECIPROCAL", "");
+  }
+  return getScreenDepthChunkKey(cameraShaderParams);
+}
+
+// the static members of the public class (classes have no `static` members yet; lane doc, C3)
+export class ShaderUtils {
+  init() {}
+}
+export constructor ShaderUtils;
+
+void installStatics() {
+  JsValue ctor = ShaderUtils as JsValue;
+  ctor.createShader = (JsValue device, JsValue options) => createUniqueShader(device, options);
+  ctor.getCoreDefines = (JsValue material, JsValue params) => getCoreDefines(material, params);
+  ctor.processShader = (JsValue shader, JsValue processingOptions) => processShader(shader, processingOptions);
+  ctor.getScreenDepthChunkKey = (JsValue cameraShaderParams) => getScreenDepthChunkKey(cameraShaderParams);
+  ctor.addScreenDepthChunkDefines = (JsValue cameraShaderParams, Map<string, JsValue> defines) =>
+    addScreenDepthChunkDefines(cameraShaderParams, defines);
+}
+installStatics();
+
+/** Removed: use ShaderUtils.createShader. */
+export void createShader(JsValue device, JsValue vsName, JsValue fsName, JsValue useTransformFeedback = false, JsValue shaderDefinitionOptions = undefined) {
+  removed("createShader has been removed deprecated. Use ShaderUtils.createShader instead.");
+}
+
+/**
+ * Deprecated: use ShaderUtils.createShader. The shader `uniqueName` from GLSL code, created on first
+ * use; the sixth argument may be the definition options (the old `useTransformFeedback` flag).
+ */
+export JsValue createShaderFromCode(JsValue device, string vsCode, string fsCode, string uniqueName, JsValue attributes,
+  JsValue useTransformFeedback = false, JsValue shaderDefinitionOptions = undefined) {
+  deprecated("createShaderFromCode has been deprecated. Use ShaderUtils.createShader instead.");
+
+  JsValue definitionOptions = if (shaderDefinitionOptions === undefined) { object {} } else { shaderDefinitionOptions };
+  if (typeof useTransformFeedback === "boolean") {
+    definitionOptions.useTransformFeedback = useTransformFeedback;
+  } else if (typeof useTransformFeedback === "object") {
+    definitionOptions = Object.assign(object {}, definitionOptions, useTransformFeedback);
+  }
+
+  JsValue library = getProgramLibrary(device);
+  JsValue shader = library.getCachedShader(uniqueName);
+  if (!shader.truthy()) {
+    shader = new Shader(device, ShaderDefinitionUtils.createDefinition(device, Object.assign(object {}, definitionOptions, object {
+      name: uniqueName,
+      vertexCode: vsCode,
+      fragmentCode: fsCode,
+      attributes: attributes
+    })));
+    library.setCachedShader(uniqueName, shader);
+  }
+  return shader;
+}

@@ -74,3 +74,18 @@ Every upstream `constants.js` (except `platform/graphics/webgpu/constants.js`, l
 - **extras 4 (`fflate`):** fine as an external package edge, as upstream has it. Tell the integrator when the USDZ
   exporter imports it; the package config then keeps `fflate` external.
 - **Compiler issues** from every lane doc are folded into `docs/compiler-issues.md` (8 to 14).
+
+## Native audit (29 Nov, round 3)
+
+`npm run native-audit` counts, per lane, `JsValue` mentions, comparisons against string literals, string
+`case`/match arms, type unions and `T?` declarations in `src/` (comments ignored; `reports/native-audit.json`,
+`--files` lists each lane's worst five files). Each lane drives its own counts down: `JsValue` only at a real JS
+edge, no string comparisons on internal state. Round 3 totals (legacy shader-processing excluded): jsvalue 1,575,
+stringCmp 101, stringMatch 22, unions 0, optionals 211.
+
+## Merging (round 3)
+
+`main` now merges a lane only when its tip builds the package (`npm run build`) and the full suite matches the
+baseline. Lane barrels are the only place to add public names: `src/playcanvaslil.lil`'s lane block is generated.
+A lane module that imports upstream as an external must be import-ordered first by the entry (compiler issue 18);
+ask the integrator in your doc when you add a new external file.

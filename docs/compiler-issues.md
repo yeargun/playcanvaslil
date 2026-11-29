@@ -123,3 +123,11 @@ key, as JavaScript's own NamedEvaluation does for class members.
     On hot leaf math methods (`Vec3.length/normalize`, `Mat4.mul2`) this adds ~1.6 KB across 42 trampolines and costs
     12–37% V8 speed in microbenchmarks. Workaround: inline scalar reads in hot cross-method callers (`Mat4`, `Mat3`,
     `Quat`, `Vec2/3/4`) so leaf methods stay directly on the prototype.
+18. **Single-file delivery refuses a foreign import reached after a source initializer** (`62a4d082`):
+    "a foreign module must evaluate after a source initializer; single-file static imports cannot preserve that
+    order". Repro: `a.lil` = `export int[] t = [1, 2];`; `b.lil` = `import extern { X } from "./x.js";
+    export extern JsValue X;`; entry `import { t } from "./a.lil"; import { X } from "./b.lil"; export { t, X };`.
+    The order is real for ESM (imports hoist), but the compiler could hoist a foreign module whose import list is
+    known not to read the source module (no cycle) instead of refusing. Workaround (round 3): the entry imports
+    `./shaderlib/upstream.lil` before any other module. Cost: none in bytes; the scaffolding goes when graphics
+    converts `Shader`, `ShaderDefinitionUtils`, `UniformBufferFormat`, `BindGroupFormat`, `DeviceCache`.

@@ -1,0 +1,767 @@
+// Port of src/scene/graph-node.js (playcanvas v2.24.2).
+//
+// Fields keep upstream's names: Entity, ElementComponent, the glTF parser and upstream tests read and write
+// `_dirtyLocal`, `_dirtyWorld`, `_aabbVer`, `_children`, `_parent`, `_enabledInHierarchy`, ... directly.
+// Calls are static except where upstream JavaScript overrides a method: ElementComponent replaces `_sync`,
+// `setPosition` and `setLocalPosition` per instance, and Entity overrides `_notifyHierarchyStateChanged`,
+// `_onHierarchyStateChanged`, `destroy` and `clone`. Those go through the object (`as JsValue`).
+import { Array, defAccessor } from "../host.lil";
+import { EventHandler, emit } from "../core/event-handler.lil";
+import { Tags } from "../core/tags.lil";
+import { Mat3 } from "../core/math/mat3.lil";
+import { Mat4 } from "../core/math/mat4.lil";
+import { Quat } from "../core/math/quat.lil";
+import { Vec3 } from "../core/math/vec3.lil";
+
+// Scratch values shared by every node (upstream's module-level temporaries).
+Mat4 scaleCompensatePosTransform = new Mat4();
+Vec3 scaleCompensatePos = new Vec3();
+Quat scaleCompensateRot = new Quat();
+Quat scaleCompensateRot2 = new Quat();
+Vec3 scaleCompensateScale = new Vec3();
+Vec3 scaleCompensateScaleForParent = new Vec3();
+Mat4 tmpMat4 = new Mat4();
+Quat tmpQuat = new Quat();
+Vec3 position = new Vec3();
+Mat4 invParentWtm = new Mat4();
+Quat rotation = new Quat();
+Quat invParentRot = new Quat();
+Mat4 matrix = new Mat4();
+Vec3 target = new Vec3();
+Vec3 up = new Vec3();
+
+// Reusable stacks for iterative DFS in `syncHierarchy` and `_dirtifyWorldInternal`.
+GraphNode[] dirtyStack = [];
+GraphNode[] syncStack = [];
+JsValue defaultSync = undefined;
+
+// `find` / `findOne` test: a predicate, or `node[attr] === value` where a function-valued attribute is
+// called (unbound, as upstream) and its result compared.
+bool matches(GraphNode node, JsValue attr, JsValue value) {
+  if (typeof attr === "function") return attr(node).truthy();
+  JsValue x = (node as JsValue)[attr];
+  if (typeof x === "function") x = x();
+  return x === value;
+}
+
+void collectMatches(GraphNode node, JsValue attr, JsValue value, GraphNode[] results) {
+  if (matches(node, attr, value)) results.push(node);
+  GraphNode[] children = node._children;
+  int len = children.length;
+  for (int i = 0; i < len; i++) collectMatches(children[i], attr, value, results);
+}
+
+GraphNode? findMatch(GraphNode node, JsValue attr, JsValue value) {
+  if (matches(node, attr, value)) return node;
+  GraphNode[] children = node._children;
+  int len = children.length;
+  for (int i = 0; i < len; i++) {
+    GraphNode? result = findMatch(children[i], attr, value);
+    if (result != null) return result;
+  }
+  return null;
+}
+
+void collectTagged(GraphNode node, bool checkNode, JsValue[] query, GraphNode[] results) {
+  if (checkNode && node.tags.has(...query)) results.push(node);
+  for (int i = 0; i < node._children.length; i++) collectTagged(node._children[i], true, query, results);
+}
+
+GraphNode? childNamed(GraphNode node, JsValue name) {
+  GraphNode[] children = node._children;
+  for (int i = 0; i < children.length; i++) {
+    if ((children[i].name as JsValue) === name) return children[i];
+  }
+  return null;
+}
+
+// Upstream `get enabled()`.
+export bool nodeEnabled(GraphNode node) { return node._enabled && node._enabledInHierarchy; }
+
+// Native helpers for other lanes and internal scene modules.
+export Mat4 nodeWorldTransform(GraphNode node) { return node.getWorldTransform(); }
+export void syncNodeWorld(GraphNode node) { node.getWorldTransform(); }
+export Float32Array worldMatrixData(GraphNode node) { return node.getWorldTransform().data; }
+export void markLocalDirty(GraphNode node) { if (!node._dirtyLocal) node._dirtifyLocal(); }
+
+// Scalar TRS compose + affine parent multiplication directly on `Mat4.data` (exact upstream float order).
+void syncNode(GraphNode node) {
+  Float32Array lm = node.localTransform.data;
+  if (node._dirtyLocal) {
+    Vec3 t = node.localPosition;
+    Quat r = node.localRotation;
+    Vec3 s = node.localScale;
+    float qx = r.x;
+    float qy = r.y;
+    float qz = r.z;
+    float qw = r.w;
+    float sx = s.x;
+    float sy = s.y;
+    float sz = s.z;
+    float x2 = qx + qx;
+    float y2 = qy + qy;
+    float z2 = qz + qz;
+    float xx = qx * x2;
+    float xy = qx * y2;
+    float xz = qx * z2;
+    float yy = qy * y2;
+    float yz = qy * z2;
+    float zz = qz * z2;
+    float wx = qw * x2;
+    float wy = qw * y2;
+    float wz = qw * z2;
+    lm[0] = (1.0 - (yy + zz)) * sx;
+    lm[1] = (xy + wz) * sx;
+    lm[2] = (xz - wy) * sx;
+    lm[3] = 0.0;
+    lm[4] = (xy - wz) * sy;
+    lm[5] = (1.0 - (xx + zz)) * sy;
+    lm[6] = (yz + wx) * sy;
+    lm[7] = 0.0;
+    lm[8] = (xz + wy) * sz;
+    lm[9] = (yz - wx) * sz;
+    lm[10] = (1.0 - (xx + yy)) * sz;
+    lm[11] = 0.0;
+    lm[12] = t.x;
+    lm[13] = t.y;
+    lm[14] = t.z;
+    lm[15] = 1.0;
+    node._dirtyLocal = false;
+  }
+  if (node._dirtyWorld) {
+    GraphNode? parent = node._parent;
+    if (parent == null) {
+      Float32Array dst = node.worldTransform.data;
+      dst[0] = lm[0]; dst[1] = lm[1]; dst[2] = lm[2]; dst[3] = lm[3];
+      dst[4] = lm[4]; dst[5] = lm[5]; dst[6] = lm[6]; dst[7] = lm[7];
+      dst[8] = lm[8]; dst[9] = lm[9]; dst[10] = lm[10]; dst[11] = lm[11];
+      dst[12] = lm[12]; dst[13] = lm[13]; dst[14] = lm[14]; dst[15] = lm[15];
+    } else if (node.scaleCompensation) {
+      syncScaleCompensated(node, parent);
+    } else {
+      Float32Array a = parent.worldTransform.data;
+      Float32Array r = node.worldTransform.data;
+      float a00 = a[0]; float a01 = a[1]; float a02 = a[2];
+      float a10 = a[4]; float a11 = a[5]; float a12 = a[6];
+      float a20 = a[8]; float a21 = a[9]; float a22 = a[10];
+      float a30 = a[12]; float a31 = a[13]; float a32 = a[14];
+      float b0 = lm[0]; float b1 = lm[1]; float b2 = lm[2];
+      r[0] = a00 * b0 + a10 * b1 + a20 * b2;
+      r[1] = a01 * b0 + a11 * b1 + a21 * b2;
+      r[2] = a02 * b0 + a12 * b1 + a22 * b2;
+      r[3] = 0.0;
+      b0 = lm[4]; b1 = lm[5]; b2 = lm[6];
+      r[4] = a00 * b0 + a10 * b1 + a20 * b2;
+      r[5] = a01 * b0 + a11 * b1 + a21 * b2;
+      r[6] = a02 * b0 + a12 * b1 + a22 * b2;
+      r[7] = 0.0;
+      b0 = lm[8]; b1 = lm[9]; b2 = lm[10];
+      r[8] = a00 * b0 + a10 * b1 + a20 * b2;
+      r[9] = a01 * b0 + a11 * b1 + a21 * b2;
+      r[10] = a02 * b0 + a12 * b1 + a22 * b2;
+      r[11] = 0.0;
+      b0 = lm[12]; b1 = lm[13]; b2 = lm[14];
+      r[12] = a00 * b0 + a10 * b1 + a20 * b2 + a30;
+      r[13] = a01 * b0 + a11 * b1 + a21 * b2 + a31;
+      r[14] = a02 * b0 + a12 * b1 + a22 * b2 + a32;
+      r[15] = 1.0;
+    }
+    node._dirtyWorld = false;
+  }
+}
+
+export class GraphNode extends EventHandler {
+  string name;
+  Tags tags;
+  Vec3 localPosition;
+  Quat localRotation;
+  Vec3 localScale;
+  Vec3 localEulerAngles;
+  Vec3 position;
+  Quat rotation;
+  Vec3 eulerAngles;
+  Vec3? _scale;
+  Mat4 localTransform;
+  bool _dirtyLocal;
+  int _aabbVer;
+  bool _frozen;
+  Mat4 worldTransform;
+  bool _dirtyWorld;
+  float _worldScaleSign;
+  Mat3 _normalMatrix;
+  bool _dirtyNormal;
+  Vec3? _right;
+  Vec3? _up;
+  Vec3? _forward;
+  GraphNode? _parent;
+  GraphNode[] _children;
+  int _graphDepth;
+  bool _enabled;
+  bool _enabledInHierarchy;
+  bool scaleCompensation;
+
+  init(string name = "Untitled") {
+    super();
+    this.name = name;
+    this.localPosition = new Vec3();
+    this.localRotation = new Quat();
+    this.localScale = new Vec3(1.0, 1.0, 1.0);
+    this.localEulerAngles = new Vec3();
+    this.position = new Vec3();
+    this.rotation = new Quat();
+    this.eulerAngles = new Vec3();
+    this._scale = null;
+    this.localTransform = new Mat4();
+    this._dirtyLocal = false;
+    this._aabbVer = 0;
+    this._frozen = false;
+    this.worldTransform = new Mat4();
+    this._dirtyWorld = false;
+    this._worldScaleSign = 0.0;
+    this._normalMatrix = new Mat3();
+    this._dirtyNormal = true;
+    this._right = null;
+    this._up = null;
+    this._forward = null;
+    this._parent = null;
+    this._children = [];
+    this._graphDepth = 0;
+    this._enabled = true;
+    this._enabledInHierarchy = false;
+    this.scaleCompensation = false;
+    Tags t = new Tags(undefined);
+    this.tags = t;
+    t._parent = this as JsValue;
+  }
+
+  // Deprecated accessors (upstream's Debug.deprecated messages are stripped in release builds, as upstream's).
+  GraphNode[] getChildren() { return this._children; }
+  string getName() { return this.name; }
+  string getPath() { return nodePath(this); }
+  GraphNode getRoot() { return nodeRoot(this); }
+  GraphNode? getParent() { return this._parent; }
+  void setName(string name) { this.name = name; }
+
+  void _notifyHierarchyStateChanged(GraphNode node, bool enabled) {
+    (node as JsValue)._onHierarchyStateChanged(enabled);
+    GraphNode[] c = node._children;
+    int len = c.length;
+    for (int i = 0; i < len; i++) {
+      if (c[i]._enabled) (this as JsValue)._notifyHierarchyStateChanged(c[i], enabled);
+    }
+  }
+
+  void _onHierarchyStateChanged(bool enabled) {
+    this._enabledInHierarchy = enabled;
+    if (enabled && !this._frozen) this._unfreezeParentToRoot();
+  }
+
+  void _cloneInternal(GraphNode clone) {
+    clone.name = this.name;
+    string[] tags = this.tags._list;
+    clone.tags.clear();
+    for (int i = 0; i < tags.length; i++) clone.tags.add(tags[i]);
+    clone.localPosition.copy(this.localPosition);
+    clone.localRotation.copy(this.localRotation);
+    clone.localScale.copy(this.localScale);
+    clone.localEulerAngles.copy(this.localEulerAngles);
+    clone.position.copy(this.position);
+    clone.rotation.copy(this.rotation);
+    clone.eulerAngles.copy(this.eulerAngles);
+    clone.localTransform.copy(this.localTransform);
+    clone._dirtyLocal = this._dirtyLocal;
+    clone.worldTransform.copy(this.worldTransform);
+    clone._dirtyWorld = this._dirtyWorld;
+    clone._dirtyNormal = this._dirtyNormal;
+    clone._aabbVer = this._aabbVer + 1;
+    clone._enabled = this._enabled;
+    clone.scaleCompensation = this.scaleCompensation;
+    clone._enabledInHierarchy = false;
+  }
+
+  JsValue clone() {
+    JsValue ctor = (this as JsValue).constructor;
+    JsValue clone = new ctor();
+    (this as JsValue)._cloneInternal(clone);
+    return clone;
+  }
+
+  GraphNode copy(GraphNode source) {
+    (source as JsValue)._cloneInternal(this);
+    return this;
+  }
+
+  void destroy() {
+    this.remove();
+    GraphNode[] children = this._children;
+    while (children.length > 0) {
+      GraphNode child = children.pop();
+      child._parent = null;
+      (child as JsValue).destroy();
+    }
+    emit(this, "destroy", this as JsValue);
+    this.off(undefined, undefined, undefined);
+  }
+
+  GraphNode[] find(JsValue attr, JsValue value) {
+    GraphNode[] results = [];
+    collectMatches(this, attr, value, results);
+    return results;
+  }
+
+  GraphNode? findOne(JsValue attr, JsValue value) { return findMatch(this, attr, value); }
+
+  GraphNode[] findByTag(JsValue... query) {
+    GraphNode[] results = [];
+    collectTagged(this, false, query, results);
+    return results;
+  }
+
+  GraphNode? findByName(JsValue name) { return findMatch(this, "name", name); }
+
+  GraphNode? findByPath(JsValue path) {
+    JsValue parts = if (path instanceof Array) { path } else { path.split("/") };
+    GraphNode result = this;
+    int imax = parts["length"] as int;
+    for (int i = 0; i < imax; i++) {
+      GraphNode? next = childNamed(result, parts[i]);
+      if (next == null) return null;
+      result = next;
+    }
+    return result;
+  }
+
+  void forEach(JsValue callback, JsValue thisArg) {
+    callback.call(thisArg, this);
+    GraphNode[] children = this._children;
+    int len = children.length;
+    for (int i = 0; i < len; i++) children[i].forEach(callback, thisArg);
+  }
+
+  bool isDescendantOf(GraphNode node) {
+    GraphNode? parent = this._parent;
+    while (parent != null) {
+      if (parent === node) return true;
+      parent = parent._parent;
+    }
+    return false;
+  }
+
+  bool isAncestorOf(GraphNode node) { return node.isDescendantOf(this); }
+
+  Vec3 getEulerAngles() {
+    this.getWorldTransform().getEulerAngles(this.eulerAngles);
+    return this.eulerAngles;
+  }
+
+  Vec3 getLocalEulerAngles() {
+    this.localRotation.getEulerAngles(this.localEulerAngles);
+    return this.localEulerAngles;
+  }
+
+  Vec3 getLocalPosition() { return this.localPosition; }
+  Quat getLocalRotation() { return this.localRotation; }
+  Vec3 getLocalScale() { return this.localScale; }
+
+  Mat4 getLocalTransform() {
+    if (this._dirtyLocal) {
+      this.localTransform.setTRS(this.localPosition, this.localRotation, this.localScale);
+      this._dirtyLocal = false;
+    }
+    return this.localTransform;
+  }
+
+  Vec3 getPosition() {
+    this.getWorldTransform().getTranslation(this.position);
+    return this.position;
+  }
+
+  Quat getRotation() {
+    this.rotation.setFromMat4(this.getWorldTransform());
+    return this.rotation;
+  }
+
+  Vec3 getScale() {
+    Vec3 scale = this._scale ?? new Vec3();
+    this._scale = scale;
+    return this.getWorldTransform().getScale(scale);
+  }
+
+  Mat4 getWorldTransform() {
+    if (!this._dirtyLocal && !this._dirtyWorld) return this.worldTransform;
+    GraphNode? parent = this._parent;
+    if (parent != null) parent.getWorldTransform();
+    (this as JsValue)._sync();
+    return this.worldTransform;
+  }
+
+  void remove() {
+    GraphNode? parent = this._parent;
+    if (parent != null) parent.removeChild(this);
+  }
+
+  void reparent(GraphNode? parent, JsValue index) {
+    this.remove();
+    if (parent != null) {
+      if ((index as float) >= 0.0) parent.insertChild(this, index);
+      else parent.addChild(this);
+    }
+  }
+
+  void setLocalEulerAngles(JsValue x, float y, float z) {
+    this.localRotation.setFromEulerAngles(x, y, z);
+    if (!this._dirtyLocal) this._dirtifyLocal();
+  }
+
+  void setLocalPosition(JsValue x, float y, float z) {
+    if (x instanceof Vec3) this.localPosition.copy(x as Vec3);
+    else this.localPosition.set(x as float, y, z);
+    if (!this._dirtyLocal) this._dirtifyLocal();
+  }
+
+  void setLocalRotation(JsValue x, float y, float z, float w) {
+    if (x instanceof Quat) this.localRotation.copy(x as Quat);
+    else this.localRotation.set(x as float, y, z, w);
+    if (!this._dirtyLocal) this._dirtifyLocal();
+  }
+
+  void setLocalScale(JsValue x, float y, float z) {
+    if (x instanceof Vec3) this.localScale.copy(x as Vec3);
+    else this.localScale.set(x as float, y, z);
+    if (!this._dirtyLocal) this._dirtifyLocal();
+  }
+
+  void _dirtifyLocal() {
+    if (!this._dirtyLocal) {
+      this._dirtyLocal = true;
+      if (!this._dirtyWorld) this._dirtifyWorld();
+    }
+  }
+
+  void _unfreezeParentToRoot() {
+    GraphNode? p = this._parent;
+    while (p != null) {
+      p._frozen = false;
+      p = p._parent;
+    }
+  }
+
+  void _dirtifyWorld() {
+    if (!this._dirtyWorld) this._unfreezeParentToRoot();
+    this._dirtifyWorldInternal();
+  }
+
+  void _dirtifyWorldInternal() {
+    if (!this._dirtyWorld) {
+      int base = dirtyStack.length;
+      dirtyStack.push(this);
+      while (dirtyStack.length > base) {
+        GraphNode n = dirtyStack.pop();
+        if (!n._dirtyWorld) {
+          n._frozen = false;
+          n._dirtyWorld = true;
+          n._dirtyNormal = true;
+          n._worldScaleSign = 0.0;
+          n._aabbVer++;
+          GraphNode[] ch = n._children;
+          for (int i = ch.length - 1; i >= 0; i--) {
+            GraphNode c = ch[i];
+            if (!c._dirtyWorld) dirtyStack.push(c);
+          }
+        }
+      }
+    } else {
+      this._dirtyNormal = true;
+      this._worldScaleSign = 0.0;
+      this._aabbVer++;
+    }
+  }
+
+  void setPosition(JsValue x, float y, float z) {
+    if (x instanceof Vec3) position.copy(x as Vec3);
+    else position.set(x as float, y, z);
+    GraphNode? parent = this._parent;
+    if (parent == null) {
+      this.localPosition.copy(position);
+    } else {
+      invParentWtm.copy(parent.getWorldTransform()).invert();
+      invParentWtm.transformPoint(position, this.localPosition);
+    }
+    if (!this._dirtyLocal) this._dirtifyLocal();
+  }
+
+  void setRotation(JsValue x, float y, float z, float w) {
+    if (x instanceof Quat) rotation.copy(x as Quat);
+    else rotation.set(x as float, y, z, w);
+    GraphNode? parent = this._parent;
+    if (parent == null) {
+      this.localRotation.copy(rotation);
+    } else {
+      invParentRot.copy(parent.getRotation()).invert();
+      this.localRotation.copy(invParentRot).mul(rotation);
+    }
+    if (!this._dirtyLocal) this._dirtifyLocal();
+  }
+
+  void setPositionAndRotation(Vec3 position, Quat rotation) {
+    GraphNode? parent = this._parent;
+    if (parent == null) {
+      this.localPosition.copy(position);
+      this.localRotation.copy(rotation);
+    } else {
+      invParentWtm.copy(parent.getWorldTransform()).invert();
+      invParentWtm.transformPoint(position, this.localPosition);
+      this.localRotation.setFromMat4(invParentWtm).mul(rotation);
+    }
+    if (!this._dirtyLocal) this._dirtifyLocal();
+  }
+
+  void setEulerAngles(JsValue x, float y, float z) {
+    this.localRotation.setFromEulerAngles(x, y, z);
+    GraphNode? parent = this._parent;
+    if (parent != null) {
+      invParentRot.copy(parent.getRotation()).invert();
+      this.localRotation.mul2(invParentRot, this.localRotation);
+    }
+    if (!this._dirtyLocal) this._dirtifyLocal();
+  }
+
+  void addChild(GraphNode node) {
+    node.remove();
+    this._children.push(node);
+    this._onInsertChild(node);
+  }
+
+  void addChildAndSaveTransform(GraphNode node) {
+    Vec3 wPos = node.getPosition();
+    Quat wRot = node.getRotation();
+    node.remove();
+    (node as JsValue).setPosition(tmpMat4.copy(this.worldTransform).invert().transformPoint(wPos));
+    node.setRotation(tmpQuat.copy(this.getRotation()).invert().mul(wRot), 0.0, 0.0, 0.0);
+    this._children.push(node);
+    this._onInsertChild(node);
+  }
+
+  void insertChild(GraphNode node, JsValue index) {
+    node.remove();
+    (this._children as JsValue).splice(index, 0, node);
+    this._onInsertChild(node);
+  }
+
+  void _fireOnHierarchy(string name, string nameHierarchy, GraphNode parent) {
+    emit(this, name, parent as JsValue);
+    for (int i = 0; i < this._children.length; i++) {
+      this._children[i]._fireOnHierarchy(nameHierarchy, nameHierarchy, parent);
+    }
+  }
+
+  void _onInsertChild(GraphNode node) {
+    node._parent = this;
+    bool enabledInHierarchy = node._enabled && nodeEnabled(this);
+    if (node._enabledInHierarchy != enabledInHierarchy) {
+      node._enabledInHierarchy = enabledInHierarchy;
+      (node as JsValue)._notifyHierarchyStateChanged(node, enabledInHierarchy);
+    }
+    node._updateGraphDepth();
+    node._dirtifyWorld();
+    if (this._frozen) node._unfreezeParentToRoot();
+    node._fireOnHierarchy("insert", "inserthierarchy", this);
+    emit(this, "childinsert", node as JsValue);
+  }
+
+  void _updateGraphDepth() {
+    GraphNode? parent = this._parent;
+    this._graphDepth = if (parent != null) { parent._graphDepth + 1 } else { 0 };
+    int len = this._children.length;
+    for (int i = 0; i < len; i++) this._children[i]._updateGraphDepth();
+  }
+
+  void removeChild(GraphNode child) {
+    int index = this._children.indexOf(child);
+    if (index == -1) return;
+    this._children.splice(index, 1);
+    child._parent = null;
+    child._fireOnHierarchy("remove", "removehierarchy", this);
+    emit(this, "childremove", child as JsValue);
+  }
+
+  void _sync() {
+    syncNode(this);
+  }
+
+  void syncHierarchy() {
+    if (!this._enabled || this._frozen) return;
+    int base = syncStack.length;
+    syncStack.push(this);
+    try {
+      while (syncStack.length > base) {
+        GraphNode n = syncStack.pop();
+        if (!n._enabled || n._frozen) continue;
+        n._frozen = true;
+        if (n._dirtyLocal || n._dirtyWorld) {
+          if ((n as JsValue)._sync === defaultSync) syncNode(n);
+          else (n as JsValue)._sync();
+        }
+        GraphNode[] ch = n._children;
+        for (int i = ch.length - 1; i >= 0; i--) syncStack.push(ch[i]);
+      }
+    } finally {
+      while (syncStack.length > base) syncStack.pop();
+    }
+  }
+
+  void lookAt(JsValue x, JsValue y, JsValue z, float ux = 0.0, float uy = 1.0, float uz = 0.0) {
+    if (x instanceof Vec3) {
+      target.copy(x as Vec3);
+      if (y instanceof Vec3) up.copy(y as Vec3);
+      else up.set(0.0, 1.0, 0.0);
+    } else if (z === undefined) {
+      return;
+    } else {
+      target.set(x as float, y as float, z as float);
+      up.set(ux, uy, uz);
+    }
+    matrix.setLookAt(this.getPosition(), target, up);
+    rotation.setFromMat4(matrix);
+    this.setRotation(rotation, 0.0, 0.0, 0.0);
+  }
+
+  void translate(JsValue x, float y, float z) {
+    if (x instanceof Vec3) position.copy(x as Vec3);
+    else position.set(x as float, y, z);
+    position.add(this.getPosition());
+    (this as JsValue).setPosition(position);
+  }
+
+  void translateLocal(JsValue x, float y, float z) {
+    if (x instanceof Vec3) position.copy(x as Vec3);
+    else position.set(x as float, y, z);
+    this.localRotation.transformVector(position, position);
+    this.localPosition.add(position);
+    if (!this._dirtyLocal) this._dirtifyLocal();
+  }
+
+  void rotate(JsValue x, float y, float z) {
+    rotation.setFromEulerAngles(x, y, z);
+    GraphNode? parent = this._parent;
+    if (parent == null) {
+      this.localRotation.mul2(rotation, this.localRotation);
+    } else {
+      Quat rot = this.getRotation();
+      invParentRot.copy(parent.getRotation()).invert();
+      rotation.mul2(invParentRot, rotation);
+      this.localRotation.mul2(rotation, rot);
+    }
+    if (!this._dirtyLocal) this._dirtifyLocal();
+  }
+
+  void rotateLocal(JsValue x, float y, float z) {
+    rotation.setFromEulerAngles(x, y, z);
+    this.localRotation.mul(rotation);
+    if (!this._dirtyLocal) this._dirtifyLocal();
+  }
+}
+export constructor GraphNode;
+
+// Upstream `_sync` with `scaleCompensation`: the world scale is taken from the nearest ancestor above the run of
+// scale-compensated parents, the rotation and position from the parent.
+void syncScaleCompensated(GraphNode node, GraphNode parent) {
+  // Stays undefined when no ancestor above the run gives a scale; upstream then throws in `mul2`, and so does this.
+  JsValue parentWorldScale = undefined;
+  Vec3 scale = node.localScale;
+  GraphNode? from = parent;
+  while (from != null && from.scaleCompensation) from = from._parent;
+  if (from != null) {
+    from = from._parent;
+    if (from != null) {
+      Vec3 s = from.worldTransform.getScale(null);
+      parentWorldScale = s as JsValue;
+      scaleCompensateScale.mul2(s, node.localScale);
+      scale = scaleCompensateScale;
+    }
+  }
+  scaleCompensateRot2.setFromMat4(parent.worldTransform);
+  scaleCompensateRot.mul2(scaleCompensateRot2, node.localRotation);
+  Mat4 tmatrix = parent.worldTransform;
+  if (parent.scaleCompensation) {
+    scaleCompensateScaleForParent.mul2(parentWorldScale as Vec3, parent.getLocalScale());
+    scaleCompensatePosTransform.setTRS(parent.worldTransform.getTranslation(scaleCompensatePos), scaleCompensateRot2,
+      scaleCompensateScaleForParent);
+    tmatrix = scaleCompensatePosTransform;
+  }
+  tmatrix.transformPoint(node.localPosition, scaleCompensatePos);
+  node.worldTransform.setTRS(scaleCompensatePos, scaleCompensateRot, scale);
+}
+
+string nodePath(GraphNode self) {
+  GraphNode? parent = self._parent;
+  if (parent == null) return "";
+  string result = self.name;
+  GraphNode node = parent;
+  GraphNode? next = node._parent;
+  while (next != null) {
+    result = node.name + "/" + result;
+    node = next;
+    next = node._parent;
+  }
+  return result;
+}
+
+GraphNode nodeRoot(GraphNode self) {
+  GraphNode result = self;
+  GraphNode? parent = result._parent;
+  while (parent != null) {
+    result = parent;
+    parent = parent._parent;
+  }
+  return result;
+}
+
+Vec3 lazyVec3(Vec3? v) { return v ?? new Vec3(); }
+
+JsValue proto = (GraphNode as JsValue).prototype;
+defaultSync = proto._sync;
+
+defAccessor(proto, "right", (this GraphNode self) => {
+  Vec3 v = lazyVec3(self._right);
+  self._right = v;
+  return self.getWorldTransform().getX(v).normalize(null);
+});
+defAccessor(proto, "up", (this GraphNode self) => {
+  Vec3 v = lazyVec3(self._up);
+  self._up = v;
+  return self.getWorldTransform().getY(v).normalize(null);
+});
+defAccessor(proto, "forward", (this GraphNode self) => {
+  Vec3 v = lazyVec3(self._forward);
+  self._forward = v;
+  return self.getWorldTransform().getZ(v).normalize(null).mulScalar(-1.0);
+});
+defAccessor(proto, "normalMatrix", (this GraphNode self) => {
+  Mat3 normalMat = self._normalMatrix;
+  if (self._dirtyNormal) {
+    normalMat.invertMat4(self.getWorldTransform()).transpose(null);
+    self._dirtyNormal = false;
+  }
+  return normalMat;
+});
+defAccessor(proto, "enabled",
+  (this GraphNode self) => nodeEnabled(self),
+  (this GraphNode self, bool enabled) => {
+    if (self._enabled != enabled) {
+      self._enabled = enabled;
+      GraphNode? parent = self._parent;
+      if (enabled && parent != null && nodeEnabled(parent) || !enabled) {
+        (self as JsValue)._notifyHierarchyStateChanged(self, enabled);
+      }
+    }
+  });
+defAccessor(proto, "parent", (this GraphNode self) => self._parent);
+defAccessor(proto, "path", (this GraphNode self) => nodePath(self));
+defAccessor(proto, "root", (this GraphNode self) => nodeRoot(self));
+defAccessor(proto, "children", (this GraphNode self) => self._children);
+defAccessor(proto, "graphDepth", (this GraphNode self) => self._graphDepth);
+defAccessor(proto, "worldScaleSign", (this GraphNode self) => {
+  if (self._worldScaleSign == 0.0) self._worldScaleSign = (self.getWorldTransform() as JsValue).scaleSign as float;
+  return self._worldScaleSign;
+});

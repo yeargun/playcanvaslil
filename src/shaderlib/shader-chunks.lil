@@ -1,7 +1,9 @@
 // Port of upstream scene/shader-lib/shader-chunks.js: the GLSL and WGSL chunk maps of each
 // device, and of each material that overrides chunks.
 
-import { DeviceCache, ShaderChunkMap } from "./upstream";
+import { Object, defAccessor, defMethod } from "../host";
+import { DeviceCache } from "./upstream";
+import { ShaderChunkMap } from "./shader-chunk-map";
 
 // Chunk validations shared by every map: chunk name to { message, callback, defaultCodeGLSL,
 // defaultCodeWGSL }. The maps run them in debug builds.
@@ -62,16 +64,11 @@ export void registerValidation(string name, JsValue options) {
   validations.set(name, options);
 }
 
-extern JsValue Object;
-
 void installMembers() {
   JsValue ctor = ShaderChunks as JsValue;
-  ctor.get = (JsValue device, string? shaderLanguage) => chunksOf(device, shaderLanguage);
-  ctor.registerValidation = (string name, JsValue options) => registerValidation(name, options);
-  // public accessors (classes have no getters yet; lane doc, C4)
-  Object.defineProperty(ctor.prototype, "useWGSL",
-    object { get: (this ShaderChunks self) => self.usesWGSL(), configurable: true });
-  Object.defineProperty(ctor.prototype, "key",
-    object { get: (this ShaderChunks self) => self.chunksKey(), configurable: true });
+  defMethod(ctor, "get", chunksOf);
+  defMethod(ctor, "registerValidation", registerValidation);
+  Object.defineProperty(ctor.prototype, "useWGSL", object { get: (this ShaderChunks self) => self.usesWGSL(), configurable: true });
+  Object.defineProperty(ctor.prototype, "key", object { get: (this ShaderChunks self) => self.chunksKey(), configurable: true });
 }
 installMembers();

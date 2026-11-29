@@ -1,0 +1,23 @@
+// The lane's debug messages. `debug` declarations: release builds (`strip_debug`) drop the calls,
+// as upstream's release build strips `Debug.*`; development builds forward to upstream's `Debug`,
+// so messages, their once-only filtering and their order stay upstream's.
+
+import { Debug } from "../core/debug";
+
+export debug void deprecated(string message) {
+  (Debug as JsValue).deprecated(message);
+}
+
+export debug void warn(string message) {
+  (Debug as JsValue).warn(message);
+}
+
+/** Keeps a generated shader's key strings on it, for inspection in development builds. */
+export debug void attachShaderKeys(JsValue shader, string generationKey, string processingKey) {
+  shader._generationKey = generationKey;
+  shader._processingKey = processingKey;
+}
+
+export debug void removed(string message) {
+  (Debug as JsValue).removed(message);
+}
