@@ -1,8 +1,8 @@
 {
- "measuredAt": "2026-11-29T21:18:40.661Z",
+ "measuredAt": "2026-11-29T22:07:51.384Z",
  "upstream": "playcanvas@2.24.3",
  "revision": "2e89103f4",
- "entry": "export { 1096 names of dist/playcanvaslil.mjs } from src/index.js",
+ "entry": "export { 1141 names of dist/playcanvaslil.mjs } from src/index.js",
  "target": "es2022",
  "names": [
   "ABSOLUTE_URL",
@@ -81,6 +81,7 @@
   "Animation",
   "AnimationKey",
   "AnimationNode",
+  "Asset",
   "AudioListenerComponent",
   "AudioListenerComponentSystem",
   "BAKE_COLOR",
@@ -166,6 +167,11 @@
   "BUTTON_TRANSITION_MODE_TINT",
   "Batch",
   "BatchGroup",
+  "BindGroupFormat",
+  "BindStorageBufferFormat",
+  "BindStorageTextureFormat",
+  "BindTextureFormat",
+  "BindUniformBufferFormat",
   "BlendState",
   "BoundingBox",
   "BoundingSphere",
@@ -211,6 +217,7 @@
   "ComponentSystem",
   "ComponentSystemRegistry",
   "Compute",
+  "ComputePass",
   "ConeGeometry",
   "ContactPoint",
   "ContactResult",
@@ -248,6 +255,7 @@
   "DepthState",
   "DomeGeometry",
   "DrawCommands",
+  "DualGestureSource",
   "ELEMENTTYPE_GROUP",
   "ELEMENTTYPE_IMAGE",
   "ELEMENTTYPE_TEXT",
@@ -260,6 +268,9 @@
   "EVENT_PRECULL",
   "EVENT_PRERENDER",
   "EVENT_PRERENDER_LAYER",
+  "ElementComponent",
+  "ElementComponentSystem",
+  "ElementDragHelper",
   "EventHandle",
   "EventHandler",
   "FILLMODE_FILL_WINDOW",
@@ -302,8 +313,11 @@
   "FUNC_NEVER",
   "FUNC_NOTEQUAL",
   "FloatPacking",
+  "FlyController",
+  "FocusController",
   "FogParams",
   "Font",
+  "FramePass",
   "Frustum",
   "GAMMA_NONE",
   "GAMMA_SRGB",
@@ -339,9 +353,12 @@
   "GSPLAT_STREAM_RESOURCE",
   "GSplatData",
   "GamePads",
+  "GamepadSource",
   "Geometry",
   "GraphNode",
+  "GraphicsDevice",
   "Http",
+  "I18n",
   "INDEXFORMAT_UINT16",
   "INDEXFORMAT_UINT32",
   "INDEXFORMAT_UINT8",
@@ -350,6 +367,11 @@
   "INTERPOLATION_STEP",
   "IndexBuffer",
   "IndexedList",
+  "InputConsumer",
+  "InputController",
+  "InputDelta",
+  "InputFrame",
+  "InputSource",
   "JOINTTYPE_6DOF",
   "JOINTTYPE_BALL",
   "JOINTTYPE_FIXED",
@@ -455,6 +477,7 @@
   "Kernel",
   "Keyboard",
   "KeyboardEvent",
+  "KeyboardMouseSource",
   "LAYERID_DEPTH",
   "LAYERID_IMMEDIATE",
   "LAYERID_SKYBOX",
@@ -481,6 +504,8 @@
   "LayoutGroupComponent",
   "LayoutGroupComponentSystem",
   "Light",
+  "LightComponent",
+  "LightComponentSystem",
   "LightingParams",
   "LitMaterial",
   "LitShaderOptions",
@@ -501,13 +526,18 @@
   "Mat4",
   "Material",
   "Mesh",
+  "ModelComponent",
+  "ModelComponentSystem",
   "Morph",
   "MorphInstance",
   "MorphTarget",
   "Mouse",
   "MouseEvent",
+  "MultiTouchSource",
+  "NullGraphicsDevice",
   "ORIENTATION_HORIZONTAL",
   "ORIENTATION_VERTICAL",
+  "OrbitController",
   "OrientedBox",
   "PAD_1",
   "PAD_2",
@@ -628,6 +658,7 @@
   "PROJECTION_PERSPECTIVE",
   "Plane",
   "PlaneGeometry",
+  "Pose",
   "PostEffectQueue",
   "ProgramLibrary",
   "Quat",
@@ -651,6 +682,9 @@
   "Ray",
   "RaycastResult",
   "ReadStream",
+  "RenderComponent",
+  "RenderComponentSystem",
+  "RenderPass",
   "RenderTarget",
   "RenderView",
   "RoundedBoxGeometry",
@@ -805,15 +839,19 @@
   "ScopeSpace",
   "ScreenComponent",
   "ScreenComponentSystem",
+  "ScriptComponent",
+  "ScriptComponentSystem",
   "ScrollViewComponent",
   "ScrollViewComponentSystem",
   "ScrollbarComponent",
   "ScrollbarComponentSystem",
+  "Shader",
   "ShaderChunks",
   "ShaderMaterial",
   "ShaderPass",
   "ShaderUtils",
   "SingleContactResult",
+  "SingleGestureSource",
   "Skeleton",
   "Skin",
   "SkinBatchInstance",
@@ -829,6 +867,8 @@
   "SphereGeometry",
   "Sprite",
   "SpriteAnimationClip",
+  "SpriteComponent",
+  "SpriteComponentSystem",
   "StandardMaterial",
   "StandardMaterialOptions",
   "StencilParameters",
@@ -919,6 +959,7 @@
   "TouchDevice",
   "TouchEvent",
   "Tracing",
+  "TransformFeedback",
   "Tri",
   "UNIFORMTYPE_BOOL",
   "UNIFORMTYPE_BOOLARRAY",
@@ -984,6 +1025,7 @@
   "VertexBuffer",
   "VertexFormat",
   "VertexIterator",
+  "VoxelOccupancy",
   "WORKBUFFER_UPDATE_ALWAYS",
   "WORKBUFFER_UPDATE_AUTO",
   "WORKBUFFER_UPDATE_ONCE",
@@ -1027,6 +1069,7 @@
   "XrAnchors",
   "XrDomOverlay",
   "XrFinger",
+  "XrHand",
   "XrHitTest",
   "XrHitTestSource",
   "XrImageTracking",
@@ -1038,6 +1081,8 @@
   "XrPlane",
   "XrPlaneDetection",
   "XrTrackedImage",
+  "XrView",
+  "XrViews",
   "ZoneComponent",
   "ZoneComponentSystem",
   "ambientSrcNames",
@@ -1104,9 +1149,6 @@
  ],
  "externalsOf": "dist/playcanvaslil.mjs",
  "externals": [
-  "src/platform/graphics/bind-group-format.js",
-  "src/platform/graphics/shader-processor-options.js",
-  "src/platform/graphics/shader.js",
   "src/scene/graphics/frame-pass-color-grab.js",
   "src/scene/graphics/frame-pass-depth-grab.js",
   "src/scene/graphics/render-pass-shader-quad.js",
@@ -1121,13 +1163,13 @@
    "version": "vite 8.3.8",
    "artifact": "comparison/original-package/vite.mjs",
    "sizes": {
-    "raw": 708748,
-    "gzip9": 188308,
-    "brotli11": 156407
+    "raw": 847276,
+    "gzip9": 219795,
+    "brotli11": 180486
    },
-   "sha256": "7643e8fdf4c9408bd53d4b06d6fda8e4d44102b43aa99a1e8f422122dd6d4200",
-   "buildSeconds": 0.312,
-   "exports": 1096,
+   "sha256": "191727c6ce205208124b456194a7477c2bbf7f75da4e6160f9f3bae2be66b418",
+   "buildSeconds": 0.261,
+   "exports": 1141,
    "missingExports": []
   },
   {
@@ -1136,13 +1178,13 @@
    "version": "rolldown 1.3.3",
    "artifact": "comparison/original-package/rolldown.mjs",
    "sizes": {
-    "raw": 687535,
-    "gzip9": 180805,
-    "brotli11": 150495
+    "raw": 845745,
+    "gzip9": 218346,
+    "brotli11": 179601
    },
-   "sha256": "8cc9433f43291bc23f669de94a639c85bbc14779d875549205c3286805e5ee98",
-   "buildSeconds": 0.168,
-   "exports": 1096,
+   "sha256": "dedfab5f38ec4581c56cd9a6be88a4c7758068cf473ea96a725f20d416f975f1",
+   "buildSeconds": 0.223,
+   "exports": 1141,
    "missingExports": []
   },
   {
@@ -1151,13 +1193,13 @@
    "version": "esbuild 0.28.2",
    "artifact": "comparison/original-package/esbuild.mjs",
    "sizes": {
-    "raw": 691484,
-    "gzip9": 185382,
-    "brotli11": 154175
+    "raw": 849125,
+    "gzip9": 223286,
+    "brotli11": 183794
    },
-   "sha256": "5dec347875430ff92806662e087415c89d13fa7b8525be6ba334411dec4a32f2",
-   "buildSeconds": 0.244,
-   "exports": 1096,
+   "sha256": "c5feae7f82a6b96eb13d0fa5db0a01319529ca3d319dbffb2032bf09ffabe578",
+   "buildSeconds": 0.303,
+   "exports": 1141,
    "missingExports": []
   },
   {
@@ -1166,13 +1208,13 @@
    "version": "esbuild 0.28.2 link + terser 5.51.4",
    "artifact": "comparison/original-package/terser.mjs",
    "sizes": {
-    "raw": 691641,
-    "gzip9": 181426,
-    "brotli11": 150613
+    "raw": 849962,
+    "gzip9": 219100,
+    "brotli11": 179742
    },
-   "sha256": "9788d08f1440d7bc67216efddb28864b0dfe132284962c7b9385530cbc9b82e8",
-   "buildSeconds": 2.015,
-   "exports": 1096,
+   "sha256": "3c9b9a58bc4d9d76d990e250873bf42fc9ad992dbf33e35353bb3e801c1a73e6",
+   "buildSeconds": 2.871,
+   "exports": 1141,
    "missingExports": []
   },
   {
@@ -1181,28 +1223,28 @@
    "version": "esbuild 0.28.2 link + oxc-minify 0.159.0",
    "artifact": "comparison/original-package/oxc.mjs",
    "sizes": {
-    "raw": 685290,
-    "gzip9": 180977,
-    "brotli11": 150849
+    "raw": 842742,
+    "gzip9": 218554,
+    "brotli11": 180069
    },
-   "sha256": "c84d4989f19e796b3a0838d729764eeed6b7fc4fed116f9f9340630ba8d32e16",
-   "buildSeconds": 0.215,
-   "exports": 1096,
+   "sha256": "fa161af2abe90fbc44f2c265c3a571ecefb9f25f5d7357205d146e4f9d16ff39",
+   "buildSeconds": 0.247,
+   "exports": 1141,
    "missingExports": []
   }
  ],
  "best": {
   "raw": {
    "lane": "oxc",
-   "bytes": 685290
+   "bytes": 842742
   },
   "gzip9": {
    "lane": "rolldown",
-   "bytes": 180805
+   "bytes": 218346
   },
   "brotli11": {
    "lane": "rolldown",
-   "bytes": 150495
+   "bytes": 179601
   }
  }
 }

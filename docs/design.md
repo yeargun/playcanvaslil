@@ -179,3 +179,35 @@ Each decision with the measurement behind it. Newest last.
   `VertexBuffer`, `VertexIterator`, scene color/depth map handles, `UniformBuffer(Format)`, `UniformFormat`,
   `BindGroup`, and next's `xr-view` `Texture`. The package now imports 7 upstream modules; the
   camera-handle tests that the scene merge broke pass again.
+
+### Round 7 (integrator, 30 Nov)
+
+- **Merged** graphics `d063238` (device core, 16 files), shaderlib `9729179` (33 files verified by material
+  differentials), components `d2eea45` (slice D: element, light, render, model, sprite, script), framework `c7e1983`
+  (native `Asset`, `I18n`), extras `04bd4fa`, next `cd03ea9`. Ledger: 477 / 1,391 converted or verified
+  (3,860,692 B), 914 todo.
+- **One class per identity, measured.** The merge first failed 2,440 upstream tests: components' Node-only
+  `loadUpstream` bridges handed out upstream copies of classes their owners now ship natively, so `instanceof` and
+  the per-device caches split (`getDefaultMaterial` read an empty `DeviceCache`; `rootBone` was dropped because the
+  entity was not an `instanceof` the upstream `GraphNode`; model assets compared against an upstream `Asset`).
+  Pointing the getters at the native classes (default material, `Asset`, `Debug`, `GraphNode`, `MorphInstance`,
+  `SkinInstanceCache`, `ElementDragHelper`) brought the suite back to upstream's list with 344 files redirected
+  and the four held scroll files included. Rule: a bridge getter whose upstream file is `converted` returns the
+  native class.
+- **Raw objective loads.** `[mangle] pool_strings = false` for the raw objective only (compiler issue 21's TDZ is in
+  the pool's declaration order; inline literals are also the speed-first form). `dist/playcanvaslil.raw.mjs`
+  907,551 B. The raw objective is now 5,572 B *larger* raw than the Brotli objective (901,979): it trades bytes for
+  no pooled reads, so its speed has to pay for that.
+- **Core speed on the raw build** (minimum of 11 alternating fresh-process runs, load average ≈ 9): Mat4 TRS 0.75,
+  events fire 0.79, on/off 0.94, tags 0.91, Color 0.91, Vec3 normalize 0.96; Vec3 add/cross 1.05, Mat4 mul2/invert
+  1.01, Quat 1.00. The last three emit the same statements as upstream (checked in the output), and on this
+  machine the same row moves between 0.73 and 1.05 from run to run, so they are parity, not measured wins. Quat
+  `transformVector` drops upstream's three redundant negations per component (`a + b * -c` → `a - b * c`, exact in
+  IEEE arithmetic; the differentials stay at 0 differences on the raw build).
+- **Size, fair row, a loss and worse than round 6.** Same 1,141 names, same 4 upstream externals
+  (`frame-pass-color-grab`, `frame-pass-depth-grab`, `render-pass-shader-quad`, `view-textures`): ours 901,979 raw
+  (Brotli objective; the raw objective is 907,551) / 254,002 gzip / 208,205 Brotli against the best original 842,742
+  (Oxc) / 218,346 (Rolldown) / 179,601 (Rolldown): 1.070 / 1.163 / 1.159 (round 6 was 0.963 / 1.062 / 1.049 for
+  1,096 names). This round's merges brought in mostly code with many `JsValue` crossings: the native audit went from
+  5,783 to 7,306 `JsValue` uses, 2,319 of them in components. Next: attribute the bytes per group
+  (`scripts/size-groups.mjs`) and send each lane its losing row.
