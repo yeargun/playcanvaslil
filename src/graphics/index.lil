@@ -4,9 +4,6 @@
 // which matters when this barrel is the build entry (the lane build).
 import "../shaderlib/upstream.lil";
 import { Preprocessor, runPreprocessorWith } from "./preprocessor.lil";
-// Core's internal `Debug`, exported so upstream tests that patch `Debug.warnOnce` patch the build's copy
-// (integrator request G4: export core internals for redirection, then this line goes).
-import { Debug } from "../core/debug.lil";
 import { Version } from "./version.lil";
 import { VersionedObject } from "./versioned-object.lil";
 import { GpuProfiler } from "./gpu-profiler.lil";
@@ -61,7 +58,7 @@ import { WebglDynamicBuffers } from "./webgl/webgl-dynamic-buffers.lil";
 import { WebglXrMsaaCopy } from "./webgl/webgl-xr-msaa-copy.lil";
 
 export {
-  Debug, Preprocessor, runPreprocessorWith,
+  Preprocessor, runPreprocessorWith,
   Version, VersionedObject, GpuProfiler,
   BlendState, DepthState, StencilParameters, getSingleAttachmentBlendState,
   DeviceCache, DrawCommands, getPrimitiveCount, DebugGraphics,
@@ -77,7 +74,6 @@ export {
   WebglTexture, WebglVertexBuffer, WebglVertexArrayEntry, WebglDynamicBuffer, WebglDynamicBuffers, WebglXrMsaaCopy
 };
 
-export constructor Debug;
 export constructor Version;
 export constructor VersionedObject;
 export constructor GpuProfiler;

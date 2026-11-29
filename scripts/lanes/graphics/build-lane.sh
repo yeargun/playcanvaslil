@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds the lane barrel (src/graphics/index.lil, internals included) into .tmp/lane-graphics/graphics.mjs for
 # the redirected upstream tests: `node scripts/test-upstream.mjs --lane graphics --build .tmp/lane-graphics/graphics.mjs`.
-# Development mode (asserts kept, as upstream's debug build the tests expect), effort 4; ~3 s.
+# Development mode, effort 4; ~3 s, for iterating on graphics tests. It does not export core internals (Debug):
+# tests that stub Debug.assert need the official `npm run build:lane graphics` (test entry, ~280 s).
 set -e
 cd "$(dirname "$0")/../../.."
 rm -rf .tmp/lane-graphics-out

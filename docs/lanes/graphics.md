@@ -164,13 +164,11 @@ External (unconverted, not ours) imports, by use count: `core/debug` 35 (release
   `.tmp/lane-graphics/graphics.mjs` and compares every test with `test/upstream-baseline.json`. 37
   `test/platform/graphics/*.test.mjs` files plus `test/core/preprocessor.test.mjs` touch this scope
   directly; the full suite runs because scene/framework tests draw through the device.
-- **Lane build** (round 3): `scripts/lanes/graphics/build-lane.sh` compiles the barrel `src/graphics/index.lil`
-  with `scripts/lanes/graphics/lane-build.toml` (the package settings, effort 4, development mode) into
-  `.tmp/lane-graphics/graphics.mjs` in ~3 s, against ~280 s for `npm run build:lane graphics` (the whole package).
-  It exports every barrel name, internals included, so `Debug` and the lane's internal classes are redirected
-  too (the package entry now filters internals: G4/G6). Test with
-  `node scripts/test-upstream.mjs --lane graphics --build .tmp/lane-graphics/graphics.mjs`. The output must sit
-  two directories below the root: the compiler writes external imports relative to the entry's directory.
+- **Lane build**: `LILSCRIPT_COMPILER=~/eddocu-work/playcanvaslil/lilc npm run build:lane -- graphics` (main's test
+  entry: package plus internals, ~280 s) then `node scripts/test-upstream.mjs --lane graphics`; this is what the
+  integrator merges on. For fast iteration `scripts/lanes/graphics/build-lane.sh` compiles the barrel alone
+  (`scripts/lanes/graphics/lane-build.toml`, ~3 s) into `.tmp/lane-graphics/graphics.mjs`; test it with
+  `--build .tmp/lane-graphics/graphics.mjs`. It lacks core internals, so tests that stub `Debug` differ there.
 - **Differential**: `test/lanes/graphics/<file>.differential.mjs`, upstream module vs lane build on the
   same call sequence, results compared exactly (strings, thrown error type+message, console calls).
   Preprocessor: random directive soup, well-formed nested blocks, and every GLSL/WGSL engine chunk with
@@ -256,18 +254,29 @@ device/texture handles that become typed once `GraphicsDevice`/`Texture` are nat
 6. The lane barrel exports internal names (`DeviceCache`, `GpuProfiler`, `Null*`, `Webgl*`,
    `getPrimitiveCount`, ...) because the redirect needs them in the build. They are not upstream public
    names; the package's public export list should filter them (an internal export channel would do both).
-   Round 3: the package entry now filters them (done), which also drops `Debug` from the package, so with
-   `npm run build:lane` the build's asserts no longer reach the `Debug` that tests stub (6 buffer-upload tests
-   differ). The lane tests its barrel build instead (`build-lane.sh`), which still exports them; G4 remains.
-7. **(G7, round 3) Switch `src/shaderlib/upstream.lil` to the native graphics modules** now converted:
-   `DeviceCache`, `ShaderDefinitionUtils` (round 2), `UniformBufferFormat`/`UniformFormat` (round 3). Until then
-   the package holds two copies of each (upstream's, used by shaderlib, and the native one, used by the
-   graphics lane: a `UniformBufferFormat` built by shaderlib reaches the native `UniformBuffer`). Graphics also
-   imports `Shader`, `BindGroupFormat` and `BindUniformBufferFormat` through that bridge until it converts them,
-   so the barrel imports the bridge first (compiler issue 18 ordering).
-8. **(G8) `npm run build:lane` output cannot load its externals** (G-C1 below): it writes `.tmp/lanes/<lane>.mjs`
-   two levels down while the external paths are relative to `src/`. Writing to `.tmp/<lane>-lane.mjs` would fix
-   it for every lane.
+   Done in round 4 together with G4 (the test entry `src/playcanvaslil-internal.lil` exports internals); the
+   barrel's `Debug` re-export is gone.
+7. **(G7, round 3) Switch the externs to the native graphics modules** converted this round: `Texture`,
+   `IndexBuffer`, `VertexBuffer`, `VertexIterator`, `UniformBufferFormat`/`UniformFormat`, `SceneColorMapHandle`,
+   `SceneDepthMapHandle` (in `src/shaderlib/upstream.lil` and the other lanes' bridges that feed
+   `src/externs.lil`). Until then the package holds two copies of each. Still upstream in this lane: `Shader`,
+   `BindGroupFormat`/`BindTextureFormat`/`BindUniformBufferFormat` (next slice), imported through the shaderlib
+   bridge.
+8. **(G8) `npm run build:lane` and external paths** (G-C1 below): the externals are written relative to the
+   entry's directory, not the output file's. Check that `.tmp/lanes/<lane>.mjs` resolves them after round 4.
+9. **(G9, round 3) One suite difference after the merge of round-4 `main`:** `Tracked resource counts reflects
+   allocation and destruction in the existing registries` (`test/platform/graphics/resource-counts.test.mjs`).
+   Cause: scene's externs `FramePassColorGrab`/`FramePassDepthGrab` reach upstream `render-target.js` →
+   `graphics-device.js` inside the redirect loader's external closure, so the one `graphics-device.js` instance
+   imports the `?upstream` copies of `vertex-buffer.js`, `index-buffer.js` and `uniform-buffer.js` (converted this
+   round), and its `instanceof` in `getResourceCounts` misses the test's (build) buffers. `graphics-device.js`
+   uses those classes only at call time, so adding `src/platform/graphics/{vertex-buffer,index-buffer,
+   uniform-buffer,storage-buffer,texture}.js` to `SHARED_FROM_BUILD` in `test/redirect-loader.mjs` fixes it
+   (measured with that edit applied locally and reverted: `test-upstream --lane graphics` 4,818 tests, 4,774 passed,
+   0 failed, 44 pending, 129 files redirected);
+   it goes away by itself when graphics converts `graphics-device.js` (next slice) or scene converts the grab
+   passes. Measured: with the lane's barrel build (`build-lane.sh`, no scene externs) the full suite has 0
+   differences.
 
 ## Compiler issues
 
