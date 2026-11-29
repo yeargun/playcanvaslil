@@ -1,5 +1,8 @@
 // Lane barrel of `graphics`: every public name (plus internal APIs consumed by tests & other lanes).
 // scripts/lane-entry.mjs re-exports them from the package entry.
+// The upstream bridge first: its foreign modules must evaluate before any source initializer (compiler issue 18),
+// which matters when this barrel is the build entry (the lane build).
+import "../shaderlib/upstream.lil";
 import { Preprocessor, runPreprocessorWith } from "./preprocessor.lil";
 // Core's internal `Debug`, exported so upstream tests that patch `Debug.warnOnce` patch the build's copy
 // (integrator request G4: export core internals for redirection, then this line goes).
@@ -36,6 +39,27 @@ import { WebglDrawCommands } from "./webgl/webgl-draw-commands.lil";
 import { WebglIndexBuffer } from "./webgl/webgl-index-buffer.lil";
 import { WebglUniformBuffer } from "./webgl/webgl-uniform-buffer.lil";
 
+import { BindGroup, DynamicBindGroup } from "./bind-group.lil";
+import { ScopeSpace } from "./scope-space.lil";
+import { UniformFormat, UniformBufferFormat } from "./uniform-buffer-format.lil";
+import { UniformBuffer } from "./uniform-buffer.lil";
+import { Texture } from "./texture.lil";
+import { BuiltInTextures } from "./built-in-textures.lil";
+import { SceneColorMapHandle } from "./scene-color-map-handle.lil";
+import { SceneDepthMapHandle } from "./scene-depth-map-handle.lil";
+import { VertexBuffer } from "./vertex-buffer.lil";
+import { IndexBuffer } from "./index-buffer.lil";
+import { VertexIterator, VertexIteratorAccessor } from "./vertex-iterator.lil";
+import { DynamicBuffer } from "./dynamic-buffer.lil";
+import { DynamicBuffers, DynamicBufferAllocation } from "./dynamic-buffers.lil";
+import { Compute, ComputeParameter } from "./compute.lil";
+import { NullDynamicBuffers } from "./null/null-dynamic-buffers.lil";
+import { WebglTexture } from "./webgl/webgl-texture.lil";
+import { WebglVertexBuffer, WebglVertexArrayEntry } from "./webgl/webgl-vertex-buffer.lil";
+import { WebglDynamicBuffer } from "./webgl/webgl-dynamic-buffer.lil";
+import { WebglDynamicBuffers } from "./webgl/webgl-dynamic-buffers.lil";
+import { WebglXrMsaaCopy } from "./webgl/webgl-xr-msaa-copy.lil";
+
 export {
   Debug, Preprocessor, runPreprocessorWith,
   Version, VersionedObject, GpuProfiler,
@@ -46,7 +70,11 @@ export {
   NullBindGroupFormat, NullBindGroup, NullDrawCommands, NullIndexBuffer,
   NullRenderTarget, NullShader, NullTexture, NullUniformBuffer, NullVertexBuffer,
   WebglBuffer, WebglGpuProfiler, WebglBindGroup, WebglBindGroupFormat,
-  WebglDrawCommands, WebglIndexBuffer, WebglUniformBuffer
+  WebglDrawCommands, WebglIndexBuffer, WebglUniformBuffer,
+  BindGroup, DynamicBindGroup, ScopeSpace, UniformFormat, UniformBufferFormat, UniformBuffer, Texture, BuiltInTextures,
+  SceneColorMapHandle, SceneDepthMapHandle, VertexBuffer, IndexBuffer, VertexIterator, VertexIteratorAccessor,
+  DynamicBuffer, DynamicBuffers, DynamicBufferAllocation, Compute, ComputeParameter, NullDynamicBuffers,
+  WebglTexture, WebglVertexBuffer, WebglVertexArrayEntry, WebglDynamicBuffer, WebglDynamicBuffers, WebglXrMsaaCopy
 };
 
 export constructor Debug;
@@ -83,3 +111,29 @@ export constructor WebglBindGroupFormat;
 export constructor WebglDrawCommands;
 export constructor WebglIndexBuffer;
 export constructor WebglUniformBuffer;
+export constructor ScopeSpace;
+export constructor UniformFormat;
+export constructor UniformBufferFormat;
+export constructor UniformBuffer;
+export constructor Texture;
+export constructor BuiltInTextures;
+export constructor SceneColorMapHandle;
+export constructor SceneDepthMapHandle;
+export constructor VertexBuffer;
+export constructor IndexBuffer;
+export constructor VertexIterator;
+export constructor VertexIteratorAccessor;
+export constructor DynamicBuffer;
+export constructor DynamicBuffers;
+export constructor DynamicBufferAllocation;
+export constructor Compute;
+export constructor ComputeParameter;
+export constructor NullDynamicBuffers;
+export constructor WebglTexture;
+export constructor WebglVertexBuffer;
+export constructor WebglVertexArrayEntry;
+export constructor WebglDynamicBuffer;
+export constructor WebglDynamicBuffers;
+export constructor WebglXrMsaaCopy;
+export constructor BindGroup;
+export constructor DynamicBindGroup;

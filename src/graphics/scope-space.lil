@@ -1,0 +1,29 @@
+// Port of src/platform/graphics/scope-space.js (playcanvas v2.24.3).
+import { ScopeId } from "./scope-id.lil";
+
+export class ScopeSpace {
+  string name = "";
+  Map<string, ScopeId> variables = new Map<string, ScopeId>();
+
+  init(string name) {
+    this.name = name;
+  }
+
+  ScopeId resolve(string name) {
+    ScopeId? existing = this.variables.get(name);
+    if (existing != null) return existing;
+    ScopeId created = new ScopeId(name);
+    this.variables.set(name, created);
+    return created;
+  }
+
+  // Clears the value of every uniform holding `value` (used to remove deleted textures).
+  void removeValue(JsValue value) {
+    for (string name, ScopeId uniform of this.variables) {
+      if (uniform.value === value) {
+        uniform.value = null;
+      }
+    }
+  }
+}
+export constructor ScopeSpace;
