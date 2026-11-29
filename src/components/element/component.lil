@@ -3,9 +3,9 @@
 
 import { defAccessor } from "../../host.lil";
 import { ElementType, elementTypeAbi, elementTypeFrom } from "../../constants/components/element.lil";
-import { ElementComponentBase, TextElementHost } from "./element-base.lil";
+import { ElementComponentBase } from "./element-base.lil";
 import { ImageElement } from "./image-element.lil";
-import { upstreamTextElement } from "./upstream-element.lil";
+import { TextElement } from "./text-element.lil";
 
 export class ElementComponent extends ElementComponentBase {
   ElementType _type = ElementType.Group;
@@ -23,7 +23,7 @@ export class ElementComponent extends ElementComponentBase {
       image.destroy();
       this._image = null;
     }
-    TextElementHost? text = this._text;
+    TextElement? text = this._text;
     if (text != null) {
       text.destroy();
       this._text = null;
@@ -31,14 +31,13 @@ export class ElementComponent extends ElementComponentBase {
     if (value == ElementType.Image) {
       this._image = new ImageElement(this);
     } else if (value == ElementType.Text) {
-      JsValue TextElement = upstreamTextElement();
-      this._text = new TextElement(this) as TextElementHost;
+      this._text = new TextElement(this);
     }
   }
 
   // Sets a property of the text element, or else of the image element.
   void _setValue(string name, JsValue value) {
-    TextElementHost? text = this._text;
+    TextElement? text = this._text;
     ImageElement? image = this._image;
     if (text != null) {
       JsValue target = text as JsValue;
@@ -57,7 +56,7 @@ export constructor ElementComponent;
 enum Forward: int { Text, Image, TextThenImage }
 
 JsValue forwardedValue(ElementComponent element, string name, Forward from) {
-  TextElementHost? text = element._text;
+  TextElement? text = element._text;
   ImageElement? image = element._image;
   if (text != null && from != Forward.Image) return (text as JsValue)[name];
   if (image != null && from != Forward.Text) return (image as JsValue)[name];
@@ -106,28 +105,28 @@ defAccessor(elementProto, "lines", (this ElementComponent self) => forwardedValu
 
 JsValue elementAabb(ElementComponent element) {
   ImageElement? image = element._image;
-  TextElementHost? text = element._text;
+  TextElement? text = element._text;
   if (image != null) return image.boundingBox();
-  if (text != null) return text.aabb;
+  if (text != null) return text.computeAabb() as JsValue;
   return null;
 }
 
 float textWidth(ElementComponent element) {
-  TextElementHost? text = element._text;
+  TextElement? text = element._text;
   if (text == null) return 0.0;
   return text.width;
 }
 
 float textHeight(ElementComponent element) {
-  TextElementHost? text = element._text;
+  TextElement? text = element._text;
   if (text == null) return 0.0;
   return text.height;
 }
 
 JsValue fontAssetId(ElementComponent element) {
-  TextElementHost? text = element._text;
+  TextElement? text = element._text;
   if (text == null) return null;
-  JsValue id = (text as JsValue).fontAsset;
+  JsValue id = text._fontAsset.localizedAsset;
   if (typeof id === "number") return id;
   return null;
 }
