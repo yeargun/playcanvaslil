@@ -3,8 +3,8 @@
 // playback rate differs from 1. Options and accessor arguments are coerced at the API edge, as upstream does.
 import { EventHandler, emit } from "../../core/event-handler.lil";
 import { clamp01 } from "./manager.lil";
-import { AudioBuffer, AudioBufferSourceNode, AudioContext, AudioNode, GainNode, ManagerView, SoundView } from "./web-audio.lil";
-import { Number } from "../host/dom.lil";
+import { AudioBuffer, AudioBufferSourceNode, AudioContext, AudioNode, GainNode, ManagerView, PannerNode, SoundView } from "./web-audio.lil";
+import { jsNumber } from "../host/dom.lil";
 import { console, defAccessor } from "../../host.lil";
 
 // Upstream's STATE_* values, kept as the stored ints.
@@ -22,7 +22,7 @@ float capTime(float time, float duration) {
 
 // Upstream's `Number(value) || 0`.
 float numberOr0(JsValue value) {
-  return (Number(value) || 0) as float;
+  return (jsNumber(value) || 0) as float;
 }
 
 void ignoreEvent(JsValue event) {}
@@ -93,7 +93,9 @@ export sealed class SoundInstance extends EventHandler {
   bool _waitingContextSuspension;
   func(JsValue)->void _endedHandler = ignoreEvent;
 
-  init(JsValue manager, JsValue sound, JsValue options) {
+  // `spatial` is SoundInstance3d's: its graph puts a panner ahead of the gain node (a constructor flag, not a virtual
+  // override reached from this constructor; compiler issue 20).
+  init(JsValue manager, JsValue sound, JsValue options, bool spatial = false) {
     super();
     JsValue opts = if (options !== undefined) { options } else { object {} };
     this._manager = manager as ManagerView;
@@ -131,20 +133,8 @@ export sealed class SoundInstance extends EventHandler {
     if (this._manager.context == null) {
       return;
     }
-    // Dispatched through the prototype, as upstream (and lane issue C6: the sealed tag check's class alias is
-    // declared after the class in the package build, a TDZ at module start).
-    (this as JsValue)._initializeNodes();
+    initializeNodes(this, spatial);
     this._endedHandler = (JsValue event) => onEnded(this);
-  }
-
-  // The 2D graph: the gain node is both the input and the connector.
-  virtual void _initializeNodes() {
-    AudioContext context = this._manager.context as JsValue as AudioContext;
-    GainNode gain = context.createGain();
-    this.gain = gain;
-    this._inputNode = gain;
-    this._connectorNode = gain;
-    gain.connect(context.destination);
   }
 
   // Starts playback, restarting a playing instance. Returns false when it cannot start now: no Web Audio, or a
@@ -307,6 +297,22 @@ export sealed class SoundInstance extends EventHandler {
   }
 }
 export constructor SoundInstance;
+
+// The node graph: the gain node is the connector, and the input too unless a 3D instance puts a panner ahead of it.
+void initializeNodes(SoundInstance inst, bool spatial) {
+  AudioContext context = inst._manager.context as JsValue as AudioContext;
+  GainNode gain = context.createGain();
+  inst.gain = gain;
+  inst._connectorNode = gain;
+  if (spatial) {
+    PannerNode panner = context.createPanner();
+    panner.connect(gain as JsValue);
+    inst._inputNode = panner;
+  } else {
+    inst._inputNode = gain;
+  }
+  gain.connect(context.destination);
+}
 
 (SoundInstance as JsValue).EVENT_PLAY = "play";
 (SoundInstance as JsValue).EVENT_PAUSE = "pause";

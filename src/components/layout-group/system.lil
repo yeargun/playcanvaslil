@@ -1,0 +1,138 @@
+// Port of src/framework/components/layout-group/system.js (playcanvas v2.24.3).
+import { console } from "../../host.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { ComponentSystem, baseInitComponentData, baseDestroySystem } from "../system.lil";
+import { LayoutGroupComponent } from "./component.lil";
+
+const int MAX_ITERATIONS = 100;
+
+
+// Stable sort by graph depth, outermost first: upstream's Array.prototype.sort with an `a - b` depth comparator.
+void sortByDepth(LayoutGroupComponent[] queue) {
+  int n = queue.length;
+  Int32Array depth = new Int32Array(n);
+  for (int i = 0; i < n; i++) {
+    depth[i] = queue[i].entity.graphDepth as int;
+  }
+  for (int i = 1; i < n; i++) {
+    LayoutGroupComponent item = queue[i];
+    int d = depth[i];
+    int j = i - 1;
+    while (j >= 0 && depth[j] > d) {
+      queue[j + 1] = queue[j];
+      depth[j + 1] = depth[j];
+      j--;
+    }
+    queue[j + 1] = item;
+    depth[j + 1] = d;
+  }
+}
+
+export class LayoutGroupComponentSystem extends ComponentSystem {
+  LayoutGroupComponent[] _reflowQueue = [];
+
+  init(JsValue app) {
+    super(app);
+    this.id = "layoutgroup";
+    this.ComponentType = LayoutGroupComponent as JsValue;
+
+    JsValue self = this as JsValue;
+    this.on("beforeremove", self.onBeforeRemove, self);
+
+    // Perform reflow when running in the engine
+    this.app.systems.on("postUpdate", self._onPostUpdate, self);
+  }
+
+  override void initializeComponentData(JsValue component, JsValue data = undefined, JsValue properties = undefined) {
+    if (data === undefined) data = object {};
+    if (data.enabled !== undefined) component.enabled = data.enabled;
+    if (data.orientation !== undefined) component.orientation = data.orientation;
+    if (data.reverseX !== undefined) component.reverseX = data.reverseX;
+    if (data.reverseY !== undefined) component.reverseY = data.reverseY;
+    JsValue alignment = data.alignment;
+    if (alignment !== undefined) {
+      component.alignment = if (alignment.isArray()) { new Vec2(alignment) as JsValue } else { alignment };
+    }
+    JsValue padding = data.padding;
+    if (padding !== undefined) {
+      component.padding = if (padding.isArray()) { new Vec4(padding) as JsValue } else { padding };
+    }
+    JsValue spacing = data.spacing;
+    if (spacing !== undefined) {
+      component.spacing = if (spacing.isArray()) { new Vec2(spacing) as JsValue } else { spacing };
+    }
+    if (data.widthFitting !== undefined) component.widthFitting = data.widthFitting;
+    if (data.heightFitting !== undefined) component.heightFitting = data.heightFitting;
+    if (data.wrap !== undefined) component.wrap = data.wrap;
+
+    // pass an empty properties list as the enabled state is initialized above
+    baseInitComponentData(this, component, data, []);
+  }
+
+  override JsValue cloneComponent(JsValue entity, JsValue clone) {
+    LayoutGroupComponent layoutGroup = entity.layoutgroup as LayoutGroupComponent;
+    return this.addComponent(clone, object {
+      enabled: layoutGroup._enabled,
+      orientation: layoutGroup.orientationValue(),
+      reverseX: layoutGroup._reverseX,
+      reverseY: layoutGroup._reverseY,
+      alignment: layoutGroup._alignment,
+      padding: layoutGroup._padding,
+      spacing: layoutGroup._spacing,
+      widthFitting: layoutGroup.widthFittingValue(),
+      heightFitting: layoutGroup.heightFittingValue(),
+      wrap: layoutGroup._wrap
+    });
+  }
+
+  void scheduleReflow(LayoutGroupComponent component) {
+    if (this._reflowQueue.indexOf(component) == -1) {
+      this._reflowQueue.push(component);
+    }
+  }
+
+  void _onPostUpdate() {
+    this._processReflowQueue();
+  }
+
+  void _processReflowQueue() {
+    if (this._reflowQueue.length == 0) {
+      return;
+    }
+
+    int iterationCount = 0;
+
+    while (this._reflowQueue.length > 0) {
+      // Create a copy of the queue to sort and process. If processing the reflow of any layout groups results in
+      // additional groups being pushed to the queue, they will be processed on the next iteration of the loop.
+      LayoutGroupComponent[] queue = this._reflowQueue.slice();
+      (this._reflowQueue as JsValue).length = 0;
+
+      // Sort in ascending order of depth within the graph (i.e. outermost first), so that any layout groups which
+      // are children of other layout groups will always have their new size set before their own reflow is
+      // calculated.
+      sortByDepth(queue);
+
+      for (int i = 0; i < queue.length; ++i) {
+        // Dynamic call: `reflow` is public and may be replaced on the instance.
+        (queue[i] as JsValue).reflow();
+      }
+
+      if (++iterationCount >= MAX_ITERATIONS) {
+        console.warn("Max reflow iterations limit reached, bailing.");
+        break;
+      }
+    }
+  }
+
+  void onBeforeRemove(JsValue entity, JsValue component) {
+    component.onBeforeRemove();
+  }
+
+  override void destroy() {
+    baseDestroySystem(this);
+    this.app.systems.off("postUpdate", (this as JsValue)._onPostUpdate, this as JsValue);
+  }
+}
+export constructor LayoutGroupComponentSystem;

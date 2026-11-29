@@ -1,0 +1,31 @@
+// Port of src/platform/graphics/built-in-textures.js (playcanvas v2.24.3).
+import { PIXELFORMAT_RGBA8 } from "../constants/graphics.lil";
+import { Texture, createDataTexture2D } from "./texture.lil";
+
+// a 1x1 texture of a single color, uploaded by the constructor
+Texture createBuiltIn(JsValue device, string name, int r, int g, int b) {
+  Uint8Array pixel = new Uint8Array(4);
+  pixel[0] = r;
+  pixel[1] = g;
+  pixel[2] = b;
+  pixel[3] = 255;
+  JsValue levels = [];
+  levels.push(pixel);
+  return createDataTexture2D(device, "built-in-texture-" + name, 1, 1, PIXELFORMAT_RGBA8, levels);
+}
+
+export class BuiltInTextures {
+  Texture white;
+  Texture pink;
+
+  init(JsValue device) {
+    this.white = createBuiltIn(device, "white", 255, 255, 255);
+    this.pink = createBuiltIn(device, "pink", 255, 128, 255);
+  }
+
+  void destroy() {
+    this.white.destroy();
+    this.pink.destroy();
+  }
+}
+export constructor BuiltInTextures;

@@ -1,0 +1,1402 @@
+// Port of upstream scene/materials/standard-material.js.
+//
+// Every public property has a typed backing field (`_diffuse`, `_diffuseMapTiling`, ...; generated, in
+// upstream's registration order) that the uniform writer, map transforms and option builder read. Classes
+// have no accessor members yet (lane issue C4), so the public accessors are installed on the prototype at
+// module init: the explicit ones (colors, floats with uniform bookkeeping) as typed closures, the uniform
+// families (maps, flags, objects) from one setter driven by a `PropSpec` row with int rules, as upstream
+// does with its `defineProp` table.
+import { Math, Object, defAccessor } from "../host";
+import { debugDeprecated, debugRemoved, debugWarnOnce } from "../core/debug";
+import { Color } from "../core/math/color";
+import { Mat4 } from "../core/math/mat4";
+import { Vec2 } from "../core/math/vec2";
+import { Vec3 } from "../core/math/vec3";
+import { BoundingBox } from "../core/shape/bounding-box";
+import { BINDGROUP_MATERIAL, UNIFORMTYPE_FLOAT, UNIFORMTYPE_VEC2, UNIFORMTYPE_VEC3 } from "../constants/graphics";
+import {
+  CUBEPROJ_NONE, DETAILMODE_MUL, DITHER_NONE, FRESNEL_NONE, FRESNEL_SCHLICK, PARALLAX_OFFSET, SHADER_PICK,
+  SHADER_PREPASS, SPECOCC_AO, TONEMAP_NONE, tonemapNames
+} from "../constants/scene";
+import { ShaderProcessorOptions, getViewTextures } from "./upstream";
+import { debugGraphicsToString } from "../graphics/debug-graphics";
+import { shaderPassOf, ShaderPassInfo } from "./shader-pass";
+import { getProgramLibrary } from "./get-program-library";
+import { _matTex2D, standard } from "./standard";
+import { Material, materialCopy, materialDestroy, materialUpdate } from "./material";
+import { MaterialProperty, convertBoolean, convertColorToLinear, convertFloat } from "./material-property";
+import { getMaterialLayout, MaterialUniformBufferLayout } from "./material-uniform-buffer-layout";
+import { getTextureDescriptors, getTextureIdentifiers, getTextureSharing } from "./standard-material-textures";
+import { StandardMaterialMapTransforms } from "./standard-material-map-transforms";
+import { StandardMaterialOptionsBuilder } from "./standard-material-options-builder";
+import { standardMaterialCubemapParameters, standardMaterialTextureParameters } from "./standard-material-parameters";
+import { getCoreDefines } from "./shader-utils";
+
+extern JsValue WeakRef;
+
+// Same value as upstream math.DEG_TO_RAD (Math.PI / 180).
+const float DEG_TO_RAD = 3.141592653589793 / 180.0;
+
+// ---- uniform properties (upstream `_properties`, same order: it orders the uniform buffer layout)
+
+MaterialProperty colorProp(string name) {
+  return new MaterialProperty(name, `material_${name}`, UNIFORMTYPE_VEC3,
+    (JsValue v, Float32Array s, int o, JsValue m) => convertColorToLinear(v as Color, s, o));
+}
+
+MaterialProperty floatProp(string name) {
+  return new MaterialProperty(name, `material_${name}`, UNIFORMTYPE_FLOAT,
+    (JsValue v, Float32Array s, int o, JsValue m) => convertFloat(v as float, s, o));
+}
+
+MaterialProperty boolProp(string name) {
+  return new MaterialProperty(name, `material_${name}`, UNIFORMTYPE_FLOAT,
+    (JsValue v, Float32Array s, int o, JsValue m) => convertBoolean(bool(v), s, o));
+}
+
+void writeBoxCorner(JsValue box, bool max, Float32Array storage, int offset) {
+  Vec3 corner = (Vec3 as JsValue).ZERO as Vec3;
+  if (bool(box)) corner = if (max) { (box as BoundingBox).getMax() } else { (box as BoundingBox).getMin() };
+  storage[offset] = corner.x;
+  storage[offset + 1] = corner.y;
+  storage[offset + 2] = corner.z;
+}
+
+MaterialProperty pDiffuse = colorProp("diffuse");
+MaterialProperty pEmissive = colorProp("emissive");
+MaterialProperty pEmissiveIntensity = floatProp("emissiveIntensity");
+MaterialProperty pAmbient = colorProp("ambient");
+MaterialProperty pSpecular = colorProp("specular");
+MaterialProperty pSheen = colorProp("sheen");
+MaterialProperty pAttenuation = colorProp("attenuation");
+MaterialProperty pDiffuseTransmissionColor = colorProp("diffuseTransmissionColor");
+MaterialProperty pSpecularityFactor = floatProp("specularityFactor");
+MaterialProperty pSheenGloss = floatProp("sheenGloss");
+MaterialProperty pGloss = floatProp("gloss");
+MaterialProperty pAoIntensity = floatProp("aoIntensity");
+MaterialProperty pHeightMapBase = floatProp("heightMapBase");
+MaterialProperty pParallaxSamples = floatProp("parallaxSamples");
+MaterialProperty pParallaxShadowSamples = floatProp("parallaxShadowSamples");
+MaterialProperty pOpacity = floatProp("opacity");
+MaterialProperty pAlphaFade = floatProp("alphaFade");
+MaterialProperty pBumpiness = floatProp("bumpiness");
+MaterialProperty pNormalDetailMapBumpiness = floatProp("normalDetailMapBumpiness");
+MaterialProperty pReflectivity = floatProp("reflectivity");
+MaterialProperty pOccludeSpecularIntensity = floatProp("occludeSpecularIntensity");
+MaterialProperty pOccludeDirect = boolProp("occludeDirect");
+MaterialProperty pTwoSidedLighting = boolProp("twoSidedLighting");
+MaterialProperty pRefraction = floatProp("refraction");
+MaterialProperty pRefractionIndex = floatProp("refractionIndex");
+MaterialProperty pDispersion = floatProp("dispersion");
+MaterialProperty pThickness = floatProp("thickness");
+MaterialProperty pMetalness = floatProp("metalness");
+MaterialProperty pAnisotropyIntensity = floatProp("anisotropyIntensity");
+MaterialProperty pClearCoat = floatProp("clearCoat");
+MaterialProperty pClearCoatGloss = floatProp("clearCoatGloss");
+MaterialProperty pClearCoatBumpiness = floatProp("clearCoatBumpiness");
+MaterialProperty pIridescence = floatProp("iridescence");
+MaterialProperty pIridescenceRefractionIndex = floatProp("iridescenceRefractionIndex");
+MaterialProperty pIridescenceThicknessMin = floatProp("iridescenceThicknessMin");
+MaterialProperty pIridescenceThicknessMax = floatProp("iridescenceThicknessMax");
+MaterialProperty pDiffuseTransmission = floatProp("diffuseTransmission");
+MaterialProperty pAnisotropyRotation = new MaterialProperty("anisotropyRotation", "material_anisotropyRotation", UNIFORMTYPE_VEC2,
+  (JsValue v, Float32Array s, int o, JsValue m) => {
+    float radians = (v as float) * DEG_TO_RAD;
+    s[o] = radians.cos();
+    s[o + 1] = radians.sin();
+  });
+MaterialProperty pAttenuationDistance = new MaterialProperty("attenuationDistance", "material_invAttenuationDistance", UNIFORMTYPE_FLOAT,
+  (JsValue v, Float32Array s, int o, JsValue m) => {
+    float distance = v as float;
+    s[o] = if (distance == 0.0) { 0.0 } else { 1.0 / distance };
+  });
+MaterialProperty pHeightMapFactor = new MaterialProperty("heightMapFactor", "material_heightMapFactor", UNIFORMTYPE_FLOAT,
+  (JsValue v, Float32Array s, int o, JsValue m) => { s[o] = (v as float) * 0.1; });
+MaterialProperty pAlphaDither = new MaterialProperty("alphaDither", "material_alphaDitherScale", UNIFORMTYPE_FLOAT,
+  (JsValue v, Float32Array s, int o, JsValue m) => {
+    float opacity = m._opacity as float;
+    float dither = if (v == null) { opacity } else { v as float };
+    s[o] = if (opacity > 0.0) { dither / opacity } else { 1.0 };
+  });
+MaterialProperty pEnvBoxMin = new MaterialProperty("cubeMapProjectionBox", "envBoxMin", UNIFORMTYPE_VEC3,
+  (JsValue v, Float32Array s, int o, JsValue m) => writeBoxCorner(v, false, s, o));
+MaterialProperty pEnvBoxMax = new MaterialProperty("cubeMapProjectionBox", "envBoxMax", UNIFORMTYPE_VEC3,
+  (JsValue v, Float32Array s, int o, JsValue m) => writeBoxCorner(v, true, s, o));
+
+MaterialProperty[] propertyList = [
+  pDiffuse, pEmissive, pEmissiveIntensity, pAmbient, pSpecular, pSheen, pAttenuation, pDiffuseTransmissionColor,
+  pSpecularityFactor, pSheenGloss, pGloss, pAoIntensity, pHeightMapBase, pParallaxSamples, pParallaxShadowSamples,
+  pOpacity, pAlphaFade, pBumpiness, pNormalDetailMapBumpiness, pReflectivity, pOccludeSpecularIntensity,
+  pOccludeDirect, pTwoSidedLighting, pRefraction, pRefractionIndex, pDispersion, pThickness, pMetalness,
+  pAnisotropyIntensity, pClearCoat, pClearCoatGloss, pClearCoatBumpiness, pIridescence, pIridescenceRefractionIndex,
+  pIridescenceThicknessMin, pIridescenceThicknessMax, pDiffuseTransmission, pAnisotropyRotation,
+  pAttenuationDistance, pHeightMapFactor, pAlphaDither, pEnvBoxMin, pEnvBoxMax
+];
+
+Map<string, MaterialProperty> propertiesByUniform = indexByUniform();
+
+Map<string, MaterialProperty> indexByUniform() {
+  Map<string, MaterialProperty> byUniform = new Map<string, MaterialProperty>();
+  for (MaterialProperty p of propertyList) byUniform.set(p.uniformName, p);
+  return byUniform;
+}
+
+// Parameter names set by the current `updateUniforms`; swapped with the material's `_activeParams`.
+Set<string> pendingParams = new Set<string>();
+
+bool isBlack(Color c) {
+  return c.r == 0.0 && c.g == 0.0 && c.b == 0.0;
+}
+
+// Upstream `_props` order: `copy` assigns in it; `copyFromBacking` reads the source's backing field
+// (properties whose getter has a side effect).
+string[] propNames = [];
+bool[] propCopyBacking = [];
+
+// The prototype's own `reset`, set at install; the constructor calls a replaced one.
+JsValue standardReset = undefined;
+
+// ---- the material
+
+export class StandardMaterial extends Material {
+  Map<JsValue, JsValue> userAttributes = new Map<JsValue, JsValue>();
+  bool _specularIsBlack = true;
+  string _textureSharing = "";
+  int _sharingCheckedVersion = -1;
+  StandardMaterialMapTransforms _mapTransforms = new StandardMaterialMapTransforms();
+  JsValue _pendingCopies = null;
+  JsValue _pendingSource = null;
+  JsValue onUpdateShader = undefined;
+  JsValue _assetReferences = object {};
+  Set<string> _activeParams = new Set<string>();
+  StandardMaterialOptionsBuilder shaderOptBuilder = new StandardMaterialOptionsBuilder();
+
+  // --- generated fields: begin (scripts/lanes/shaderlib/gen-standard-material.mjs) ---
+  Color _diffuse = new Color(1.0, 1.0, 1.0);
+  Color _emissive = new Color(0.0, 0.0, 0.0);
+  float _emissiveIntensity = 1.0;
+  Color _ambient = new Color(1.0, 1.0, 1.0);
+  Color _specular = new Color(0.0, 0.0, 0.0);
+  Color _sheen = new Color(1.0, 1.0, 1.0);
+  Color _attenuation = new Color(1.0, 1.0, 1.0);
+  Color _diffuseTransmissionColor = new Color(1.0, 1.0, 1.0);
+  float _specularityFactor = 1.0;
+  float _sheenGloss = 0.0;
+  float _gloss = 0.25;
+  float _aoIntensity = 1.0;
+  float _heightMapBase = 0.5;
+  float _parallaxSamples = 16.0;
+  float _parallaxShadowSamples = 0.0;
+  float _opacity = 1.0;
+  float _alphaFade = 1.0;
+  float _bumpiness = 1.0;
+  float _normalDetailMapBumpiness = 1.0;
+  float _reflectivity = 1.0;
+  float _occludeSpecularIntensity = 1.0;
+  float _refraction = 0.0;
+  float _refractionIndex = 1.0 / 1.5;
+  float _dispersion = 0.0;
+  float _thickness = 0.0;
+  float _metalness = 1.0;
+  float _anisotropyIntensity = 0.0;
+  float _clearCoat = 0.0;
+  float _clearCoatGloss = 1.0;
+  float _clearCoatBumpiness = 1.0;
+  float _iridescence = 0.0;
+  float _iridescenceRefractionIndex = 1.0 / 1.5;
+  float _iridescenceThicknessMin = 0.0;
+  float _iridescenceThicknessMax = 0.0;
+  float _diffuseTransmission = 0.0;
+  float _anisotropyRotation = 0.0;
+  float _attenuationDistance = 0.0;
+  float _heightMapFactor = 1.0;
+  JsValue _alphaDither = null;
+  BoundingBox? _cubeMapProjectionBox = null;
+  Mat4 _planarReflectionMatrix = new Mat4();
+  JsValue _ambientSH = null;
+  bool _useMetalness = false;
+  bool _useMetalnessSpecularColor = false;
+  bool _useSheen = false;
+  bool _enableGGXSpecular = false;
+  bool _occludeDirect = false;
+  bool _opacityFadesSpecular = true;
+  int _occludeSpecular = SPECOCC_AO;
+  int _fresnelModel = FRESNEL_SCHLICK;
+  bool _useDynamicRefraction = false;
+  int _cubeMapProjection = CUBEPROJ_NONE;
+  bool _useFog = true;
+  bool _useLighting = true;
+  bool _useTonemap = true;
+  bool _useSkybox = true;
+  bool _forceUv1 = false;
+  bool _pixelSnap = false;
+  bool _twoSidedLighting = false;
+  JsValue _nineSlicedMode = undefined;
+  bool _msdfTextAttribute = false;
+  bool _useIridescence = false;
+  bool _glossInvert = false;
+  bool _sheenGlossInvert = false;
+  bool _clearCoatGlossInvert = false;
+  string _parallaxMode = PARALLAX_OFFSET;
+  string _opacityDither = DITHER_NONE;
+  string _opacityShadowDither = DITHER_NONE;
+  bool _shadowCatcher = false;
+  bool _vertexColorGamma = false;
+  JsValue _diffuseMap = null;
+  Vec2 _diffuseMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _diffuseMapOffset = new Vec2(0.0, 0.0);
+  float _diffuseMapRotation = 0.0;
+  int _diffuseMapUv = 0;
+  string _diffuseMapChannel = "rgb";
+  bool _diffuseVertexColor = false;
+  string _diffuseVertexColorChannel = "rgb";
+  JsValue _specularMap = null;
+  Vec2 _specularMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _specularMapOffset = new Vec2(0.0, 0.0);
+  float _specularMapRotation = 0.0;
+  int _specularMapUv = 0;
+  string _specularMapChannel = "rgb";
+  bool _specularVertexColor = false;
+  string _specularVertexColorChannel = "rgb";
+  JsValue _emissiveMap = null;
+  Vec2 _emissiveMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _emissiveMapOffset = new Vec2(0.0, 0.0);
+  float _emissiveMapRotation = 0.0;
+  int _emissiveMapUv = 0;
+  string _emissiveMapChannel = "rgb";
+  bool _emissiveVertexColor = false;
+  string _emissiveVertexColorChannel = "rgb";
+  JsValue _thicknessMap = null;
+  Vec2 _thicknessMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _thicknessMapOffset = new Vec2(0.0, 0.0);
+  float _thicknessMapRotation = 0.0;
+  int _thicknessMapUv = 0;
+  string _thicknessMapChannel = "g";
+  bool _thicknessVertexColor = false;
+  string _thicknessVertexColorChannel = "g";
+  JsValue _specularityFactorMap = null;
+  Vec2 _specularityFactorMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _specularityFactorMapOffset = new Vec2(0.0, 0.0);
+  float _specularityFactorMapRotation = 0.0;
+  int _specularityFactorMapUv = 0;
+  string _specularityFactorMapChannel = "g";
+  bool _specularityFactorVertexColor = false;
+  string _specularityFactorVertexColorChannel = "g";
+  JsValue _normalMap = null;
+  Vec2 _normalMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _normalMapOffset = new Vec2(0.0, 0.0);
+  float _normalMapRotation = 0.0;
+  int _normalMapUv = 0;
+  JsValue _metalnessMap = null;
+  Vec2 _metalnessMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _metalnessMapOffset = new Vec2(0.0, 0.0);
+  float _metalnessMapRotation = 0.0;
+  int _metalnessMapUv = 0;
+  string _metalnessMapChannel = "g";
+  bool _metalnessVertexColor = false;
+  string _metalnessVertexColorChannel = "g";
+  JsValue _glossMap = null;
+  Vec2 _glossMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _glossMapOffset = new Vec2(0.0, 0.0);
+  float _glossMapRotation = 0.0;
+  int _glossMapUv = 0;
+  string _glossMapChannel = "g";
+  bool _glossVertexColor = false;
+  string _glossVertexColorChannel = "g";
+  JsValue _opacityMap = null;
+  Vec2 _opacityMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _opacityMapOffset = new Vec2(0.0, 0.0);
+  float _opacityMapRotation = 0.0;
+  int _opacityMapUv = 0;
+  string _opacityMapChannel = "a";
+  bool _opacityVertexColor = false;
+  string _opacityVertexColorChannel = "a";
+  JsValue _refractionMap = null;
+  Vec2 _refractionMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _refractionMapOffset = new Vec2(0.0, 0.0);
+  float _refractionMapRotation = 0.0;
+  int _refractionMapUv = 0;
+  string _refractionMapChannel = "g";
+  bool _refractionVertexColor = false;
+  string _refractionVertexColorChannel = "g";
+  JsValue _heightMap = null;
+  Vec2 _heightMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _heightMapOffset = new Vec2(0.0, 0.0);
+  float _heightMapRotation = 0.0;
+  int _heightMapUv = 0;
+  string _heightMapChannel = "g";
+  JsValue _aoMap = null;
+  Vec2 _aoMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _aoMapOffset = new Vec2(0.0, 0.0);
+  float _aoMapRotation = 0.0;
+  int _aoMapUv = 0;
+  string _aoMapChannel = "g";
+  bool _aoVertexColor = false;
+  string _aoVertexColorChannel = "g";
+  JsValue _lightMap = null;
+  Vec2 _lightMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _lightMapOffset = new Vec2(0.0, 0.0);
+  float _lightMapRotation = 0.0;
+  int _lightMapUv = 1;
+  string _lightMapChannel = "rgb";
+  bool _lightVertexColor = false;
+  string _lightVertexColorChannel = "rgb";
+  JsValue _msdfMap = null;
+  Vec2 _msdfMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _msdfMapOffset = new Vec2(0.0, 0.0);
+  float _msdfMapRotation = 0.0;
+  int _msdfMapUv = 0;
+  JsValue _diffuseDetailMap = null;
+  Vec2 _diffuseDetailMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _diffuseDetailMapOffset = new Vec2(0.0, 0.0);
+  float _diffuseDetailMapRotation = 0.0;
+  int _diffuseDetailMapUv = 0;
+  string _diffuseDetailMapChannel = "rgb";
+  JsValue _normalDetailMap = null;
+  Vec2 _normalDetailMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _normalDetailMapOffset = new Vec2(0.0, 0.0);
+  float _normalDetailMapRotation = 0.0;
+  int _normalDetailMapUv = 0;
+  JsValue _aoDetailMap = null;
+  Vec2 _aoDetailMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _aoDetailMapOffset = new Vec2(0.0, 0.0);
+  float _aoDetailMapRotation = 0.0;
+  int _aoDetailMapUv = 0;
+  string _aoDetailMapChannel = "g";
+  JsValue _clearCoatMap = null;
+  Vec2 _clearCoatMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _clearCoatMapOffset = new Vec2(0.0, 0.0);
+  float _clearCoatMapRotation = 0.0;
+  int _clearCoatMapUv = 0;
+  string _clearCoatMapChannel = "g";
+  bool _clearCoatVertexColor = false;
+  string _clearCoatVertexColorChannel = "g";
+  JsValue _clearCoatGlossMap = null;
+  Vec2 _clearCoatGlossMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _clearCoatGlossMapOffset = new Vec2(0.0, 0.0);
+  float _clearCoatGlossMapRotation = 0.0;
+  int _clearCoatGlossMapUv = 0;
+  string _clearCoatGlossMapChannel = "g";
+  bool _clearCoatGlossVertexColor = false;
+  string _clearCoatGlossVertexColorChannel = "g";
+  JsValue _clearCoatNormalMap = null;
+  Vec2 _clearCoatNormalMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _clearCoatNormalMapOffset = new Vec2(0.0, 0.0);
+  float _clearCoatNormalMapRotation = 0.0;
+  int _clearCoatNormalMapUv = 0;
+  JsValue _sheenMap = null;
+  Vec2 _sheenMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _sheenMapOffset = new Vec2(0.0, 0.0);
+  float _sheenMapRotation = 0.0;
+  int _sheenMapUv = 0;
+  string _sheenMapChannel = "rgb";
+  bool _sheenVertexColor = false;
+  string _sheenVertexColorChannel = "rgb";
+  JsValue _sheenGlossMap = null;
+  Vec2 _sheenGlossMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _sheenGlossMapOffset = new Vec2(0.0, 0.0);
+  float _sheenGlossMapRotation = 0.0;
+  int _sheenGlossMapUv = 0;
+  string _sheenGlossMapChannel = "g";
+  bool _sheenGlossVertexColor = false;
+  string _sheenGlossVertexColorChannel = "g";
+  JsValue _iridescenceMap = null;
+  Vec2 _iridescenceMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _iridescenceMapOffset = new Vec2(0.0, 0.0);
+  float _iridescenceMapRotation = 0.0;
+  int _iridescenceMapUv = 0;
+  string _iridescenceMapChannel = "g";
+  bool _iridescenceVertexColor = false;
+  string _iridescenceVertexColorChannel = "g";
+  JsValue _iridescenceThicknessMap = null;
+  Vec2 _iridescenceThicknessMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _iridescenceThicknessMapOffset = new Vec2(0.0, 0.0);
+  float _iridescenceThicknessMapRotation = 0.0;
+  int _iridescenceThicknessMapUv = 0;
+  string _iridescenceThicknessMapChannel = "g";
+  bool _iridescenceThicknessVertexColor = false;
+  string _iridescenceThicknessVertexColorChannel = "g";
+  JsValue _anisotropyMap = null;
+  Vec2 _anisotropyMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _anisotropyMapOffset = new Vec2(0.0, 0.0);
+  float _anisotropyMapRotation = 0.0;
+  int _anisotropyMapUv = 0;
+  JsValue _diffuseTransmissionMap = null;
+  Vec2 _diffuseTransmissionMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _diffuseTransmissionMapOffset = new Vec2(0.0, 0.0);
+  float _diffuseTransmissionMapRotation = 0.0;
+  int _diffuseTransmissionMapUv = 0;
+  string _diffuseTransmissionMapChannel = "g";
+  bool _diffuseTransmissionVertexColor = false;
+  string _diffuseTransmissionVertexColorChannel = "g";
+  JsValue _diffuseTransmissionColorMap = null;
+  Vec2 _diffuseTransmissionColorMapTiling = new Vec2(1.0, 1.0);
+  Vec2 _diffuseTransmissionColorMapOffset = new Vec2(0.0, 0.0);
+  float _diffuseTransmissionColorMapRotation = 0.0;
+  int _diffuseTransmissionColorMapUv = 0;
+  string _diffuseTransmissionColorMapChannel = "rgb";
+  bool _diffuseTransmissionColorVertexColor = false;
+  string _diffuseTransmissionColorVertexColorChannel = "rgb";
+  string _diffuseDetailMode = DETAILMODE_MUL;
+  string _aoDetailMode = DETAILMODE_MUL;
+  JsValue _cubeMap = null;
+  JsValue _sphereMap = null;
+  JsValue _envAtlas = null;
+  JsValue _planarReflectionMap = null;
+  JsValue[] _prefilteredCubemaps = [null, null, null, null, null, null];
+  // --- generated fields: end ---
+
+  init() {
+    super();
+    this._usesViewTextures = true;
+    // The fields start at their defaults, so construction runs only the bookkeeping half of `reset`
+    // unless a subclass or patch replaced it.
+    JsValue reset = (this as JsValue).reset;
+    if (reset === standardReset) {
+      resetTracking(this);
+    } else {
+      reset.call(this);
+    }
+    this._specularIsBlack = isBlack(this._specular);
+  }
+
+  void reset() {
+    resetBacking(this);
+    resetTracking(this);
+  }
+
+  override JsValue getUniformBufferProperty(string name) {
+    MaterialProperty? p = propertiesByUniform.get(name);
+    if (p != null) return p as JsValue;
+    MaterialProperty? t = this._mapTransforms.getUniformProperty(name);
+    if (t == null) return undefined;
+    return t as JsValue;
+  }
+
+  void _collectUnappliedChanges(string[] names) {
+    this._mapTransforms.collectUnapplied(this as JsValue, names);
+  }
+
+  override Material copy(JsValue source) {
+    materialCopy(this, source);
+    JsValue me = this as JsValue;
+    for (int i = 0; i < propNames.length; i++) {
+      string name = propNames[i];
+      me[name] = if (propCopyBacking[i]) { source[`_${name}`] } else { source[name] };
+    }
+    this._alphaDither = source._alphaDither;
+    Map<JsValue, JsValue> attributes = new Map<JsValue, JsValue>();
+    source.userAttributes.forEach((JsValue name, JsValue semantic) => {
+      attributes.set(semantic, name);
+    });
+    this.userAttributes = attributes;
+    JsValue pendingSource = if (bool(source._pendingCopies)) { source } else { source._pendingSource };
+    JsValue pendingCopies = if (bool(pendingSource)) { pendingSource._pendingCopies } else { undefined };
+    if (bool(pendingCopies)) {
+      pendingCopies.add(new WeakRef(this));
+      this._pendingSource = pendingSource;
+    } else {
+      this._pendingSource = null;
+    }
+    return this;
+  }
+
+  override void update() {
+    if (this._mapTransforms.update(this as JsValue)) this._dirtyShader = true;
+
+    bool specularIsBlack = isBlack(this._specular);
+    if (this._specularIsBlack != specularIsBlack) {
+      this._specularIsBlack = specularIsBlack;
+      this._dirtyShader = true;
+    }
+
+    if (this._sharingCheckedVersion != this._textureAssignmentVersion) {
+      this._sharingCheckedVersion = this._textureAssignmentVersion;
+      string sharing = getTextureSharing(this as JsValue);
+      if (this._textureSharing != sharing) {
+        this._textureSharing = sharing;
+        this._dirtyShader = true;
+      }
+    }
+    materialUpdate(this);
+  }
+
+  int _getMapTransformId(string name) {
+    return this._mapTransforms.getId(name);
+  }
+
+  void setAttribute(JsValue name, JsValue semantic) {
+    this.userAttributes.set(semantic, name);
+  }
+
+  void _setParameter(string name, JsValue value) {
+    pendingParams.add(name);
+    this.setParameter(name, value);
+  }
+
+  void _processParameters() {
+    Set<string> prev = this._activeParams;
+    JsValue parameters = this.parameters;
+    (prev as JsValue).forEach((string param) => {
+      if (!pendingParams.has(param)) delete parameters[param];
+    });
+    this._activeParams = pendingParams;
+    pendingParams = prev;
+    pendingParams.clear();
+  }
+
+  void _updateMap(string p) {
+    string mname = `${p}Map`;
+    JsValue map = (this as JsValue)[mname];
+    if (bool(map)) this._setParameter(`texture_${mname}`, map);
+  }
+
+  override void updateUniforms(JsValue device, JsValue scene) {
+    if (this._mapTransforms.update(this as JsValue)) this._dirtyShader = true;
+
+    if (bool(this._emissiveMap) && isBlack(this._emissive)) {
+      debugWarnOnce(`Emissive map is set but emissive color is black, making the map invisible. Set emissive color to white to make the map visible. Rendering [${debugGraphicsToString()}]`, this as JsValue);
+    }
+
+    (_matTex2D as JsValue).forEach((int _channels, string p) => this._updateMap(p));
+
+    if (bool(this._ambientSH)) this._setParameter("ambientSH[0]", this._ambientSH);
+
+    JsValue envAtlas = this._envAtlas;
+    JsValue cubeMap = this._cubeMap;
+    if (bool(envAtlas) && bool(cubeMap)) {
+      this._setParameter("texture_envAtlas", envAtlas);
+      this._setParameter("texture_cubeMap", cubeMap);
+    } else if (bool(envAtlas)) {
+      this._setParameter("texture_envAtlas", envAtlas);
+    } else if (bool(cubeMap)) {
+      this._setParameter("texture_cubeMap", cubeMap);
+    } else if (bool(this._sphereMap)) {
+      this._setParameter("texture_sphereMap", this._sphereMap);
+    }
+
+    JsValue planar = this._planarReflectionMap;
+    if (bool(planar)) {
+      this._setParameter("texture_planarReflectionMap", planar);
+      this._setParameter("planarReflectionMatrix", this._planarReflectionMatrix.data as JsValue);
+      this._setParameter("planarReflectionMipmaps", if (bool(planar.mipmaps)) { 1 } else { 0 });
+    }
+
+    this._processParameters();
+    this._clearVariantsIfDirty();
+  }
+
+  override JsValue getShaderVariant(JsValue params) {
+    JsValue device = params.device;
+    int pass = params.pass as int;
+    ShaderPassInfo passInfo = shaderPassOf(device).getByIndex(pass);
+    bool outlinePass = passInfo.defines.has("PCOUTLINE_PASS");
+    bool minimal = pass == SHADER_PICK || pass == SHADER_PREPASS || passInfo.isShadow || outlinePass;
+    JsValue options = if (minimal) { standard.optionsContextMin as JsValue } else { standard.optionsContext as JsValue };
+    options.defines = getCoreDefines(this as JsValue, params);
+
+    if (minimal) {
+      this.shaderOptBuilder.updateMinRef(options, params.scene, this as JsValue, params.objDefs, pass, params.lightList, params.vertexFormat, outlinePass);
+    } else {
+      this.shaderOptBuilder.updateRef(options, params.scene, params.cameraShaderParams, this as JsValue, params.objDefs, pass, params.lightList, params.vertexFormat);
+    }
+
+    bool dualSource = passInfo.isForward && bool(this._blendState.usesDualSourceBlending);
+    options.useDualSourceBlending = dualSource;
+    if (!this._useFog) options.defines.set("FOG", "NONE");
+    int toneMap = if (minimal) { TONEMAP_NONE } else { options.litOptions.toneMap as int };
+    options.defines.set("TONEMAP", tonemapNames[toneMap]);
+
+    if (bool(this.onUpdateShader)) options = this.onUpdateShader(options);
+    options.useDualSourceBlending = dualSource;
+    if ((options.litOptions.fresnelModel as int) == FRESNEL_NONE) options.litOptions.fresnelModel = FRESNEL_SCHLICK;
+
+    JsValue processingOptions = new ShaderProcessorOptions(params.viewUniformFormat, params.vertexFormat, getViewTextures(params.viewUniformFormat));
+    MaterialUniformBufferLayout layout = getMaterialLayout(device, this._mapTransforms.getDescriptors(propertyList), this.getTextureDescriptors(device));
+    processingOptions.uniformFormats[BINDGROUP_MATERIAL] = layout.uniformBufferFormat;
+    processingOptions.bindGroupFormats[BINDGROUP_MATERIAL] = layout.bindGroupFormat;
+
+    JsValue library = getProgramLibrary(device);
+    library.register("standard", standard);
+    return library.getProgram("standard", options, processingOptions, this.userId);
+  }
+
+  override void destroy() {
+    JsValue refs = this._assetReferences;
+    for (string asset in refs) refs[asset]._unbind();
+    this._assetReferences = null;
+    this._pendingCopies = null;
+    this._pendingSource = null;
+    materialDestroy(this);
+  }
+}
+export constructor StandardMaterial;
+
+void resetBacking(StandardMaterial self) {
+  // --- generated reset: begin (scripts/lanes/shaderlib/gen-standard-material.mjs) ---
+  self._diffuse = new Color(1.0, 1.0, 1.0);
+  self._emissive = new Color(0.0, 0.0, 0.0);
+  self._emissiveIntensity = 1.0;
+  self._ambient = new Color(1.0, 1.0, 1.0);
+  self._specular = new Color(0.0, 0.0, 0.0);
+  self._sheen = new Color(1.0, 1.0, 1.0);
+  self._attenuation = new Color(1.0, 1.0, 1.0);
+  self._diffuseTransmissionColor = new Color(1.0, 1.0, 1.0);
+  self._specularityFactor = 1.0;
+  self._sheenGloss = 0.0;
+  self._gloss = 0.25;
+  self._aoIntensity = 1.0;
+  self._heightMapBase = 0.5;
+  self._parallaxSamples = 16.0;
+  self._parallaxShadowSamples = 0.0;
+  self._opacity = 1.0;
+  self._alphaFade = 1.0;
+  self._bumpiness = 1.0;
+  self._normalDetailMapBumpiness = 1.0;
+  self._reflectivity = 1.0;
+  self._occludeSpecularIntensity = 1.0;
+  self._refraction = 0.0;
+  self._refractionIndex = 1.0 / 1.5;
+  self._dispersion = 0.0;
+  self._thickness = 0.0;
+  self._metalness = 1.0;
+  self._anisotropyIntensity = 0.0;
+  self._clearCoat = 0.0;
+  self._clearCoatGloss = 1.0;
+  self._clearCoatBumpiness = 1.0;
+  self._iridescence = 0.0;
+  self._iridescenceRefractionIndex = 1.0 / 1.5;
+  self._iridescenceThicknessMin = 0.0;
+  self._iridescenceThicknessMax = 0.0;
+  self._diffuseTransmission = 0.0;
+  self._anisotropyRotation = 0.0;
+  self._attenuationDistance = 0.0;
+  self._heightMapFactor = 1.0;
+  self._alphaDither = null;
+  self._cubeMapProjectionBox = null;
+  self._planarReflectionMatrix = new Mat4();
+  self._alphaTest = 0.0;
+  self._ambientSH = null;
+  self._useMetalness = false;
+  self._useMetalnessSpecularColor = false;
+  self._useSheen = false;
+  self._enableGGXSpecular = false;
+  self._occludeDirect = false;
+  self._opacityFadesSpecular = true;
+  self._occludeSpecular = SPECOCC_AO;
+  self._fresnelModel = FRESNEL_SCHLICK;
+  self._useDynamicRefraction = false;
+  self._cubeMapProjection = CUBEPROJ_NONE;
+  self._useFog = true;
+  self._useLighting = true;
+  self._useTonemap = true;
+  self._useSkybox = true;
+  self._forceUv1 = false;
+  self._pixelSnap = false;
+  self._twoSidedLighting = false;
+  self._nineSlicedMode = undefined;
+  self._msdfTextAttribute = false;
+  self._useIridescence = false;
+  self._glossInvert = false;
+  self._sheenGlossInvert = false;
+  self._clearCoatGlossInvert = false;
+  self._parallaxMode = PARALLAX_OFFSET;
+  self._opacityDither = DITHER_NONE;
+  self._opacityShadowDither = DITHER_NONE;
+  self._shadowCatcher = false;
+  self._vertexColorGamma = false;
+  self._diffuseMap = null;
+  self._diffuseMapTiling = new Vec2(1.0, 1.0);
+  self._diffuseMapOffset = new Vec2(0.0, 0.0);
+  self._diffuseMapRotation = 0.0;
+  self._diffuseMapUv = 0;
+  self._diffuseMapChannel = "rgb";
+  self._diffuseVertexColor = false;
+  self._diffuseVertexColorChannel = "rgb";
+  self._specularMap = null;
+  self._specularMapTiling = new Vec2(1.0, 1.0);
+  self._specularMapOffset = new Vec2(0.0, 0.0);
+  self._specularMapRotation = 0.0;
+  self._specularMapUv = 0;
+  self._specularMapChannel = "rgb";
+  self._specularVertexColor = false;
+  self._specularVertexColorChannel = "rgb";
+  self._emissiveMap = null;
+  self._emissiveMapTiling = new Vec2(1.0, 1.0);
+  self._emissiveMapOffset = new Vec2(0.0, 0.0);
+  self._emissiveMapRotation = 0.0;
+  self._emissiveMapUv = 0;
+  self._emissiveMapChannel = "rgb";
+  self._emissiveVertexColor = false;
+  self._emissiveVertexColorChannel = "rgb";
+  self._thicknessMap = null;
+  self._thicknessMapTiling = new Vec2(1.0, 1.0);
+  self._thicknessMapOffset = new Vec2(0.0, 0.0);
+  self._thicknessMapRotation = 0.0;
+  self._thicknessMapUv = 0;
+  self._thicknessMapChannel = "g";
+  self._thicknessVertexColor = false;
+  self._thicknessVertexColorChannel = "g";
+  self._specularityFactorMap = null;
+  self._specularityFactorMapTiling = new Vec2(1.0, 1.0);
+  self._specularityFactorMapOffset = new Vec2(0.0, 0.0);
+  self._specularityFactorMapRotation = 0.0;
+  self._specularityFactorMapUv = 0;
+  self._specularityFactorMapChannel = "g";
+  self._specularityFactorVertexColor = false;
+  self._specularityFactorVertexColorChannel = "g";
+  self._normalMap = null;
+  self._normalMapTiling = new Vec2(1.0, 1.0);
+  self._normalMapOffset = new Vec2(0.0, 0.0);
+  self._normalMapRotation = 0.0;
+  self._normalMapUv = 0;
+  self._metalnessMap = null;
+  self._metalnessMapTiling = new Vec2(1.0, 1.0);
+  self._metalnessMapOffset = new Vec2(0.0, 0.0);
+  self._metalnessMapRotation = 0.0;
+  self._metalnessMapUv = 0;
+  self._metalnessMapChannel = "g";
+  self._metalnessVertexColor = false;
+  self._metalnessVertexColorChannel = "g";
+  self._glossMap = null;
+  self._glossMapTiling = new Vec2(1.0, 1.0);
+  self._glossMapOffset = new Vec2(0.0, 0.0);
+  self._glossMapRotation = 0.0;
+  self._glossMapUv = 0;
+  self._glossMapChannel = "g";
+  self._glossVertexColor = false;
+  self._glossVertexColorChannel = "g";
+  self._opacityMap = null;
+  self._opacityMapTiling = new Vec2(1.0, 1.0);
+  self._opacityMapOffset = new Vec2(0.0, 0.0);
+  self._opacityMapRotation = 0.0;
+  self._opacityMapUv = 0;
+  self._opacityMapChannel = "a";
+  self._opacityVertexColor = false;
+  self._opacityVertexColorChannel = "a";
+  self._refractionMap = null;
+  self._refractionMapTiling = new Vec2(1.0, 1.0);
+  self._refractionMapOffset = new Vec2(0.0, 0.0);
+  self._refractionMapRotation = 0.0;
+  self._refractionMapUv = 0;
+  self._refractionMapChannel = "g";
+  self._refractionVertexColor = false;
+  self._refractionVertexColorChannel = "g";
+  self._heightMap = null;
+  self._heightMapTiling = new Vec2(1.0, 1.0);
+  self._heightMapOffset = new Vec2(0.0, 0.0);
+  self._heightMapRotation = 0.0;
+  self._heightMapUv = 0;
+  self._heightMapChannel = "g";
+  self._aoMap = null;
+  self._aoMapTiling = new Vec2(1.0, 1.0);
+  self._aoMapOffset = new Vec2(0.0, 0.0);
+  self._aoMapRotation = 0.0;
+  self._aoMapUv = 0;
+  self._aoMapChannel = "g";
+  self._aoVertexColor = false;
+  self._aoVertexColorChannel = "g";
+  self._lightMap = null;
+  self._lightMapTiling = new Vec2(1.0, 1.0);
+  self._lightMapOffset = new Vec2(0.0, 0.0);
+  self._lightMapRotation = 0.0;
+  self._lightMapUv = 1;
+  self._lightMapChannel = "rgb";
+  self._lightVertexColor = false;
+  self._lightVertexColorChannel = "rgb";
+  self._msdfMap = null;
+  self._msdfMapTiling = new Vec2(1.0, 1.0);
+  self._msdfMapOffset = new Vec2(0.0, 0.0);
+  self._msdfMapRotation = 0.0;
+  self._msdfMapUv = 0;
+  self._diffuseDetailMap = null;
+  self._diffuseDetailMapTiling = new Vec2(1.0, 1.0);
+  self._diffuseDetailMapOffset = new Vec2(0.0, 0.0);
+  self._diffuseDetailMapRotation = 0.0;
+  self._diffuseDetailMapUv = 0;
+  self._diffuseDetailMapChannel = "rgb";
+  self._normalDetailMap = null;
+  self._normalDetailMapTiling = new Vec2(1.0, 1.0);
+  self._normalDetailMapOffset = new Vec2(0.0, 0.0);
+  self._normalDetailMapRotation = 0.0;
+  self._normalDetailMapUv = 0;
+  self._aoDetailMap = null;
+  self._aoDetailMapTiling = new Vec2(1.0, 1.0);
+  self._aoDetailMapOffset = new Vec2(0.0, 0.0);
+  self._aoDetailMapRotation = 0.0;
+  self._aoDetailMapUv = 0;
+  self._aoDetailMapChannel = "g";
+  self._clearCoatMap = null;
+  self._clearCoatMapTiling = new Vec2(1.0, 1.0);
+  self._clearCoatMapOffset = new Vec2(0.0, 0.0);
+  self._clearCoatMapRotation = 0.0;
+  self._clearCoatMapUv = 0;
+  self._clearCoatMapChannel = "g";
+  self._clearCoatVertexColor = false;
+  self._clearCoatVertexColorChannel = "g";
+  self._clearCoatGlossMap = null;
+  self._clearCoatGlossMapTiling = new Vec2(1.0, 1.0);
+  self._clearCoatGlossMapOffset = new Vec2(0.0, 0.0);
+  self._clearCoatGlossMapRotation = 0.0;
+  self._clearCoatGlossMapUv = 0;
+  self._clearCoatGlossMapChannel = "g";
+  self._clearCoatGlossVertexColor = false;
+  self._clearCoatGlossVertexColorChannel = "g";
+  self._clearCoatNormalMap = null;
+  self._clearCoatNormalMapTiling = new Vec2(1.0, 1.0);
+  self._clearCoatNormalMapOffset = new Vec2(0.0, 0.0);
+  self._clearCoatNormalMapRotation = 0.0;
+  self._clearCoatNormalMapUv = 0;
+  self._sheenMap = null;
+  self._sheenMapTiling = new Vec2(1.0, 1.0);
+  self._sheenMapOffset = new Vec2(0.0, 0.0);
+  self._sheenMapRotation = 0.0;
+  self._sheenMapUv = 0;
+  self._sheenMapChannel = "rgb";
+  self._sheenVertexColor = false;
+  self._sheenVertexColorChannel = "rgb";
+  self._sheenGlossMap = null;
+  self._sheenGlossMapTiling = new Vec2(1.0, 1.0);
+  self._sheenGlossMapOffset = new Vec2(0.0, 0.0);
+  self._sheenGlossMapRotation = 0.0;
+  self._sheenGlossMapUv = 0;
+  self._sheenGlossMapChannel = "g";
+  self._sheenGlossVertexColor = false;
+  self._sheenGlossVertexColorChannel = "g";
+  self._iridescenceMap = null;
+  self._iridescenceMapTiling = new Vec2(1.0, 1.0);
+  self._iridescenceMapOffset = new Vec2(0.0, 0.0);
+  self._iridescenceMapRotation = 0.0;
+  self._iridescenceMapUv = 0;
+  self._iridescenceMapChannel = "g";
+  self._iridescenceVertexColor = false;
+  self._iridescenceVertexColorChannel = "g";
+  self._iridescenceThicknessMap = null;
+  self._iridescenceThicknessMapTiling = new Vec2(1.0, 1.0);
+  self._iridescenceThicknessMapOffset = new Vec2(0.0, 0.0);
+  self._iridescenceThicknessMapRotation = 0.0;
+  self._iridescenceThicknessMapUv = 0;
+  self._iridescenceThicknessMapChannel = "g";
+  self._iridescenceThicknessVertexColor = false;
+  self._iridescenceThicknessVertexColorChannel = "g";
+  self._anisotropyMap = null;
+  self._anisotropyMapTiling = new Vec2(1.0, 1.0);
+  self._anisotropyMapOffset = new Vec2(0.0, 0.0);
+  self._anisotropyMapRotation = 0.0;
+  self._anisotropyMapUv = 0;
+  self._diffuseTransmissionMap = null;
+  self._diffuseTransmissionMapTiling = new Vec2(1.0, 1.0);
+  self._diffuseTransmissionMapOffset = new Vec2(0.0, 0.0);
+  self._diffuseTransmissionMapRotation = 0.0;
+  self._diffuseTransmissionMapUv = 0;
+  self._diffuseTransmissionMapChannel = "g";
+  self._diffuseTransmissionVertexColor = false;
+  self._diffuseTransmissionVertexColorChannel = "g";
+  self._diffuseTransmissionColorMap = null;
+  self._diffuseTransmissionColorMapTiling = new Vec2(1.0, 1.0);
+  self._diffuseTransmissionColorMapOffset = new Vec2(0.0, 0.0);
+  self._diffuseTransmissionColorMapRotation = 0.0;
+  self._diffuseTransmissionColorMapUv = 0;
+  self._diffuseTransmissionColorMapChannel = "rgb";
+  self._diffuseTransmissionColorVertexColor = false;
+  self._diffuseTransmissionColorVertexColorChannel = "rgb";
+  self._diffuseDetailMode = DETAILMODE_MUL;
+  self._aoDetailMode = DETAILMODE_MUL;
+  self._cubeMap = null;
+  self._sphereMap = null;
+  self._envAtlas = null;
+  self._planarReflectionMap = null;
+  self._prefilteredCubemaps = [null, null, null, null, null, null];
+  // --- generated reset: end ---
+}
+
+void resetTracking(StandardMaterial self) {
+  Map<JsValue, JsValue>? mutable = self._mutableProperties;
+  if (mutable != null) mutable.clear();
+  for (MaterialProperty p of propertyList) self._markPropertyModified(p as JsValue);
+  self._mapTransforms.reset();
+  self._markLayoutDirty();
+}
+
+// ---- accessors
+
+void registerProp(string name, bool copyFromBacking) {
+  propNames.push(name);
+  propCopyBacking.push(copyFromBacking);
+}
+
+void markModified(StandardMaterial self, MaterialProperty p) {
+  self._markPropertyModified(p as JsValue);
+}
+
+void markMutable(StandardMaterial self, MaterialProperty p, JsValue value) {
+  self._markPropertyMutable(p as JsValue, value);
+}
+
+// A color uniform: compare-and-copy on set, snapshot on get (the caller may mutate it in place).
+void defineColor(JsValue proto, string name, MaterialProperty p, func(StandardMaterial) -> Color slot) {
+  registerProp(name, true);
+  defAccessor(proto, name,
+    (this StandardMaterial self) => {
+      Color c = slot(self);
+      markMutable(self, p, c as JsValue);
+      return c;
+    },
+    (this StandardMaterial self, Color v) => {
+      Color c = slot(self);
+      if (!c.equals(v)) {
+        c.copy(v);
+        markModified(self, p);
+      }
+    });
+}
+
+// How a float's change can change the generated shader.
+enum Dirty: int { Never, Positive, NonZero, Zero }
+
+bool dirtyByFloat(Dirty rule, float a, float b) {
+  return match (rule) {
+    Dirty.Never => false,
+    Dirty.Positive => (a > 0.0) != (b > 0.0),
+    Dirty.NonZero => (a != 0.0) != (b != 0.0),
+    Dirty.Zero => (a == 0.0) != (b == 0.0)
+  };
+}
+
+// A float uniform whose backing field `_<name>` the closure pair reads and writes.
+void defineFloat(JsValue proto, string name, MaterialProperty p, Dirty rule,
+    func(StandardMaterial) -> float get, func(StandardMaterial, float) -> void set) {
+  registerProp(name, false);
+  defAccessor(proto, name,
+    (this StandardMaterial self) => get(self),
+    (this StandardMaterial self, float v) => {
+      float old = get(self);
+      if (old != v) {
+        self._dirtyShader = self._dirtyShader || dirtyByFloat(rule, old, v);
+        set(self, v);
+        markModified(self, p);
+      }
+    });
+}
+
+// The rules and hooks of the table-driven properties (upstream `defineProp` rows).
+enum ShaderRule: int { Always, Never, Presence, Texture, EnvTexture }
+enum SetHook: int { None, TransformsDirty, TextureAssigned, OccludeDirect, TwoSidedLighting }
+
+class PropSpec {
+  string backing;
+  bool aggregate;
+  ShaderRule rule;
+  SetHook hook;
+
+  init(string backing, bool aggregate, ShaderRule rule, SetHook hook) {
+    this.backing = backing;
+    this.aggregate = aggregate;
+    this.rule = rule;
+    this.hook = hook;
+  }
+}
+
+bool dirtyByValue(ShaderRule rule, JsValue a, JsValue b) {
+  return match (rule) {
+    ShaderRule.Always => true,
+    ShaderRule.Never => false,
+    ShaderRule.Presence => bool(a) != bool(b),
+    ShaderRule.Texture => bool(a) != bool(b) || (bool(a) && (a.type !== b.type || a.format !== b.format)),
+    ShaderRule.EnvTexture => bool(a) != bool(b) || (bool(a) && bool(b) && a.encoding !== b.encoding)
+  };
+}
+
+void runHook(StandardMaterial self, SetHook hook) {
+  if (hook == SetHook.TransformsDirty) {
+    self._mapTransforms.markDirty();
+  } else if (hook == SetHook.TextureAssigned) {
+    self._mapTransforms.markDirty();
+    self._textureAssignmentVersion++;
+  } else if (hook == SetHook.OccludeDirect) {
+    markModified(self, pOccludeDirect);
+  } else if (hook == SetHook.TwoSidedLighting) {
+    markModified(self, pTwoSidedLighting);
+  }
+}
+
+void setSpecProp(StandardMaterial self, PropSpec spec, JsValue value) {
+  JsValue me = self as JsValue;
+  JsValue old = me[spec.backing];
+  if (spec.aggregate) {
+    if (bool(old.equals(value))) return;
+    self._dirtyShader = self._dirtyShader || dirtyByValue(spec.rule, old, value);
+    me[spec.backing] = old.copy(value);
+  } else {
+    if (old === value) return;
+    self._dirtyShader = self._dirtyShader || dirtyByValue(spec.rule, old, value);
+    me[spec.backing] = value;
+  }
+  runHook(self, spec.hook);
+}
+
+// `trackGet`: the getter marks the map transforms mutable (a Vec2 the caller may change in place).
+void defineProp(JsValue proto, string name, bool aggregate, ShaderRule rule, SetHook hook, bool trackGet) {
+  PropSpec spec = new PropSpec(`_${name}`, aggregate, rule, hook);
+  registerProp(name, trackGet);
+  JsValue set = (this StandardMaterial self, JsValue v) => setSpecProp(self, spec, v);
+  if (trackGet) {
+    defAccessor(proto, name, (this StandardMaterial self) => {
+      self._mapTransforms.markMutable();
+      return (self as JsValue)[spec.backing];
+    }, set);
+  } else {
+    defAccessor(proto, name, (this StandardMaterial self) => (self as JsValue)[spec.backing], set);
+  }
+}
+
+void defineFlag(JsValue proto, string name) {
+  defineProp(proto, name, false, ShaderRule.Always, SetHook.None, false);
+}
+
+void defineTex2D(JsValue proto, string name, string channel, bool vertexColor) {
+  _matTex2D.set(name, if (channel.length > 0) { channel.length } else { -1 });
+  defineProp(proto, `${name}Map`, false, ShaderRule.Texture, SetHook.TextureAssigned, false);
+  defineProp(proto, `${name}MapTiling`, true, ShaderRule.Never, SetHook.TransformsDirty, true);
+  defineProp(proto, `${name}MapOffset`, true, ShaderRule.Never, SetHook.TransformsDirty, true);
+  defineProp(proto, `${name}MapRotation`, false, ShaderRule.Never, SetHook.TransformsDirty, false);
+  defineProp(proto, `${name}MapUv`, false, ShaderRule.Always, SetHook.TransformsDirty, false);
+  if (channel.length > 0) {
+    defineFlag(proto, `${name}MapChannel`);
+    if (vertexColor) {
+      defineFlag(proto, `${name}VertexColor`);
+      defineFlag(proto, `${name}VertexColorChannel`);
+    }
+  }
+}
+
+// `EnvLighting` (scene lane) is installed by its owner rather than imported: upstream's module would
+// load a second ShaderPass registry and program library (integrator rule on external closures).
+JsValue envLighting = null;
+
+/** Internal API: the scene lane installs its EnvLighting class here. */
+export void setEnvLighting(JsValue value) {
+  envLighting = value;
+}
+
+void setPrefilteredCubemaps(StandardMaterial self, JsValue value) {
+  JsValue[] cubemaps = self._prefilteredCubemaps;
+  JsValue list = if (bool(value)) { value } else { [] as JsValue };
+  bool changed = false;
+  bool complete = true;
+  for (int i = 0; i < 6; i++) {
+    JsValue v = list[i];
+    JsValue cube = if (bool(v)) { v } else { null };
+    if (cubemaps[i] !== cube) {
+      cubemaps[i] = cube;
+      changed = true;
+    }
+    complete = complete && bool(cubemaps[i]);
+  }
+  if (!changed) return;
+  JsValue me = self as JsValue;
+  if (complete) {
+    me.envAtlas = envLighting.generatePrefilteredAtlas(cubemaps, object { target: me.envAtlas });
+  } else if (bool(me.envAtlas)) {
+    me.envAtlas.destroy();
+    me.envAtlas = null;
+  }
+  self._dirtyShader = true;
+}
+
+void setCubeMapProjectionBox(StandardMaterial self, BoundingBox? value) {
+  BoundingBox? box = self._cubeMapProjectionBox;
+  if (value != null) {
+    if (box != null) {
+      if (box.equals(value)) return;
+      box.copy(value);
+    } else {
+      self._cubeMapProjectionBox = value.clone();
+    }
+  } else {
+    if (box == null) return;
+    self._cubeMapProjectionBox = null;
+  }
+  markModified(self, pEnvBoxMin);
+  markModified(self, pEnvBoxMax);
+  if (value == null) {
+    Map<JsValue, JsValue>? mutable = self._mutableProperties;
+    if (mutable != null) {
+      mutable.delete(pEnvBoxMin as JsValue);
+      mutable.delete(pEnvBoxMax as JsValue);
+    }
+  }
+}
+
+void defineDeprecatedAlias(JsValue proto, string newName, string oldName) {
+  string message = `StandardMaterial#${oldName} is deprecated. Use StandardMaterial#${newName} instead.`;
+  defAccessor(proto, oldName,
+    (this JsValue self) => {
+      debugDeprecated(message);
+      return self[newName];
+    },
+    (this JsValue self, JsValue v) => {
+      debugDeprecated(message);
+      self[newName] = v;
+    });
+}
+
+void defineRemovedTint(JsValue proto, string name) {
+  string message = `StandardMaterial#${name} was removed, and the behavior is as if ${name} was always true`;
+  defAccessor(proto, name,
+    (this JsValue self) => {
+      debugRemoved(message);
+      return true;
+    },
+    (this JsValue self, JsValue v) => debugRemoved(message));
+}
+
+void installAccessors() {
+  JsValue ctor = StandardMaterial as JsValue;
+  JsValue proto = ctor.prototype;
+  standardReset = proto.reset;
+  ctor.TEXTURE_PARAMETERS = standardMaterialTextureParameters;
+  ctor.CUBEMAP_PARAMETERS = standardMaterialCubemapParameters;
+
+  defAccessor(proto, "propertyDescriptors", (this StandardMaterial self) => self._mapTransforms.getDescriptors(propertyList));
+  defAccessor(proto, "textureDescriptors", (this StandardMaterial self) => getTextureDescriptors(self as JsValue));
+  defAccessor(proto, "textureIdentifiers", (this StandardMaterial self) => getTextureIdentifiers(self as JsValue));
+
+  // The explicit accessors, in upstream's registerProp order.
+  defineColor(proto, "diffuse", pDiffuse, (StandardMaterial s) => s._diffuse);
+  defineColor(proto, "emissive", pEmissive, (StandardMaterial s) => s._emissive);
+  defineFloat(proto, "emissiveIntensity", pEmissiveIntensity, Dirty.Never,
+    (StandardMaterial s) => s._emissiveIntensity, (StandardMaterial s, float v) => { s._emissiveIntensity = v; });
+  defineColor(proto, "ambient", pAmbient, (StandardMaterial s) => s._ambient);
+  defineColor(proto, "specular", pSpecular, (StandardMaterial s) => s._specular);
+  defineColor(proto, "sheen", pSheen, (StandardMaterial s) => s._sheen);
+  defineColor(proto, "attenuation", pAttenuation, (StandardMaterial s) => s._attenuation);
+  defineColor(proto, "diffuseTransmissionColor", pDiffuseTransmissionColor, (StandardMaterial s) => s._diffuseTransmissionColor);
+  defineFloat(proto, "specularityFactor", pSpecularityFactor, Dirty.Positive,
+    (StandardMaterial s) => s._specularityFactor, (StandardMaterial s, float v) => { s._specularityFactor = v; });
+  defineFloat(proto, "sheenGloss", pSheenGloss, Dirty.Never,
+    (StandardMaterial s) => s._sheenGloss, (StandardMaterial s, float v) => { s._sheenGloss = v; });
+  defineFloat(proto, "gloss", pGloss, Dirty.Never,
+    (StandardMaterial s) => s._gloss, (StandardMaterial s, float v) => { s._gloss = v; });
+  defineFloat(proto, "aoIntensity", pAoIntensity, Dirty.Never,
+    (StandardMaterial s) => s._aoIntensity, (StandardMaterial s, float v) => { s._aoIntensity = v; });
+  defineFloat(proto, "heightMapBase", pHeightMapBase, Dirty.Never,
+    (StandardMaterial s) => s._heightMapBase, (StandardMaterial s, float v) => { s._heightMapBase = v; });
+  defineFloat(proto, "parallaxSamples", pParallaxSamples, Dirty.Never,
+    (StandardMaterial s) => s._parallaxSamples, (StandardMaterial s, float v) => { s._parallaxSamples = v; });
+  defineFloat(proto, "parallaxShadowSamples", pParallaxShadowSamples, Dirty.Zero,
+    (StandardMaterial s) => s._parallaxShadowSamples, (StandardMaterial s, float v) => { s._parallaxShadowSamples = v; });
+  registerProp("opacity", false);
+  defAccessor(proto, "opacity", (this StandardMaterial self) => self._opacity, (this StandardMaterial self, float v) => {
+    if (self._opacity != v) {
+      self._opacity = v;
+      markModified(self, pOpacity);
+      markModified(self, pAlphaDither);
+    }
+  });
+  defineFloat(proto, "alphaFade", pAlphaFade, Dirty.Never,
+    (StandardMaterial s) => s._alphaFade, (StandardMaterial s, float v) => { s._alphaFade = v; });
+  defineFloat(proto, "bumpiness", pBumpiness, Dirty.Never,
+    (StandardMaterial s) => s._bumpiness, (StandardMaterial s, float v) => { s._bumpiness = v; });
+  defineFloat(proto, "normalDetailMapBumpiness", pNormalDetailMapBumpiness, Dirty.Never,
+    (StandardMaterial s) => s._normalDetailMapBumpiness, (StandardMaterial s, float v) => { s._normalDetailMapBumpiness = v; });
+  defineFloat(proto, "reflectivity", pReflectivity, Dirty.Never,
+    (StandardMaterial s) => s._reflectivity, (StandardMaterial s, float v) => { s._reflectivity = v; });
+  defineFloat(proto, "occludeSpecularIntensity", pOccludeSpecularIntensity, Dirty.Never,
+    (StandardMaterial s) => s._occludeSpecularIntensity, (StandardMaterial s, float v) => { s._occludeSpecularIntensity = v; });
+  defineFloat(proto, "refraction", pRefraction, Dirty.NonZero,
+    (StandardMaterial s) => s._refraction, (StandardMaterial s, float v) => { s._refraction = v; });
+  defineFloat(proto, "refractionIndex", pRefractionIndex, Dirty.Never,
+    (StandardMaterial s) => s._refractionIndex, (StandardMaterial s, float v) => { s._refractionIndex = v; });
+  defineFloat(proto, "dispersion", pDispersion, Dirty.Positive,
+    (StandardMaterial s) => s._dispersion, (StandardMaterial s, float v) => { s._dispersion = v; });
+  defineFloat(proto, "thickness", pThickness, Dirty.Never,
+    (StandardMaterial s) => s._thickness, (StandardMaterial s, float v) => { s._thickness = v; });
+  defineFloat(proto, "metalness", pMetalness, Dirty.Never,
+    (StandardMaterial s) => s._metalness, (StandardMaterial s, float v) => { s._metalness = v; });
+  registerProp("anisotropyIntensity", false);
+  defAccessor(proto, "anisotropyIntensity", (this StandardMaterial self) => self._anisotropyIntensity, (this StandardMaterial self, float v) => {
+    float old = self._anisotropyIntensity;
+    if (old != v) {
+      self._dirtyShader = self._dirtyShader || (self._enableGGXSpecular && !bool(self._anisotropyMap) && (old > 0.0) != (v > 0.0));
+      self._anisotropyIntensity = v;
+      markModified(self, pAnisotropyIntensity);
+    }
+  });
+  registerProp("clearCoat", false);
+  defAccessor(proto, "clearCoat", (this StandardMaterial self) => self._clearCoat, (this StandardMaterial self, float v) => {
+    float old = self._clearCoat;
+    if (old != v) {
+      self._dirtyShader = self._dirtyShader || (old != 0.0) != (v != 0.0) || (old > 0.0) != (v > 0.0);
+      self._clearCoat = v;
+      markModified(self, pClearCoat);
+    }
+  });
+  defineFloat(proto, "clearCoatGloss", pClearCoatGloss, Dirty.Never,
+    (StandardMaterial s) => s._clearCoatGloss, (StandardMaterial s, float v) => { s._clearCoatGloss = v; });
+  defineFloat(proto, "clearCoatBumpiness", pClearCoatBumpiness, Dirty.Never,
+    (StandardMaterial s) => s._clearCoatBumpiness, (StandardMaterial s, float v) => { s._clearCoatBumpiness = v; });
+  registerProp("iridescence", false);
+  defAccessor(proto, "iridescence", (this StandardMaterial self) => self._iridescence, (this StandardMaterial self, float v) => {
+    float old = self._iridescence;
+    if (old != v) {
+      self._dirtyShader = self._dirtyShader || (self._useIridescence && (old != 0.0) != (v != 0.0));
+      self._iridescence = v;
+      markModified(self, pIridescence);
+    }
+  });
+  defineFloat(proto, "iridescenceRefractionIndex", pIridescenceRefractionIndex, Dirty.Never,
+    (StandardMaterial s) => s._iridescenceRefractionIndex, (StandardMaterial s, float v) => { s._iridescenceRefractionIndex = v; });
+  defineFloat(proto, "iridescenceThicknessMin", pIridescenceThicknessMin, Dirty.Never,
+    (StandardMaterial s) => s._iridescenceThicknessMin, (StandardMaterial s, float v) => { s._iridescenceThicknessMin = v; });
+  defineFloat(proto, "iridescenceThicknessMax", pIridescenceThicknessMax, Dirty.Never,
+    (StandardMaterial s) => s._iridescenceThicknessMax, (StandardMaterial s, float v) => { s._iridescenceThicknessMax = v; });
+  defineFloat(proto, "diffuseTransmission", pDiffuseTransmission, Dirty.Positive,
+    (StandardMaterial s) => s._diffuseTransmission, (StandardMaterial s, float v) => { s._diffuseTransmission = v; });
+  defineFloat(proto, "anisotropyRotation", pAnisotropyRotation, Dirty.Never,
+    (StandardMaterial s) => s._anisotropyRotation, (StandardMaterial s, float v) => { s._anisotropyRotation = v; });
+  defineFloat(proto, "attenuationDistance", pAttenuationDistance, Dirty.Never,
+    (StandardMaterial s) => s._attenuationDistance, (StandardMaterial s, float v) => { s._attenuationDistance = v; });
+  defineFloat(proto, "heightMapFactor", pHeightMapFactor, Dirty.Never,
+    (StandardMaterial s) => s._heightMapFactor, (StandardMaterial s, float v) => { s._heightMapFactor = v; });
+  registerProp("alphaDither", false);
+  defAccessor(proto, "alphaDither",
+    (this StandardMaterial self) => if (self._alphaDither == null) { self._opacity as JsValue } else { self._alphaDither },
+    (this StandardMaterial self, JsValue v) => {
+      if (self._alphaDither !== v) {
+        self._alphaDither = v;
+        markModified(self, pAlphaDither);
+      }
+    });
+  registerProp("cubeMapProjectionBox", true);
+  defAccessor(proto, "cubeMapProjectionBox",
+    (this StandardMaterial self) => {
+      BoundingBox? box = self._cubeMapProjectionBox;
+      if (box != null) {
+        markMutable(self, pEnvBoxMin, box as JsValue);
+        markMutable(self, pEnvBoxMax, box as JsValue);
+      }
+      return box;
+    },
+    (this StandardMaterial self, BoundingBox? v) => setCubeMapProjectionBox(self, v));
+  registerProp("planarReflectionMatrix", true);
+  defAccessor(proto, "planarReflectionMatrix",
+    (this StandardMaterial self) => self._planarReflectionMatrix,
+    (this StandardMaterial self, Mat4 v) => { self._planarReflectionMatrix.copy(v); });
+  registerProp("alphaTest", false);
+  defAccessor(proto, "alphaTest", (this StandardMaterial self) => self._alphaTest, (this StandardMaterial self, float v) => {
+    float old = self._alphaTest;
+    if (old != v) {
+      self._dirtyShader = self._dirtyShader || (old > 0.0) != (v > 0.0) || (old == 0.0) != (v == 0.0);
+      self._alphaTest = v;
+    }
+  });
+
+  // The table-driven properties, in upstream's defineProp order.
+  defineProp(proto, "ambientSH", false, ShaderRule.Presence, SetHook.None, false);
+  defineFlag(proto, "useMetalness");
+  defineFlag(proto, "useMetalnessSpecularColor");
+  defineFlag(proto, "useSheen");
+  defineFlag(proto, "enableGGXSpecular");
+  defineProp(proto, "occludeDirect", false, ShaderRule.Never, SetHook.OccludeDirect, false);
+  defineFlag(proto, "opacityFadesSpecular");
+  defineFlag(proto, "occludeSpecular");
+  defineFlag(proto, "fresnelModel");
+  defineFlag(proto, "useDynamicRefraction");
+  defineFlag(proto, "cubeMapProjection");
+  defineFlag(proto, "useFog");
+  defineFlag(proto, "useLighting");
+  defineFlag(proto, "useTonemap");
+  defineFlag(proto, "useSkybox");
+  defineFlag(proto, "forceUv1");
+  defineFlag(proto, "pixelSnap");
+  defineProp(proto, "twoSidedLighting", false, ShaderRule.Never, SetHook.TwoSidedLighting, false);
+  defineFlag(proto, "nineSlicedMode");
+  defineFlag(proto, "msdfTextAttribute");
+  defineFlag(proto, "useIridescence");
+  defineFlag(proto, "glossInvert");
+  defineFlag(proto, "sheenGlossInvert");
+  defineFlag(proto, "clearCoatGlossInvert");
+  defineFlag(proto, "parallaxMode");
+  defineFlag(proto, "opacityDither");
+  defineFlag(proto, "opacityShadowDither");
+  defineFlag(proto, "shadowCatcher");
+  defineFlag(proto, "vertexColorGamma");
+
+  defineTex2D(proto, "diffuse", "rgb", true);
+  defineTex2D(proto, "specular", "rgb", true);
+  defineTex2D(proto, "emissive", "rgb", true);
+  defineTex2D(proto, "thickness", "g", true);
+  defineTex2D(proto, "specularityFactor", "g", true);
+  defineTex2D(proto, "normal", "", true);
+  defineTex2D(proto, "metalness", "g", true);
+  defineTex2D(proto, "gloss", "g", true);
+  defineTex2D(proto, "opacity", "a", true);
+  defineTex2D(proto, "refraction", "g", true);
+  defineTex2D(proto, "height", "g", false);
+  defineTex2D(proto, "ao", "g", true);
+  defineTex2D(proto, "light", "rgb", true);
+  defineTex2D(proto, "msdf", "", true);
+  defineTex2D(proto, "diffuseDetail", "rgb", false);
+  defineTex2D(proto, "normalDetail", "", true);
+  defineTex2D(proto, "aoDetail", "g", false);
+  defineTex2D(proto, "clearCoat", "g", true);
+  defineTex2D(proto, "clearCoatGloss", "g", true);
+  defineTex2D(proto, "clearCoatNormal", "", true);
+  defineTex2D(proto, "sheen", "rgb", true);
+  defineTex2D(proto, "sheenGloss", "g", true);
+  defineTex2D(proto, "iridescence", "g", true);
+  defineTex2D(proto, "iridescenceThickness", "g", true);
+  defineTex2D(proto, "anisotropy", "", true);
+  defineTex2D(proto, "diffuseTransmission", "g", true);
+  defineTex2D(proto, "diffuseTransmissionColor", "rgb", true);
+
+  defineFlag(proto, "diffuseDetailMode");
+  defineFlag(proto, "aoDetailMode");
+  defineProp(proto, "cubeMap", false, ShaderRule.EnvTexture, SetHook.None, false);
+  defineProp(proto, "sphereMap", false, ShaderRule.EnvTexture, SetHook.None, false);
+  defineProp(proto, "envAtlas", false, ShaderRule.EnvTexture, SetHook.None, false);
+  defineProp(proto, "planarReflectionMap", false, ShaderRule.EnvTexture, SetHook.None, false);
+  registerProp("prefilteredCubemaps", false);
+  defAccessor(proto, "prefilteredCubemaps",
+    (this StandardMaterial self) => self._prefilteredCubemaps,
+    (this StandardMaterial self, JsValue v) => setPrefilteredCubemaps(self, v));
+
+  // Deprecated and removed names (not part of `copy`).
+  defAccessor(proto, "shininess",
+    (this StandardMaterial self) => self._gloss * 100.0,
+    (this StandardMaterial self, float v) => { (self as JsValue).gloss = v * 0.01; });
+  defAccessor(proto, "useGammaTonemap",
+    (this StandardMaterial self) => self._useTonemap,
+    (this StandardMaterial self, JsValue v) => { (self as JsValue).useTonemap = v; });
+  string anisotropyMessage = "StandardMaterial#anisotropy is deprecated. Use StandardMaterial#anisotropyIntensity and StandardMaterial#anisotropyRotation instead.";
+  defAccessor(proto, "anisotropy",
+    (this StandardMaterial self) => {
+      debugDeprecated(anisotropyMessage);
+      JsValue me = self as JsValue;
+      float sign = Math.sign(((me.anisotropyRotation as float) * DEG_TO_RAD * 2.0).cos());
+      return (me.anisotropyIntensity as float) * sign;
+    },
+    (this StandardMaterial self, float v) => {
+      debugDeprecated(anisotropyMessage);
+      JsValue me = self as JsValue;
+      me.anisotropyIntensity = v.abs();
+      me.anisotropyRotation = if (v >= 0.0) { 0.0 } else { 90.0 };
+    });
+
+  for (string tint of ["sheenTint", "diffuseTint", "emissiveTint", "ambientTint", "specularTint", "specularityFactorTint"]) {
+    defineRemovedTint(proto, tint);
+  }
+  defineDeprecatedAlias(proto, "aoVertexColor", "aoMapVertexColor");
+  defineDeprecatedAlias(proto, "diffuseVertexColor", "diffuseMapVertexColor");
+  defineDeprecatedAlias(proto, "specularVertexColor", "specularMapVertexColor");
+  defineDeprecatedAlias(proto, "emissiveVertexColor", "emissiveMapVertexColor");
+  defineDeprecatedAlias(proto, "metalnessVertexColor", "metalnessMapVertexColor");
+  defineDeprecatedAlias(proto, "glossVertexColor", "glossMapVertexColor");
+  defineDeprecatedAlias(proto, "opacityVertexColor", "opacityMapVertexColor");
+  defineDeprecatedAlias(proto, "lightVertexColor", "lightMapVertexColor");
+  defineDeprecatedAlias(proto, "aoMapUv", "aoUvSet");
+  defineDeprecatedAlias(proto, "sheenGloss", "sheenGlossiness");
+  defineDeprecatedAlias(proto, "clearCoatGloss", "clearCoatGlossiness");
+}
+installAccessors();

@@ -1,0 +1,152 @@
+// Port of src/framework/xr/xr-image-tracking.js (playcanvas v2.24.3).
+// Upstream indexes each frame's results in a fresh object keyed by image index; here a module scratch of one byte
+// per image marks the images seen this frame, so the per-frame pass allocates nothing.
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { platform } from "../../core/platform.lil";
+import { globalThis, defAccessor } from "../../host.lil";
+import { XrTrackedImage, XrImagePose } from "./xr-tracked-image.lil";
+
+extern JsValue Promise;
+
+// The WebXR edge: the parts of XRSession and XRFrame image tracking reads.
+extern class XrImageSession {
+  JsValue getTrackedImageScores();
+}
+
+extern class XrImageFrame {
+  JsValue getImageTrackingResults();
+  XrImagePose? getPose(JsValue space, JsValue baseSpace);
+}
+
+// The upstream XrManager.
+extern class XrImageManager {
+  XrImageSession session;
+  JsValue _referenceSpace;
+  bool active;
+  void on(string name, func()->void callback, JsValue scope);
+}
+
+// seen[i] != 0: image i has a result in the frame being processed.
+Uint8Array seen = new Uint8Array(0);
+
+export class XrImageTracking extends EventHandler {
+  XrImageManager _manager;
+  bool _supported = platform.browser.truthy() && globalThis.window.XRImageTrackingResult.truthy();
+  bool _available = false;
+  XrTrackedImage[] _images = [];
+
+  init(XrImageManager manager) {
+    super();
+    this._manager = manager;
+    if (this._supported) {
+      manager.on("start", () => onSessionStart(this), this as JsValue);
+      manager.on("end", () => onSessionEnd(this), this as JsValue);
+    }
+  }
+
+  XrTrackedImage? add(JsValue image, float width) {
+    if (!this._supported || this._manager.active) return null;
+
+    XrTrackedImage trackedImage = new XrTrackedImage(image, width);
+    this._images.push(trackedImage);
+    return trackedImage;
+  }
+
+  void remove(XrTrackedImage trackedImage) {
+    if (this._manager.active) return;
+
+    int ind = this._images.indexOf(trackedImage);
+    if (ind != -1) {
+      trackedImage.destroy();
+      this._images.splice(ind, 1);
+    }
+  }
+
+  // `prepare` is called through the host: it is the hook the manager tests replace per image.
+  void prepareImages(JsValue callback) {
+    if (this._images.length > 0) {
+      JsValue[] pending = [];
+      for (XrTrackedImage trackedImage of this._images) {
+        pending.push((trackedImage as JsValue).prepare());
+      }
+      Promise.all(pending).then((JsValue bitmaps) => {
+        callback(null, bitmaps);
+      }).catch((JsValue err) => {
+        callback(err, null);
+      });
+    } else {
+      callback(null, null);
+    }
+  }
+
+  void update(XrImageFrame frame) {
+    if (!this._available) return;
+
+    XrTrackedImage[] images = this._images;
+    if (seen.length < images.length) seen = new Uint8Array(images.length);
+    seen.fill(0);
+
+    JsValue results = frame.getImageTrackingResults();
+    int count = results["length"] as int;
+    for (int i = 0; i < count; i++) {
+      JsValue result = results[i];
+      int index = result.index as int;
+      seen[index] = 1;
+
+      XrTrackedImage trackedImage = images[index];
+      trackedImage._emulated = result.trackingState === "emulated";
+      trackedImage._measuredWidth = result.measuredWidthInMeters as float;
+      trackedImage._pose = frame.getPose(result.imageSpace, this._manager._referenceSpace);
+    }
+
+    for (int i = 0; i < images.length; i++) {
+      XrTrackedImage trackedImage = images[i];
+      bool found = seen[i] != 0;
+      if (trackedImage._tracking && !found) {
+        trackedImage._tracking = false;
+        emit(trackedImage, "untracked");
+      } else if (!trackedImage._tracking && found) {
+        trackedImage._tracking = true;
+        emit(trackedImage, "tracked");
+      }
+    }
+  }
+}
+export constructor XrImageTracking;
+
+void onSessionStart(XrImageTracking tracking) {
+  tracking._manager.session.getTrackedImageScores().then((JsValue scores) => {
+    tracking._available = true;
+
+    int count = scores["length"] as int;
+    for (int i = 0; i < count; i++) {
+      tracking._images[i]._trackable = scores[i] === "trackable";
+    }
+  }).catch((JsValue err) => {
+    tracking._available = false;
+    emit(tracking, "error", err);
+  });
+}
+
+void onSessionEnd(XrImageTracking tracking) {
+  tracking._available = false;
+
+  XrTrackedImage[] images = tracking._images;
+  for (int i = 0; i < images.length; i++) {
+    XrTrackedImage image = images[i];
+    image._pose = null;
+    image._measuredWidth = 0.0;
+
+    if (image._tracking) {
+      image._tracking = false;
+      emit(image, "untracked");
+    }
+  }
+}
+
+(XrImageTracking as JsValue).EVENT_ERROR = "error";
+
+JsValue trackingProto = (XrImageTracking as JsValue).prototype;
+defAccessor(trackingProto, "supported", (this XrImageTracking self) => self._supported);
+defAccessor(trackingProto, "available", (this XrImageTracking self) => self._available);
+defAccessor(trackingProto, "images", (this XrImageTracking self) => self._images);

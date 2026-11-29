@@ -22,7 +22,7 @@ for (const line of lines) {
   const open = line.match(/^\/\/ --- (?!end )(.+?) ---$/)
   if (open) { current = open[1].replace(/ \(.*$/, '').replace(/[^a-z0-9]+/gi, '-').toLowerCase(); continue }
   if (/^\/\/ --- end /.test(line)) continue
-  if (!/^(import|export|publishNames)/.test(line) || line === 'import "./shaderlib/upstream.lil";') continue
+  if (!/^(import|export|publishNames)/.test(line) || line === 'import "./externs.lil";') continue
   const lane = current === 'lanes' && line.match(/^import .* from "\.\/([a-z]+)\/index\.lil"/)?.[1]
   if (lane) laneGroup = `lane-${lane}`
   add(current === 'lanes' ? laneGroup : current.startsWith('group-') ? 'core-math' : current, line)
@@ -38,7 +38,9 @@ function measure(name, body) {
   const imported = new Set(body.filter(l => l.startsWith('import')).flatMap(l => (l.match(/\{([^}]*)\}/)?.[1] ?? '').split(',').map(s => s.trim())))
   const publish = (groups.get('published-function-names') ?? []).filter(l => l.startsWith('publishNames(') && imported.has(l.slice(13, -2)))
   const names = exportedNames(body)
-  const text = ['import "./shaderlib/upstream.lil";', ...body, ...(publish.length ? ['import { publishNames } from "./host.lil";', ...publish] : [])].join('\n') + '\n'
+  // The lanes' upstream externals (src/externs.lil) load only with a lane barrel; they count toward that lane's row.
+  const externs = body.some(l => /from "\.\/[a-z]+\/index\.lil"/.test(l)) ? ['import "./externs.lil";'] : []
+  const text = [...externs, ...body, ...(publish.length ? ['import { publishNames } from "./host.lil";', ...publish] : [])].join('\n') + '\n'
   const entry = `src/.size-group-${name}.lil`
   writeFileSync(resolve(root, entry), text)
   writeFileSync(resolve(dir, `${name}.names.json`), JSON.stringify(names))

@@ -1,0 +1,5 @@
+// Classes the button needs from other lanes. Scene's GraphNode is native on main (round 4 integration), so the
+// getter returns the native class (one class for `instanceof`).
+import { GraphNode } from "../../scene/graph-node.lil";
+
+export JsValue upstreamGraphNode() { return GraphNode as JsValue; }

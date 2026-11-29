@@ -437,6 +437,12 @@ function (which also calls the class without `new`), so `A.X` is undefined. Any 
 
 ## Integrator notes
 
+- **Round 5 (integrator), merged `5caa941`.** Two merge fixes in lane files: (1) `host/dom.lil` no longer declares
+  `extern JsValue Number` / `parseFloat` (they conflicted with `framework/host.lil`'s `NumberHost Number` and graphics'
+  `parseFloat(string)`: one contract per global); `jsNumber(v)` is the `Number(v)` coercion. (2) Compiler issue 20
+  workaround: `SoundInstance` has no virtual `_initializeNodes`; its constructor takes a 4th `bool spatial = false`
+  and `initializeNodes(inst, spatial)` builds the panner graph for `SoundInstance3d` (same node creation order).
+  Upstream suite unchanged with the lane's files redirected.
 - **29 Nov, round 3: not merged.** `lane/extras` tip `9bd11f9` does not build: its merge of `main` kept main's
   `src/extras/host/core.lil`, which no longer exports `Debug` (or `emit`), but `sound/manager.lil` imports
   `Debug` from it (also `input/keyboard.lil` imports `emit`, `sound/sound.lil` imports the module). Import

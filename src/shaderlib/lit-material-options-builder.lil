@@ -1,0 +1,185 @@
+// Port of upstream scene/materials/lit-material-options-builder.js.
+import { defMethod } from "../host";
+import {
+  CUBEPROJ_NONE, MASK_AFFECT_DYNAMIC, MASK_AFFECT_LIGHTMAPPED, MASK_BAKE,
+  SHADERDEF_AFFECT_DYNAMIC, SHADERDEF_AFFECT_LIGHTMAPPED, SHADERDEF_BAKE,
+  TONEMAP_NONE, SHADERDEF_INSTANCING, SHADERDEF_MORPH_NORMAL,
+  SHADERDEF_MORPH_POSITION, SHADERDEF_SCREENSPACE, SHADERDEF_SKIN,
+  SHADERDEF_NOSHADOW, SHADERDEF_TANGENTS, SPRITE_RENDERMODE_SIMPLE,
+  SHADERDEF_MORPH_TEXTURE_BASED_INT, SHADERDEF_CLIP, FOG_NONE,
+  REFLECTIONSRC_NONE, REFLECTIONSRC_ENVATLAS, REFLECTIONSRC_ENVATLASHQ, REFLECTIONSRC_CUBEMAP,
+  AMBIENTSRC_AMBIENTSH, AMBIENTSRC_ENVALATLAS, AMBIENTSRC_CONSTANT,
+  SHADER_PREPASS, SCENETEXTURE_DEPTH
+} from "../constants/scene";
+
+export int shaderDefsToLightMaskLocal(int shaderDefs) {
+  int m = 0;
+  if ((shaderDefs & SHADERDEF_AFFECT_DYNAMIC) != 0) m |= MASK_AFFECT_DYNAMIC;
+  if ((shaderDefs & SHADERDEF_AFFECT_LIGHTMAPPED) != 0) m |= MASK_AFFECT_LIGHTMAPPED;
+  if ((shaderDefs & SHADERDEF_BAKE) != 0) m |= MASK_BAKE;
+  return m;
+}
+
+export JsValue selectLights(JsValue lightList, int mask) {
+  JsValue selected = [] as JsValue;
+  if (bool(lightList)) {
+    JsValue slots = lightList.slots;
+    float len = slots.length;
+    for (int i = 0; i < len; i++) {
+      JsValue light = slots[i];
+      if (((light.mask as int) & mask) != 0) {
+        selected[i] = light;
+      }
+    }
+  }
+  return selected;
+}
+
+export void updateSharedOptions(JsValue litOptions, JsValue material, JsValue scene, JsValue objDefs, int pass, JsValue renderParams) {
+  litOptions.shaderChunks = material.shaderChunks;
+  litOptions.pass = pass;
+  litOptions.linearDepth = pass == SHADER_PREPASS || (bool(renderParams) && bool(renderParams.sceneTextures.includes(SCENETEXTURE_DEPTH)));
+  litOptions.alphaTest = (material.alphaTest as float) > 0.0;
+  litOptions.blendType = material.blendType;
+
+  int od = if (bool(objDefs)) { objDefs as int } else { 0 };
+  bool hasOd = bool(objDefs);
+  litOptions.screenSpace = if (hasOd) { ((od & SHADERDEF_SCREENSPACE) != 0) as JsValue } else { objDefs };
+  litOptions.skin = if (hasOd) { ((od & SHADERDEF_SKIN) != 0) as JsValue } else { objDefs };
+  litOptions.useInstancing = if (hasOd) { ((od & SHADERDEF_INSTANCING) != 0) as JsValue } else { objDefs };
+  litOptions.useMorphPosition = if (hasOd) { ((od & SHADERDEF_MORPH_POSITION) != 0) as JsValue } else { objDefs };
+  litOptions.useMorphNormal = if (hasOd) { ((od & SHADERDEF_MORPH_NORMAL) != 0) as JsValue } else { objDefs };
+  litOptions.useMorphTextureBasedInt = if (hasOd) { ((od & SHADERDEF_MORPH_TEXTURE_BASED_INT) != 0) as JsValue } else { objDefs };
+  litOptions.hasTangents = if (hasOd) { ((od & SHADERDEF_TANGENTS) != 0) as JsValue } else { objDefs };
+  litOptions.useClipPlanes = if (hasOd) { ((od & SHADERDEF_CLIP) != 0) as JsValue } else { objDefs };
+
+  litOptions.nineSlicedMode = if (bool(material.nineSlicedMode)) { material.nineSlicedMode } else { SPRITE_RENDERMODE_SIMPLE as JsValue };
+
+  if (bool(material.useLighting) && bool(scene.clusteredLightingEnabled)) {
+    JsValue lighting = scene.lighting;
+    litOptions.clusteredLightingEnabled = true;
+    litOptions.clusteredLightingCookiesEnabled = lighting.cookiesEnabled;
+    litOptions.clusteredLightingShadowsEnabled = lighting.shadowsEnabled;
+    litOptions.clusteredLightingShadowType = lighting.shadowType;
+    int areaLightShapes = lighting.areaLightShapes as int;
+    litOptions.clusteredLightingAreaLightsEnabled = areaLightShapes != 0;
+    litOptions.clusteredLightingAreaLightShapes = areaLightShapes;
+  } else {
+    litOptions.clusteredLightingEnabled = false;
+    litOptions.clusteredLightingCookiesEnabled = false;
+    litOptions.clusteredLightingShadowsEnabled = false;
+    litOptions.clusteredLightingAreaLightsEnabled = false;
+    litOptions.clusteredLightingAreaLightShapes = 0;
+  }
+}
+
+export void updateMaterialOptions(JsValue litOptions, JsValue material) {
+  litOptions.separateAmbient = false;
+  litOptions.pixelSnap = material.pixelSnap;
+  litOptions.ambientSH = material.ambientSH;
+  litOptions.occludeSpecular = material.occludeSpecular;
+  litOptions.occludeSpecularFloat = true;
+  litOptions.useMsdf = false;
+  litOptions.msdfTextAttribute = false;
+  litOptions.alphaToCoverage = material.alphaToCoverage;
+  litOptions.opacityFadesSpecular = material.opacityFadesSpecular;
+  litOptions.opacityDither = material.opacityDither;
+  litOptions.cubeMapProjection = CUBEPROJ_NONE;
+  litOptions.useSpecular = material.hasSpecular;
+  litOptions.useSpecularityFactor = material.hasSpecularityFactor;
+  litOptions.enableGGXSpecular = material.ggxSpecular;
+  litOptions.useAnisotropy = false;
+  litOptions.fresnelModel = material.fresnelModel;
+  litOptions.useRefraction = material.hasRefraction;
+  litOptions.useClearCoat = material.hasClearCoat;
+  litOptions.useSheen = material.hasSheen;
+  litOptions.useIridescence = material.hasIridescence;
+  litOptions.useDiffuseTransmission = material.hasDiffuseTransmission;
+  litOptions.useMetalness = material.hasMetalness;
+  litOptions.useDynamicRefraction = material.dynamicRefraction;
+  litOptions.dispersion = material.hasDispersion;
+  litOptions.vertexColors = false;
+  litOptions.lightMapEnabled = material.hasLighting;
+  litOptions.dirLightMapEnabled = material.dirLightMap;
+  litOptions.useHeights = material.hasHeights;
+  litOptions.useNormals = material.hasNormals;
+  litOptions.useClearCoatNormals = material.hasClearCoatNormals;
+  litOptions.useAo = material.hasAo;
+}
+
+export void updateEnvOptions(JsValue litOptions, JsValue material, JsValue scene, JsValue renderParams) {
+  litOptions.fog = if (bool(material.useFog)) { renderParams.fog } else { FOG_NONE as JsValue };
+  litOptions.gamma = renderParams.shaderOutputGamma;
+  litOptions.toneMap = if (bool(material.useTonemap)) { renderParams.toneMapping } else { TONEMAP_NONE as JsValue };
+
+  if (bool(material.useSkybox) && bool(scene.envAtlas) && bool(scene.skybox)) {
+    litOptions.reflectionSource = REFLECTIONSRC_ENVATLASHQ;
+    litOptions.reflectionEncoding = scene.envAtlas.encoding;
+    litOptions.reflectionCubemapEncoding = scene.skybox.encoding;
+  } else if (bool(material.useSkybox) && bool(scene.envAtlas)) {
+    litOptions.reflectionSource = REFLECTIONSRC_ENVATLAS;
+    litOptions.reflectionEncoding = scene.envAtlas.encoding;
+  } else if (bool(material.useSkybox) && bool(scene.skybox)) {
+    litOptions.reflectionSource = REFLECTIONSRC_CUBEMAP;
+    litOptions.reflectionEncoding = scene.skybox.encoding;
+  } else {
+    litOptions.reflectionSource = REFLECTIONSRC_NONE;
+    litOptions.reflectionEncoding = null;
+  }
+
+  if (bool(material.ambientSH)) {
+    litOptions.ambientSource = AMBIENTSRC_AMBIENTSH;
+    litOptions.ambientEncoding = null;
+  } else if ((litOptions.reflectionSource as string) != REFLECTIONSRC_NONE && bool(scene.envAtlas)) {
+    litOptions.ambientSource = AMBIENTSRC_ENVALATLAS;
+    litOptions.ambientEncoding = scene.envAtlas.encoding;
+  } else {
+    litOptions.ambientSource = AMBIENTSRC_CONSTANT;
+    litOptions.ambientEncoding = null;
+  }
+
+  bool hasSkybox = (litOptions.reflectionSource as string) != REFLECTIONSRC_NONE;
+  litOptions.skyboxIntensity = hasSkybox;
+  litOptions.useCubeMapRotation = hasSkybox && bool(scene._skyboxRotationShaderInclude);
+}
+
+export void updateLightingOptions(JsValue litOptions, JsValue material, JsValue scene, JsValue objDefs, JsValue lightList) {
+  litOptions.lightMapWithoutAmbient = false;
+  if (bool(material.useLighting)) {
+    int mask = if (bool(objDefs)) { shaderDefsToLightMaskLocal(objDefs as int) } else { MASK_AFFECT_DYNAMIC };
+    litOptions.lightMaskDynamic = (mask & MASK_AFFECT_DYNAMIC) != 0;
+    litOptions.lightMapWithoutAmbient = false;
+    // Through the public static, as upstream: users and tests may patch it.
+    litOptions.lights = (LitMaterialOptionsBuilder as JsValue).selectLights(lightList, mask);
+  } else {
+    litOptions.lights = [] as JsValue;
+  }
+
+  int od = if (bool(objDefs)) { objDefs as int } else { 0 };
+  if (((litOptions.lights.length == 0) && !bool(scene.clusteredLightingEnabled)) || ((od & SHADERDEF_NOSHADOW) != 0)) {
+    litOptions.noShadow = true;
+  }
+}
+
+export void updateLitMaterialOptions(JsValue litOptions, JsValue material, JsValue scene, JsValue renderParams, JsValue objDefs, int pass, JsValue lightList) {
+  updateSharedOptions(litOptions, material, scene, objDefs, pass, renderParams);
+  updateMaterialOptions(litOptions, material);
+  updateEnvOptions(litOptions, material, scene, renderParams);
+  updateLightingOptions(litOptions, material, scene, objDefs, lightList);
+}
+
+export class LitMaterialOptionsBuilder {
+  init() {}
+}
+export constructor LitMaterialOptionsBuilder;
+
+void installStatics() {
+  JsValue ctor = LitMaterialOptionsBuilder as JsValue;
+  defMethod(ctor, "update", updateLitMaterialOptions);
+  defMethod(ctor, "updateSharedOptions", updateSharedOptions);
+  defMethod(ctor, "updateMaterialOptions", updateMaterialOptions);
+  defMethod(ctor, "updateEnvOptions", updateEnvOptions);
+  defMethod(ctor, "updateLightingOptions", updateLightingOptions);
+  defMethod(ctor, "selectLights", selectLights);
+}
+installStatics();

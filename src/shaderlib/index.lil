@@ -1,17 +1,74 @@
 // Lane barrel of `shaderlib`: every public name this lane exports. scripts/lane-entry.mjs re-exports them from the
 // package entry. Add `import { ... } from "./..."; export { ... }; export constructor X;` here, nowhere else.
 //
-// Only upstream's public names belong here. The lane's internal modules (camera-shader-params,
-// get-program-library, shader-generator, lit-options-utils, ShaderPassInfo) are imported directly by
-// the modules that use them; test/lanes/shaderlib/leaves.entry.lil exports them for the lane test.
+// Upstream's public names, then the internals upstream tests import by path (test entry only).
 
 import { ChunkUtils } from "./chunk-utils";
 import { ShaderChunks } from "./shader-chunks";
 import { ShaderPass } from "./shader-pass";
 import { LitShaderOptions } from "./lit-shader-options";
+import { ProgramLibrary } from "./program-library";
+import { ShaderUtils, createShader, createShaderFromCode } from "./shader-utils";
+import { StandardMaterialOptions } from "./standard-material-options";
+import { Material } from "./material";
+import { ShaderMaterial } from "./shader-material";
+import { LitMaterial } from "./lit-material";
+import { StandardMaterial } from "./standard-material";
 
-export { ChunkUtils, ShaderChunks, ShaderPass, LitShaderOptions };
+export {
+  ChunkUtils, ShaderChunks, ShaderPass, LitShaderOptions, ProgramLibrary, ShaderUtils, createShader,
+  createShaderFromCode, StandardMaterialOptions, Material, ShaderMaterial, LitMaterial, StandardMaterial
+};
 export constructor ChunkUtils;
 export constructor ShaderChunks;
 export constructor ShaderPass;
 export constructor LitShaderOptions;
+export constructor ProgramLibrary;
+export constructor ShaderUtils;
+export constructor StandardMaterialOptions;
+export constructor Material;
+export constructor ShaderMaterial;
+export constructor LitMaterial;
+export constructor StandardMaterial;
+
+// Internals: upstream tests import these by path, so the test entry (src/playcanvaslil-internal.lil) exports them
+// and the redirect reaches one copy; scripts/lane-entry.mjs keeps them out of the published package.
+import { ShaderPassInfo } from "./shader-pass";
+import { CameraShaderParams } from "./camera-shader-params";
+import { getProgramLibrary, setProgramLibrary } from "./get-program-library";
+import { ShaderGenerator } from "./shader-generator";
+import { LitOptionsUtils } from "./lit-options-utils";
+import { LitMaterialOptions } from "./lit-material-options";
+import { MaterialProperty, convertBoolean, convertColorToLinear, convertFloat } from "./material-property";
+import { MaterialUniformBufferLayout, getMaterialLayout, getMaterialLayoutKey } from "./material-uniform-buffer-layout";
+import { shaderGeneratorShader } from "./shader-generator-shader";
+import { ShaderChunkMap } from "./shader-chunk-map";
+import { validateUserChunks } from "./chunk-validation";
+import { LitShader } from "./lit-shader";
+import { lit } from "./lit";
+import { particle } from "./particle";
+import { standard, _matTex2D } from "./standard";
+import { getDefaultMaterial, setDefaultMaterial } from "./default-material";
+import { initMaterialDebug, recordMaterialChange, getUnappliedMaterialProperties, warnUnappliedMaterialProperties, initMeshInstanceDebug, recordAppliedOverrides, getMutatedOverrides, warnMutatedOverrides, warnViewUniformMaterialParameters, warnViewUniformMeshInstanceParameters } from "./material-debug";
+import { LitMaterialOptionsBuilder } from "./lit-material-options-builder";
+import { StandardMaterialMapTransforms } from "./standard-material-map-transforms";
+import { StandardMaterialOptionsBuilder } from "./standard-material-options-builder";
+import { standardMaterialParameterTypes, standardMaterialCubemapParameters, standardMaterialTextureParameters, standardMaterialRemovedParameters } from "./standard-material-parameters";
+import { getTextureDescriptors, getTextureIdentifiers, getTextureSharing } from "./standard-material-textures";
+import { StandardMaterialValidator } from "./standard-material-validator";
+export {
+  ShaderPassInfo, CameraShaderParams, getProgramLibrary, setProgramLibrary, ShaderGenerator, LitOptionsUtils, LitMaterialOptions, MaterialProperty, convertBoolean, convertColorToLinear, convertFloat, MaterialUniformBufferLayout, getMaterialLayout, getMaterialLayoutKey, shaderGeneratorShader, ShaderChunkMap, validateUserChunks, LitShader, lit, particle, standard, _matTex2D, getDefaultMaterial, setDefaultMaterial, initMaterialDebug, recordMaterialChange, getUnappliedMaterialProperties, warnUnappliedMaterialProperties, initMeshInstanceDebug, recordAppliedOverrides, getMutatedOverrides, warnMutatedOverrides, warnViewUniformMaterialParameters, warnViewUniformMeshInstanceParameters, LitMaterialOptionsBuilder, StandardMaterialMapTransforms, StandardMaterialOptionsBuilder, standardMaterialParameterTypes, standardMaterialCubemapParameters, standardMaterialTextureParameters, standardMaterialRemovedParameters, getTextureDescriptors, getTextureIdentifiers, getTextureSharing, StandardMaterialValidator
+};
+export constructor ShaderPassInfo;
+export constructor CameraShaderParams;
+export constructor ShaderGenerator;
+export constructor LitOptionsUtils;
+export constructor LitMaterialOptions;
+export constructor MaterialProperty;
+export constructor MaterialUniformBufferLayout;
+export constructor ShaderChunkMap;
+export constructor LitShader;
+export constructor LitMaterialOptionsBuilder;
+export constructor StandardMaterialMapTransforms;
+export constructor StandardMaterialOptionsBuilder;
+export constructor StandardMaterialValidator;

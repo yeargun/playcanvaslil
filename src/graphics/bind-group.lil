@@ -1,0 +1,233 @@
+// Port of src/platform/graphics/bind-group.js (playcanvas v2.24.3).
+// The slots hold user-visible resources (textures or texture views, storage and uniform buffers) and the
+// backend's impl reads them by name, so the slot arrays and their fields keep upstream's names.
+import { debugAssert, debugErrorOnce, debugTrace } from "../core/debug.lil";
+import { TRACEID_BINDGROUP_ALLOC } from "../constants/core.lil";
+import { UNIFORM_BUFFER_DEFAULT_SLOT_NAME } from "../constants/graphics.lil";
+import { debugGraphicsToString } from "./debug-graphics.lil";
+import { TextureView } from "./texture-view.lil";
+
+int nextId = 0;
+
+// The texture behind a slot value: a TextureView's texture, or the value itself.
+JsValue textureOf(JsValue value) {
+  return if (value instanceof TextureView) { value.texture } else { value };
+}
+
+// A bind group with dynamic offsets, as returned by DynamicBuffers.
+export class DynamicBindGroup {
+  JsValue bindGroup = null;
+  Uint32Array offsets = new Uint32Array(1);
+}
+export constructor DynamicBindGroup;
+
+export class BindGroup {
+  int renderVersionUpdated = -1;
+  JsValue[] uniformBuffers = [];
+  Uint32Array uniformBufferOffsets;
+  JsValue[] _uniformBufferContainers = [];
+  JsValue[] _textureImpls = [];
+  JsValue[] _storageTextureImpls = [];
+  int id;
+  JsValue device;
+  JsValue format;
+  bool dirty = true;
+  JsValue impl = null;
+  JsValue[] textures = [];
+  JsValue[] storageTextures = [];
+  JsValue[] storageBuffers = [];
+  JsValue defaultUniformBuffer = null;
+
+  init(JsValue graphicsDevice, JsValue format, JsValue defaultUniformBuffer = undefined) {
+    this.id = nextId;
+    nextId++;
+    this.device = graphicsDevice;
+    this.format = format;
+    this.uniformBufferOffsets = new Uint32Array(format.uniformBufferFormats.length.toInt());
+    this.impl = graphicsDevice.createBindGroupImpl(this);
+    this.defaultUniformBuffer = defaultUniformBuffer;
+    if (defaultUniformBuffer.truthy()) {
+      this.setUniformBuffer(UNIFORM_BUFFER_DEFAULT_SLOT_NAME, defaultUniformBuffer);
+    }
+    debugTrace(TRACEID_BINDGROUP_ALLOC, "Alloc: Id " + this.id, this, format);
+  }
+
+  void destroy() {
+    this.impl.destroy();
+    this.impl = null;
+    this.format = null;
+    this.defaultUniformBuffer = null;
+  }
+
+  // The slot index of `name` in one of the format's name maps; asserts it exists.
+  int _slot(JsValue map, string kind, string name) {
+    JsValue index = map.get(name);
+    // upstream's uniform message has no colon after "id"
+    string id = if (kind == "uniform") { "id " } else { "id: " };
+    debugAssert(index !== undefined, "Setting a " + kind + " [" + name + "] on a bind group with " + id + this.id + " which does not contain it, while rendering [" + debugGraphicsToString() + "]", this);
+    return index as int;
+  }
+
+  void setUniformBuffer(string name, JsValue uniformBuffer) {
+    int index = this._slot(this.format.bufferFormatsMap, "uniform", name);
+    if (this.uniformBuffers[index] !== uniformBuffer) {
+      this.uniformBuffers[index] = uniformBuffer;
+      this.dirty = true;
+    }
+  }
+
+  void setStorageBuffer(string name, JsValue storageBuffer) {
+    this.setStorageBufferAt(this._slot(this.format.storageBufferFormatsMap, "storage buffer", name), storageBuffer);
+  }
+
+  void setStorageBufferAt(int index, JsValue storageBuffer) {
+    if (this.storageBuffers[index] !== storageBuffer) {
+      this.storageBuffers[index] = storageBuffer;
+      this.dirty = true;
+    }
+  }
+
+  void setTexture(string name, JsValue value) {
+    this.setTextureAt(this._slot(this.format.textureFormatsMap, "texture", name), value);
+  }
+
+  void setTextureAt(int index, JsValue value) {
+    JsValue texture = textureOf(value);
+    if (this.textures[index] !== value) {
+      this.textures[index] = value;
+      this.dirty = true;
+    } else if (this.renderVersionUpdated < (texture.renderVersionDirty as int)) {
+      // the texture's properties changed
+      this.dirty = true;
+    } else if (this._textureImpls[index] !== texture.impl) {
+      // the texture's GPU resource was recreated (a resize) since the last build
+      this.dirty = true;
+    }
+    this._textureImpls[index] = texture.impl;
+  }
+
+  void setStorageTexture(string name, JsValue value) {
+    this.setStorageTextureAt(this._slot(this.format.storageTextureFormatsMap, "storage texture", name), value);
+  }
+
+  void setStorageTextureAt(int index, JsValue value) {
+    JsValue texture = textureOf(value);
+    if (this.storageTextures[index] !== value) {
+      this.storageTextures[index] = value;
+      this.dirty = true;
+    } else if (this.renderVersionUpdated < (texture.renderVersionDirty as int)) {
+      this.dirty = true;
+    } else if (this._storageTextureImpls[index] !== texture.impl) {
+      this.dirty = true;
+    }
+    this._storageTextureImpls[index] = texture.impl;
+  }
+
+  void updateUniformBuffers() {
+    for (int i = 0; i < this.uniformBuffers.length; i++) {
+      this.uniformBuffers[i].update();
+    }
+  }
+
+  // Assigns the resources from their scope ids and rebuilds the backend's bind group when anything changed.
+  void update() {
+    this._assignFromScope();
+    this._finalize();
+  }
+
+  // Revalidates the assigned resources only: for bind groups whose slots are set directly.
+  void commit() {
+    this._revalidate();
+    this._finalize();
+  }
+
+  void _assignFromScope() {
+    JsValue format = this.format;
+    JsValue textureFormats = format.textureFormats;
+    int textureCount = textureFormats.length.toInt();
+    for (int i = 0; i < textureCount; i++) {
+      JsValue textureFormat = textureFormats[i];
+      JsValue value = textureFormat.scopeId.value;
+      this.setTextureAt(i, value ?? this._substituteTexture(textureFormat));
+    }
+    JsValue storageTextureFormats = format.storageTextureFormats;
+    int storageTextureCount = storageTextureFormats.length.toInt();
+    for (int i = 0; i < storageTextureCount; i++) {
+      JsValue storageTextureFormat = storageTextureFormats[i];
+      JsValue value = storageTextureFormat.scopeId.value;
+      debugAssert(value, "Value was not set when assigning storage texture slot [" + storageTextureFormat.name + "] to a bind group, while rendering [" + debugGraphicsToString() + "]", this);
+      this.setStorageTextureAt(i, value);
+    }
+    JsValue storageBufferFormats = format.storageBufferFormats;
+    int storageBufferCount = storageBufferFormats.length.toInt();
+    for (int i = 0; i < storageBufferCount; i++) {
+      JsValue storageBufferFormat = storageBufferFormats[i];
+      JsValue value = storageBufferFormat.scopeId.value;
+      debugAssert(value, "Value was not set when assigning storage buffer slot [" + storageBufferFormat.name + "] to a bind group, while rendering [" + debugGraphicsToString() + "]", this);
+      this.setStorageBufferAt(i, value);
+    }
+  }
+
+  // A texture the shader samples but nobody set: the format's built-in substitute, with an error naming it.
+  JsValue _substituteTexture(JsValue textureFormat) {
+    string name = string(textureFormat.name);
+    if (name == "uSceneDepthMap") {
+      debugErrorOnce("A uSceneDepthMap texture is used by the shader but a scene depth texture is not available. Use CameraComponent.requestSceneDepthMap / enable Depth Grabpass on the Camera Component / CameraFrame.rendering.sceneDepthMap to enable it. Rendering [" + debugGraphicsToString() + "]");
+    } else if (name == "uSceneColorMap") {
+      debugErrorOnce("A uSceneColorMap texture is used by the shader but a scene color texture is not available. Use CameraComponent.requestSceneColorMap / enable Color Grabpass on the Camera Component / CameraFrame.rendering.sceneColorMap to enable it. Rendering [" + debugGraphicsToString() + "]");
+    } else {
+      debugErrorOnce("Texture " + name + " is required for rendering but was not set. Rendering [" + debugGraphicsToString() + "]");
+    }
+    return this.device.builtInTextures[textureFormat.substituteTexture];
+  }
+
+  void _revalidate() {
+    JsValue[] textures = this.textures;
+    for (int i = 0; i < textures.length; i++) {
+      JsValue value = textures[i];
+      if (value.truthy()) {
+        JsValue texture = textureOf(value);
+        if (this.renderVersionUpdated < (texture.renderVersionDirty as int) || this._textureImpls[i] !== texture.impl) {
+          this._textureImpls[i] = texture.impl;
+          this.dirty = true;
+        }
+      }
+    }
+    JsValue[] storageTextures = this.storageTextures;
+    for (int i = 0; i < storageTextures.length; i++) {
+      JsValue value = storageTextures[i];
+      if (value.truthy()) {
+        JsValue texture = textureOf(value);
+        if (this.renderVersionUpdated < (texture.renderVersionDirty as int) || this._storageTextureImpls[i] !== texture.impl) {
+          this._storageTextureImpls[i] = texture.impl;
+          this.dirty = true;
+        }
+      }
+    }
+  }
+
+  void _finalize() {
+    JsValue[] uniformBuffers = this.uniformBuffers;
+    for (int i = 0; i < uniformBuffers.length; i++) {
+      JsValue uniformBuffer = uniformBuffers[i];
+      this.uniformBufferOffsets[i] = uniformBuffer.offset as int;
+
+      // A non-persistent uniform buffer can move to another dynamic buffer, several times a frame (XR
+      // multiview re-bakes the bind groups per view): rebuild the bind group whenever it moves.
+      if (!uniformBuffer.persistent.truthy()) {
+        JsValue container = uniformBuffer.allocation.gpuBuffer;
+        if (this._uniformBufferContainers[i] !== container) {
+          this._uniformBufferContainers[i] = container;
+          this.dirty = true;
+        }
+      }
+    }
+
+    if (this.dirty) {
+      this.dirty = false;
+      this.renderVersionUpdated = this.device.renderVersion as int;
+      this.impl.update(this);
+    }
+  }
+}
+export constructor BindGroup;

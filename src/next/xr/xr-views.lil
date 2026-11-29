@@ -1,0 +1,218 @@
+// Port of src/framework/xr/xr-views.js (playcanvas v2.24.3).
+// The views of the XR session, and whether camera color and depth sensing are supported and granted.
+// Upstream keys its views by eye string in a Map, and builds a second Map of the frame's views every frame. Here
+// both are tables indexed by XrEye (WebXR has three eyes), with the insertion order of each kept as a short eye
+// list, so views are added, updated and removed (and `add`/`remove` fire) in upstream's order without a
+// per-frame allocation. The depth usage and format are XrDepthSensingUsage/XrDepthSensingFormat; their
+// strings are the getters'. The upstream XrManager calls `new XrViews(manager)` and `update(frame, views)`.
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { platform } from "../../core/platform.lil";
+import { globalThis, defAccessor } from "../../host.lil";
+import {
+  XRTYPE_AR, XrEye, xrEyeFrom, XrDepthSensingUsage, xrDepthSensingUsageFrom, xrDepthSensingUsageAbi,
+  XrDepthSensingFormat, xrDepthSensingFormatFrom, xrDepthSensingFormatAbi
+} from "../../constants/xr.lil";
+import { PIXELFORMAT_LA8, PIXELFORMAT_R32F, PIXELFORMAT_DEPTH } from "../../constants/graphics.lil";
+import { XrView, XrViewSource, XrViewFrame, XrViewManager } from "./xr-view.lil";
+
+JsValue host = globalThis;
+
+// XRSession, as far as the views read it once a session starts.
+extern class XrViewsSession {
+  string[]? enabledFeatures;
+  string depthUsage;
+  string depthDataFormat;
+}
+
+extern class XrViewsDevice {
+  bool isWebGL2;
+  bool isWebGPU;
+}
+
+extern class XrViewsApp {
+  XrViewsDevice? graphicsDevice;
+}
+
+// Upstream XrManager, as far as XrViews reads it; XrView reads the same object as an XrViewManager.
+extern class XrViewsManager {
+  XrViewsApp? app;
+  string? type;
+  XrViewsSession session;
+  void on(string name, func()->void callback, JsValue scope);
+}
+
+const int EYES = 3;
+
+// The pixel format of each XRDEPTHSENSINGFORMAT_*, by XrDepthSensingFormat.
+const int[] depthPixelFormats = [PIXELFORMAT_LA8, PIXELFORMAT_DEPTH, PIXELFORMAT_R32F];
+
+bool colorSupported(XrViewsManager manager) {
+  if (!platform.browser.truthy() || !host.window.XRCamera.truthy()) return false;
+  XrViewsApp? app = manager.app;
+  XrViewsDevice? gd = if (app != null) { app.graphicsDevice } else { null };
+  if (gd == null) return false;
+  if (gd.isWebGL2 && host.window.XRWebGLBinding.truthy()) return true;
+  return gd.isWebGPU && host.window.XRGPUBinding.truthy();
+}
+
+export class XrViews extends EventHandler {
+  XrViewsManager _manager;
+  // the views by XrEye, and their eyes in the order they were added (upstream's Map order)
+  XrView?[] _views = [null, null, null];
+  Int32Array _indexEyes = new Int32Array(EYES);
+  int _indexCount = 0;
+  // this frame's XRViews by XrEye, and their eyes in first-seen order (upstream's per-frame Map)
+  XrViewSource?[] _frameViews = [null, null, null];
+  Int32Array _frameEyes = new Int32Array(EYES);
+  XrView[] _list = [];
+  bool _supportedColor = false;
+  bool _supportedDepth = platform.browser.truthy() && host.window.XRDepthInformation.truthy();
+  bool _availableColor = false;
+  bool _availableDepth = false;
+  XrDepthSensingUsage? _depthUsage = null;
+  XrDepthSensingFormat? _depthFormat = null;
+
+  init(XrViewsManager manager) {
+    super();
+
+    this._manager = manager;
+    this._supportedColor = colorSupported(manager);
+
+    manager.on("start", () => this._onSessionStart(), this as JsValue);
+    manager.on("end", () => this._onSessionEnd(), this as JsValue);
+  }
+
+  void update(XrViewFrame frame, XrViewSource[] xrViews) {
+    int viewsCount = xrViews.length;
+
+    // this frame's views by eye: a repeated eye keeps its first place and its last view, as a Map does
+    int frameCount = 0;
+    for (int i = 0; i < viewsCount; i++) {
+      XrViewSource xrView = xrViews[i];
+      XrEye? eye = xrEyeFrom(xrView.eye);
+      if (eye != null) {
+        int e = eye.abi;
+        if (this._frameViews[e] == null) {
+          this._frameEyes[frameCount] = e;
+          frameCount++;
+        }
+        this._frameViews[e] = xrView;
+      }
+    }
+
+    for (int k = 0; k < frameCount; k++) {
+      int e = this._frameEyes[k];
+      XrViewSource? xrView = this._frameViews[e];
+      if (xrView != null) this._updateView(frame, e, xrView, viewsCount);
+    }
+
+    // remove views, in the order they were added
+    int k = 0;
+    while (k < this._indexCount) {
+      int e = this._indexEyes[k];
+      XrView? view = this._views[e];
+      if (view != null && this._frameViews[e] == null) {
+        view.destroy();
+        this._views[e] = null;
+        this._indexEyes.copyWithin(k, k + 1, this._indexCount);
+        this._indexCount--;
+        int ind = this._list.indexOf(view);
+        if (ind != -1) this._list.splice(ind, 1);
+        emit(this, "remove", view);
+      } else {
+        k++;
+      }
+    }
+
+    for (int i = 0; i < frameCount; i++) {
+      this._frameViews[this._frameEyes[i]] = null;
+    }
+  }
+
+  // Adds the view of eye `e` for this frame's `xrView`, or updates the one it has.
+  void _updateView(XrViewFrame frame, int e, XrViewSource xrView, int viewsCount) {
+    XrView? view = this._views[e];
+    if (view == null) {
+      // add new view
+      XrView added = new XrView(this._manager as JsValue as XrViewManager, xrView, viewsCount);
+      this._views[e] = added;
+      this._indexEyes[this._indexCount] = e;
+      this._indexCount++;
+      this._list.push(added);
+      added.update(frame, xrView);
+      emit(this, "add", added);
+    } else {
+      // update existing view
+      view.update(frame, xrView);
+    }
+  }
+
+  XrView? get(string eye) {
+    XrEye? e = xrEyeFrom(eye);
+    if (e == null) return null;
+    return this._views[e.abi];
+  }
+
+  void _onSessionStart() {
+    XrViewsManager manager = this._manager;
+    string? type = manager.type;
+    if (type == null || type != XRTYPE_AR) {
+      return;
+    }
+
+    XrViewsSession session = manager.session;
+    string[]? enabledFeatures = session.enabledFeatures;
+    if (enabledFeatures == null) {
+      return;
+    }
+
+    this._availableColor = enabledFeatures.indexOf("camera-access") != -1;
+    this._availableDepth = enabledFeatures.indexOf("depth-sensing") != -1;
+
+    if (this._availableDepth) {
+      this._depthUsage = xrDepthSensingUsageFrom(session.depthUsage);
+      this._depthFormat = xrDepthSensingFormatFrom(session.depthDataFormat);
+    }
+  }
+
+  void _onSessionEnd() {
+    for (int k = 0; k < this._indexCount; k++) {
+      XrView? view = this._views[this._indexEyes[k]];
+      if (view != null) view.destroy();
+    }
+    for (int e = 0; e < EYES; e++) {
+      this._views[e] = null;
+    }
+    this._indexCount = 0;
+    this._availableColor = false;
+    this._availableDepth = false;
+    this._depthUsage = null;
+    this._depthFormat = null;
+    this._list.length = 0;
+  }
+}
+export constructor XrViews;
+
+JsValue viewsCtor = XrViews as JsValue;
+viewsCtor.EVENT_ADD = "add";
+viewsCtor.EVENT_REMOVE = "remove";
+JsValue viewsProto = viewsCtor.prototype;
+defAccessor(viewsProto, "list", (this XrViews self) => self._list);
+defAccessor(viewsProto, "supportedColor", (this XrViews self) => self._supportedColor);
+defAccessor(viewsProto, "supportedDepth", (this XrViews self) => self._supportedDepth);
+defAccessor(viewsProto, "availableColor", (this XrViews self) => self._availableColor);
+defAccessor(viewsProto, "availableDepth", (this XrViews self) => self._availableDepth);
+defAccessor(viewsProto, "depthUsage", (this XrViews self) => {
+  XrDepthSensingUsage? usage = self._depthUsage;
+  return if (usage != null) { xrDepthSensingUsageAbi(usage) } else { "" };
+});
+defAccessor(viewsProto, "depthGpuOptimized", (this XrViews self) => self._depthUsage == XrDepthSensingUsage.Gpu);
+defAccessor(viewsProto, "depthFormat", (this XrViews self) => {
+  XrDepthSensingFormat? format = self._depthFormat;
+  return if (format != null) { xrDepthSensingFormatAbi(format) } else { "" };
+});
+defAccessor(viewsProto, "depthPixelFormat", (this XrViews self) => {
+  XrDepthSensingFormat? format = self._depthFormat;
+  int? pixelFormat = if (format != null) { depthPixelFormats[format.abi] } else { null };
+  return pixelFormat;
+});

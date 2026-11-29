@@ -1,0 +1,56 @@
+// Port of src/platform/graphics/dynamic-buffer.js (playcanvas v2.24.3).
+import { DebugHelper } from "../core/debug.lil";
+import { SHADERSTAGE_FRAGMENT, SHADERSTAGE_VERTEX, UNIFORM_BUFFER_DEFAULT_SLOT_NAME } from "../constants/graphics.lil";
+import { BindGroupFormat, BindUniformBufferFormat } from "../shaderlib/upstream.lil";
+import { BindGroup } from "./bind-group.lil";
+
+// The base of the per-backend dynamic buffers: storage views over the backend's memory, and one bind group per
+// uniform buffer size. Subclassed by upstream WebGPU (`WebgpuDynamicBuffer`), so its fields keep upstream's names.
+export sealed class DynamicBuffer {
+  JsValue device = null;
+  // uniform buffer byte size -> bind group
+  Map<int, JsValue> bindGroupCache = new Map<int, JsValue>();
+  Int32Array? storageInt32 = null;
+  Uint32Array? storageUint32 = null;
+  Float32Array? storageFloat32 = null;
+  JsValue bindGroupFormat = null;
+
+  init(JsValue device) {
+    this.device = device;
+    this.bindGroupFormat = new BindGroupFormat(device, [
+      new BindUniformBufferFormat(UNIFORM_BUFFER_DEFAULT_SLOT_NAME, SHADERSTAGE_VERTEX | SHADERSTAGE_FRAGMENT)
+    ]);
+  }
+
+  void setStorage(JsValue arrayBuffer) {
+    if (arrayBuffer.truthy()) {
+      ArrayBuffer storage = arrayBuffer as ArrayBuffer;
+      this.storageInt32 = new Int32Array(storage);
+      this.storageUint32 = new Uint32Array(storage);
+      this.storageFloat32 = new Float32Array(storage);
+    } else {
+      this.storageInt32 = null;
+      this.storageUint32 = null;
+      this.storageFloat32 = null;
+    }
+  }
+
+  virtual void upload() {}
+
+  JsValue getBindGroup(JsValue ub) {
+    int ubSize = ub.format.byteSize as int;
+    JsValue? cached = this.bindGroupCache.get(ubSize);
+    if (cached != null && cached.truthy()) {
+      return cached;
+    }
+
+    // only the size of `ub` is used by the bind group
+    JsValue bindGroup = new BindGroup(this.device, this.bindGroupFormat, ub);
+    (DebugHelper as JsValue).setName(bindGroup, "DynamicBuffer-BindGroup_" + bindGroup.id + "-" + ubSize);
+    bindGroup.update();
+
+    this.bindGroupCache.set(ubSize, bindGroup);
+    return bindGroup;
+  }
+}
+export constructor DynamicBuffer;

@@ -1,0 +1,512 @@
+// Port of src/platform/graphics/webgl/webgl-texture.js (playcanvas v2.24.3).
+// The GL calls and their order match upstream; the pixel format switch is an int `match`. GL enums are read
+// from the context (`gl.X`) as upstream does, so recording/mock contexts see the same values.
+import { globalThis } from "../../host.lil";
+import { debugAssert, debugError, debugWarn } from "../../core/debug.lil";
+import { PixelFormat } from "../../constants/graphics.lil";
+import { Texture, textureGpuSize } from "../texture.lil";
+
+void noop() {}
+
+float atLeastOne(float v) { return if (v > 1.0) { v } else { 1.0 }; }
+int atLeastOneInt(int v) { return if (v > 1) { v } else { 1 }; }
+// `Math.max(Math.floor(size * resMult), 1)`
+int levelSizeFloor(int size, float resMult) { return atLeastOneInt((float(size) * resMult).floor().toInt()); }
+// `Math.max(size * resMult, 1)` - upstream passes the unfloored value
+float levelSize(int size, float resMult) { return atLeastOne(float(size) * resMult); }
+
+// Checks that an image's width and height do not exceed the max texture size. If they do, it is scaled
+// down to that maximum size and returned as a canvas element.
+JsValue downsampleImage(JsValue image, int size) {
+  int srcW = image.width as int;
+  int srcH = image.height as int;
+
+  if (srcW > size || srcH > size) {
+    float scale = float(size) / float(if (srcW > srcH) { srcW } else { srcH });
+    int dstW = (float(srcW) * scale).floor().toInt();
+    int dstH = (float(srcH) * scale).floor().toInt();
+
+    debugWarn("Image dimensions larger than max supported texture size of " + size + ". Resizing from " + srcW + ", " + srcH + " to " + dstW + ", " + dstH + ".");
+
+    JsValue canvas = globalThis.document.createElement("canvas");
+    canvas.width = dstW;
+    canvas.height = dstH;
+
+    JsValue context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0, srcW, srcH, 0, 0, dstW, dstH);
+
+    return canvas;
+  }
+
+  return image;
+}
+
+export class WebglTexture {
+  JsValue _glTexture = null;
+  int? _glTarget = null;
+  int? _glFormat = null;
+  int? _glInternalFormat = null;
+  int? _glPixelType = null;
+  bool _glCreated = false;
+
+  // size of the storage allocated for an HTML element source, which texElementSubImage2D draws into
+  int _elementWidth = 0;
+  int _elementHeight = 0;
+
+  int dirtyParameterFlags = 0;
+  Texture texture;
+
+  init(Texture texture) {
+    this.texture = texture;
+  }
+
+  void destroy(JsValue device) {
+    if (this._glTexture.truthy()) {
+      // update shadowed texture unit state to remove texture from any units
+      JsValue units = device.textureUnits;
+      int unitCount = units["length"] as int;
+      for (int i = 0; i < unitCount; i++) {
+        JsValue textureUnit = units[i];
+        int count = textureUnit["length"] as int;
+        for (int j = 0; j < count; j++) {
+          if (textureUnit[j] === this._glTexture) {
+            textureUnit[j] = null;
+          }
+        }
+      }
+
+      // release WebGL texture resource
+      device.gl.deleteTexture(this._glTexture);
+      this._glTexture = null;
+    }
+  }
+
+  void loseContext() {
+    this._glTexture = null;
+  }
+
+  void propertyChanged(int flag) {
+    this.dirtyParameterFlags = this.dirtyParameterFlags | flag;
+  }
+
+  void setFormat(JsValue format, JsValue internalFormat, JsValue pixelType) {
+    this._glFormat = format as int;
+    this._glInternalFormat = internalFormat as int;
+    this._glPixelType = pixelType as int;
+  }
+
+  // compressed formats have no pixel type
+  void setCompressed(JsValue format, JsValue internalFormat) {
+    this._glFormat = format as int;
+    this._glInternalFormat = internalFormat as int;
+  }
+
+  void initialize(JsValue device, Texture texture) {
+    JsValue gl = device.gl;
+
+    this._glTexture = gl.createTexture();
+
+    if (texture._cubemap) {
+      this._glTarget = gl.TEXTURE_CUBE_MAP as int;
+    } else if (texture._volume) {
+      this._glTarget = gl.TEXTURE_3D as int;
+    } else if (texture._arrayLength > 0) {
+      this._glTarget = gl.TEXTURE_2D_ARRAY as int;
+    } else {
+      this._glTarget = gl.TEXTURE_2D as int;
+    }
+
+    PixelFormat? pixelFormat = PixelFormat.from(texture._format);
+    if (pixelFormat != null) {
+      match (pixelFormat) {
+        PixelFormat.A8 => this.setFormat(gl.ALPHA, gl.ALPHA, gl.UNSIGNED_BYTE),
+        PixelFormat.L8 => this.setFormat(gl.LUMINANCE, gl.LUMINANCE, gl.UNSIGNED_BYTE),
+        PixelFormat.La8 => this.setFormat(gl.LUMINANCE_ALPHA, gl.LUMINANCE_ALPHA, gl.UNSIGNED_BYTE),
+        PixelFormat.R8 => this.setFormat(gl.RED, gl.R8, gl.UNSIGNED_BYTE),
+        PixelFormat.Rg8 => this.setFormat(gl.RG, gl.RG8, gl.UNSIGNED_BYTE),
+        PixelFormat.Rgb565 => this.setFormat(gl.RGB, gl.RGB565, gl.UNSIGNED_SHORT_5_6_5),
+        PixelFormat.Rgba5551 => this.setFormat(gl.RGBA, gl.RGB5_A1, gl.UNSIGNED_SHORT_5_5_5_1),
+        PixelFormat.Rgba4 => this.setFormat(gl.RGBA, gl.RGBA4, gl.UNSIGNED_SHORT_4_4_4_4),
+        PixelFormat.Rgb8 => this.setFormat(gl.RGB, gl.RGB8, gl.UNSIGNED_BYTE),
+        PixelFormat.Rgba8 => this.setFormat(gl.RGBA, gl.RGBA8, gl.UNSIGNED_BYTE),
+        PixelFormat.Bgra8 => debugError("BGRA8 and SBGRA8 texture formats are not supported by WebGL."),
+        PixelFormat.Sbgra8 => debugError("BGRA8 and SBGRA8 texture formats are not supported by WebGL."),
+        PixelFormat.Rgb9e5 => this.setFormat(gl.RGB, gl.RGB9_E5, gl.UNSIGNED_INT_5_9_9_9_REV),
+        PixelFormat.Rg8s => this.setFormat(gl.RG, gl.RG8_SNORM, gl.BYTE),
+        PixelFormat.Rgba8s => this.setFormat(gl.RGBA, gl.RGBA8_SNORM, gl.BYTE),
+        PixelFormat.Rgb10a2 => this.setFormat(gl.RGBA, gl.RGB10_A2, gl.UNSIGNED_INT_2_10_10_10_REV),
+        PixelFormat.Rgb10a2u => this.setFormat(gl.RGBA_INTEGER, gl.RGB10_A2UI, gl.UNSIGNED_INT_2_10_10_10_REV),
+
+        // compressed formats
+        PixelFormat.Dxt1 => this.setCompressed(gl.RGB, device.extCompressedTextureS3TC.COMPRESSED_RGB_S3TC_DXT1_EXT),
+        PixelFormat.Dxt3 => this.setCompressed(gl.RGBA, device.extCompressedTextureS3TC.COMPRESSED_RGBA_S3TC_DXT3_EXT),
+        PixelFormat.Dxt5 => this.setCompressed(gl.RGBA, device.extCompressedTextureS3TC.COMPRESSED_RGBA_S3TC_DXT5_EXT),
+        PixelFormat.Etc1 => this.setCompressed(gl.RGB, device.extCompressedTextureETC1.COMPRESSED_RGB_ETC1_WEBGL),
+        PixelFormat.Pvrtc2bppRgb1 => this.setCompressed(gl.RGB, device.extCompressedTexturePVRTC.COMPRESSED_RGB_PVRTC_2BPPV1_IMG),
+        PixelFormat.Pvrtc2bppRgba1 => this.setCompressed(gl.RGBA, device.extCompressedTexturePVRTC.COMPRESSED_RGBA_PVRTC_2BPPV1_IMG),
+        PixelFormat.Pvrtc4bppRgb1 => this.setCompressed(gl.RGB, device.extCompressedTexturePVRTC.COMPRESSED_RGB_PVRTC_4BPPV1_IMG),
+        PixelFormat.Pvrtc4bppRgba1 => this.setCompressed(gl.RGBA, device.extCompressedTexturePVRTC.COMPRESSED_RGBA_PVRTC_4BPPV1_IMG),
+        PixelFormat.Etc2Rgb => this.setCompressed(gl.RGB, device.extCompressedTextureETC.COMPRESSED_RGB8_ETC2),
+        PixelFormat.Etc2Rgba => this.setCompressed(gl.RGBA, device.extCompressedTextureETC.COMPRESSED_RGBA8_ETC2_EAC),
+        PixelFormat.Astc4x4 => this.setCompressed(gl.RGBA, device.extCompressedTextureASTC.COMPRESSED_RGBA_ASTC_4x4_KHR),
+        PixelFormat.AtcRgb => this.setCompressed(gl.RGB, device.extCompressedTextureATC.COMPRESSED_RGB_ATC_WEBGL),
+        PixelFormat.AtcRgba => this.setCompressed(gl.RGBA, device.extCompressedTextureATC.COMPRESSED_RGBA_ATC_INTERPOLATED_ALPHA_WEBGL),
+        PixelFormat.Bc6f => this.setCompressed(gl.RGB, device.extTextureCompressionBPTC.COMPRESSED_RGB_BPTC_SIGNED_FLOAT_EXT),
+        PixelFormat.Bc6uf => this.setCompressed(gl.RGB, device.extTextureCompressionBPTC.COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT_EXT),
+        PixelFormat.Bc7 => this.setCompressed(gl.RGBA, device.extTextureCompressionBPTC.COMPRESSED_RGBA_BPTC_UNORM_EXT),
+
+        // compressed sRGB formats
+        PixelFormat.Dxt1Srgb => this.setCompressed(gl.SRGB, device.extCompressedTextureS3TC_SRGB.COMPRESSED_SRGB_S3TC_DXT1_EXT),
+        PixelFormat.Dxt3Srgba => this.setCompressed(gl.SRGB_ALPHA, device.extCompressedTextureS3TC_SRGB.COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT),
+        PixelFormat.Dxt5Srgba => this.setCompressed(gl.SRGB_ALPHA, device.extCompressedTextureS3TC_SRGB.COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT),
+        PixelFormat.Etc2Srgb => this.setCompressed(gl.SRGB, device.extCompressedTextureETC.COMPRESSED_SRGB8_ETC2),
+        PixelFormat.Etc2Srgba => this.setCompressed(gl.SRGB_ALPHA, device.extCompressedTextureETC.COMPRESSED_SRGB8_ALPHA8_ETC2_EAC),
+        PixelFormat.Astc4x4Srgb => this.setCompressed(gl.SRGB_ALPHA, device.extCompressedTextureASTC.COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR),
+        PixelFormat.Bc7Srgba => this.setCompressed(gl.RGBA, device.extTextureCompressionBPTC.COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT),
+
+        PixelFormat.R16f => this.setFormat(gl.RED, gl.R16F, gl.HALF_FLOAT),
+        PixelFormat.Rg16f => this.setFormat(gl.RG, gl.RG16F, gl.HALF_FLOAT),
+        PixelFormat.Rgb16f => this.setFormat(gl.RGB, gl.RGB16F, gl.HALF_FLOAT),
+        PixelFormat.Rgba16f => this.setFormat(gl.RGBA, gl.RGBA16F, gl.HALF_FLOAT),
+        PixelFormat.Rgb32f => this.setFormat(gl.RGB, gl.RGB32F, gl.FLOAT),
+        PixelFormat.Rgba32f => this.setFormat(gl.RGBA, gl.RGBA32F, gl.FLOAT),
+        PixelFormat.R32f => this.setFormat(gl.RED, gl.R32F, gl.FLOAT),
+        PixelFormat.Rg32f => this.setFormat(gl.RG, gl.RG32F, gl.FLOAT),
+        PixelFormat.Depth => this.setFormat(gl.DEPTH_COMPONENT, gl.DEPTH_COMPONENT32F, gl.FLOAT),
+        PixelFormat.Depth16 => this.setFormat(gl.DEPTH_COMPONENT, gl.DEPTH_COMPONENT16, gl.UNSIGNED_SHORT),
+        PixelFormat.Depthstencil => this.setFormat(gl.DEPTH_STENCIL, gl.DEPTH24_STENCIL8, gl.UNSIGNED_INT_24_8),
+        PixelFormat.Rg11b10f => this.setFormat(gl.RGB, gl.R11F_G11F_B10F, gl.UNSIGNED_INT_10F_11F_11F_REV),
+        PixelFormat.Srgb8 => this.setFormat(gl.RGB, gl.SRGB8, gl.UNSIGNED_BYTE),
+        PixelFormat.Srgba8 => this.setFormat(gl.RGBA, gl.SRGB8_ALPHA8, gl.UNSIGNED_BYTE),
+
+        // integer texture formats (R)
+        PixelFormat.R8i => this.setFormat(gl.RED_INTEGER, gl.R8I, gl.BYTE),
+        PixelFormat.R8u => this.setFormat(gl.RED_INTEGER, gl.R8UI, gl.UNSIGNED_BYTE),
+        PixelFormat.R16i => this.setFormat(gl.RED_INTEGER, gl.R16I, gl.SHORT),
+        PixelFormat.R16u => this.setFormat(gl.RED_INTEGER, gl.R16UI, gl.UNSIGNED_SHORT),
+        PixelFormat.R32i => this.setFormat(gl.RED_INTEGER, gl.R32I, gl.INT),
+        PixelFormat.R32u => this.setFormat(gl.RED_INTEGER, gl.R32UI, gl.UNSIGNED_INT),
+
+        // integer texture formats (RG)
+        PixelFormat.Rg8i => this.setFormat(gl.RG_INTEGER, gl.RG8I, gl.BYTE),
+        PixelFormat.Rg8u => this.setFormat(gl.RG_INTEGER, gl.RG8UI, gl.UNSIGNED_BYTE),
+        PixelFormat.Rg16i => this.setFormat(gl.RG_INTEGER, gl.RG16I, gl.SHORT),
+        PixelFormat.Rg16u => this.setFormat(gl.RG_INTEGER, gl.RG16UI, gl.UNSIGNED_SHORT),
+        PixelFormat.Rg32i => this.setFormat(gl.RG_INTEGER, gl.RG32I, gl.INT),
+        PixelFormat.Rg32u => this.setFormat(gl.RG_INTEGER, gl.RG32UI, gl.UNSIGNED_INT),
+
+        // integer texture formats (RGBA)
+        PixelFormat.Rgba8i => this.setFormat(gl.RGBA_INTEGER, gl.RGBA8I, gl.BYTE),
+        PixelFormat.Rgba8u => this.setFormat(gl.RGBA_INTEGER, gl.RGBA8UI, gl.UNSIGNED_BYTE),
+        PixelFormat.Rgba16i => this.setFormat(gl.RGBA_INTEGER, gl.RGBA16I, gl.SHORT),
+        PixelFormat.Rgba16u => this.setFormat(gl.RGBA_INTEGER, gl.RGBA16UI, gl.UNSIGNED_SHORT),
+        PixelFormat.Rgba32i => this.setFormat(gl.RGBA_INTEGER, gl.RGBA32I, gl.INT),
+        PixelFormat.Rgba32u => this.setFormat(gl.RGBA_INTEGER, gl.RGBA32UI, gl.UNSIGNED_INT)
+      };
+    }
+
+    this._glCreated = false;
+  }
+
+  void upload(JsValue device, Texture texture) {
+    debugAssert(texture.device, "Attempting to use a texture that has been destroyed.", texture);
+    JsValue gl = device.gl;
+
+    if (!texture._needsUpload && texture._needsMipmapsUpload && texture._mipmapsUploaded) {
+      return;
+    }
+
+    int mipLevel = 0;
+    JsValue levels = texture._levels;
+    int requiredMipLevels = texture._numLevels;
+    bool isArray = texture._arrayLength > 0;
+
+    if (isArray && !this._glCreated) {
+      // for texture arrays we reserve the space in advance
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, requiredMipLevels, this._glInternalFormat, texture._width, texture._height, texture._arrayLength);
+    }
+
+    // upload all existing mip levels; initialize mip 0 anyway
+    while (levels[mipLevel].truthy() || mipLevel == 0) {
+      if (!texture._needsUpload && mipLevel == 0) {
+        mipLevel++;
+        continue;
+      } else if (mipLevel != 0 && (!texture._needsMipmapsUpload || !texture._mipmaps)) {
+        break;
+      }
+
+      JsValue mipObject = levels[mipLevel];
+      float resMult = 1.0 / float(1 << mipLevel);
+
+      if (mipLevel == 1 && !texture._compressed && !texture._integerFormat && (levels["length"] as int) < requiredMipLevels) {
+        // more than one mip level is assigned, but all mips are needed to make the texture complete:
+        // generate the whole mip chain from 0 first, then assign the custom mips
+        gl.generateMipmap(this._glTarget);
+        texture._mipmapsUploaded = true;
+      }
+
+      if (texture._cubemap) {
+        // ----- CUBEMAP -----
+        int faceTarget = gl.TEXTURE_CUBE_MAP_POSITIVE_X as int;
+        if (device._isBrowserInterface(mipObject[0]).truthy()) {
+          // upload the image, canvas or video
+          for (int face = 0; face < 6; face++) {
+            if (!texture._levelsUpdated[0][face].truthy()) {
+              continue;
+            }
+
+            JsValue src = mipObject[face];
+            // downsize images that are too large to be used as cube maps
+            if (device._isImageBrowserInterface(src).truthy()) {
+              int maxSize = device.maxCubeMapSize as int;
+              if ((src.width as int) > maxSize || (src.height as int) > maxSize) {
+                src = downsampleImage(src, maxSize);
+                if (mipLevel == 0) {
+                  texture._width = src.width as int;
+                  texture._height = src.height as int;
+                }
+              }
+            }
+
+            device.setUnpackFlipY(false);
+            device.setUnpackPremultiplyAlpha(texture._premultiplyAlpha);
+
+            if (this._glCreated) {
+              gl.texSubImage2D(faceTarget + face, mipLevel, 0, 0, this._glFormat, this._glPixelType, src);
+            } else {
+              gl.texImage2D(faceTarget + face, mipLevel, this._glInternalFormat, this._glFormat, this._glPixelType, src);
+            }
+          }
+        } else {
+          // upload the byte array
+          for (int face = 0; face < 6; face++) {
+            if (!texture._levelsUpdated[0][face].truthy()) {
+              continue;
+            }
+
+            JsValue texData = mipObject[face];
+            float w = levelSize(texture._width, resMult);
+            float h = levelSize(texture._height, resMult);
+            if (texture._compressed) {
+              if (this._glCreated && texData.truthy()) {
+                gl.compressedTexSubImage2D(faceTarget + face, mipLevel, 0, 0, w, h, this._glInternalFormat, texData);
+              } else {
+                gl.compressedTexImage2D(faceTarget + face, mipLevel, this._glInternalFormat, w, h, 0, texData);
+              }
+            } else {
+              device.setUnpackFlipY(false);
+              device.setUnpackPremultiplyAlpha(texture._premultiplyAlpha);
+              // ensure alignment is 1 for byte array uploads (see the 2D texture comment)
+              device.setUnpackAlignment(1);
+              if (this._glCreated && texData.truthy()) {
+                gl.texSubImage2D(faceTarget + face, mipLevel, 0, 0, w, h, this._glFormat, this._glPixelType, texData);
+              } else {
+                gl.texImage2D(faceTarget + face, mipLevel, this._glInternalFormat, w, h, 0, this._glFormat, this._glPixelType, texData);
+              }
+            }
+          }
+        }
+      } else if (texture._volume) {
+        // ----- 3D -----
+        // image/canvas/video not supported; upload the byte array
+        float w = levelSize(texture._width, resMult);
+        float h = levelSize(texture._height, resMult);
+        float d = levelSize(texture._depth, resMult);
+        if (texture._compressed) {
+          gl.compressedTexImage3D(gl.TEXTURE_3D, mipLevel, this._glInternalFormat, w, h, d, 0, mipObject);
+        } else {
+          device.setUnpackFlipY(false);
+          device.setUnpackPremultiplyAlpha(texture._premultiplyAlpha);
+          // ensure alignment is 1 for byte array uploads (see the 2D texture comment)
+          device.setUnpackAlignment(1);
+          gl.texImage3D(gl.TEXTURE_3D, mipLevel, this._glInternalFormat, w, h, d, 0, this._glFormat, this._glPixelType, mipObject);
+        }
+      } else if (isArray) {
+        // ----- 2D ARRAY -----
+        // only upload a valid array of the right length; otherwise the storage allocated by
+        // texStorage3D is kept
+        if (mipObject.isArray() && texture._arrayLength == (mipObject["length"] as int)) {
+          int w = levelSizeFloor(texture._width, resMult);
+          int h = levelSizeFloor(texture._height, resMult);
+          if (texture._compressed) {
+            for (int index = 0; index < texture._arrayLength; index++) {
+              gl.compressedTexSubImage3D(gl.TEXTURE_2D_ARRAY, mipLevel, 0, 0, index, w, h, 1, this._glInternalFormat, mipObject[index]);
+            }
+          } else {
+            // ensure alignment is 1 for byte array uploads (see the 2D texture comment)
+            device.setUnpackAlignment(1);
+            for (int index = 0; index < texture._arrayLength; index++) {
+              gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, mipLevel, 0, 0, index, w, h, 1, this._glFormat, this._glPixelType, mipObject[index]);
+            }
+          }
+        }
+      } else {
+        // ----- 2D -----
+        if (device._isBrowserInterface(mipObject).truthy()) {
+          // HTML elements go through the HTML-in-Canvas API when supported
+          if (device._isHTMLElementInterface(mipObject).truthy() && device.supportsHtmlTextures.truthy()) {
+            device.setUnpackFlipY(texture._flipY);
+            device.setUnpackPremultiplyAlpha(texture._premultiplyAlpha);
+
+            JsValue rect = mipObject.getBoundingClientRect();
+            int rw = (rect.width as float).floor().toInt();
+            int rh = (rect.height as float).floor().toInt();
+            int w = if (rw != 0) { rw } else { texture._width };
+            int h = if (rh != 0) { rh } else { texture._height };
+
+            if (gl.texElementSubImage2D.truthy()) {
+              // the element is drawn into existing storage, so allocate it for a new source or size;
+              // compare against the allocated size, as setSource already set the texture size to
+              // the element's new size
+              if (!this._glCreated || texture._levelsUpdated[0].truthy() || this._elementWidth != w || this._elementHeight != h) {
+                debugAssert(this._glFormat == (gl.RGBA as int) && this._glPixelType == (gl.UNSIGNED_BYTE as int),
+                  "Texture '" + texture.name + "' has a format texElementSubImage2D cannot write. Use an 8-bit RGBA format for an HTML element source.", texture);
+
+                gl.texImage2D(gl.TEXTURE_2D, mipLevel, this._glInternalFormat, w, h, 0, this._glFormat, this._glPixelType, null);
+                this._elementWidth = w;
+                this._elementHeight = h;
+              }
+
+              // draw the element at the texture size, not its default canvas grid size, which differs
+              // with the device pixel ratio
+              gl.texElementSubImage2D(gl.TEXTURE_2D, mipLevel, 0, 0, mipObject, object { width: w, height: h });
+            } else {
+              // Chrome 154 and earlier
+              gl.texElementImage2D(gl.TEXTURE_2D, this._glInternalFormat, mipObject);
+            }
+
+            if (mipLevel == 0) {
+              texture._width = w;
+              texture._height = h;
+            }
+          } else {
+            // downsize images that are too large to be used as textures
+            if (device._isImageBrowserInterface(mipObject).truthy()) {
+              int maxSize = device.maxTextureSize as int;
+              if ((mipObject.width as int) > maxSize || (mipObject.height as int) > maxSize) {
+                mipObject = downsampleImage(mipObject, maxSize);
+                if (mipLevel == 0) {
+                  texture._width = mipObject.width as int;
+                  texture._height = mipObject.height as int;
+                }
+              }
+            }
+
+            JsValue w = if (mipObject.width.truthy()) { mipObject.width } else { mipObject.videoWidth };
+            JsValue h = if (mipObject.height.truthy()) { mipObject.height } else { mipObject.videoHeight };
+
+            // upload the image, canvas or video
+            device.setUnpackFlipY(texture._flipY);
+            device.setUnpackPremultiplyAlpha(texture._premultiplyAlpha);
+
+            // TEMP: disable fast path for video updates until
+            // https://bugs.chromium.org/p/chromium/issues/detail?id=1511207 is resolved
+            if (this._glCreated && w === texture._width && h === texture._height && !device._isImageVideoInterface(mipObject).truthy()) {
+              gl.texSubImage2D(gl.TEXTURE_2D, mipLevel, 0, 0, this._glFormat, this._glPixelType, mipObject);
+            } else {
+              gl.texImage2D(gl.TEXTURE_2D, mipLevel, this._glInternalFormat, this._glFormat, this._glPixelType, mipObject);
+
+              if (mipLevel == 0) {
+                texture._width = w as int;
+                texture._height = h as int;
+              }
+            }
+          }
+        } else {
+          // upload the byte array
+          if (texture._compressed) {
+            int w = levelSizeFloor(texture._width, resMult);
+            int h = levelSizeFloor(texture._height, resMult);
+            if (this._glCreated && mipObject.truthy()) {
+              gl.compressedTexSubImage2D(gl.TEXTURE_2D, mipLevel, 0, 0, w, h, this._glInternalFormat, mipObject);
+            } else {
+              gl.compressedTexImage2D(gl.TEXTURE_2D, mipLevel, this._glInternalFormat, w, h, 0, mipObject);
+            }
+          } else {
+            float w = levelSize(texture._width, resMult);
+            float h = levelSize(texture._height, resMult);
+            device.setUnpackFlipY(false);
+            device.setUnpackPremultiplyAlpha(texture._premultiplyAlpha);
+            // Ensure alignment is 1 for byte array uploads. Other code paths (e.g. webgl-upload-stream)
+            // may change UNPACK_ALIGNMENT to match the data type's BYTES_PER_ELEMENT. For non-RGBA
+            // formats like R8/RG8/RGB8 with row widths not divisible by 4, alignment must be 1 to
+            // avoid "buffer not big enough" errors.
+            device.setUnpackAlignment(1);
+            if (this._glCreated && mipObject.truthy()) {
+              gl.texSubImage2D(gl.TEXTURE_2D, mipLevel, 0, 0, w, h, this._glFormat, this._glPixelType, mipObject);
+            } else {
+              gl.texImage2D(gl.TEXTURE_2D, mipLevel, this._glInternalFormat, w, h, 0, this._glFormat, this._glPixelType, mipObject);
+            }
+          }
+        }
+
+        texture._mipmapsUploaded = mipLevel != 0;
+      }
+      mipLevel++;
+    }
+
+    if (texture._needsUpload) {
+      if (texture._cubemap) {
+        for (int i = 0; i < 6; i++) {
+          texture._levelsUpdated[0][i] = false;
+        }
+      } else {
+        texture._levelsUpdated[0] = false;
+      }
+    }
+
+    if (!texture._compressed && !texture._integerFormat && texture._mipmaps && texture._needsMipmapsUpload && (texture._levels["length"] as int) == 1) {
+      gl.generateMipmap(this._glTarget);
+      texture._mipmapsUploaded = true;
+    }
+
+    // update vram stats
+    if (texture._gpuSize != 0) {
+      texture.adjustVramSizeTracking(device._vram, -texture._gpuSize);
+    }
+
+    texture._gpuSize = textureGpuSize(texture);
+    texture.adjustVramSizeTracking(device._vram, texture._gpuSize);
+
+    if (texture.releaseSourceAfterUpload) {
+      texture.releaseSources();
+    }
+
+    this._glCreated = true;
+  }
+
+  // `texture` is a JsValue: callers (and upstream tests) pass plain objects carrying the upload flags
+  void uploadImmediate(JsValue device, JsValue texture) {
+    // downloads can complete during context loss; keep the upload pending so its source survives and
+    // a valid GPU texture is created when it is next used after recovery
+    if (device.isContextLost().truthy()) {
+      return;
+    }
+
+    if (texture._needsUpload.truthy() || texture._needsMipmapsUpload.truthy()) {
+      // this uploads the texture as well
+      device.setTexture(texture, 0);
+
+      texture._needsUpload = false;
+      texture._needsMipmapsUpload = false;
+    }
+  }
+
+  JsValue read(int x, int y, int width, int height, JsValue options) {
+    Texture texture = this.texture;
+    return texture.device.readTextureAsync(texture, x, y, width, height, options);
+  }
+
+  JsValue write(int x, int y, int width, int height, JsValue data) {
+    Texture texture = this.texture;
+    JsValue device = texture.device;
+    // ensure texture is created and bound
+    device.setTexture(texture, 0);
+    return device.writeTextureAsync(texture, x, y, width, height, data);
+  }
+
+  JsValue copy(JsValue source, JsValue options) {
+    return this.texture.device.copyTextureToTexture(source, this.texture, options);
+  }
+}
+export constructor WebglTexture;

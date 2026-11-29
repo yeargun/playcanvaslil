@@ -1,0 +1,21 @@
+// Port of src/platform/graphics/scene-color-map-handle.js (playcanvas v2.24.3).
+import { defAccessor, defMethod } from "../host.lil";
+import { Texture } from "./texture.lil";
+
+export class SceneColorMapHandle {
+  // written by the still-upstream scene code
+  Texture? texture = null;
+  bool gamma = false;
+  bool destroyed = false;
+}
+export constructor SceneColorMapHandle;
+
+JsValue colorHandleCtor = SceneColorMapHandle as JsValue;
+colorHandleCtor.uniformName = "uSceneColorMap";
+defMethod(colorHandleCtor, "setUniform", (JsValue device, JsValue texture) => {
+  device.scope.resolve(colorHandleCtor.uniformName).setValue(texture);
+});
+
+JsValue colorHandleProto = colorHandleCtor.prototype;
+defAccessor(colorHandleProto, "width", (this SceneColorMapHandle self) => self.texture?._width ?? 0);
+defAccessor(colorHandleProto, "height", (this SceneColorMapHandle self) => self.texture?._height ?? 0);

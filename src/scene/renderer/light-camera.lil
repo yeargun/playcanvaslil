@@ -1,0 +1,110 @@
+// Port of src/scene/renderer/light-camera.js (playcanvas v2.24.3).
+// Shared set-up of the shadow and cookie cameras of lights; a static class (the upstream shadow renderers,
+// cookie renderer, light slot uniforms and lights buffer call `LightCamera.create`/`evalSpotCookieMatrix`).
+import { defMethod } from "../../host.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { Mat4 } from "../../core/math/mat4.lil";
+import { AspectMode, LightType, Projection } from "../../constants/scene.lil";
+import { Camera, projectionMatrix } from "../camera.lil";
+import { GraphNode } from "../graph-node.lil";
+
+// The fields of a spot light the cookie matrix reads (Light is still upstream).
+extern class CookieSpotLight {
+  JsValue device;
+  float _outerConeAngle;
+  GraphNode _node;
+  Mat4 cookieMatrix;
+  Vec4 atlasViewport;
+}
+
+Mat4 viewMat = new Mat4();
+Mat4 viewProjMat = new Mat4();
+Mat4 viewportMatrix = new Mat4();
+Vec3 unitScale = new Vec3(1.0, 1.0, 1.0);
+
+// camera rotations of the cubemap faces
+Quat[] pointLightRotations = [
+  new Quat().setFromEulerAngles(0.0, 90.0, 180.0),
+  new Quat().setFromEulerAngles(0.0, -90.0, 180.0),
+  new Quat().setFromEulerAngles(90.0, 0.0, 0.0),
+  new Quat().setFromEulerAngles(-90.0, 0.0, 0.0),
+  new Quat().setFromEulerAngles(0.0, 180.0, 180.0),
+  new Quat().setFromEulerAngles(0.0, 0.0, 180.0)
+];
+
+// A camera for a light of `lightType` (a LIGHTTYPE_* value); `face` selects the cubemap face of an omni light.
+// The fields are set directly: a new camera's projection is dirty already.
+export Camera createLightCamera(JsValue device, string name, int lightType, int face) {
+  Camera camera = new Camera(device);
+  GraphNode node = new GraphNode(name);
+  camera._node = node;
+  camera._aspectRatio = 1.0;
+  camera._aspectRatioMode = AspectMode.Manual;
+  camera._scissorRectClear = true;
+
+  if (lightType == LightType.Omni.abi) {
+    node.setRotation(pointLightRotations[face], 0.0, 0.0, 0.0);
+    camera._fov = 90.0;
+    camera._projection = Projection.Perspective;
+  } else if (lightType == LightType.Spot.abi) {
+    camera._projection = Projection.Perspective;
+  } else if (lightType == LightType.Directional.abi) {
+    camera._projection = Projection.Orthographic;
+  }
+  return camera;
+}
+
+// temporary camera for the spot cookie view-projection when no shadow matrix is available
+Camera? spotCookieCamera = null;
+
+// The spot light's cookie matrix: its view-projection into its atlas viewport.
+export Mat4 evalSpotCookieMatrix(CookieSpotLight light) {
+  Camera? existing = spotCookieCamera;
+  Camera cookieCamera = if (existing != null) { existing } else {
+    createLightCamera(light.device, "SpotCookieCamera", LightType.Spot.abi, 0)
+  };
+  spotCookieCamera = cookieCamera;
+  float fov = light._outerConeAngle * 2.0;
+  if (cookieCamera._fov != fov) {
+    cookieCamera._fov = fov;
+    cookieCamera._projMatDirty = true;
+  }
+
+  GraphNode cookieNode = cookieCamera._node as JsValue as GraphNode;
+  GraphNode lightNode = light._node;
+  cookieNode.setPosition(lightNode.getPosition(), 0.0, 0.0);
+  cookieNode.setRotation(lightNode.getRotation(), 0.0, 0.0, 0.0);
+  cookieNode.rotateLocal(-90.0, 0.0, 0.0);
+
+  viewMat.setTRS(cookieNode.getPosition(), cookieNode.getRotation(), unitScale).invert();
+  viewProjMat.mul2(projectionMatrix(cookieCamera), viewMat);
+
+  Mat4 cookieMatrix = light.cookieMatrix;
+  Vec4 rect = light.atlasViewport;
+  viewportMatrix.setViewport(rect.x, rect.y, rect.z, rect.w);
+  cookieMatrix.mul2(viewportMatrix, viewProjMat);
+  return cookieMatrix;
+}
+
+// a pure static class
+export class LightCamera {
+  init() {}
+}
+export constructor LightCamera;
+
+JsValue lightCameraCtor = LightCamera as JsValue;
+lightCameraCtor.pointLightRotations = pointLightRotations;
+lightCameraCtor._spotCookieCamera = null;
+defMethod(lightCameraCtor, "create", (JsValue device, JsValue name, int lightType, JsValue face) => {
+  // upstream names the node `name` (null for the cookie renderer's cameras, "Untitled" here)
+  string nodeName = if (name == null) { "Untitled" } else { name as string };
+  int faceIndex = if (face === undefined) { 0 } else { face as int };
+  return createLightCamera(device, nodeName, lightType, faceIndex);
+});
+defMethod(lightCameraCtor, "evalSpotCookieMatrix", (JsValue light) => {
+  Mat4 matrix = evalSpotCookieMatrix(light as CookieSpotLight);
+  lightCameraCtor._spotCookieCamera = spotCookieCamera;
+  return matrix;
+});

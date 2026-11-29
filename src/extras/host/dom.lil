@@ -31,3 +31,6 @@ export JsValue Number = globalThis.Number;
 export extern void setTimeout(func()->void callback, float delay);
 export extern bool isFinite(float value);
 export extern bool isNaN(float value);
+
+// `Number(value)`, the JS coercion (the `Number` global itself is declared once, in src/framework/host.lil).
+export JsValue jsNumber(JsValue value) { return globalThis.Number(value); }

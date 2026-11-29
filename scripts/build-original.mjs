@@ -8,6 +8,7 @@
 //   node scripts/build-original.mjs --subset <build.mjs> [--name converted]
 //        same lanes for an entry re-exporting only the names <build.mjs> exports (tree-shaken from src/index.js)
 //        -> comparison/original-<name>/*.mjs + reports/original-lanes-<name>.json (no shipped lane)
+import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync, rmSync, copyFileSync } from 'node:fs';
 import { resolve, dirname, join, relative } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -20,7 +21,8 @@ const root = resolve(new URL('..', import.meta.url).pathname);
 const engine = join(root, 'upstream/engine');
 const pkg = (p) => JSON.parse(readFileSync(join(root, 'node_modules', p, 'package.json'), 'utf8')).version;
 const upstreamVersion = JSON.parse(readFileSync(join(engine, 'package.json'), 'utf8')).version;
-process.env.ENGINE_BUILD_REVISION ??= 'c46a3cf73';
+// The embedded SDK revision is the submodule's commit (upstream's helper would read this repo's HEAD).
+process.env.ENGINE_BUILD_REVISION ??= execFileSync('git', ['-C', engine, 'rev-parse', '--short=9', 'HEAD'], { encoding: 'utf8' }).trim();
 process.chdir(engine); // upstream's version helper reads the submodule's package.json via git
 const { applyTransforms, createStripTransform } = await import(pathToFileURL(join(engine, 'utils/plugins/esbuild-transform-pipeline.mjs')).href);
 const { version, revision } = await import(pathToFileURL(join(engine, 'utils/rollup-version-revision.mjs')).href);

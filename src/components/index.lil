@@ -46,3 +46,71 @@ export constructor SingleContactResult;
 export constructor LayoutCalculator;
 export constructor Markup;
 export constructor SpriteAnimationClip;
+
+// --- Slice B leaves: sound slot, post-effect queue, anim binder/layer ---
+import { SoundSlot } from "./sound/slot.lil";
+import { PostEffectQueue } from "./camera/post-effect-queue.lil";
+import { AnimComponentLayer } from "./anim/component-layer.lil";
+
+export { SoundSlot, PostEffectQueue, AnimComponentLayer };
+
+export constructor SoundSlot;
+export constructor PostEffectQueue;
+export constructor AnimComponentLayer;
+
+// --- Slice B: screen, layout-group ---
+import { ScreenComponent } from "./screen/component.lil";
+import { ScreenComponentSystem } from "./screen/system.lil";
+import { LayoutGroupComponent } from "./layout-group/component.lil";
+import { LayoutGroupComponentSystem } from "./layout-group/system.lil";
+
+export { ScreenComponent, ScreenComponentSystem, LayoutGroupComponent, LayoutGroupComponentSystem };
+
+export constructor ScreenComponent;
+export constructor ScreenComponentSystem;
+export constructor LayoutGroupComponent;
+export constructor LayoutGroupComponentSystem;
+
+// --- Slice B: button ---
+import { ButtonComponent } from "./button/component.lil";
+import { ButtonComponentSystem } from "./button/system.lil";
+
+export { ButtonComponent, ButtonComponentSystem };
+
+export constructor ButtonComponent;
+export constructor ButtonComponentSystem;
+
+// --- Slice C: anim component + system ---
+import { AnimComponent } from "./anim/component.lil";
+import { AnimComponentSystem } from "./anim/system.lil";
+
+export { AnimComponent, AnimComponentSystem };
+
+export constructor AnimComponent;
+export constructor AnimComponentSystem;
+
+// --- Slice C: scroll-view, scrollbar ---
+import { ScrollbarComponent } from "./scrollbar/component.lil";
+import { ScrollbarComponentSystem } from "./scrollbar/system.lil";
+import { ScrollViewComponent } from "./scroll-view/component.lil";
+import { ScrollViewComponentSystem } from "./scroll-view/system.lil";
+
+export { ScrollbarComponent, ScrollbarComponentSystem, ScrollViewComponent, ScrollViewComponentSystem };
+
+export constructor ScrollbarComponent;
+export constructor ScrollbarComponentSystem;
+export constructor ScrollViewComponent;
+export constructor ScrollViewComponentSystem;
+
+// --- Slice C: sound component + system, camera component + system ---
+import { SoundComponent } from "./sound/component.lil";
+import { SoundComponentSystem } from "./sound/system.lil";
+import { CameraComponent } from "./camera/component.lil";
+import { CameraComponentSystem } from "./camera/system.lil";
+
+export { SoundComponent, SoundComponentSystem, CameraComponent, CameraComponentSystem };
+
+export constructor SoundComponent;
+export constructor SoundComponentSystem;
+export constructor CameraComponent;
+export constructor CameraComponentSystem;

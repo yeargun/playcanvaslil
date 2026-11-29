@@ -1,0 +1,1072 @@
+// The public ScrollViewComponent (upstream framework/components/scroll-view/component.js).
+//
+// Upstream indexes its state by orientation and axis name (`_scroll[axis]`, `_prevContentSizes[orientation]`,
+// `entity.element[dimension]`). Here the orientation is an int and every per-axis read or write is a branch on it;
+// velocity, drag start and previous drag position are float fields, the previous content sizes are floats with a
+// presence flag, and the content-to-scroll conversion and drag tension run on locals, so the per-frame update and
+// the drag path allocate nothing (upstream's wheel handler allocated a Vec2 per event). The scroll physics keep
+// upstream's float operations in upstream's order.
+//
+// The scalar options are public values that upstream stores verbatim and reads loosely (`horizontal` as a truth
+// value and as the scrollbar's `enabled`, `friction` in `1 - friction`, a scroll mode or visibility compared with
+// `===`), with `undefined` defaults. Each keeps the value as set for its getter, plus the typed form the logic uses:
+// a bool, a float (`float(value)`, which is the ToNumber upstream's arithmetic applies) or an enum.
+//
+// Entities, elements and drag helpers belong to other lanes (or are still upstream) and are reached through extern
+// views; the scrollbars are this lane's ScrollbarComponent. Listeners are module-level functions with the scroll
+// view as receiver, so each has one identity and `off(name, fn, scrollView)` finds what `on` registered.
+
+import { console, defAccessor } from "../../host.lil";
+import { EventHandle, emit } from "../../core/event-handler.lil";
+import { clamp } from "../../core/math/math.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Orientation } from "../../constants/scene.lil";
+import { ScrollMode, ScrollbarVisibility } from "../../constants/components/scroll-view.lil";
+import { Component } from "../component.lil";
+import { ScrollbarComponent, setScrollbarValue, setScrollbarHandleSize } from "../scrollbar/component.lil";
+import { upstreamGraphNode, upstreamElementDragHelper, log10 } from "../scrollbar/upstream-scroll.lil";
+
+extern class ScrollViewEventHandle { void off(); }
+
+extern class ScrollViewElement {
+  float calculatedWidth;
+  float calculatedHeight;
+  JsValue useInput;
+  ScrollViewEventHandle on(string name, JsValue callback, JsValue scope);
+  ScrollViewEventHandle once(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+}
+
+extern class ScrollViewEntity {
+  ScrollViewElement? element;
+  JsValue scrollbar;
+  JsValue enabled;
+  JsValue guid;
+  ScrollViewEntity[] children;
+  ScrollViewEventHandle on(string name, JsValue callback, JsValue scope);
+  Vec3 getLocalPosition();
+  void setLocalPosition(Vec3 position);
+}
+
+// Upstream ElementDragHelper.
+extern class ScrollViewDragHelper {
+  JsValue enabled;
+  bool isDragging;
+  void destroy();
+  ScrollViewEventHandle on(string name, JsValue callback, JsValue scope);
+}
+
+// The scroll mode upstream's `switch` selects (`===` on the public numbers), or null for its default branch.
+ScrollMode? scrollModeOf(JsValue value) {
+  if (value === ScrollMode.ModeClamp.abi) return ScrollMode.ModeClamp;
+  if (value === ScrollMode.ModeBounce.abi) return ScrollMode.ModeBounce;
+  if (value === ScrollMode.ModeInfinite.abi) return ScrollMode.ModeInfinite;
+  return null;
+}
+
+ScrollbarVisibility? visibilityOf(JsValue value) {
+  if (value === ScrollbarVisibility.VisibilityShowAlways.abi) return ScrollbarVisibility.VisibilityShowAlways;
+  if (value === ScrollbarVisibility.VisibilityShowWhenRequired.abi) return ScrollbarVisibility.VisibilityShowWhenRequired;
+  return null;
+}
+
+ScrollbarComponent? scrollbarOf(ScrollViewEntity? entity) {
+  if (entity == null || !entity.scrollbar.truthy()) return null;
+  return entity.scrollbar as ScrollbarComponent;
+}
+
+// Listeners, invoked by the host EventHandlers with the scroll view as `this`.
+JsValue onSyncAll = (this ScrollViewComponent self) => { self._syncAll(); };
+JsValue onMouseWheel = (this ScrollViewComponent self, JsValue event) => { self._onMouseWheel(event); };
+
+JsValue onElementComponentRemove = (this ScrollViewComponent self) => {
+  ScrollViewEventHandle? handle = self._evtElementRemove;
+  if (handle != null) handle.off();
+  self._evtElementRemove = null;
+  self._toggleElementListeners(false);
+};
+
+JsValue onElementComponentAdd = (this ScrollViewComponent self) => {
+  ScrollViewElement? element = self._ownElement();
+  if (element != null) self._evtElementRemove = element.once("beforeremove", onElementComponentRemove, self as JsValue);
+  self._toggleElementListeners(true);
+};
+
+JsValue onViewportElementGain = (this ScrollViewComponent self) => { self._onViewportElementGain(); };
+JsValue onViewportElementLose = (this ScrollViewComponent self) => { self._viewportEntityElementUnsubscribe(); };
+JsValue onContentElementGain = (this ScrollViewComponent self) => { self._onContentElementGain(); };
+JsValue onContentElementLose = (this ScrollViewComponent self) => { self._onContentElementLose(); };
+
+JsValue onContentDragStart = (this ScrollViewComponent self) => {
+  ScrollViewEntity? content = self._contentEntity;
+  if (content != null && self._enabled && self.entity.enabled.truthy()) {
+    Vec3 position = content.getLocalPosition();
+    self._dragStartX = position.x;
+    self._dragStartY = position.y;
+  }
+};
+
+JsValue onContentDragEnd = (this ScrollViewComponent self) => {
+  self._hasPrevContentDragPosition = false;
+  self._enableContentInput();
+};
+
+JsValue onContentDragMove = (this ScrollViewComponent self, Vec3 position) => { self._onContentDragMove(position); };
+
+JsValue onHorizontalScrollbarGain = (this ScrollViewComponent self) => { self._onScrollbarGain(Orientation.Horizontal); };
+JsValue onVerticalScrollbarGain = (this ScrollViewComponent self) => { self._onScrollbarGain(Orientation.Vertical); };
+JsValue onHorizontalScrollbarLose = (this ScrollViewComponent self) => { self._onScrollbarLose(Orientation.Horizontal); };
+JsValue onVerticalScrollbarLose = (this ScrollViewComponent self) => { self._onScrollbarLose(Orientation.Vertical); };
+
+JsValue onSetHorizontalScrollbarValue = (this ScrollViewComponent self, float scrollValueX) => {
+  if (!self._updatingHorizontalScrollbar && self._enabled && self.entity.enabled.truthy()) {
+    self._onSetScroll(scrollValueX, true, 0.0, false, true);
+  }
+};
+
+JsValue onSetVerticalScrollbarValue = (this ScrollViewComponent self, float scrollValueY) => {
+  if (!self._updatingVerticalScrollbar && self._enabled && self.entity.enabled.truthy()) {
+    self._onSetScroll(0.0, false, scrollValueY, true, true);
+  }
+};
+
+export class ScrollViewComponent extends Component {
+  // Options: the value as set (returned by the getter) and the form the logic reads.
+  JsValue _horizontal = undefined;
+  bool _horizontalOn = false;
+  JsValue _vertical = undefined;
+  bool _verticalOn = false;
+  JsValue _scrollModeValue = undefined;
+  ScrollMode? _scrollMode = null;
+  JsValue _bounceAmountValue = undefined;
+  float _bounceAmount = 0.0 / 0.0;
+  JsValue _frictionValue = undefined;
+  float _friction = 0.0 / 0.0;
+  float _dragThreshold = 10.0;
+  JsValue _useMouseWheelValue = true;
+  bool _useMouseWheel = true;
+  // A falsy sensitivity is kept as given (the wheel handler then reads `.x` off it, as upstream does).
+  Vec2? _mouseWheelSensitivity = new Vec2(1.0, 1.0);
+  JsValue _mouseWheelSensitivityBlank = null;
+  JsValue _horizontalScrollbarVisibilityValue = ScrollbarVisibility.VisibilityShowAlways.abi;
+  ScrollbarVisibility? _horizontalScrollbarVisibility = ScrollbarVisibility.VisibilityShowAlways;
+  JsValue _verticalScrollbarVisibilityValue = ScrollbarVisibility.VisibilityShowAlways.abi;
+  ScrollbarVisibility? _verticalScrollbarVisibility = ScrollbarVisibility.VisibilityShowAlways;
+
+  ScrollViewEntity? _viewportEntity = null;
+  ScrollViewEntity? _contentEntity = null;
+  ScrollViewEntity? _horizontalScrollbarEntity = null;
+  ScrollViewEntity? _verticalScrollbarEntity = null;
+
+  ScrollViewEventHandle? _evtElementAdd = null;
+  ScrollViewEventHandle? _evtElementRemove = null;
+  ScrollViewEventHandle? _evtViewportEntityElementAdd = null;
+  ScrollViewEventHandle? _evtViewportElementRemove = null;
+  ScrollViewEventHandle? _evtViewportResize = null;
+  ScrollViewEventHandle? _evtContentEntityElementAdd = null;
+  ScrollViewEventHandle? _evtContentElementRemove = null;
+  ScrollViewEventHandle? _evtContentResize = null;
+  ScrollViewEventHandle? _evtHorizontalScrollbarAdd = null;
+  EventHandle? _evtHorizontalScrollbarRemove = null;
+  EventHandle? _evtHorizontalScrollbarValue = null;
+  ScrollViewEventHandle? _evtVerticalScrollbarAdd = null;
+  EventHandle? _evtVerticalScrollbarRemove = null;
+  EventHandle? _evtVerticalScrollbarValue = null;
+
+  // Upstream's `_scrollbarUpdateFlags`: set while this view writes a scrollbar's value.
+  bool _updatingHorizontalScrollbar = false;
+  bool _updatingVerticalScrollbar = false;
+  // Upstream's `_prevContentSizes`: null until the first content sync.
+  bool _hasPrevContentWidth = false;
+  float _prevContentWidth = 0.0;
+  bool _hasPrevContentHeight = false;
+  float _prevContentHeight = 0.0;
+
+  Vec2 _scroll = new Vec2();
+  float _velocityX = 0.0;
+  float _velocityY = 0.0;
+  float _dragStartX = 0.0;
+  float _dragStartY = 0.0;
+  bool _hasPrevContentDragPosition = false;
+  float _prevContentDragX = 0.0;
+  float _prevContentDragY = 0.0;
+  bool _wasDragged = false;
+  bool _disabledContentInput = false;
+  ScrollViewEntity[] _disabledContentInputEntities = [];
+  bool _hasElementListeners = false;
+  ScrollViewDragHelper? _contentDragHelper = null;
+
+  init(JsValue system, JsValue entity) {
+    super(system, entity);
+    this._evtElementAdd = (entity as ScrollViewEntity).on("element:add", onElementComponentAdd, this as JsValue);
+    this._toggleElementListeners(true);
+  }
+
+  ScrollViewElement? _ownElement() {
+    return (this.entity as ScrollViewEntity).element;
+  }
+
+  void _toggleElementListeners(bool on) {
+    ScrollViewElement? element = this._ownElement();
+    if (element == null) return;
+    if (on && this._hasElementListeners) return;
+    JsValue self = this as JsValue;
+    if (on) {
+      element.on("resize", onSyncAll, self);
+      element.on("mousewheel", onMouseWheel, self);
+    } else {
+      element.off("resize", onSyncAll, self);
+      element.off("mousewheel", onMouseWheel, self);
+    }
+    this._hasElementListeners = on;
+  }
+
+  void _viewportEntitySubscribe(ScrollViewEntity viewport) {
+    this._evtViewportEntityElementAdd = viewport.on("element:add", onViewportElementGain, this as JsValue);
+    if (viewport.element != null) this._onViewportElementGain();
+  }
+
+  void _viewportEntityUnsubscribe() {
+    ScrollViewEventHandle? add = this._evtViewportEntityElementAdd;
+    if (add != null) add.off();
+    this._evtViewportEntityElementAdd = null;
+    ScrollViewEntity? viewport = this._viewportEntity;
+    if (viewport != null && viewport.element != null) this._viewportEntityElementUnsubscribe();
+  }
+
+  void _viewportEntityElementSubscribe(ScrollViewElement element) {
+    JsValue self = this as JsValue;
+    this._evtViewportElementRemove = element.once("beforeremove", onViewportElementLose, self);
+    this._evtViewportResize = element.on("resize", onSyncAll, self);
+  }
+
+  void _viewportEntityElementUnsubscribe() {
+    ScrollViewEventHandle? remove = this._evtViewportElementRemove;
+    if (remove != null) remove.off();
+    this._evtViewportElementRemove = null;
+    ScrollViewEventHandle? resize = this._evtViewportResize;
+    if (resize != null) resize.off();
+    this._evtViewportResize = null;
+  }
+
+  void _onViewportElementGain() {
+    ScrollViewEntity? viewport = this._viewportEntity;
+    if (viewport != null) {
+      ScrollViewElement? element = viewport.element;
+      if (element != null) this._viewportEntityElementSubscribe(element);
+    }
+    this._syncAll();
+  }
+
+  void _contentEntitySubscribe(ScrollViewEntity content) {
+    this._evtContentEntityElementAdd = content.on("element:add", onContentElementGain, this as JsValue);
+    if (content.element != null) this._onContentElementGain();
+  }
+
+  void _contentEntityUnsubscribe() {
+    ScrollViewEventHandle? add = this._evtContentEntityElementAdd;
+    if (add != null) add.off();
+    this._evtContentEntityElementAdd = null;
+    ScrollViewEntity? content = this._contentEntity;
+    if (content != null && content.element != null) this._onContentElementLose();
+  }
+
+  void _contentEntityElementSubscribe(ScrollViewElement element) {
+    JsValue self = this as JsValue;
+    this._evtContentElementRemove = element.once("beforeremove", onContentElementLose, self);
+    this._evtContentResize = element.on("resize", onSyncAll, self);
+  }
+
+  void _contentEntityElementUnsubscribe() {
+    ScrollViewEventHandle? remove = this._evtContentElementRemove;
+    if (remove != null) remove.off();
+    this._evtContentElementRemove = null;
+    ScrollViewEventHandle? resize = this._evtContentResize;
+    if (resize != null) resize.off();
+    this._evtContentResize = null;
+  }
+
+  void _onContentElementGain() {
+    ScrollViewEntity? content = this._contentEntity;
+    if (content == null) return;
+    ScrollViewElement? element = content.element;
+    if (element == null) return;
+    this._contentEntityElementSubscribe(element);
+    this._destroyDragHelper();
+
+    JsValue DragHelper = upstreamElementDragHelper();
+    ScrollViewDragHelper helper = new DragHelper(element) as ScrollViewDragHelper;
+    this._contentDragHelper = helper;
+    JsValue self = this as JsValue;
+    helper.on("drag:start", onContentDragStart, self);
+    helper.on("drag:end", onContentDragEnd, self);
+    helper.on("drag:move", onContentDragMove, self);
+
+    this._hasPrevContentWidth = false;
+    this._hasPrevContentHeight = false;
+
+    this._syncAll();
+  }
+
+  void _onContentElementLose() {
+    this._contentEntityElementUnsubscribe();
+    this._destroyDragHelper();
+  }
+
+  void _onContentDragMove(Vec3 position) {
+    if (this._contentEntity != null && this._enabled && this.entity.enabled.truthy()) {
+      this._wasDragged = true;
+      this._setScrollFromContentPosition(position);
+      this._setVelocityFromContentPositionDelta(position);
+
+      // if we haven't already, when scrolling starts disable input on all child elements
+      if (!this._disabledContentInput) {
+        // Disable input events on content after we've moved past a threshold value
+        float dx = position.x - this._dragStartX;
+        float dy = position.y - this._dragStartY;
+
+        if (dx.abs() > this._dragThreshold || dy.abs() > this._dragThreshold) {
+          this._disableContentInput();
+        }
+      }
+    }
+  }
+
+  ScrollViewEntity? _scrollbarEntity(Orientation orientation) {
+    return match (orientation) {
+      Orientation.Horizontal => this._horizontalScrollbarEntity,
+      Orientation.Vertical => this._verticalScrollbarEntity
+    };
+  }
+
+  void _scrollbarEntitySubscribe(Orientation orientation, ScrollViewEntity entity) {
+    JsValue self = this as JsValue;
+    if (orientation == Orientation.Horizontal) {
+      this._evtHorizontalScrollbarAdd = entity.on("scrollbar:add", onHorizontalScrollbarGain, self);
+    } else {
+      this._evtVerticalScrollbarAdd = entity.on("scrollbar:add", onVerticalScrollbarGain, self);
+    }
+    if (entity.scrollbar.truthy()) this._onScrollbarGain(orientation);
+  }
+
+  void _scrollbarEntityUnsubscribe(Orientation orientation, ScrollViewEntity entity) {
+    ScrollViewEventHandle? add = null;
+    if (orientation == Orientation.Horizontal) {
+      add = this._evtHorizontalScrollbarAdd;
+      this._evtHorizontalScrollbarAdd = null;
+    } else {
+      add = this._evtVerticalScrollbarAdd;
+      this._evtVerticalScrollbarAdd = null;
+    }
+    if (add != null) add.off();
+    if (entity.scrollbar.truthy()) this._onScrollbarLose(orientation);
+  }
+
+  void _onScrollbarGain(Orientation orientation) {
+    ScrollbarComponent? scrollbar = scrollbarOf(this._scrollbarEntity(orientation));
+    if (scrollbar == null) return;
+    JsValue self = this as JsValue;
+    if (orientation == Orientation.Horizontal) {
+      this._evtHorizontalScrollbarRemove = scrollbar.on("beforeremove", onHorizontalScrollbarLose, self);
+      this._evtHorizontalScrollbarValue = scrollbar.on("set:value", onSetHorizontalScrollbarValue, self);
+    } else {
+      this._evtVerticalScrollbarRemove = scrollbar.on("beforeremove", onVerticalScrollbarLose, self);
+      this._evtVerticalScrollbarValue = scrollbar.on("set:value", onSetVerticalScrollbarValue, self);
+    }
+
+    this._syncScrollbarEnabledState(orientation);
+    this._syncScrollbarPosition(orientation);
+  }
+
+  void _onScrollbarLose(Orientation orientation) {
+    EventHandle? remove = null;
+    EventHandle? value = null;
+    if (orientation == Orientation.Horizontal) {
+      remove = this._evtHorizontalScrollbarRemove;
+      this._evtHorizontalScrollbarRemove = null;
+      value = this._evtHorizontalScrollbarValue;
+      this._evtHorizontalScrollbarValue = null;
+    } else {
+      remove = this._evtVerticalScrollbarRemove;
+      this._evtVerticalScrollbarRemove = null;
+      value = this._evtVerticalScrollbarValue;
+      this._evtVerticalScrollbarValue = null;
+    }
+    if (remove != null) remove.off();
+    if (value != null) value.off();
+  }
+
+  // `hasX` / `hasY` false is upstream's `null` (leave that axis alone).
+  void _onSetScroll(float x, bool hasX, float y, bool hasY, bool resetVelocity) {
+    if (resetVelocity) {
+      this._velocityX = 0.0;
+      this._velocityY = 0.0;
+    }
+
+    bool xChanged = this._updateAxis(x, hasX, Orientation.Horizontal);
+    bool yChanged = this._updateAxis(y, hasY, Orientation.Vertical);
+
+    if (xChanged || yChanged) {
+      emit(this, "set:scroll", this._scroll as JsValue);
+    }
+  }
+
+  float _scrollOf(Orientation orientation) {
+    if (orientation == Orientation.Horizontal) return this._scroll.x;
+    return this._scroll.y;
+  }
+
+  void _setScrollOf(Orientation orientation, float value) {
+    if (orientation == Orientation.Horizontal) this._scroll.x = value;
+    else this._scroll.y = value;
+  }
+
+  bool _updateAxis(float scrollValue, bool hasValue, Orientation orientation) {
+    bool hasChanged = hasValue && (scrollValue - this._scrollOf(orientation)).abs() > 1e-5;
+
+    // always update if dragging because drag helper directly updates the entity position
+    // always update if scrollValue === 0 because it will be clamped to 0
+    // if viewport is larger than content and position could be moved by drag helper but
+    // hasChanged will never be true
+    if (hasChanged || this._isDragging() || (hasValue && scrollValue == 0.0)) {
+      if (hasValue) {
+        this._setScrollOf(orientation, this._determineNewScrollValue(scrollValue, orientation));
+      } else {
+        this._determineNullScrollValue(orientation);
+      }
+      this._syncContentPosition(orientation);
+      this._syncScrollbarPosition(orientation);
+    }
+
+    return hasChanged;
+  }
+
+  float _determineNewScrollValue(float scrollValue, Orientation orientation) {
+    // If scrolling is disabled for the selected orientation, force the
+    // scroll position to remain at the current value
+    if (!this._getScrollingEnabled(orientation)) return this._scrollOf(orientation);
+
+    ScrollMode? mode = this._scrollMode;
+    if (mode == null) {
+      this._warnScrollMode();
+      return scrollValue;
+    }
+    return match (mode) {
+      ScrollMode.ModeClamp => clamp(scrollValue, 0.0, this._getMaxScrollValue(orientation)),
+      ScrollMode.ModeBounce => this._bounceScrollValue(scrollValue, orientation),
+      ScrollMode.ModeInfinite => scrollValue
+    };
+  }
+
+  float _bounceScrollValue(float scrollValue, Orientation orientation) {
+    this._setVelocityFromOvershoot(scrollValue, orientation);
+    return scrollValue;
+  }
+
+  // Upstream's `_determineNewScrollValue(null, ...)` while dragging: clamping gives 0, the other modes store the
+  // null itself (an overshoot of null is 0, so bouncing sets no velocity).
+  void _determineNullScrollValue(Orientation orientation) {
+    if (!this._getScrollingEnabled(orientation)) return;
+    ScrollMode? mode = this._scrollMode;
+    if (mode == ScrollMode.ModeClamp) {
+      this._setScrollOf(orientation, 0.0);
+      return;
+    }
+    if (mode == null) this._warnScrollMode();
+    JsValue scroll = this._scroll as JsValue;
+    if (orientation == Orientation.Horizontal) scroll.x = null;
+    else scroll.y = null;
+  }
+
+  void _warnScrollMode() {
+    console.warn(`Unhandled scroll mode:${this._scrollModeValue}`);
+  }
+
+  void _syncAll() {
+    this._syncContentPosition(Orientation.Horizontal);
+    this._syncContentPosition(Orientation.Vertical);
+    this._syncScrollbarPosition(Orientation.Horizontal);
+    this._syncScrollbarPosition(Orientation.Vertical);
+    this._syncScrollbarEnabledState(Orientation.Horizontal);
+    this._syncScrollbarEnabledState(Orientation.Vertical);
+  }
+
+  void _syncContentPosition(Orientation orientation) {
+    ScrollViewEntity? content = this._contentEntity;
+    if (content == null) return;
+
+    bool horizontal = orientation == Orientation.Horizontal;
+    bool hasPrev = if (horizontal) { this._hasPrevContentWidth } else { this._hasPrevContentHeight };
+    float prevContentSize = if (horizontal) { this._prevContentWidth } else { this._prevContentHeight };
+    float currContentSize = this._getContentSize(orientation);
+
+    // If the content size has changed, adjust the scroll value so that the content will
+    // stay in the same place from the user's perspective.
+    if (hasPrev && (prevContentSize - currContentSize).abs() > 1e-4) {
+      float prevMaxOffset = this._getMaxOffsetFor(orientation, prevContentSize);
+      float currMaxOffset = this._getMaxOffsetFor(orientation, currContentSize);
+      if (currMaxOffset == 0.0) {
+        this._setScrollOf(orientation, 1.0);
+      } else {
+        this._setScrollOf(orientation, clamp((this._scrollOf(orientation) * prevMaxOffset) / currMaxOffset, 0.0, 1.0));
+      }
+    }
+
+    float offset = this._scrollOf(orientation) * this._getMaxOffset(orientation);
+    Vec3 contentPosition = content.getLocalPosition();
+    if (horizontal) contentPosition.x = offset * 1.0;
+    else contentPosition.y = offset * -1.0;
+
+    content.setLocalPosition(contentPosition);
+
+    if (horizontal) {
+      this._hasPrevContentWidth = true;
+      this._prevContentWidth = currContentSize;
+    } else {
+      this._hasPrevContentHeight = true;
+      this._prevContentHeight = currContentSize;
+    }
+  }
+
+  void _syncScrollbarPosition(Orientation orientation) {
+    ScrollbarComponent? scrollbar = scrollbarOf(this._scrollbarEntity(orientation));
+    if (scrollbar == null) return;
+
+    // Setting the value of the scrollbar will fire a 'set:value' event, which in turn
+    // will call the onSetHorizontalScrollbarValue/onSetVerticalScrollbarValue handlers
+    // and cause a cycle. To avoid this we keep track of the fact that we're in the process
+    // of updating the scrollbar value.
+    if (orientation == Orientation.Horizontal) this._updatingHorizontalScrollbar = true;
+    else this._updatingVerticalScrollbar = true;
+    setScrollbarValue(scrollbar, this._scrollOf(orientation));
+    setScrollbarHandleSize(scrollbar, this._getScrollbarHandleSize(orientation));
+    if (orientation == Orientation.Horizontal) this._updatingHorizontalScrollbar = false;
+    else this._updatingVerticalScrollbar = false;
+  }
+
+  // Toggles the scrollbar entities themselves to be enabled/disabled based
+  // on whether the user has enabled horizontal/vertical scrolling on the
+  // scroll view.
+  void _syncScrollbarEnabledState(Orientation orientation) {
+    ScrollViewEntity? entity = this._scrollbarEntity(orientation);
+    if (entity == null) return;
+
+    // `horizontal` / `vertical` as set: upstream writes the value itself to `entity.enabled`.
+    JsValue isScrollingEnabled = this._scrollingEnabledValue(orientation);
+    ScrollbarVisibility? requestedVisibility = if (orientation == Orientation.Horizontal) {
+      this._horizontalScrollbarVisibility
+    } else {
+      this._verticalScrollbarVisibility
+    };
+
+    if (requestedVisibility == ScrollbarVisibility.VisibilityShowAlways) {
+      entity.enabled = isScrollingEnabled;
+    } else if (requestedVisibility == ScrollbarVisibility.VisibilityShowWhenRequired) {
+      if (this._getScrollingEnabled(orientation)) {
+        entity.enabled = this._contentIsLargerThanViewport(orientation);
+      } else {
+        entity.enabled = isScrollingEnabled;
+      }
+    } else {
+      JsValue visibility = if (orientation == Orientation.Horizontal) {
+        this._horizontalScrollbarVisibilityValue
+      } else {
+        this._verticalScrollbarVisibilityValue
+      };
+      console.warn(`Unhandled scrollbar visibility:${visibility}`);
+      entity.enabled = isScrollingEnabled;
+    }
+  }
+
+  bool _contentIsLargerThanViewport(Orientation orientation) {
+    return this._getContentSize(orientation) > this._getViewportSize(orientation);
+  }
+
+  float _getMaxOffset(Orientation orientation) {
+    return this._getMaxOffsetFor(orientation, this._getContentSize(orientation));
+  }
+
+  float _getMaxOffsetFor(Orientation orientation, float contentSize) {
+    float viewportSize = this._getViewportSize(orientation);
+
+    if (contentSize < viewportSize) {
+      return -this._getViewportSize(orientation);
+    }
+
+    return viewportSize - contentSize;
+  }
+
+  float _getMaxScrollValue(Orientation orientation) {
+    if (this._contentIsLargerThanViewport(orientation)) return 1.0;
+    return 0.0;
+  }
+
+  float _getScrollbarHandleSize(Orientation orientation) {
+    float viewportSize = this._getViewportSize(orientation);
+    float contentSize = this._getContentSize(orientation);
+
+    if (contentSize.abs() < 0.001) return 1.0;
+
+    float handleSize = (viewportSize / contentSize).min(1.0);
+    float overshoot = this._toOvershoot(this._scrollOf(orientation), orientation);
+
+    if (overshoot == 0.0) return handleSize;
+
+    // Scale the handle down when the content has been dragged past the bounds
+    return handleSize / (1.0 + overshoot.abs());
+  }
+
+  float _getViewportSize(Orientation orientation) {
+    return sizeOf(orientation, this._viewportEntity);
+  }
+
+  float _getContentSize(Orientation orientation) {
+    return sizeOf(orientation, this._contentEntity);
+  }
+
+  bool _getScrollingEnabled(Orientation orientation) {
+    if (orientation == Orientation.Horizontal) return this._horizontalOn;
+    return this._verticalOn;
+  }
+
+  JsValue _scrollingEnabledValue(Orientation orientation) {
+    if (orientation == Orientation.Horizontal) return this._horizontal;
+    return this._vertical;
+  }
+
+  // Upstream never clears the helper: a destroyed one still answers `isDragging` and takes `enabled`.
+  void _destroyDragHelper() {
+    ScrollViewDragHelper? helper = this._contentDragHelper;
+    if (helper != null) helper.destroy();
+  }
+
+  void onUpdate() {
+    if (this._contentEntity != null) {
+      this._updateVelocity(this._contentEntity as JsValue as ScrollViewEntity);
+      this._syncScrollbarEnabledState(Orientation.Horizontal);
+      this._syncScrollbarEnabledState(Orientation.Vertical);
+    }
+  }
+
+  void _updateVelocity(ScrollViewEntity content) {
+    if (!this._isDragging()) {
+      if (this._scrollMode == ScrollMode.ModeBounce) {
+        if (this._hasOvershoot(Orientation.Horizontal)) {
+          this._setVelocityFromOvershoot(this._scroll.x, Orientation.Horizontal);
+        }
+
+        if (this._hasOvershoot(Orientation.Vertical)) {
+          this._setVelocityFromOvershoot(this._scroll.y, Orientation.Vertical);
+        }
+      }
+
+      if (this._velocityX.abs() > 1e-4 || this._velocityY.abs() > 1e-4) {
+        Vec3 position = content.getLocalPosition();
+        position.x += this._velocityX;
+        position.y += this._velocityY;
+        content.setLocalPosition(position);
+
+        this._setScrollFromContentPosition(position);
+      }
+
+      this._velocityX *= 1.0 - this._friction;
+      this._velocityY *= 1.0 - this._friction;
+    }
+  }
+
+  bool _hasOvershoot(Orientation orientation) {
+    return this._toOvershoot(this._scrollOf(orientation), orientation).abs() > 0.001;
+  }
+
+  float _toOvershoot(float scrollValue, Orientation orientation) {
+    float maxScrollValue = this._getMaxScrollValue(orientation);
+
+    if (scrollValue < 0.0) {
+      return scrollValue;
+    } else if (scrollValue > maxScrollValue) {
+      return scrollValue - maxScrollValue;
+    }
+
+    return 0.0;
+  }
+
+  void _setVelocityFromOvershoot(float scrollValue, Orientation orientation) {
+    float overshootValue = this._toOvershoot(scrollValue, orientation);
+    float overshootPixels = overshootValue * this._getMaxOffset(orientation) * signOf(orientation);
+
+    if (overshootPixels.abs() > 0.0) {
+      // 50 here is just a magic number – it seems to give us a range of useful
+      // range of bounceAmount values, so that 0.1 is similar to the iOS bounce
+      // feel, 1.0 is much slower, etc. The + 1 means that when bounceAmount is
+      // 0, the content will just snap back immediately instead of moving gradually.
+      float velocity = -overshootPixels / (this._bounceAmount * 50.0 + 1.0);
+      if (orientation == Orientation.Horizontal) this._velocityX = velocity;
+      else this._velocityY = velocity;
+    }
+  }
+
+  void _setVelocityFromContentPositionDelta(Vec3 position) {
+    if (this._hasPrevContentDragPosition) {
+      this._velocityX = position.x - this._prevContentDragX;
+      this._velocityY = position.y - this._prevContentDragY;
+    } else {
+      this._velocityX = 0.0;
+      this._velocityY = 0.0;
+      this._hasPrevContentDragPosition = true;
+    }
+    this._prevContentDragX = position.x;
+    this._prevContentDragY = position.y;
+  }
+
+  // Upstream's _contentPositionToScrollValue and, while dragging, _applyScrollValueTension (a nice tension effect
+  // when dragging past the extents of the viewport), on locals instead of the shared scratch Vec2.
+  void _setScrollFromContentPosition(Vec3 position) {
+    float maxOffsetH = this._getMaxOffset(Orientation.Horizontal);
+    float maxOffsetV = this._getMaxOffset(Orientation.Vertical);
+
+    float x = 0.0;
+    if (maxOffsetH != 0.0) x = position.x / maxOffsetH;
+    float y = 0.0;
+    if (maxOffsetV != 0.0) y = position.y / -maxOffsetV;
+
+    if (this._isDragging()) {
+      // factor = 1: `factor * v` is `v` and `-factor * v` is `-v`, bit for bit
+      float max = this._getMaxScrollValue(Orientation.Horizontal);
+      float overshoot = this._toOvershoot(x, Orientation.Horizontal);
+      if (overshoot > 0.0) {
+        x = max + log10(1.0 + overshoot);
+      } else if (overshoot < 0.0) {
+        x = -log10(1.0 - overshoot);
+      }
+
+      max = this._getMaxScrollValue(Orientation.Vertical);
+      overshoot = this._toOvershoot(y, Orientation.Vertical);
+      if (overshoot > 0.0) {
+        y = max + log10(1.0 + overshoot);
+      } else if (overshoot < 0.0) {
+        y = -log10(1.0 - overshoot);
+      }
+    }
+
+    this._onSetScroll(x, true, y, true, false);
+  }
+
+  bool _isDragging() {
+    ScrollViewDragHelper? helper = this._contentDragHelper;
+    return helper != null && helper.isDragging;
+  }
+
+  void _setScrollbarComponentsEnabled(bool enabled) {
+    ScrollbarComponent? horizontal = scrollbarOf(this._horizontalScrollbarEntity);
+    if (horizontal != null) (horizontal as JsValue).enabled = enabled;
+    ScrollbarComponent? vertical = scrollbarOf(this._verticalScrollbarEntity);
+    if (vertical != null) (vertical as JsValue).enabled = enabled;
+  }
+
+  void _setContentDraggingEnabled(bool enabled) {
+    ScrollViewDragHelper? helper = this._contentDragHelper;
+    if (helper != null) helper.enabled = enabled;
+  }
+
+  void _onMouseWheel(JsValue event) {
+    if (!this._useMouseWheel) return;
+    ScrollViewEntity? content = this._contentEntity;
+    if (content == null) return;
+    ScrollViewElement? element = content.element;
+    if (element == null) return;
+
+    JsValue wheelEvent = event.event;
+
+    // wheelEvent's delta variables are screen space, so they need to be normalized first
+    Vec2? sensitivity = this._mouseWheelSensitivity;
+    float normalizedDeltaX = ((wheelEvent.deltaX as float) / element.calculatedWidth) * sensitivityX(sensitivity, this._mouseWheelSensitivityBlank);
+    float normalizedDeltaY = ((wheelEvent.deltaY as float) / element.calculatedHeight) * sensitivityY(sensitivity, this._mouseWheelSensitivityBlank);
+
+    // update scroll positions, clamping to [0, maxScrollValue] to always prevent over-shooting
+    float scrollX = clamp(this._scroll.x + normalizedDeltaX, 0.0, this._getMaxScrollValue(Orientation.Horizontal));
+    float scrollY = clamp(this._scroll.y + normalizedDeltaY, 0.0, this._getMaxScrollValue(Orientation.Vertical));
+
+    this._onSetScroll(scrollX, true, scrollY, true, true);
+  }
+
+  // re-enable useInput flag on any descendant that was disabled
+  void _enableContentInput() {
+    ScrollViewEntity[] entities = this._disabledContentInputEntities;
+    while (entities.length > 0) {
+      ScrollViewEntity? e = entities.pop();
+      if (e != null) {
+        ScrollViewElement? element = e.element;
+        if (element != null) element.useInput = true;
+      }
+    }
+
+    this._disabledContentInput = false;
+  }
+
+  // disable useInput flag on all descendants of this contentEntity
+  void _disableContentInput() {
+    ScrollViewEntity? content = this._contentEntity;
+    if (content != null) {
+      // disable input recursively for all children of the content entity
+      ScrollViewEntity[] children = content.children;
+      int l = children.length;
+      for (int i = 0; i < l; i++) this._disableInput(children[i]);
+    }
+
+    this._disabledContentInput = true;
+  }
+
+  void _disableInput(ScrollViewEntity e) {
+    ScrollViewElement? element = e.element;
+    if (element != null && element.useInput.truthy()) {
+      this._disabledContentInputEntities.push(e);
+      element.useInput = false;
+    }
+
+    ScrollViewEntity[] children = e.children;
+    int l = children.length;
+    for (int i = 0; i < l; i++) this._disableInput(children[i]);
+  }
+
+  override void onEnable() {
+    this._setScrollbarComponentsEnabled(true);
+    this._setContentDraggingEnabled(true);
+
+    this._syncAll();
+  }
+
+  override void onDisable() {
+    this._setScrollbarComponentsEnabled(false);
+    this._setContentDraggingEnabled(false);
+  }
+
+  void onBeforeRemove() {
+    ScrollViewEventHandle? add = this._evtElementAdd;
+    if (add != null) add.off();
+    this._evtElementAdd = null;
+
+    // `_evtElementRemove` is a `once('beforeremove', ...)` handle registered on the entity's element. If the
+    // scrollview is removed while the element survives, the once handler would dangle on the element and keep
+    // this component referenced.
+    ScrollViewEventHandle? remove = this._evtElementRemove;
+    if (remove != null) remove.off();
+    this._evtElementRemove = null;
+
+    // Clearing each entity ref goes through the setter's unsubscribe, so every listener registered on the
+    // referenced entities is torn down here.
+    setViewportEntity(this, null);
+    setContentEntity(this, null);
+    setScrollbarEntity(this, Orientation.Horizontal, null);
+    setScrollbarEntity(this, Orientation.Vertical, null);
+
+    this._toggleElementListeners(false);
+    this._destroyDragHelper();
+  }
+
+  void resolveDuplicatedEntityReferenceProperties(ScrollViewComponent oldScrollView, JsValue duplicatedIdsMap) {
+    ScrollViewEntity? viewport = oldScrollView._viewportEntity;
+    if (viewport != null) setViewportEntity(this, duplicatedIdsMap[viewport.guid]);
+    ScrollViewEntity? content = oldScrollView._contentEntity;
+    if (content != null) setContentEntity(this, duplicatedIdsMap[content.guid]);
+    ScrollViewEntity? horizontal = oldScrollView._horizontalScrollbarEntity;
+    if (horizontal != null) setScrollbarEntity(this, Orientation.Horizontal, duplicatedIdsMap[horizontal.guid]);
+    ScrollViewEntity? vertical = oldScrollView._verticalScrollbarEntity;
+    if (vertical != null) setScrollbarEntity(this, Orientation.Vertical, duplicatedIdsMap[vertical.guid]);
+  }
+}
+export constructor ScrollViewComponent;
+
+float signOf(Orientation orientation) {
+  if (orientation == Orientation.Horizontal) return 1.0;
+  return -1.0;
+}
+
+float sizeOf(Orientation orientation, ScrollViewEntity? entity) {
+  if (entity == null) return 0.0;
+  ScrollViewElement? element = entity.element;
+  if (element == null) return 0.0;
+  if (orientation == Orientation.Horizontal) return element.calculatedWidth;
+  return element.calculatedHeight;
+}
+
+// `mouseWheelSensitivity.x` / `.y`; a falsy sensitivity is read as upstream does (null throws its TypeError).
+float sensitivityX(Vec2? sensitivity, JsValue blank) {
+  if (sensitivity != null) return sensitivity.x;
+  return blank.x as float;
+}
+
+float sensitivityY(Vec2? sensitivity, JsValue blank) {
+  if (sensitivity != null) return sensitivity.y;
+  return blank.y as float;
+}
+
+// An entity reference as upstream's setters resolve it: an Entity, a guid looked up in the app, else null.
+ScrollViewEntity? resolveEntity(ScrollViewComponent scrollView, JsValue arg) {
+  JsValue GraphNode = upstreamGraphNode();
+  if (arg instanceof GraphNode) return arg as ScrollViewEntity;
+  if (typeof arg === "string") {
+    JsValue found = scrollView.system.app.getEntityFromIndex(arg);
+    if (found.truthy()) return found as ScrollViewEntity;
+  }
+  return null;
+}
+
+// Upstream's early returns: the same entity, or the guid of the current one.
+bool sameEntity(ScrollViewEntity? current, JsValue arg) {
+  if (current == null) return arg === null;
+  if ((current as JsValue) === arg) return true;
+  return typeof arg === "string" && current.guid === arg;
+}
+
+export void setViewportEntity(ScrollViewComponent scrollView, JsValue arg) {
+  if (sameEntity(scrollView._viewportEntity, arg)) return;
+  if (scrollView._viewportEntity != null) scrollView._viewportEntityUnsubscribe();
+  ScrollViewEntity? entity = resolveEntity(scrollView, arg);
+  scrollView._viewportEntity = entity;
+  if (entity != null) scrollView._viewportEntitySubscribe(entity);
+}
+
+export void setContentEntity(ScrollViewComponent scrollView, JsValue arg) {
+  if (sameEntity(scrollView._contentEntity, arg)) return;
+  if (scrollView._contentEntity != null) scrollView._contentEntityUnsubscribe();
+  ScrollViewEntity? entity = resolveEntity(scrollView, arg);
+  scrollView._contentEntity = entity;
+  if (entity != null) scrollView._contentEntitySubscribe(entity);
+}
+
+export void setScrollbarEntity(ScrollViewComponent scrollView, Orientation orientation, JsValue arg) {
+  ScrollViewEntity? current = scrollView._scrollbarEntity(orientation);
+  if (sameEntity(current, arg)) return;
+  if (current != null) scrollView._scrollbarEntityUnsubscribe(orientation, current);
+  ScrollViewEntity? entity = resolveEntity(scrollView, arg);
+  if (orientation == Orientation.Horizontal) scrollView._horizontalScrollbarEntity = entity;
+  else scrollView._verticalScrollbarEntity = entity;
+  if (entity != null) scrollView._scrollbarEntitySubscribe(orientation, entity);
+}
+
+export JsValue entityValue(ScrollViewEntity? entity) {
+  if (entity != null) return entity as JsValue;
+  return null;
+}
+
+export void setHorizontal(ScrollViewComponent scrollView, JsValue arg) {
+  if (scrollView._horizontal === arg) return;
+  scrollView._horizontal = arg;
+  scrollView._horizontalOn = arg.truthy();
+  scrollView._syncScrollbarEnabledState(Orientation.Horizontal);
+}
+
+export void setVertical(ScrollViewComponent scrollView, JsValue arg) {
+  if (scrollView._vertical === arg) return;
+  scrollView._vertical = arg;
+  scrollView._verticalOn = arg.truthy();
+  scrollView._syncScrollbarEnabledState(Orientation.Vertical);
+}
+
+export void setScrollMode(ScrollViewComponent scrollView, JsValue arg) {
+  scrollView._scrollModeValue = arg;
+  scrollView._scrollMode = scrollModeOf(arg);
+}
+
+export void setBounceAmount(ScrollViewComponent scrollView, JsValue arg) {
+  scrollView._bounceAmountValue = arg;
+  scrollView._bounceAmount = float(arg);
+}
+
+export void setFriction(ScrollViewComponent scrollView, JsValue arg) {
+  scrollView._frictionValue = arg;
+  scrollView._friction = float(arg);
+}
+
+export void setUseMouseWheel(ScrollViewComponent scrollView, JsValue arg) {
+  scrollView._useMouseWheelValue = arg;
+  scrollView._useMouseWheel = arg.truthy();
+}
+
+// As the old schema `vec2` conversion: falsy values pass through untouched, a Vec2 is cloned (so callers can pass
+// shared singletons like Vec2.ONE), anything else is read as `[x, y]` (arrays and typed arrays from JSON scenes).
+export void setMouseWheelSensitivity(ScrollViewComponent scrollView, JsValue arg) {
+  scrollView._mouseWheelSensitivityBlank = null;
+  if (!arg.truthy()) {
+    scrollView._mouseWheelSensitivity = null;
+    scrollView._mouseWheelSensitivityBlank = arg;
+  } else if (arg instanceof Vec2) {
+    scrollView._mouseWheelSensitivity = (arg as Vec2).clone() as Vec2;
+  } else {
+    scrollView._mouseWheelSensitivity = new Vec2(arg[0], arg[1] as float);
+  }
+}
+
+export JsValue getMouseWheelSensitivity(ScrollViewComponent scrollView) {
+  Vec2? sensitivity = scrollView._mouseWheelSensitivity;
+  if (sensitivity != null) return sensitivity as JsValue;
+  return scrollView._mouseWheelSensitivityBlank;
+}
+
+export void setHorizontalScrollbarVisibility(ScrollViewComponent scrollView, JsValue arg) {
+  scrollView._horizontalScrollbarVisibilityValue = arg;
+  scrollView._horizontalScrollbarVisibility = visibilityOf(arg);
+}
+
+export void setVerticalScrollbarVisibility(ScrollViewComponent scrollView, JsValue arg) {
+  scrollView._verticalScrollbarVisibilityValue = arg;
+  scrollView._verticalScrollbarVisibility = visibilityOf(arg);
+}
+
+// The public `scroll` setter: upstream's `_onSetScroll(value.x, value.y)`, where a null component leaves its axis.
+export void setScroll(ScrollViewComponent scrollView, JsValue value) {
+  JsValue x = value.x;
+  JsValue y = value.y;
+  scrollView._onSetScroll(x as float, x !== null, y as float, y !== null, true);
+}
+
+JsValue scrollViewCtor = ScrollViewComponent as JsValue;
+scrollViewCtor.EVENT_SETSCROLL = "set:scroll";
+
+JsValue scrollViewProto = scrollViewCtor.prototype;
+defAccessor(scrollViewProto, "horizontal",
+  (this ScrollViewComponent self) => self._horizontal,
+  (this ScrollViewComponent self, JsValue value) => { setHorizontal(self, value); });
+defAccessor(scrollViewProto, "vertical",
+  (this ScrollViewComponent self) => self._vertical,
+  (this ScrollViewComponent self, JsValue value) => { setVertical(self, value); });
+defAccessor(scrollViewProto, "scrollMode",
+  (this ScrollViewComponent self) => self._scrollModeValue,
+  (this ScrollViewComponent self, JsValue value) => { setScrollMode(self, value); });
+defAccessor(scrollViewProto, "bounceAmount",
+  (this ScrollViewComponent self) => self._bounceAmountValue,
+  (this ScrollViewComponent self, JsValue value) => { setBounceAmount(self, value); });
+defAccessor(scrollViewProto, "friction",
+  (this ScrollViewComponent self) => self._frictionValue,
+  (this ScrollViewComponent self, JsValue value) => { setFriction(self, value); });
+defAccessor(scrollViewProto, "dragThreshold",
+  (this ScrollViewComponent self) => self._dragThreshold,
+  (this ScrollViewComponent self, float value) => { self._dragThreshold = value; });
+defAccessor(scrollViewProto, "useMouseWheel",
+  (this ScrollViewComponent self) => self._useMouseWheelValue,
+  (this ScrollViewComponent self, JsValue value) => { setUseMouseWheel(self, value); });
+defAccessor(scrollViewProto, "mouseWheelSensitivity",
+  (this ScrollViewComponent self) => getMouseWheelSensitivity(self),
+  (this ScrollViewComponent self, JsValue value) => { setMouseWheelSensitivity(self, value); });
+defAccessor(scrollViewProto, "horizontalScrollbarVisibility",
+  (this ScrollViewComponent self) => self._horizontalScrollbarVisibilityValue,
+  (this ScrollViewComponent self, JsValue value) => { setHorizontalScrollbarVisibility(self, value); });
+defAccessor(scrollViewProto, "verticalScrollbarVisibility",
+  (this ScrollViewComponent self) => self._verticalScrollbarVisibilityValue,
+  (this ScrollViewComponent self, JsValue value) => { setVerticalScrollbarVisibility(self, value); });
+defAccessor(scrollViewProto, "viewportEntity",
+  (this ScrollViewComponent self) => entityValue(self._viewportEntity),
+  (this ScrollViewComponent self, JsValue value) => { setViewportEntity(self, value); });
+defAccessor(scrollViewProto, "contentEntity",
+  (this ScrollViewComponent self) => entityValue(self._contentEntity),
+  (this ScrollViewComponent self, JsValue value) => { setContentEntity(self, value); });
+defAccessor(scrollViewProto, "horizontalScrollbarEntity",
+  (this ScrollViewComponent self) => entityValue(self._horizontalScrollbarEntity),
+  (this ScrollViewComponent self, JsValue value) => { setScrollbarEntity(self, Orientation.Horizontal, value); });
+defAccessor(scrollViewProto, "verticalScrollbarEntity",
+  (this ScrollViewComponent self) => entityValue(self._verticalScrollbarEntity),
+  (this ScrollViewComponent self, JsValue value) => { setScrollbarEntity(self, Orientation.Vertical, value); });
+defAccessor(scrollViewProto, "scroll",
+  (this ScrollViewComponent self) => self._scroll,
+  (this ScrollViewComponent self, JsValue value) => { setScroll(self, value); });

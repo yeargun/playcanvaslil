@@ -1,0 +1,244 @@
+// Port of src/scene/morph-instance.js (playcanvas v2.24.3).
+// An instance of a Morph: the weight of every target, and the render targets the active targets are blended
+// into on the GPU. The upstream renderer reads `_dirty`, `morph`, `texturePositions`, `textureNormals`,
+// `_textureParams` and calls `update`/`prepareRendering`; those keep upstream's names.
+import { debugAssert, debugErrorOnce } from "../core/debug.lil";
+import { Vec3 } from "../core/math/vec3.lil";
+import { BoundingBox } from "../core/shape/bounding-box.lil";
+import { SEMANTIC_POSITION } from "../constants/graphics.lil";
+import { Morph, morphAabb } from "./morph.lil";
+import { MorphTarget } from "./morph-target.lil";
+import { RenderPassShaderQuad, ShaderUtils } from "./upstream.lil";
+import { BlendState } from "../graphics/blend-state.lil";
+import { popGpuMarker, pushGpuMarker } from "../graphics/debug-graphics.lil";
+import { RenderTarget } from "../graphics/render-target.lil";
+
+const float WEIGHT_EPSILON = 0.00001;
+
+export class MorphInstance {
+  // the pass blending the targets into the render targets, created when first needed
+  JsValue _morphPass = null;
+  // the instanced morph (null once destroyed)
+  Morph? morph;
+  JsValue device;
+  // the shader blending up to every target of the morph
+  JsValue shader;
+  // the weight of every target (doubles, as upstream's array)
+  Float64Array _weights;
+  Map<string, int> _weightMap = new Map<string, int>();
+  bool _dirty = true;
+  // the weights and target indices of the active targets, as the shader reads them
+  Float32Array _shaderMorphWeights;
+  Uint32Array _shaderMorphIndex;
+  JsValue texturePositions = undefined;
+  JsValue textureNormals = undefined;
+  JsValue rtPositions = undefined;
+  JsValue rtNormals = undefined;
+  Float32Array _textureParams = new Float32Array(2);
+  // position bounds expanded 2x on each side for the worst expected range (the integer texture fallback),
+  // and the -1..1 range of normals
+  Float32Array _aabbSize = new Float32Array(3);
+  Float32Array _aabbMin = new Float32Array(3);
+  Float32Array _aabbNrmSize = new Float32Array(3);
+  Float32Array _aabbNrmMin = new Float32Array(3);
+  JsValue aabbSizeId = null;
+  JsValue aabbMinId = null;
+  JsValue morphTextureId = null;
+  JsValue morphFactor = null;
+  JsValue morphIndex = null;
+  JsValue countId = null;
+  // whether the render targets hold only zeros, so nothing is rendered while every weight is zero
+  bool zeroTextures = false;
+
+  init(Morph morph) {
+    this.morph = morph;
+    morph.incRefCount();
+    JsValue device = morph.device;
+    this.device = device;
+
+    MorphTarget[] targets = morph._targets;
+    int maxNumTargets = targets.length;
+    this.shader = createMorphShader(device, maxNumTargets, morph.intRenderFormat);
+
+    Float64Array weights = new Float64Array(maxNumTargets);
+    this._weights = weights;
+    this._shaderMorphWeights = new Float32Array(maxNumTargets);
+    this._shaderMorphIndex = new Uint32Array(maxNumTargets);
+    for (int v = 0; v < maxNumTargets; v++) {
+      MorphTarget target = targets[v];
+      if (target._name.truthy()) this._weightMap.set(target._name as string, v);
+      weights[v] = target._defaultWeight;
+    }
+
+    // render targets in the morph's renderable RGBA format
+    if (morph._morphPositions) {
+      JsValue texture = morph._createTexture("MorphRTPos", morph._renderTextureFormat);
+      this.texturePositions = texture;
+      this.rtPositions = new RenderTarget(object { colorBuffer: texture, depth: false }) as JsValue;
+    }
+    if (morph._morphNormals) {
+      JsValue texture = morph._createTexture("MorphRTNrm", morph._renderTextureFormat);
+      this.textureNormals = texture;
+      this.rtNormals = new RenderTarget(object { colorBuffer: texture, depth: false }) as JsValue;
+    }
+
+    this._textureParams[0] = float(morph.morphTextureWidth);
+    this._textureParams[1] = float(morph.morphTextureHeight);
+
+    BoundingBox aabb = morphAabb(morph);
+    Vec3 halfSize = aabb.halfExtents;
+    this._aabbSize[0] = halfSize.x * 4.0;
+    this._aabbSize[1] = halfSize.y * 4.0;
+    this._aabbSize[2] = halfSize.z * 4.0;
+    Vec3 min = aabb.getMin();
+    this._aabbMin[0] = min.x * 2.0;
+    this._aabbMin[1] = min.y * 2.0;
+    this._aabbMin[2] = min.z * 2.0;
+    this._aabbNrmSize.fill(2.0);
+    this._aabbNrmMin.fill(-1.0);
+
+    JsValue scope = device.scope;
+    this.aabbSizeId = scope.resolve("aabbSize");
+    this.aabbMinId = scope.resolve("aabbMin");
+    this.morphTextureId = scope.resolve("morphTexture");
+    this.morphFactor = scope.resolve("morphFactor[0]");
+    this.morphIndex = scope.resolve("morphIndex[0]");
+    this.countId = scope.resolve("count");
+  }
+
+  // Frees the video memory; the shader stays in the program cache.
+  void destroy() {
+    this.shader = null;
+    if (this._morphPass != null) this._morphPass.destroy();
+    this._morphPass = null;
+
+    Morph? morph = this.morph;
+    if (morph != null) {
+      this.morph = null;
+      morph.decRefCount();
+      if (morph._refCount < 1) morph.destroy();
+    }
+
+    if (this.rtPositions != null) this.rtPositions.destroy();
+    this.rtPositions = null;
+    if (this.texturePositions != null) this.texturePositions.destroy();
+    this.texturePositions = null;
+    if (this.rtNormals != null) this.rtNormals.destroy();
+    this.rtNormals = null;
+    if (this.textureNormals != null) this.textureNormals.destroy();
+    this.textureNormals = null;
+  }
+
+  // A new instance of the same morph, with default weights.
+  MorphInstance clone() {
+    return new MorphInstance(this.morph as JsValue as Morph);
+  }
+
+  // The weight index of a target name or index; -1 (after an error) for an unknown name.
+  int _getWeightIndex(JsValue key) {
+    if (typeof key === "string") {
+      int? index = this._weightMap.get(key as string);
+      if (index == null) {
+        debugErrorOnce(`Cannot find morph target with name: ${key}.`);
+        return -1;
+      }
+      return index;
+    }
+    return key as int;
+  }
+
+  // The current weight of a target, by index or name.
+  float getWeight(JsValue key) {
+    return this._weights[this._getWeightIndex(key)];
+  }
+
+  // Sets the weight of a target, by index or name.
+  void setWeight(JsValue key, float weight) {
+    int index = this._getWeightIndex(key);
+    debugAssert(index >= 0 && index < (this.morph as JsValue as Morph)._targets.length);
+    this._weights[index] = weight;
+    this._dirty = true;
+  }
+
+  void setAabbUniforms(bool isPos = true) {
+    this.aabbSizeId.setValue(if (isPos) { this._aabbSize } else { this._aabbNrmSize });
+    this.aabbMinId.setValue(if (isPos) { this._aabbMin } else { this._aabbNrmMin });
+  }
+
+  void prepareRendering(JsValue device) {
+    this.setAabbUniforms(true);
+  }
+
+  // Selects the active targets and blends them into the render targets; called by the renderer.
+  void update() {
+    this._dirty = false;
+    Float64Array weights = this._weights;
+    Float32Array activeWeights = this._shaderMorphWeights;
+    Uint32Array activeIndices = this._shaderMorphIndex;
+    int count = (this.morph as JsValue as Morph)._targets.length;
+    int activeCount = 0;
+    for (int i = 0; i < count; i++) {
+      float weight = weights[i];
+      if (weight.abs() > WEIGHT_EPSILON) {
+        activeWeights[activeCount] = weight;
+        activeIndices[activeCount] = i;
+        activeCount++;
+      }
+    }
+    updateTextureMorph(this, activeCount);
+  }
+}
+export constructor MorphInstance;
+
+// The shader blending up to `maxCount` morph target textures.
+JsValue createMorphShader(JsValue device, int maxCount, bool intRenderFormat) {
+  Map<string, JsValue> defines = new Map<string, JsValue>();
+  defines.set("{MORPH_TEXTURE_MAX_COUNT}", maxCount);
+  if (intRenderFormat) defines.set("MORPH_INT", "");
+  string outputType = if (intRenderFormat) { "uvec4" } else { "vec4" };
+  string format = if (intRenderFormat) { "int" } else { "float" };
+  return ShaderUtils.createShader(device, object {
+    uniqueName: `TextureMorphShader_${maxCount}-${format}`,
+    attributes: object { vertex_position: SEMANTIC_POSITION },
+    vertexChunk: "morphVS",
+    fragmentChunk: "morphPS",
+    fragmentDefines: defines,
+    fragmentOutputTypes: [outputType]
+  });
+}
+
+// Renders the active targets of one stream (positions or normals) into its render target, with the one pass
+// reused for both streams every frame.
+void updateTextureRenderTarget(MorphInstance instance, JsValue renderTarget, int activeCount, bool isPos) {
+  Morph morph = instance.morph as JsValue as Morph;
+  JsValue device = instance.device;
+  instance.setAabbUniforms(isPos);
+  instance.morphTextureId.setValue(if (isPos) { morph.targetsTexturePositions } else { morph.targetsTextureNormals });
+  device.setBlendState((BlendState as JsValue).NOBLEND);
+
+  instance.countId.setValue(activeCount);
+  instance.morphFactor.setValue(instance._shaderMorphWeights);
+  instance.morphIndex.setValue(instance._shaderMorphIndex);
+
+  JsValue morphPass = instance._morphPass;
+  if (morphPass == null) {
+    morphPass = new RenderPassShaderQuad(device);
+    instance._morphPass = morphPass;
+    morphPass.name = "MorphBlend";
+  }
+  morphPass.shader = instance.shader;
+  morphPass.init(renderTarget);
+  morphPass.render();
+}
+
+void updateTextureMorph(MorphInstance instance, int activeCount) {
+  JsValue device = instance.device;
+  pushGpuMarker(device, "MorphUpdate");
+  // render while targets are active, or once more to clear the textures when none is
+  if (activeCount > 0 || !instance.zeroTextures) {
+    if (instance.rtPositions.truthy()) updateTextureRenderTarget(instance, instance.rtPositions, activeCount, true);
+    if (instance.rtNormals.truthy()) updateTextureRenderTarget(instance, instance.rtNormals, activeCount, false);
+    instance.zeroTextures = activeCount == 0;
+  }
+  popGpuMarker(device);
+}

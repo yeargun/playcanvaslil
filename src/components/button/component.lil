@@ -1,0 +1,717 @@
+// The public ButtonComponent (upstream framework/components/button/component.js).
+//
+// The button is a small state machine: hover/press flags and a hover counter feed a `ButtonState`, and every
+// state change applies that state's tint (optionally faded) or sprite to the image entity's element. The state,
+// the transition mode and the fade are typed fields: the tween keeps its endpoints as floats and the per-frame
+// update allocates nothing. Entities and element components belong to other lanes and are still upstream
+// objects, reached through the extern views below. Listeners are module-level functions with the button as
+// receiver, so each has one identity and `off(name, fn, button)` finds what `on` registered.
+
+import { upstreamGraphNode } from "./upstream-button.lil";
+import { defAccessor } from "../../host.lil";
+import { emit } from "../../core/event-handler.lil";
+import { now } from "../../core/time.lil";
+import { clamp } from "../../core/math/math.lil";
+import { Color } from "../../core/math/color.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { ButtonTransition } from "../../constants/components/button.lil";
+import { ELEMENTTYPE_GROUP } from "../../constants/components/element.lil";
+import { Component } from "../component.lil";
+
+extern class EventHandleHost { void off(); }
+
+extern class ElementHost {
+  string type;
+  Color color;
+  float opacity;
+  JsValue spriteAsset;
+  JsValue spriteFrame;
+  EventHandleHost on(string name, JsValue callback, JsValue scope);
+  EventHandleHost once(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+}
+
+extern class EntityHost {
+  ElementHost? element;
+  bool enabled;
+  JsValue guid;
+  EventHandleHost on(string name, JsValue callback, JsValue scope);
+}
+
+// The visual state a button shows (upstream's `VisualState`).
+export enum ButtonState: int { Default = 0, Hover = 1, Pressed = 2, Inactive = 3 }
+
+// Upstream compares the mode with `===` in its switch, so only the two constants select a transition.
+ButtonTransition? transitionOf(float mode) {
+  if (mode == ButtonTransition.TransitionModeTint.abi) return ButtonTransition.TransitionModeTint;
+  if (mode == ButtonTransition.TransitionModeSpriteChange.abi) return ButtonTransition.TransitionModeSpriteChange;
+  return null;
+}
+
+// Upstream's `spriteFrame || 0`, on the value as the public setters stored it (a JSON `null` frame included).
+float frameOrZero(float frame) {
+  if ((frame as JsValue).truthy()) return frame;
+  return 0.0;
+}
+
+float frameOf(JsValue frame) {
+  if (frame.truthy()) return frame as float;
+  return 0.0;
+}
+
+// The color handed to `element.color`; element setters copy r, g, b before anything else runs.
+Color color3 = new Color(1.0, 1.0, 1.0);
+
+// A cleared tint or padding keeps the falsy value it was given, which its getter returns.
+JsValue colorOrBlank(Color? color, JsValue blank) {
+  if (color != null) return color as JsValue;
+  return blank;
+}
+
+// Listeners, invoked by the host EventHandlers with the button as `this`.
+JsValue onElementComponentAdd = (this ButtonComponent self) => { self._toggleHitElementListeners(true); };
+JsValue onElementComponentRemove = (this ButtonComponent self) => { self._toggleHitElementListeners(false); };
+JsValue onImageElementGain = (this ButtonComponent self) => { self._onImageElementGain(); };
+JsValue onImageElementLose = (this ButtonComponent self) => { self._onImageElementLose(); };
+
+JsValue onSetColor = (this ButtonComponent self, Color color) => {
+  if (!self._isApplyingTint) {
+    self._storeDefaultColor(color);
+    self._updateVisualState(true);
+  }
+};
+
+JsValue onSetOpacity = (this ButtonComponent self, float opacity) => {
+  if (!self._isApplyingTint) {
+    self._defaultTint.a = opacity;
+    self._updateVisualState(true);
+  }
+};
+
+JsValue onSetSpriteAsset = (this ButtonComponent self, JsValue spriteAsset) => {
+  if (!self._isApplyingSprite) {
+    self._defaultSpriteAsset = spriteAsset;
+    self._updateVisualState(true);
+  }
+};
+
+JsValue onSetSpriteFrame = (this ButtonComponent self, JsValue spriteFrame) => {
+  if (!self._isApplyingSprite) {
+    self._defaultSpriteFrame = frameOf(spriteFrame);
+    self._updateVisualState(true);
+  }
+};
+
+JsValue onMouseEnter = (this ButtonComponent self, JsValue event) => {
+  self._isHovering = true;
+  self._updateVisualState(false);
+  self._fireIfActive("mouseenter", event);
+};
+
+JsValue onMouseLeave = (this ButtonComponent self, JsValue event) => {
+  self._isHovering = false;
+  self._isPressed = false;
+  self._updateVisualState(false);
+  self._fireIfActive("mouseleave", event);
+};
+
+JsValue onMouseDown = (this ButtonComponent self, JsValue event) => { self._press(true, "mousedown", event); };
+JsValue onMouseUp = (this ButtonComponent self, JsValue event) => { self._press(false, "mouseup", event); };
+JsValue onTouchStart = (this ButtonComponent self, JsValue event) => { self._press(true, "touchstart", event); };
+
+JsValue onTouchEnd = (this ButtonComponent self, JsValue event) => {
+  // Browsers follow `touchend` with simulated mouseenter/down/up events, which would leave the button hovered
+  // on mobile; preventing the default keeps it in the default state.
+  event.event.preventDefault();
+  self._press(false, "touchend", event);
+};
+
+JsValue onTouchLeave = (this ButtonComponent self, JsValue event) => { self._press(false, "touchleave", event); };
+JsValue onTouchCancel = (this ButtonComponent self, JsValue event) => { self._press(false, "touchcancel", event); };
+JsValue onSelectStart = (this ButtonComponent self, JsValue event) => { self._press(true, "selectstart", event); };
+JsValue onSelectEnd = (this ButtonComponent self, JsValue event) => { self._press(false, "selectend", event); };
+
+JsValue onSelectEnter = (this ButtonComponent self, JsValue event) => {
+  self._hoveringCounter++;
+  if (self._hoveringCounter == 1) {
+    self._isHovering = true;
+    self._updateVisualState(false);
+  }
+  self._fireIfActive("selectenter", event);
+};
+
+JsValue onSelectLeave = (this ButtonComponent self, JsValue event) => {
+  self._hoveringCounter--;
+  if (self._hoveringCounter == 0) {
+    self._isHovering = false;
+    self._isPressed = false;
+    self._updateVisualState(false);
+  }
+  self._fireIfActive("selectleave", event);
+};
+
+JsValue onClick = (this ButtonComponent self, JsValue event) => { self._fireIfActive("click", event); };
+
+export class ButtonComponent extends Component {
+  bool _active = true;
+  Vec4? _hitPadding = new Vec4();
+  JsValue _hitPaddingBlank = null;
+  float _transitionModeValue = ButtonTransition.TransitionModeTint.abi;
+  ButtonTransition? _transitionMode = ButtonTransition.TransitionModeTint;
+  Color? _hoverTint = new Color(0.75, 0.75, 0.75);
+  JsValue _hoverTintBlank = null;
+  Color? _pressedTint = new Color(0.5, 0.5, 0.5);
+  JsValue _pressedTintBlank = null;
+  Color? _inactiveTint = new Color(0.25, 0.25, 0.25);
+  JsValue _inactiveTintBlank = null;
+  float _fadeDuration = 0.0;
+  JsValue _hoverSpriteAsset = null;
+  float _hoverSpriteFrame = 0.0;
+  JsValue _pressedSpriteAsset = null;
+  float _pressedSpriteFrame = 0.0;
+  JsValue _inactiveSpriteAsset = null;
+  float _inactiveSpriteFrame = 0.0;
+
+  ButtonState _visualState = ButtonState.Default;
+  bool _isHovering = false;
+  int _hoveringCounter = 0;
+  bool _isPressed = false;
+  bool _hasHitElementListeners = false;
+  bool _isApplyingTint = false;
+  bool _isApplyingSprite = false;
+
+  // The fade in flight: start time and the rgba endpoints.
+  bool _tweening = false;
+  float _tweenStart = 0.0;
+  float _fromR = 0.0;
+  float _fromG = 0.0;
+  float _fromB = 0.0;
+  float _fromA = 0.0;
+  float _toR = 0.0;
+  float _toG = 0.0;
+  float _toB = 0.0;
+  float _toA = 0.0;
+
+  Color _defaultTint = new Color(1.0, 1.0, 1.0, 1.0);
+  JsValue _defaultSpriteAsset = null;
+  float _defaultSpriteFrame = 0.0;
+
+  EntityHost? _imageEntity = null;
+  EventHandleHost? _evtElementAdd = null;
+  EventHandleHost? _evtImageEntityElementAdd = null;
+  EventHandleHost? _evtImageEntityElementRemove = null;
+  EventHandleHost? _evtImageEntityElementColor = null;
+  EventHandleHost? _evtImageEntityElementOpacity = null;
+  EventHandleHost? _evtImageEntityElementSpriteAsset = null;
+  EventHandleHost? _evtImageEntityElementSpriteFrame = null;
+
+  init(JsValue system, JsValue entity) {
+    super(system, entity);
+    this._evtElementAdd = (entity as EntityHost).on("element:add", onElementComponentAdd, this as JsValue);
+  }
+
+  EntityHost _owner() {
+    return this.entity as EntityHost;
+  }
+
+  ElementHost? _imageElement() {
+    EntityHost? image = this._imageEntity;
+    if (image == null) return null;
+    return image.element;
+  }
+
+  // The image element when it takes tints: group elements have no color.
+  ElementHost? _tintTarget() {
+    ElementHost? element = this._imageElement();
+    if (element == null || element.type == ELEMENTTYPE_GROUP) return null;
+    return element;
+  }
+
+  void _imageEntitySubscribe(EntityHost image) {
+    this._evtImageEntityElementAdd = image.on("element:add", onImageElementGain, this as JsValue);
+    if (image.element != null) this._onImageElementGain();
+  }
+
+  void _imageEntityUnsubscribe() {
+    EventHandleHost? handle = this._evtImageEntityElementAdd;
+    if (handle != null) handle.off();
+    this._evtImageEntityElementAdd = null;
+    if (this._imageElement() != null) this._onImageElementLose();
+  }
+
+  void _imageEntityElementSubscribe(ElementHost element) {
+    JsValue self = this as JsValue;
+    this._evtImageEntityElementRemove = element.once("beforeremove", onImageElementLose, self);
+    this._evtImageEntityElementColor = element.on("set:color", onSetColor, self);
+    this._evtImageEntityElementOpacity = element.on("set:opacity", onSetOpacity, self);
+    this._evtImageEntityElementSpriteAsset = element.on("set:spriteAsset", onSetSpriteAsset, self);
+    this._evtImageEntityElementSpriteFrame = element.on("set:spriteFrame", onSetSpriteFrame, self);
+  }
+
+  void _imageEntityElementUnsubscribe() {
+    EventHandleHost? remove = this._evtImageEntityElementRemove;
+    if (remove != null) remove.off();
+    this._evtImageEntityElementRemove = null;
+    EventHandleHost? color = this._evtImageEntityElementColor;
+    if (color != null) color.off();
+    this._evtImageEntityElementColor = null;
+    EventHandleHost? opacity = this._evtImageEntityElementOpacity;
+    if (opacity != null) opacity.off();
+    this._evtImageEntityElementOpacity = null;
+    EventHandleHost? spriteAsset = this._evtImageEntityElementSpriteAsset;
+    if (spriteAsset != null) spriteAsset.off();
+    this._evtImageEntityElementSpriteAsset = null;
+    EventHandleHost? spriteFrame = this._evtImageEntityElementSpriteFrame;
+    if (spriteFrame != null) spriteFrame.off();
+    this._evtImageEntityElementSpriteFrame = null;
+  }
+
+  void _onImageElementLose() {
+    this._imageEntityElementUnsubscribe();
+    this._tweening = false;
+    this._resetToDefaultVisualState(this._transitionMode);
+  }
+
+  void _onImageElementGain() {
+    // 'element:add' fires once the element is on the entity.
+    ElementHost? element = this._imageElement();
+    if (element != null) this._imageEntityElementSubscribe(element);
+    this._storeDefaultVisualState();
+    this._updateVisualState(true);
+  }
+
+  // Adds (or removes) the input listeners on the button's own element.
+  void _toggleHitElementListeners(bool isAdding) {
+    ElementHost? element = this._owner().element;
+    if (element == null) return;
+    // Prevent duplicate listeners
+    if (isAdding && this._hasHitElementListeners) return;
+    JsValue self = this as JsValue;
+    if (isAdding) {
+      element.on("beforeremove", onElementComponentRemove, self);
+      element.on("mouseenter", onMouseEnter, self);
+      element.on("mouseleave", onMouseLeave, self);
+      element.on("mousedown", onMouseDown, self);
+      element.on("mouseup", onMouseUp, self);
+      element.on("touchstart", onTouchStart, self);
+      element.on("touchend", onTouchEnd, self);
+      element.on("touchleave", onTouchLeave, self);
+      element.on("touchcancel", onTouchCancel, self);
+      element.on("selectstart", onSelectStart, self);
+      element.on("selectend", onSelectEnd, self);
+      element.on("selectenter", onSelectEnter, self);
+      element.on("selectleave", onSelectLeave, self);
+      element.on("click", onClick, self);
+    } else {
+      element.off("beforeremove", onElementComponentRemove, self);
+      element.off("mouseenter", onMouseEnter, self);
+      element.off("mouseleave", onMouseLeave, self);
+      element.off("mousedown", onMouseDown, self);
+      element.off("mouseup", onMouseUp, self);
+      element.off("touchstart", onTouchStart, self);
+      element.off("touchend", onTouchEnd, self);
+      element.off("touchleave", onTouchLeave, self);
+      element.off("touchcancel", onTouchCancel, self);
+      element.off("selectstart", onSelectStart, self);
+      element.off("selectend", onSelectEnd, self);
+      element.off("selectenter", onSelectEnter, self);
+      element.off("selectleave", onSelectLeave, self);
+      element.off("click", onClick, self);
+    }
+    this._hasHitElementListeners = isAdding;
+  }
+
+  void _storeDefaultVisualState() {
+    ElementHost? element = this._tintTarget();
+    if (element == null) return;
+    this._storeDefaultColor(element.color);
+    this._defaultTint.a = element.opacity;
+    this._defaultSpriteAsset = element.spriteAsset;
+    this._defaultSpriteFrame = frameOf(element.spriteFrame);
+  }
+
+  void _storeDefaultColor(Color color) {
+    this._defaultTint.r = color.r;
+    this._defaultTint.g = color.g;
+    this._defaultTint.b = color.b;
+  }
+
+  void _press(bool pressed, string name, JsValue event) {
+    this._isPressed = pressed;
+    this._updateVisualState(false);
+    this._fireIfActive(name, event);
+  }
+
+  void _fireIfActive(string name, JsValue event) {
+    if (this._active) emit(this, name, event);
+  }
+
+  // Moves to the state the flags select; `force` reapplies the state's look even when the state is unchanged
+  // (a tint or sprite of the current state was edited).
+  void _updateVisualState(bool force) {
+    ButtonState oldVisualState = this._visualState;
+    ButtonState newVisualState = this._determineVisualState();
+    if ((oldVisualState == newVisualState && !force) || !this._enabled) return;
+
+    this._visualState = newVisualState;
+    if (oldVisualState == ButtonState.Hover) this._fireIfActive("hoverend", undefined);
+    if (oldVisualState == ButtonState.Pressed) this._fireIfActive("pressedend", undefined);
+    if (newVisualState == ButtonState.Hover) this._fireIfActive("hoverstart", undefined);
+    if (newVisualState == ButtonState.Pressed) this._fireIfActive("pressedstart", undefined);
+
+    // Listeners may have moved the state on: apply the current one.
+    ButtonState state = this._visualState;
+    ButtonTransition? mode = this._transitionMode;
+    if (mode == ButtonTransition.TransitionModeTint) {
+      this._applyTint(this._tintOf(state));
+    } else if (mode == ButtonTransition.TransitionModeSpriteChange) {
+      this._applySprite(this._spriteAssetOf(state), this._spriteFrameOf(state));
+    }
+  }
+
+  // Restores the image's own look, immediately, before the image or the mode changes.
+  void _resetToDefaultVisualState(ButtonTransition? mode) {
+    if (this._imageElement() == null) return;
+    if (mode == ButtonTransition.TransitionModeTint) {
+      this._tweening = false;
+      this._applyTintImmediately(this._defaultTint);
+    } else if (mode == ButtonTransition.TransitionModeSpriteChange) {
+      this._applySprite(this._defaultSpriteAsset, this._defaultSpriteFrame);
+    }
+  }
+
+  ButtonState _determineVisualState() {
+    if (!this._active) return ButtonState.Inactive;
+    if (this._isPressed) return ButtonState.Pressed;
+    if (this._isHovering) return ButtonState.Hover;
+    return ButtonState.Default;
+  }
+
+  Color? _tintOf(ButtonState state) {
+    return match (state) {
+      ButtonState.Default => this._defaultTint,
+      ButtonState.Hover => this._hoverTint,
+      ButtonState.Pressed => this._pressedTint,
+      ButtonState.Inactive => this._inactiveTint
+    };
+  }
+
+  JsValue _spriteAssetOf(ButtonState state) {
+    return match (state) {
+      ButtonState.Default => this._defaultSpriteAsset,
+      ButtonState.Hover => this._hoverSpriteAsset,
+      ButtonState.Pressed => this._pressedSpriteAsset,
+      ButtonState.Inactive => this._inactiveSpriteAsset
+    };
+  }
+
+  float _spriteFrameOf(ButtonState state) {
+    return match (state) {
+      ButtonState.Default => this._defaultSpriteFrame,
+      ButtonState.Hover => this._hoverSpriteFrame,
+      ButtonState.Pressed => this._pressedSpriteFrame,
+      ButtonState.Inactive => this._inactiveSpriteFrame
+    };
+  }
+
+  void _applySprite(JsValue spriteAsset, float spriteFrame) {
+    ElementHost? element = this._imageElement();
+    if (element == null) return;
+    float frame = frameOrZero(spriteFrame);
+    this._isApplyingSprite = true;
+    if (element.spriteAsset !== spriteAsset) element.spriteAsset = spriteAsset;
+    if (element.spriteFrame !== frame) element.spriteFrame = frame;
+    this._isApplyingSprite = false;
+  }
+
+  void _applyTint(Color? tint) {
+    this._tweening = false;
+    if (this._fadeDuration == 0.0) {
+      this._applyTintImmediately(tint);
+    } else {
+      this._applyTintWithTween(tint);
+    }
+  }
+
+  // Applies a tint the user may hold: its alpha is read after the color is set, as upstream does.
+  void _applyTintImmediately(Color? tint) {
+    if (tint == null) return;
+    ElementHost? element = this._tintTarget();
+    if (element == null) return;
+    float r = tint.r;
+    float g = tint.g;
+    float b = tint.b;
+    this._isApplyingTint = true;
+    setElementRgb(element, r, g, b);
+    float a = tint.a;
+    if (element.opacity != a) element.opacity = a;
+    this._isApplyingTint = false;
+  }
+
+  void _applyTintValues(float r, float g, float b, float a) {
+    ElementHost? element = this._tintTarget();
+    if (element == null) return;
+    this._isApplyingTint = true;
+    setElementRgb(element, r, g, b);
+    if (element.opacity != a) element.opacity = a;
+    this._isApplyingTint = false;
+  }
+
+  void _applyTintWithTween(Color? tint) {
+    if (tint == null) return;
+    ElementHost? element = this._tintTarget();
+    if (element == null) return;
+    float r = tint.r;
+    float g = tint.g;
+    float b = tint.b;
+    Color color = element.color;
+    float opacity = element.opacity;
+    if (r == color.r && g == color.g && b == color.b && 1.0 == color.a && tint.a == opacity) return;
+
+    this._tweenStart = now() as float;
+    this._fromR = color.r;
+    this._fromG = color.g;
+    this._fromB = color.b;
+    this._fromA = opacity;
+    this._toR = tint.r;
+    this._toG = tint.g;
+    this._toB = tint.b;
+    this._toA = tint.a;
+    this._tweening = true;
+  }
+
+  void _updateTintTween() {
+    float elapsedTime = (now() as float) - this._tweenStart;
+    float elapsedProportion = if (this._fadeDuration == 0.0) { 1.0 } else { elapsedTime / this._fadeDuration };
+    elapsedProportion = clamp(elapsedProportion, 0.0, 1.0);
+
+    if ((elapsedProportion - 1.0).abs() > 1e-5) {
+      float t = elapsedProportion;
+      this._applyTintValues(
+        this._fromR + t * (this._toR - this._fromR),
+        this._fromG + t * (this._toG - this._fromG),
+        this._fromB + t * (this._toB - this._fromB),
+        this._fromA + t * (this._toA - this._fromA));
+    } else {
+      this._applyTintValues(this._toR, this._toG, this._toB, this._toA);
+      this._tweening = false;
+    }
+  }
+
+  void onUpdate() {
+    if (this._tweening) this._updateTintTween();
+  }
+
+  override void onEnable() {
+    // Reset input state
+    this._isHovering = false;
+    this._hoveringCounter = 0;
+    this._isPressed = false;
+    this._toggleHitElementListeners(true);
+    this._updateVisualState(true);
+  }
+
+  override void onDisable() {
+    this._toggleHitElementListeners(false);
+    this._resetToDefaultVisualState(this._transitionMode);
+  }
+
+  void onBeforeRemove() {
+    this._imageEntityUnsubscribe();
+    EventHandleHost? handle = this._evtElementAdd;
+    if (handle != null) handle.off();
+    this._evtElementAdd = null;
+    this.onDisable();
+  }
+
+  void resolveDuplicatedEntityReferenceProperties(ButtonComponent oldButton, JsValue duplicatedIdsMap) {
+    EntityHost? image = oldButton._imageEntity;
+    if (image != null) setImageEntity(this, duplicatedIdsMap[image.guid]);
+  }
+}
+export constructor ButtonComponent;
+
+// `color3.equals(element.color)` then `element.color = color3`, for color3 = (r, g, b, 1).
+void setElementRgb(ElementHost element, float r, float g, float b) {
+  Color color = element.color;
+  if (r == color.r && g == color.g && b == color.b && 1.0 == color.a) return;
+  color3.set(r, g, b, 1.0);
+  element.color = color3;
+}
+
+export void setImageEntity(ButtonComponent button, JsValue arg) {
+  EntityHost? newEntity = null;
+  JsValue GraphNode = upstreamGraphNode();
+  if (arg instanceof GraphNode) {
+    newEntity = arg as EntityHost;
+  } else if (typeof arg === "string") {
+    JsValue found = button.system.app.getEntityFromIndex(arg);
+    if (found !== undefined && found !== null) newEntity = found as EntityHost;
+  }
+
+  if (button._imageEntity == newEntity) return;
+  if (button._imageEntity != null) button._imageEntityUnsubscribe();
+  button._imageEntity = newEntity;
+  if (newEntity != null) button._imageEntitySubscribe(newEntity);
+}
+
+export JsValue getImageEntity(ButtonComponent button) {
+  EntityHost? image = button._imageEntity;
+  if (image != null) return image as JsValue;
+  return null;
+}
+
+export void setActive(ButtonComponent button, bool value) {
+  if (button._active == value) return;
+  button._active = value;
+  button._updateVisualState(false);
+}
+
+export void setHitPadding(ButtonComponent button, JsValue arg) {
+  // As the old schema `vec4` conversion: falsy values pass through (ElementInput falls back on them), a Vec4 is
+  // cloned so caller mutations do not leak in, anything else is read as `[x, y, z, w]`.
+  button._hitPaddingBlank = null;
+  if (!arg.truthy()) {
+    button._hitPadding = null;
+    button._hitPaddingBlank = arg;
+  } else if (arg instanceof Vec4) {
+    button._hitPadding = (arg as Vec4).clone() as Vec4;
+  } else {
+    button._hitPadding = new Vec4(arg[0], arg[1] as float, arg[2] as float, arg[3] as float);
+  }
+}
+
+export JsValue getHitPadding(ButtonComponent button) {
+  return vecOrBlank(button._hitPadding, button._hitPaddingBlank);
+}
+
+JsValue vecOrBlank(Vec4? padding, JsValue blank) {
+  if (padding != null) return padding as JsValue;
+  return blank;
+}
+
+export void setTransitionMode(ButtonComponent button, float value) {
+  if (button._transitionModeValue == value) return;
+  ButtonTransition? oldMode = button._transitionMode;
+  button._transitionModeValue = value;
+  button._transitionMode = transitionOf(value);
+  button._tweening = false;
+  button._resetToDefaultVisualState(oldMode);
+  button._updateVisualState(true);
+}
+
+// As the old schema `rgba` conversion (falsy passes, a Color is cloned, else `[r, g, b, a]`). The state is only
+// reapplied when the tint changes in value, since reapplying cancels a fade in flight.
+export void setTint(ButtonComponent button, ButtonState slot, JsValue arg) {
+  Color? oldValue = button._tintOf(slot);
+  JsValue oldBlank = tintBlank(button, slot);
+  Color? value = null;
+  if (arg.truthy()) {
+    if (arg instanceof Color) value = (arg as Color).clone() as Color;
+    else value = new Color(arg[0], arg[1] as float, arg[2] as float, arg[3] as float);
+  }
+  JsValue blank = if (value == null) { arg } else { null };
+  if (slot == ButtonState.Hover) {
+    button._hoverTint = value;
+    button._hoverTintBlank = blank;
+  } else if (slot == ButtonState.Pressed) {
+    button._pressedTint = value;
+    button._pressedTintBlank = blank;
+  } else {
+    button._inactiveTint = value;
+    button._inactiveTintBlank = blank;
+  }
+
+  if (oldValue == null && value == null && oldBlank === arg) return;
+  if (oldValue != null && value != null && oldValue.equals(value)) return;
+  button._updateVisualState(true);
+}
+
+JsValue tintBlank(ButtonComponent button, ButtonState slot) {
+  if (slot == ButtonState.Hover) return button._hoverTintBlank;
+  if (slot == ButtonState.Pressed) return button._pressedTintBlank;
+  return button._inactiveTintBlank;
+}
+
+export JsValue getTint(ButtonComponent button, ButtonState slot) {
+  return colorOrBlank(button._tintOf(slot), tintBlank(button, slot));
+}
+
+export void setSpriteAsset(ButtonComponent button, ButtonState slot, JsValue value) {
+  if (button._spriteAssetOf(slot) === value) return;
+  if (slot == ButtonState.Hover) button._hoverSpriteAsset = value;
+  else if (slot == ButtonState.Pressed) button._pressedSpriteAsset = value;
+  else button._inactiveSpriteAsset = value;
+  button._updateVisualState(true);
+}
+
+export void setSpriteFrame(ButtonComponent button, ButtonState slot, float value) {
+  if (button._spriteFrameOf(slot) == value) return;
+  if (slot == ButtonState.Hover) button._hoverSpriteFrame = value;
+  else if (slot == ButtonState.Pressed) button._pressedSpriteFrame = value;
+  else button._inactiveSpriteFrame = value;
+  button._updateVisualState(true);
+}
+
+JsValue buttonCtor = ButtonComponent as JsValue;
+buttonCtor.EVENT_MOUSEDOWN = "mousedown";
+buttonCtor.EVENT_MOUSEUP = "mouseup";
+buttonCtor.EVENT_MOUSEENTER = "mouseenter";
+buttonCtor.EVENT_MOUSELEAVE = "mouseleave";
+buttonCtor.EVENT_CLICK = "click";
+buttonCtor.EVENT_TOUCHSTART = "touchstart";
+buttonCtor.EVENT_TOUCHEND = "touchend";
+buttonCtor.EVENT_TOUCHCANCEL = "touchcancel";
+buttonCtor.EVENT_TOUCHLEAVE = "touchleave";
+buttonCtor.EVENT_SELECTSTART = "selectstart";
+buttonCtor.EVENT_SELECTEND = "selectend";
+buttonCtor.EVENT_SELECTENTER = "selectenter";
+buttonCtor.EVENT_SELECTLEAVE = "selectleave";
+buttonCtor.EVENT_HOVERSTART = "hoverstart";
+buttonCtor.EVENT_HOVEREND = "hoverend";
+buttonCtor.EVENT_PRESSEDSTART = "pressedstart";
+buttonCtor.EVENT_PRESSEDEND = "pressedend";
+
+JsValue buttonProto = buttonCtor.prototype;
+defAccessor(buttonProto, "active",
+  (this ButtonComponent self) => self._active,
+  (this ButtonComponent self, bool value) => { setActive(self, value); });
+defAccessor(buttonProto, "imageEntity",
+  (this ButtonComponent self) => getImageEntity(self),
+  (this ButtonComponent self, JsValue value) => { setImageEntity(self, value); });
+defAccessor(buttonProto, "hitPadding",
+  (this ButtonComponent self) => getHitPadding(self),
+  (this ButtonComponent self, JsValue value) => { setHitPadding(self, value); });
+defAccessor(buttonProto, "transitionMode",
+  (this ButtonComponent self) => self._transitionModeValue,
+  (this ButtonComponent self, float value) => { setTransitionMode(self, value); });
+defAccessor(buttonProto, "hoverTint",
+  (this ButtonComponent self) => getTint(self, ButtonState.Hover),
+  (this ButtonComponent self, JsValue value) => { setTint(self, ButtonState.Hover, value); });
+defAccessor(buttonProto, "pressedTint",
+  (this ButtonComponent self) => getTint(self, ButtonState.Pressed),
+  (this ButtonComponent self, JsValue value) => { setTint(self, ButtonState.Pressed, value); });
+defAccessor(buttonProto, "inactiveTint",
+  (this ButtonComponent self) => getTint(self, ButtonState.Inactive),
+  (this ButtonComponent self, JsValue value) => { setTint(self, ButtonState.Inactive, value); });
+defAccessor(buttonProto, "fadeDuration",
+  (this ButtonComponent self) => self._fadeDuration,
+  (this ButtonComponent self, float value) => { self._fadeDuration = value; });
+defAccessor(buttonProto, "hoverSpriteAsset",
+  (this ButtonComponent self) => self._hoverSpriteAsset,
+  (this ButtonComponent self, JsValue value) => { setSpriteAsset(self, ButtonState.Hover, value); });
+defAccessor(buttonProto, "hoverSpriteFrame",
+  (this ButtonComponent self) => self._hoverSpriteFrame,
+  (this ButtonComponent self, float value) => { setSpriteFrame(self, ButtonState.Hover, value); });
+defAccessor(buttonProto, "pressedSpriteAsset",
+  (this ButtonComponent self) => self._pressedSpriteAsset,
+  (this ButtonComponent self, JsValue value) => { setSpriteAsset(self, ButtonState.Pressed, value); });
+defAccessor(buttonProto, "pressedSpriteFrame",
+  (this ButtonComponent self) => self._pressedSpriteFrame,
+  (this ButtonComponent self, float value) => { setSpriteFrame(self, ButtonState.Pressed, value); });
+defAccessor(buttonProto, "inactiveSpriteAsset",
+  (this ButtonComponent self) => self._inactiveSpriteAsset,
+  (this ButtonComponent self, JsValue value) => { setSpriteAsset(self, ButtonState.Inactive, value); });
+defAccessor(buttonProto, "inactiveSpriteFrame",
+  (this ButtonComponent self) => self._inactiveSpriteFrame,
+  (this ButtonComponent self, float value) => { setSpriteFrame(self, ButtonState.Inactive, value); });

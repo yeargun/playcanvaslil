@@ -18,6 +18,18 @@ const redirected = new Set((config?.files ?? []).map((f) => upstreamSrc + f));
 const buildUrl = config?.build ? pathToFileURL(config.build).href : null;
 const SHIM = 'playcanvaslil-shim:';
 const externalClosure = new Set();
+// Converted modules with identity (state tests patch, e.g. sinon stubs on `Debug.assert`) that upstream externals use
+// only at call time: these resolve to the build even inside an external's closure, so one copy exists. Every other
+// converted module stays the upstream original there (top-level reads during the build's own evaluation would hit
+// the half-evaluated bundle: TDZ).
+// The shader utilities are shared too: an external's own copy would read a second shader-pass registry, whose
+// pass indices the build's renderer never allocated.
+const SHARED_FROM_BUILD = new Set([
+  'src/core/debug.js', 'src/scene/shader-lib/shader-utils.js',
+  // graphics-device.js reaches these only at call time; one copy keeps its getResourceCounts instanceof checks true
+  'src/platform/graphics/vertex-buffer.js', 'src/platform/graphics/index-buffer.js',
+  'src/platform/graphics/uniform-buffer.js', 'src/platform/graphics/storage-buffer.js', 'src/platform/graphics/texture.js',
+].map((f) => upstreamSrc + f));
 
 const buildNames = config?.build ? exportNames(config.build) : new Set();
 // Public `playcanvas` names must come from the build: a redirected file may fall back to upstream only for internals.
@@ -30,6 +42,7 @@ export async function resolve(specifier, context, nextResolve) {
       const url = new URL(specifier, context.parentURL).href;
       const parent = context.parentURL.replace(/\?upstream$/, '');
       if (parent === buildUrl || externalClosure.has(parent)) {
+        if (redirected.has(url) && SHARED_FROM_BUILD.has(url)) return { url: `${SHIM}${url.slice(upstreamSrc.length)}`, shortCircuit: true };
         externalClosure.add(url);
         if (redirected.has(url)) return { url: url + '?upstream', shortCircuit: true };
         return nextResolve(specifier, context);

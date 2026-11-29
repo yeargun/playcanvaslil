@@ -8,13 +8,73 @@ Upstream test baseline for the lane (`test/upstream-baseline.json`, files under 
 components), so "every test touching a file" means the **full suite** (311 files, 4,771 passed, 44 pending) with the lane
 redirected; the 51 scene files are the fast loop.
 
-Status (2026-11-29, round 4): lane scaffolding is on `main`; the lane exports through `src/scene/index.lil`.
-Converted: **28 / 103 files, 183,521 / 1,229,493 B**: `geometry/*` (13), `graph-node`, `animation/animation`,
-`animation/skeleton`, `morph-target`, `skin`, `fog-params`, `render-view`, `lighting/lighting-params`,
-`texture-atlas`, `picker-id`, `light-mask`, `clip-planes`, `compress/compress-utils`, `compress/decompress`,
-`immediate/line-writer`. `area-light-luts` is written but `todo`: it needs native graphics `Texture` and
-`DeviceCache` (an extern import of upstream `texture.js` makes the build pull an upstream module that imports
-redirected core, an evaluation-order error from the compiler).
+Status (2026-11-29, round 6): converted **49 / 103 files, 400,879 / 1,229,493 B**: `geometry/*` (13), `graph-node`,
+`animation/animation`, `animation/skeleton`, `morph-target`, `morph`, `morph-instance`, `skin`, `skin-instance`,
+`skin-instance-cache`, `camera`, `light`, `lighting/light-list`, `renderer/light-camera`, `mesh`, `render`,
+`sprite`, `fog-params`, `render-view`, `lighting/lighting-params`, `texture-atlas`, `picker-id`, `light-mask`,
+`clip-planes`, `area-light-luts`, `batching/{batch,batch-group,skin-batch-instance}`, `composition/render-action`,
+`skybox/sky-geometry`, `renderer/mesh-instance-sorter`, `graphics/{noise-textures,fisheye-projection,lightmap-cache}`,
+`compress/{compress-utils,decompress}`, `immediate/line-writer`.
+`npm run native-audit` (scene): 52 files, 6,478 lines, 517 `JsValue`, 7 string comparisons, 8 string matches,
+0 unions, 148 optionals.
+
+Round 7 (2026-11-29), the size row (integrator note of round 4: 1.409 / 1.489 / 1.446 for 24 names):
+- `node scripts/size-groups.mjs lane-scene` no longer builds (request 9), so `scripts/lanes/scene/size-row.mjs`
+  builds the row lane-side, same method ((core-math + scene) − core-math, effort 16, 34 names now that
+  `lane-entry.mjs` publishes Camera/Light/Mesh/...). Against `build-original.mjs` it reads 0.608 / 0.661 / 0.639,
+  but that original bundles the 20 upstream modules we import external (request 10).
+  `scripts/lanes/scene/size-fair.mjs` links the original with exactly our externals (esbuild/terser/oxc lanes):
+  **before 0.997 / 1.059 / 1.026, after this round 0.988 / 1.058 / 1.023** (ours +115,864 / 35,134 / 29,328 vs
+  best +117,255 / 33,210 / 28,670). The row still loses on gzip and brotli.
+- `scripts/lanes/scene/attribute.mjs <module> [filter] [--dump <source>]` charges output bytes to `.lil` sources
+  via the external source map. Mapped scene code is 0.877 of upstream's per-file esbuild minification; the loss is
+  glue: duplicate field stores (compiler issue 13), enum ladders (14), argument temporaries (15); together about
+  2.7 KB raw / 0.5 KB gzip. The rest of the gzip gap (~1.4 KB) is not attributed yet.
+- GraphNode declares its constant initial values on the fields (−1,030 B raw at effort 16).
+- Gate: full suite with 95 files redirected, 4,774 passed / 44 pending / 0 failed, same list as upstream; GraphNode
+  differential bit-exact (300 programs, 8.2M floats, events and find equal).
+
+Round 6 (2026-11-29), finishing the interrupted round's WIP (13 files: light, light-list, light-camera, mesh,
+morph-instance, skin-instance, skin-instance-cache, render, sprite, batch, skin-batch-instance, render-action,
+sky-geometry; Skeleton/Animation without string dictionaries; GraphNode recursion as upstream):
+- Compile fixes: `Uint16Array` alias of `clusteredData` over one explicit `ArrayBuffer`; `float(int)` instead of
+  `as float`; R3 initialization order in `MorphInstance`/`Light`; `int` has no `min`; `undefined` needs its type.
+  Iterate with `lilc --config <entry toml> --target js-module --check` (0.2 s) before the 2-3 min test build.
+- **Bug found by the gate: an extern of a non-leaf upstream module duplicates the world.** `light.lil` imported
+  upstream `ShadowRenderer` for `createShadowCamera`; the loader resolves an extern's closure to the upstream
+  originals, so the shadow cameras were upstream `GraphNode`/`Camera` objects and `setRotation(ourQuat)` failed
+  its `instanceof` (11 shadow tests, NaN shadow matrices). Fixed with a native `createShadowCamera` on the native
+  `LightCamera`. Rule: every extern in `src/scene/upstream.lil` must have no lane-converted file in its import
+  closure (checked with a closure walk; all remaining externs are clean).
+- Gate: full suite, 105 files redirected (13 via `--also` until the status file lists them): 4,774 passed / 44
+  pending / 0 mismatches.
+- Differentials (all bit-exact): geometry 227 configs / 213,464 elements; GraphNode 300 programs / 8,216,285 floats;
+  leaves (light-mask, clip-planes, mesh-instance-sorter, line-writer) 865,542 values; Light 300×80 / 2,778,517
+  values; Skeleton+Animation 300×60 / 1,313,400 values.
+- GraphNode bench (`benchmarks/lanes/scene/graph-node.bench.mjs`, 7 alternating processes, load ~7), ratio
+  lane/upstream as median / min:
+  - dev build (unoptimized, the test build): loses every row (min 1.06–1.83). Not a published shape.
+  - production build, effort 4 (`--mode production`, `logical_work` raised to 4e10, 8 s): sync 10k all dirty
+    0.83 / 0.94, **100k all dirty 0.99 / 1.10**, 100k 1% dirty 0.89 / 0.92, rotateLocal+getPosition 1.00 / 0.66,
+    chain 0.85 / 0.78, setPosition+Euler 0.95 / 0.77. The 100k all-dirty minimum is the one losing number: next.
+  - the effort-16 production build of the lane test entry stops with `Candidate(Budget(WorkExhausted(Baseline)))`
+    under the package's `logical_work = 2000000000` (request 8).
+
+Round 5 (2026-11-29), finishing the interrupted round's WIP (camera, morph, batch-group, mesh-instance-sorter,
+noise-textures, fisheye-projection, lightmap-cache, area-light-luts) after merging `main` (upstream v2.24.3):
+- `Camera`, `Morph`, `BatchGroup` are public through the barrel; the internals go to the test barrel.
+- Upstream graphics classes (`Texture`, `DeviceCache`, `VertexBuffer`, `IndexBuffer`, `VertexFormat`,
+  `VertexIterator`, `SceneColorMapHandle`/`SceneDepthMapHandle`) and the two grab passes are extern imports in
+  `src/scene/upstream.lil`. The test entry imports `upstream.lil` before the package entry so the externals
+  evaluate first (compiler issue 18, as shaderlib does); that unblocked `area-light-luts`.
+- `Camera` reads `CameraShaderParams.clipPlanes` through its public accessor (`CameraFlags` is private to
+  shaderlib; request 5). `clippingPlanes` calls upstream `Debug.assert` (test `CameraComponent uses up to 8
+  planes` stubs it with sinon; our `debugAssert` is invisible to the stub; request 6).
+- Fixes found by the build: R3 field initialization in `BatchGroup` (lists built before `_obj`), `int.max` does
+  not exist (sorter grows with explicit compares, same as `Math.max(count, 2·len, 64)`), `GraphNode?` → node via
+  one trusted view `cameraNode()` (upstream reads `_node` unguarded).
+- Gate: full suite (v2.24.3, 312 files, 4,818 tests), 92 files redirected: 4,774 passed / 44 pending / 0
+  mismatches.
 
 Round 4 (2026-11-29), reviewing the interrupted Antigravity WIP:
 - **The package build hides internal modules from the tests.** `test/redirect-loader.mjs` serves a redirected
@@ -330,6 +390,31 @@ Found in round 3 (GraphNode):
     narrowed variable is non-null, or keep the value as `JsValue` when upstream relies on reading through
     `undefined` (graph-node's `parentWorldScale`).
 
+Found in round 7 (size row; `node scripts/lanes/scene/attribute.mjs` maps output bytes to sources):
+
+13. **Fields are initialized twice under `field_initialization = "explicit"`.** language.md §5 says construction
+    "initializes each slot once"; the JS output writes a type default first and then the `init` value whenever
+    `init` is in a derived class (after `super()`) or the assignment follows any other statement. Repro (effort 4):
+    `class Base { int z = 1; init() {} } class Derived extends Base { int a; init(int a) { super(); this.a = a; } }`
+    → `constructor(a){super();this.a=0;this.a=a}`; `class Computed { int a; Float32Array buf; init(int n) { int m =
+    n * 2; this.a = m; this.buf = new Float32Array(m); } }` → `this.buf=new Float32Array(0);let b=a*2|0;this.a=b;
+    this.buf=new Float32Array(b)` (a throwaway allocation per construction). Measured with an acorn pass over the
+    effort-16 scene row (`.tmp/lane-scene/dupinit.mjs`): **1,892 B raw** of duplicate stores in 14 classes (Light
+    288, MorphInstance 293, Morph 142, Sprite 102, Mesh 76, ...; GraphNode's 595 removed in source this round by
+    declaring the constant initial values on the fields). No source workaround for the parameter-dependent ones.
+14. **Enum `.ordinal` and `Kind.from(abi)` emit value ladders.** `enum Mode: int { A = 0, ..., F = 5 }`:
+    `names[m.ordinal]` → `function c(a){return a===0?0:a===1?1:...:5}` (identity, since ABI = ordinal) and
+    `Mode.from(v)` → `function d(a){return a===0||a===1||...||a===5?a:null}` (a contiguous range: `a>>>0<6?a:null`).
+    14 such helpers in the scene row, **1,250 B raw** (`Ah` alone lists 31 values for the vertex semantic enum).
+    Measured together with 13 by deleting the duplicate stores and rewriting the ladders in a copy of the
+    effort-16 scene row (`.tmp/lane-scene/whatif.mjs`, measurement only): **−2,024 raw / −411 gzip / −258 brotli**.
+15. **Arguments of a method call on a nominal field are hoisted into temporaries.** With
+    `assume_pure_property_reads = false`, `other.p.copy(this.p)` (`p` a field of a LilScript class, `copy` a final
+    method) → `let c,b=a.p;(c=this.p,b).copy(c)` instead of `a.p.copy(this.p)`, and `other.q.set(this.q.x,
+    this.q.y)` → `let d=a.q;(e=this.q.x,f=this.q.y,d).set(e,f)`. The receiver is a local and the reads are fields
+    of program classes (data, not host getters), so the order cannot be observed. 81 sites / 100 temporaries in
+    the effort-16 scene row, about 660 B raw (GraphNode `_cloneInternal`, `Light.setColor`, `getBoundingBox`, ...).
+
 ## 7. Requests to the integrator
 
 1. (round 4) **Internal modules are untested by `--lane` runs.** `test/redirect-loader.mjs` silently serves a
@@ -343,6 +428,29 @@ Found in round 3 (GraphNode):
    `DeviceCache`, `VertexBuffer`, `IndexBuffer`, `VertexFormat` for `area-light-luts`, `mesh`, `immediate/*`,
    `skybox`, and shaderlib `ShaderMaterial`/`StandardMaterial` for `mesh-instance`. An extern import of the upstream
    module does not build (evaluation order; see section 1 status).
+5. (round 5, for lane `shaderlib`) Export `CameraFlags` from `src/shaderlib/camera-shader-params.lil` so
+   `Camera._updateClipPlanes` calls `setFlag(CameraFlags.ClipPlanes, ...)` natively instead of the JS accessor.
+6. (round 5) Make the native `debugAssert` go through the public `Debug.assert` (or put `core/debug.js` in the
+   package) so upstream tests that stub `Debug.assert` see lane asserts; scene imports upstream `Debug` until then.
+7. (round 6) `scripts/test-upstream.mjs` could refuse (or warn on) an extern whose upstream closure contains a
+   redirected file: it silently creates a second `GraphNode`/`Camera`/... world (see round 6 above).
+8. (round 6) The effort-16 package build exhausts `[policy.resources] logical_work = 2000000000` at the baseline
+   once the scene lane's 49 files are in (`Candidate(Budget(WorkExhausted(Baseline)))` after 4.7 s; effort 4 with
+   4e10 builds in 8 s). The published build needs a larger budget, or a compiler issue if the baseline itself
+   should fit.
+9. (round 7) **`scripts/size-groups.mjs lane-scene` cannot build the scene group**: its entry imports only
+   `./shaderlib/upstream.lil` first, and the scene group needs `import "./scene/upstream.lil";` before it ("a foreign
+   module must evaluate after a source initializer"). The package entry will need the same line once it exports
+   Camera/Light/Mesh (`scripts/lane-entry.mjs` now generates those 34 names). `scripts/lanes/scene/size-row.mjs`
+   builds the row lane-side with that import.
+10. (round 7) **The original side of a lane row bundles what our side leaves external.** Our scene build imports
+   20 upstream modules (graphics Texture, VertexBuffer, RenderTarget, ...) as externals; `build-original.mjs
+   --subset-names` bundles them into the original, so the 34-name row reads 0.614 / 0.661 / 0.641 when it really is
+   about even. `scripts/lanes/scene/size-fair.mjs` links the original with exactly our externals (esbuild, terser
+   and oxc lanes, build-original's options). Please give `build-original.mjs` an `--external-from <our build>`
+   option so the published lane rows are fair both ways.
+11. (round 7) The core-math base grew from 34,422 to 54,379 B raw on `main` (best original 31,308): it now pulls
+   `graphics/shader-definition-utils.lil` and an 8.9 KB GLSL output chunk through `shaderlib/upstream.lil`.
 4. Done, thanks: scaffolding, shared constants, `--lane` test option with one exit code.
 
 ## Upstream moves
@@ -352,7 +460,20 @@ Found in round 3 (GraphNode):
 
 ## Integrator notes
 
+- **Round 5 (integrator), merged `4428cd3`.** `src/scene/upstream.lil` conflict resolved: `DepthState`,
+  `BlendState`, `RenderTarget`, `DebugGraphics`, `DeviceCache`, `VertexFormat` are native graphics classes and
+  `ShaderUtils` is shaderlib's native one; `RenderPassShaderQuad` and the grab passes stay upstream externals.
+  Your `src/playcanvaslil.lil` edit was dropped: that file is generated (`node scripts/lane-entry.mjs`); edit only
+  `src/scene/index.lil`.
 - **29 Nov, round 4.** Size attribution (`reports/size-groups.json`, increment over core/math, 24 public
   names): ours +54,170 / 16,683 / 14,001 vs best original +38,455 / 11,205 / 9,685 (ratio 1.409 / 1.489 / 1.446): the second worst row of the package. Fix it before converting more:
   `node scripts/size-groups.mjs lane-scene` rebuilds the row; look for accessor installs, statics kept alive and
   object bags.
+- **29 Nov, round 4: merged `bf143c6`.** Integration fixes on `main`: `src/scene/upstream.lil` imported upstream
+  `Debug`, `DeviceCache` and `VertexFormat`, which are native on `main` (core, graphics); they now come from
+  `src/core/debug.lil` and `src/graphics/*.lil`. Two copies of `DeviceCache` would have kept two caches. The
+  package no longer built: externs from two lane modules plus native imports between them hit compiler issue 18. The
+  entry now imports `src/externs.lil` (generated by `scripts/lane-entry.mjs` from every lane's `import extern`
+  lines) first, so keep your externs in `upstream.lil` and the order takes care of itself. Merge `main` before your
+  next commit to `upstream.lil`. Lane builds are now `.tmp/lane-scene.mjs` and use the test entry (internals
+  included).

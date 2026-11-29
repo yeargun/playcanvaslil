@@ -3,21 +3,21 @@ import { debugWarn } from "../../core/debug.lil";
 import { Vec3 } from "../../core/math/vec3.lil";
 import { DISTANCE_LINEAR } from "../../constants/sound.lil";
 import { defAccessor } from "../../host.lil";
-import { Number } from "../host/dom.lil";
+import { jsNumber } from "../host/dom.lil";
 import { SoundInstance } from "./instance.lil";
-import { AudioContext, GainNode, PannerNode } from "./web-audio.lil";
+import { PannerNode } from "./web-audio.lil";
 
 const float MAX_DISTANCE = 10000.0;
 
 export class SoundInstance3d extends SoundInstance {
   Vec3 _position = new Vec3();
   Vec3 _velocity = new Vec3();
-  // The base constructor's `_initializeNodes()` runs before this class's field initializers, which reset this
-  // field; `init` re-reads the panner from `_inputNode`.
+  // The base constructor builds the panner (spatial graph) before this class's field initializers run, which reset
+  // this field; `init` re-reads the panner from `_inputNode`.
   PannerNode? panner = null;
 
   init(JsValue manager, JsValue sound, JsValue options = undefined) {
-    super(manager, sound, options);
+    super(manager, sound, options, true);
     JsValue opts = if (options !== undefined) { options } else { object {} };
     this.panner = this._inputNode as JsValue as PannerNode?;
 
@@ -29,22 +29,10 @@ export class SoundInstance3d extends SoundInstance {
       setPosition3d(this, opts.position as Vec3);
     }
 
-    setMaxDistance(this, if (opts.maxDistance !== undefined) { Number(opts.maxDistance) as float } else { MAX_DISTANCE });
-    setRefDistance(this, if (opts.refDistance !== undefined) { Number(opts.refDistance) as float } else { 1.0 });
-    setRollOffFactor(this, if (opts.rollOffFactor !== undefined) { Number(opts.rollOffFactor) as float } else { 1.0 });
+    setMaxDistance(this, if (opts.maxDistance !== undefined) { jsNumber(opts.maxDistance) as float } else { MAX_DISTANCE });
+    setRefDistance(this, if (opts.refDistance !== undefined) { jsNumber(opts.refDistance) as float } else { 1.0 });
+    setRollOffFactor(this, if (opts.rollOffFactor !== undefined) { jsNumber(opts.rollOffFactor) as float } else { 1.0 });
     setDistanceModel(this, if (opts.distanceModel !== undefined) { opts.distanceModel } else { DISTANCE_LINEAR as JsValue });
-  }
-
-  override void _initializeNodes() {
-    AudioContext context = this._manager.context as JsValue as AudioContext;
-    GainNode gain = context.createGain();
-    PannerNode panner = context.createPanner();
-    this.gain = gain;
-    this.panner = panner;
-    panner.connect(gain as JsValue);
-    this._inputNode = panner;
-    this._connectorNode = gain;
-    gain.connect(context.destination);
   }
 }
 export constructor SoundInstance3d;

@@ -1,0 +1,228 @@
+// Port of src/platform/graphics/vertex-iterator.js (playcanvas v2.24.3).
+// One accessor class instead of per-instance set/get closures: the component count is an int branch, and
+// float32 elements (positions, normals, uvs) go through a typed Float32Array view of the same memory.
+import { defMethod, globalThis } from "../host.lil";
+import { debugAssert, debugError } from "../core/debug.lil";
+import { TYPE_FLOAT32, typedArrayTypes } from "../constants/graphics.lil";
+import { VertexFormat } from "./vertex-format.lil";
+import { VertexBuffer, isArrayBufferView } from "./vertex-buffer.lil";
+
+Float32Array noFloat32 = new Float32Array(0);
+
+export class VertexIteratorAccessor {
+  int index = 0;
+  int numComponents = 0;
+  // the element's view onto the vertex memory, of the element's data type (public: callers index it directly)
+  JsValue array = null;
+  int stride = 0;
+  bool isFloat32 = false;
+  Float32Array f32 = noFloat32;
+
+  init(JsValue buffer, JsValue vertexElement, VertexFormat vertexFormat) {
+    this.numComponents = vertexElement.numComponents as int;
+    int dataType = vertexElement.dataType as int;
+    int offset = vertexElement.offset as int;
+
+    // A typed array `buffer` selects the copy constructor, which ignores offset and length: the accessor then
+    // holds a copy and writes are lost. Guarded by the assert below rather than fixed, as upstream.
+    JsValue ctor = typedArrayTypes[dataType];
+    if (vertexFormat.interleaved) {
+      this.array = new ctor(buffer, offset);
+    } else {
+      this.array = new ctor(buffer, offset, (vertexFormat.vertexCount as int) * this.numComponents);
+    }
+
+    JsValue bufferCtor = if (buffer == null) { undefined } else { buffer.constructor };
+    JsValue bufferType = if (bufferCtor == null) { undefined } else { bufferCtor.name };
+    debugAssert(this.array.buffer === buffer && (this.array.byteOffset as int) == offset,
+      "Vertex element " + vertexElement.name + " at offset " + offset + " was given a copy of the vertex data rather than a view onto it, so writes to it are lost. The memory must be an ArrayBuffer, but a " + bufferType + " was supplied.");
+
+    this.stride = (vertexElement.stride as int) / (ctor.BYTES_PER_ELEMENT as int);
+    this.isFloat32 = dataType == TYPE_FLOAT32;
+    if (this.isFloat32) {
+      this.f32 = this.array as Float32Array;
+    }
+  }
+
+  JsValue read(int offset) {
+    return this.array[this.index + offset];
+  }
+
+  // Missing components write NaN, as upstream's `undefined` stores do.
+  void write(float a, float b = 0.0 / 0.0, float c = 0.0 / 0.0, float d = 0.0 / 0.0) {
+    int n = this.numComponents;
+    if (n < 1 || n > 4) return;
+    int i = this.index;
+    if (this.isFloat32) {
+      Float32Array v = this.f32;
+      v[i] = a;
+      if (n > 1) v[i + 1] = b;
+      if (n > 2) v[i + 2] = c;
+      if (n > 3) v[i + 3] = d;
+    } else {
+      JsValue v = this.array;
+      v[i] = a;
+      if (n > 1) v[i + 1] = b;
+      if (n > 2) v[i + 2] = c;
+      if (n > 3) v[i + 3] = d;
+    }
+  }
+
+  void readTo(int offset, JsValue outputArray, int outputIndex) {
+    int n = this.numComponents;
+    if (n < 1 || n > 4) return;
+    if (this.isFloat32) {
+      Float32Array v = this.f32;
+      for (int k = 0; k < n; k++) outputArray[outputIndex + k] = v[offset + k];
+    } else {
+      JsValue v = this.array;
+      for (int k = 0; k < n; k++) outputArray[outputIndex + k] = v[offset + k];
+    }
+  }
+
+  void writeFrom(int index, JsValue inputArray, int inputIndex) {
+    int n = this.numComponents;
+    if (n < 1 || n > 4) return;
+    if (this.isFloat32) {
+      Float32Array v = this.f32;
+      for (int k = 0; k < n; k++) v[index + k] = inputArray[inputIndex + k] as float;
+    } else {
+      JsValue v = this.array;
+      for (int k = 0; k < n; k++) v[index + k] = inputArray[inputIndex + k];
+    }
+  }
+}
+export constructor VertexIteratorAccessor;
+
+// The accessor is reached only through `iterator.element[semantic]`: its public get/set/getToArray/setFromArray are
+// published on the prototype over the native read/write/readTo/writeFrom. Missing arguments arrive as `undefined` and store NaN, as upstream's.
+JsValue accessorProto = (VertexIteratorAccessor as JsValue).prototype;
+defMethod(accessorProto, "get", (this VertexIteratorAccessor self, int offset) => self.read(offset));
+defMethod(accessorProto, "set", (this VertexIteratorAccessor self, JsValue a, JsValue b, JsValue c, JsValue d) => {
+  self.write(a as float, b as float, c as float, d as float);
+});
+defMethod(accessorProto, "getToArray", (this VertexIteratorAccessor self, int offset, JsValue outputArray, int outputIndex) => {
+  self.readTo(offset, outputArray, outputIndex);
+});
+defMethod(accessorProto, "setFromArray", (this VertexIteratorAccessor self, int index, JsValue inputArray, int inputIndex) => {
+  self.writeFrom(index, inputArray, inputIndex);
+});
+
+export class VertexIterator {
+  VertexBuffer vertexBuffer;
+  int vertexFormatSize = 0;
+  JsValue buffer = null;
+  VertexIteratorAccessor[] accessors = [];
+  // semantic name -> accessor (public, `iterator.element[SEMANTIC_POSITION].set(...)`)
+  JsValue element = object {};
+
+  init(VertexBuffer vertexBuffer) {
+    this.vertexBuffer = vertexBuffer;
+    VertexFormat vertexFormat = vertexBuffer.getFormat();
+    this.vertexFormatSize = vertexFormat.size;
+
+    this.buffer = vertexBuffer.lock();
+
+    JsValue[] elements = vertexFormat._elements;
+    for (int i = 0; i < elements.length; i++) {
+      JsValue vertexElement = elements[i];
+      VertexIteratorAccessor accessor = new VertexIteratorAccessor(this.buffer, vertexElement, vertexFormat);
+      this.accessors.push(accessor);
+      this.element[vertexElement.name] = accessor;
+    }
+  }
+
+  void next(int count = 1) {
+    VertexIteratorAccessor[] accessors = this.accessors;
+    for (int i = 0; i < accessors.length; i++) {
+      VertexIteratorAccessor accessor = accessors[i];
+      accessor.index += count * accessor.stride;
+    }
+  }
+
+  void end() {
+    this.vertexBuffer.unlock();
+  }
+
+  void writeData(string semantic, JsValue data, int numVertices) {
+    JsValue found = this.element[semantic];
+    if (!found.truthy()) return;
+    VertexIteratorAccessor element = found as VertexIteratorAccessor;
+
+    int count = numVertices;
+    int available = this.vertexBuffer.numVertices;
+    if (count > available) {
+      debugError("NumVertices provided to setData: " + count + " is larger than space in VertexBuffer: " + available);
+      // avoid overwrite
+      count = available;
+    }
+
+    int numComponents = element.numComponents;
+
+    if (this.vertexBuffer.getFormat().interleaved) {
+      // interleaved: copy vertex by vertex
+      int index = 0;
+      for (int i = 0; i < count; i++) {
+        element.writeFrom(index, data, i * numComponents);
+        index += element.stride;
+      }
+    } else {
+      int copyCount = count * numComponents;
+      if ((data["length"] as int) > copyCount) {
+        // more data than needed: copy only what fits
+        if (isArrayBufferView(data)) {
+          element.array.set(data.subarray(0, copyCount));
+        } else {
+          JsValue dst = element.array;
+          for (int i = 0; i < copyCount; i++) {
+            dst[i] = data[i];
+          }
+        }
+      } else {
+        element.array.set(data);
+      }
+    }
+  }
+
+  int readData(string semantic, JsValue data) {
+    JsValue found = this.element[semantic];
+    int count = 0;
+    if (!found.truthy()) return count;
+    VertexIteratorAccessor element = found as VertexIteratorAccessor;
+
+    count = this.vertexBuffer.numVertices;
+    int numComponents = element.numComponents;
+    int copyCount = count * numComponents;
+    bool isView = isArrayBufferView(data);
+
+    debugAssert(!isView || (data["length"] as int) >= copyCount,
+      "Destination array is too small to receive all " + semantic + " data.");
+
+    if (this.vertexBuffer.getFormat().interleaved) {
+      // interleaved: extract vertex by vertex
+      if (globalThis.Array["isArray"](data).truthy()) {
+        data["length"] = 0;
+      }
+
+      element.index = 0;
+      int offset = 0;
+      for (int i = 0; i < count; i++) {
+        element.readTo(offset, data, i * numComponents);
+        offset += element.stride;
+      }
+    } else if (isView) {
+      // element.array is exactly copyCount long: a subarray only when the destination is shorter
+      int dataLength = data["length"] as int;
+      data.set(if (dataLength >= copyCount) { element.array } else { element.array.subarray(0, dataLength) });
+    } else {
+      data["length"] = 0;
+      JsValue src = element.array;
+      for (int i = 0; i < copyCount; i++) {
+        data[i] = src[i];
+      }
+    }
+
+    return count;
+  }
+}
+export constructor VertexIterator;

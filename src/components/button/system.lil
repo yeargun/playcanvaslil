@@ -1,0 +1,101 @@
+// The public ButtonComponentSystem (upstream framework/components/button/system.js).
+import { ComponentSystem, baseInitComponentData, baseDestroySystem } from "../system.lil";
+import {
+  ButtonComponent, ButtonState, getImageEntity, setImageEntity, setActive, setHitPadding, getHitPadding, setTransitionMode,
+  setTint, getTint, setSpriteAsset, setSpriteFrame
+} from "./component.lil";
+
+export class ButtonComponentSystem extends ComponentSystem {
+  init(JsValue app) {
+    super(app);
+    this.id = "button";
+    this.ComponentType = ButtonComponent as JsValue;
+    JsValue self = this as JsValue;
+    this.on("beforeremove", self.onBeforeRemove, self);
+    this.app.systems.on("update", self.onUpdate, self);
+  }
+
+  // Each option in upstream's property order. `undefined` keeps the class-field default (as the base
+  // initializer does), so `{ hoverTint: undefined }` does not clobber it.
+  override void initializeComponentData(JsValue component, JsValue data = undefined, JsValue properties = undefined) {
+    if (data === undefined) data = object {};
+    ButtonComponent button = component as ButtonComponent;
+    JsValue v = data.imageEntity;
+    if (v !== undefined) setImageEntity(button, v);
+    v = data.active;
+    if (v !== undefined) setActive(button, v as bool);
+    v = data.hitPadding;
+    if (v !== undefined) setHitPadding(button, v);
+    v = data.transitionMode;
+    if (v !== undefined) setTransitionMode(button, v as float);
+    v = data.hoverTint;
+    if (v !== undefined) setTint(button, ButtonState.Hover, v);
+    v = data.pressedTint;
+    if (v !== undefined) setTint(button, ButtonState.Pressed, v);
+    v = data.inactiveTint;
+    if (v !== undefined) setTint(button, ButtonState.Inactive, v);
+    v = data.fadeDuration;
+    if (v !== undefined) button._fadeDuration = v as float;
+    v = data.hoverSpriteAsset;
+    if (v !== undefined) setSpriteAsset(button, ButtonState.Hover, v);
+    v = data.hoverSpriteFrame;
+    if (v !== undefined) setSpriteFrame(button, ButtonState.Hover, v as float);
+    v = data.pressedSpriteAsset;
+    if (v !== undefined) setSpriteAsset(button, ButtonState.Pressed, v);
+    v = data.pressedSpriteFrame;
+    if (v !== undefined) setSpriteFrame(button, ButtonState.Pressed, v as float);
+    v = data.inactiveSpriteAsset;
+    if (v !== undefined) setSpriteAsset(button, ButtonState.Inactive, v);
+    v = data.inactiveSpriteFrame;
+    if (v !== undefined) setSpriteFrame(button, ButtonState.Inactive, v as float);
+
+    baseInitComponentData(this, component, data);
+  }
+
+  override JsValue cloneComponent(JsValue entity, JsValue clone) {
+    ButtonComponent c = entity.button as ButtonComponent;
+    return this.addComponent(clone, object {
+      enabled: c._enabled,
+      imageEntity: getImageEntity(c),
+      active: c._active,
+      hitPadding: getHitPadding(c),
+      transitionMode: c._transitionModeValue,
+      hoverTint: getTint(c, ButtonState.Hover),
+      pressedTint: getTint(c, ButtonState.Pressed),
+      inactiveTint: getTint(c, ButtonState.Inactive),
+      fadeDuration: c._fadeDuration,
+      hoverSpriteAsset: c._hoverSpriteAsset,
+      hoverSpriteFrame: c._hoverSpriteFrame,
+      pressedSpriteAsset: c._pressedSpriteAsset,
+      pressedSpriteFrame: c._pressedSpriteFrame,
+      inactiveSpriteAsset: c._inactiveSpriteAsset,
+      inactiveSpriteFrame: c._inactiveSpriteFrame
+    });
+  }
+
+  // Steps the tint fades of the enabled buttons, in insertion order; buttons added during the pass wait for the
+  // next update, removed ones are skipped.
+  void onUpdate(float dt) {
+    this._beginIteration();
+    try {
+      int count = this.componentCount();
+      for (int i = 0; i < count; i++) {
+        ButtonComponent? button = this.componentAt(i) as? ButtonComponent;
+        if (button != null && button._enabled && button.entity.enabled.truthy()) button.onUpdate();
+      }
+    } finally {
+      this._endIteration();
+    }
+  }
+
+  void onBeforeRemove(JsValue entity, JsValue component) {
+    (component as ButtonComponent).onBeforeRemove();
+  }
+
+  override void destroy() {
+    baseDestroySystem(this);
+    JsValue self = this as JsValue;
+    this.app.systems.off("update", self.onUpdate, self);
+  }
+}
+export constructor ButtonComponentSystem;

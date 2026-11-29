@@ -1,0 +1,73 @@
+// Port of src/framework/font/font.js: an MSDF or bitmap font, its textures and its glyph data. The public
+// `type` is the FONT_* string; it is kept as `FontType` and converted at the accessor.
+import { FontType, fontTypeAbi, fontTypeFrom } from "../../constants/font.lil";
+import { accessor, truthy, isNullish } from "../host.lil";
+
+export class Font {
+    FontType _type;
+    float em;
+    JsValue textures;           // Texture[], or null once destroyed
+    float intensity;
+    JsValue _loader;            // the ResourceLoader that loaded the textures (set by FontHandler), or null
+    JsValue _data;
+
+    init(JsValue textures, JsValue data) {
+        this._type = FontType.Msdf;
+        if (truthy(data) && truthy(data.type)) {
+            this._type = fontTypeFrom(data.type as string) ?? FontType.Msdf;
+        }
+        this.em = 1.0;
+        this.textures = textures;
+        this.intensity = 0.0;
+        this._loader = null;
+        this._data = null;
+        setData(this, data);
+    }
+
+    // Frees the GPU textures and drops them from the loader cache, which keys them by their url (the name).
+    void destroy() {
+        JsValue textures = this.textures;
+        if (truthy(textures)) {
+            int count = textures.length as JsValue as int;
+            for (int i = 0; i < count; i++) {
+                JsValue texture = textures[i];
+                if (!isNullish(this._loader)) {
+                    this._loader.clearCache(texture.name, "texture");
+                }
+                texture.destroy();
+            }
+            this.textures = null;
+        }
+        this._loader = null;
+        this._data = null;
+    }
+}
+export constructor Font;
+
+// Takes the font json, migrating a version 1 layout (one map) to version 2 (`info.maps`).
+void setData(Font font, JsValue value) {
+    font._data = value;
+    if (!truthy(value)) {
+        return;
+    }
+    if (value.intensity !== undefined) {
+        font.intensity = value.intensity as float;
+    }
+    if (!truthy(value.info)) {
+        value.info = object {};
+    }
+    if (!truthy(value.version) || value.version < 2) {
+        value.info.maps = [object { width: value.info.width, height: value.info.height }] as JsValue;
+        JsValue chars = value.chars;
+        if (truthy(chars)) {
+            for (string key in chars) {
+                chars[key].map = 0;
+            }
+        }
+    }
+}
+
+accessor(Font as JsValue, "type", (this Font self) => fontTypeAbi(self._type), (this Font self, string value) => {
+    self._type = fontTypeFrom(value) ?? FontType.Msdf;
+});
+accessor(Font as JsValue, "data", (this Font self) => self._data, (this Font self, JsValue value) => setData(self, value));

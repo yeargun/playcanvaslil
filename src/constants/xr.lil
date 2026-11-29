@@ -42,13 +42,13 @@ export string xrEyeAbi(XrEye v) { return xrEyeNames[v.abi]; }
 export XrEye? xrEyeFrom(string s) { return XrEye.from(xrEyeNames.indexOf(s)); }
 
 // XRHAND_*
-export enum XrHand: int { None = 0, Left = 1, Right = 2 }
+export enum XrHandedness: int { None = 0, Left = 1, Right = 2 }
 export const string XRHAND_NONE = "none";
 export const string XRHAND_LEFT = "left";
 export const string XRHAND_RIGHT = "right";
-const string[] xrHandNames = [XRHAND_NONE, XRHAND_LEFT, XRHAND_RIGHT];
-export string xrHandAbi(XrHand v) { return xrHandNames[v.abi]; }
-export XrHand? xrHandFrom(string s) { return XrHand.from(xrHandNames.indexOf(s)); }
+const string[] xrHandednessNames = [XRHAND_NONE, XRHAND_LEFT, XRHAND_RIGHT];
+export string xrHandednessAbi(XrHandedness v) { return xrHandednessNames[v.abi]; }
+export XrHandedness? xrHandednessFrom(string s) { return XrHandedness.from(xrHandednessNames.indexOf(s)); }
 
 // XRTRACKABLE_*
 export enum XrTrackable: int { Point = 0, Plane = 1, Mesh = 2 }
