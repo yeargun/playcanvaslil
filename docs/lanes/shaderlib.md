@@ -199,14 +199,16 @@ copies.
 
 1. Chunks + collections (done, generated).
 2. Done (rounds 2–3): `chunk-utils`, `shader-pass`, `camera-shader-params`, `shader-chunks`,
-   `get-program-library`, `lit-shader-options`, `lit-options-utils`, `shader-generator`. Pending:
-   `shader-chunk-map` (C6), `chunk-validation` (dev-only).
-3. `program-library`, `shader-utils`, `material-property`, `material-uniform-buffer-layout`,
-   `standard-material-options`, `lit-material-options`, `shader-generator-shader`.
-4. `lit-shader`, `lit`, `particle`, `standard` (programs).
-5. `material`, `shader-material`, `lit-material(+options builder)`, `default-material`.
-6. `standard-material-parameters/textures/map-transforms/validator/options-builder`,
-   `standard-material`, `material-debug`.
+   `get-program-library`, `lit-shader-options`, `lit-options-utils`, `shader-generator`.
+3. Converted (rounds 4–5): `shader-chunk-map` (native, extends the host `Map`; C6 resolved), `chunk-validation`,
+   `program-library`, `shader-utils`, `material-property`, `material-uniform-buffer-layout`,
+   `standard-material-options`, `lit-material-options`, `shader-generator-shader`, `lit-shader`, `lit`,
+   `particle`, `standard`, `material` (sealed, virtual `copy`/`update`/`updateUniforms`/`getShaderVariant`/
+   `getUniformBufferProperty`/`destroy`), `shader-material`, `lit-material`, `lit-material-options-builder`,
+   `default-material`, `material-debug`, `standard-material-{parameters,textures,map-transforms,validator,
+   options-builder}`.
+4. Next: `standard-material.js` (109,680 B, the last non-chunk file), then the program-source differential that
+   moves the converted files to `verified`, then the chunk redirect (532 generated files).
 
 ## Tests, differential and benchmarks
 
@@ -281,6 +283,10 @@ Workarounds for C3–C5 are in the converted leaves; each goes away when the lan
   `reflectionEncoding = null` is an own property that the lit variant key walks. Workaround: those
   three `LitShaderOptions` fields are `JsValue = null`. (Possibly intended by the unified-absence
   rule; then the contract needs a spelling for "own property holding null".)
+- **C10. A virtual override cannot narrow its result type.** `virtual A copy(A o)` in a sealed base and
+  `override B copy(A o)` in `B extends A` gives "a virtual override must preserve its parameter, result ...
+  contract". Upstream's `ShaderMaterial#copy` returns the subclass; the port returns `Material` (same object at
+  runtime, so JS callers see no difference; LilScript callers need a cast).
 - **C9. R12 forms that do not parse or check yet:** `int(v)` on a `JsValue` ("expected expression";
   R12 lists `T(v)` as the explicit conversion), `v.a?.b` on a `JsValue` ("optional access requires a
   nullable receiver"), and `v.length as int` ("view it as `JsValue` first"; `length` is still typed
@@ -307,6 +313,20 @@ Workarounds for C3–C5 are in the converted leaves; each goes away when the lan
   (with `export constructor`) and `getProgramLibrary`/`setProgramLibrary`, and add their upstream files
   (the list `REDIRECTED` in `test/lanes/shaderlib/leaves.test.mjs`) to the package redirect. Until then
   `test/lanes/shaderlib/leaves.entry.lil` is the lane's entry.
+
+- **R5 (package lane build broken)**: `node scripts/build.mjs --lane shaderlib` fails with "a foreign module
+  must evaluate after a source initializer; single-file static imports cannot preserve that order" with
+  `main`'s own `src/shaderlib/index.lil` (round 5 checked: an empty barrel builds, `main`'s 4-class barrel
+  fails). The cause is the lane's `import extern` of upstream graphics modules (`DeviceCache`, `Shader`, ...)
+  in `src/shaderlib/upstream.lil`, reached after core's module initializers. Fix either by merging
+  `lane/graphics` (it has `device-cache`, `blend-state`, `depth-state`, `debug-graphics`,
+  `shader-definition-utils`, null/webgl bind groups and uniform buffers converted) and switching those imports
+  to native, or by building the package with split/preserve-modules. Until then the lane's evidence comes from
+  `test/lanes/shaderlib/leaves.test.mjs`, which builds `leaves.entry.lil` (externs first) and redirects the 32
+  lane files plus `core/debug.js` and `core/tracing.js`.
+- **R6**: the barrel now exports `ProgramLibrary`, `ShaderUtils`, `createShader`, `createShaderFromCode`,
+  `StandardMaterialOptions`, `Material`, `ShaderMaterial`, `LitMaterial`. `StandardMaterial` stays upstream
+  (it extends the redirected `Material`).
 
 ## Requests to other lanes
 
