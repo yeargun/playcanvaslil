@@ -1,0 +1,21 @@
+// Upstream graphics classes the post-effect queue uses (platform/graphics, another lane's files). Resolved once
+// through the lane bridge; replace with native imports when that lane converts them.
+import { loadUpstream } from "../upstream.lil";
+
+JsValue _RenderTarget = null;
+export JsValue upstreamRenderTarget() {
+  if (_RenderTarget === null) _RenderTarget = loadUpstream("./platform/graphics/render-target.js", "RenderTarget");
+  return _RenderTarget;
+}
+
+JsValue _Texture = null;
+export JsValue upstreamTexture() {
+  if (_Texture === null) _Texture = loadUpstream("./platform/graphics/texture.js", "Texture");
+  return _Texture;
+}
+
+JsValue _DebugGraphics = null;
+export JsValue upstreamDebugGraphics() {
+  if (_DebugGraphics === null) _DebugGraphics = loadUpstream("./platform/graphics/debug-graphics.js", "DebugGraphics");
+  return _DebugGraphics;
+}

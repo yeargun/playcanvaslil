@@ -1,0 +1,531 @@
+// The public SoundSlot (upstream framework/components/sound/slot.js).
+//
+// Slot settings are scalars: volume, pitch and start time are floats, loop/overlap/autoPlay bools, and the duration a
+// float where 0 means "no duration" (upstream's null: every path that stores it maps 0 to null). The owning
+// SoundComponent, its asset registry and the SoundInstances are other lanes' upstream objects, reached through the
+// extern views below. Asset listeners are module functions with the slot as receiver, so `off(name, fn, slot)`
+// finds the function `on` registered; they are also the slot's `_onAsset*` prototype methods, as upstream has them.
+
+import { upstreamAsset } from "../upstream.lil";
+import { upstreamSoundInstance, upstreamSoundInstance3d } from "./upstream-sound.lil";
+import { console, defAccessor, defMethod } from "../../host.lil";
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { debugWarn } from "../../core/debug.lil";
+import { clamp } from "../../core/math/math.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+
+extern class SlotSoundHost { float duration; }
+
+extern class SlotAssetHost {
+  JsValue id;
+  JsValue resource;
+  void on(string name, JsValue callback, JsValue scope);
+  void once(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+}
+
+extern class SlotAssetRegistryHost {
+  SlotAssetHost? get(JsValue id);
+  void load(SlotAssetHost asset);
+  void once(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+}
+
+extern class SlotAppHost { SlotAssetRegistryHost assets; }
+extern class SlotSystemHost { SlotAppHost app; JsValue manager; }
+extern class SlotEntityHost { bool enabled; Vec3 getPosition(); }
+
+extern class SoundComponentHost {
+  SlotSystemHost system;
+  SlotEntityHost entity;
+  bool enabled;
+  float volume;
+  float pitch;
+  bool positional;
+  JsValue maxDistance;
+  JsValue refDistance;
+  JsValue rollOffFactor;
+  JsValue distanceModel;
+  void fire(string name, JsValue slot, JsValue instance);
+}
+
+extern class SoundInstanceHost {
+  bool isPlaying;
+  bool isPaused;
+  bool isStopped;
+  JsValue _playWhenLoaded;
+  JsValue sound;
+  float volume;
+  float pitch;
+  bool loop;
+  float startTime;
+  JsValue duration;
+  JsValue position;
+  bool play();
+  bool pause();
+  bool resume();
+  bool stop();
+  void setExternalNodes(JsValue firstNode, JsValue lastNode);
+  void clearExternalNodes();
+}
+
+// The options object every new instance is created from (upstream's module-level `instanceOptions`).
+shape InstanceOptions {
+  data float volume;
+  data float pitch;
+  data bool loop;
+  data float startTime;
+  data JsValue duration;
+  data Vec3 position;
+  data JsValue maxDistance;
+  data JsValue refDistance;
+  data JsValue rollOffFactor;
+  data JsValue distanceModel;
+  data JsValue onPlay;
+  data JsValue onPause;
+  data JsValue onResume;
+  data JsValue onStop;
+  data JsValue onEnd;
+}
+
+InstanceOptions instanceOptions = InstanceOptions{
+  volume: 0.0, pitch: 0.0, loop: false, startTime: 0.0, duration: 0.0, position: new Vec3(),
+  maxDistance: 0.0, refDistance: 0.0, rollOffFactor: 0.0, distanceModel: 0.0,
+  onPlay: null, onPause: null, onResume: null, onStop: null, onEnd: null
+};
+
+// Upstream's `Number(value) || 0`: NaN and -0 become 0.
+float numberOr0(JsValue value) {
+  float n = float(value);
+  if (n != n || n == 0.0) return 0.0;
+  return n;
+}
+
+// The stored duration as upstream's public value: 0 is null.
+JsValue durationValue(float duration) {
+  if (duration == 0.0) return null;
+  return duration;
+}
+
+bool hasAsset(SoundSlot slot) {
+  return slot._asset != null;
+}
+
+bool slotLoaded(SoundSlot slot) {
+  if (hasAsset(slot)) {
+    SlotAssetHost? asset = slot._assets.get(slot._asset);
+    if (asset != null) return asset.resource.truthy();
+  }
+  return false;
+}
+
+// Asset listeners, invoked by the host EventHandlers with the slot as `this`.
+JsValue onAssetAdd = (this SoundSlot self, JsValue asset) => { self.load(); };
+
+JsValue onAssetLoad = (this SoundSlot self, JsValue asset) => { self.load(); };
+
+JsValue onAssetRemoved = (this SoundSlot self, SlotAssetHost asset) => {
+  JsValue slot = self as JsValue;
+  asset.off("remove", onAssetRemoved, slot);
+  self._assets.off("add:" + asset.id, onAssetAdd, slot);
+  self.stop();
+};
+
+// Removes a stopped or ended instance from the slot's list.
+void forget(SoundSlot slot, SoundInstanceHost instance) {
+  int idx = slot.instances.indexOf(instance);
+  if (idx != -1) slot.instances.splice(idx, 1);
+}
+
+export class SoundSlot extends EventHandler {
+  JsValue name = undefined;
+  SoundInstanceHost[] instances = [];
+  SoundComponentHost _component;
+  SlotAssetRegistryHost _assets;
+  JsValue _manager;
+  float _volume = 1.0;
+  float _pitch = 1.0;
+  bool _loop = false;
+  float _duration = 0.0;
+  float _startTime = 0.0;
+  bool _overlap = false;
+  bool _autoPlay = false;
+  JsValue _firstNode = null;
+  JsValue _lastNode = null;
+  JsValue _asset = undefined;
+  JsValue _onInstancePlayHandler = null;
+  JsValue _onInstancePauseHandler = null;
+  JsValue _onInstanceResumeHandler = null;
+  JsValue _onInstanceStopHandler = null;
+  JsValue _onInstanceEndHandler = null;
+
+  init(SoundComponentHost component, JsValue name = "Untitled", JsValue options = object {}) {
+    super();
+    this._component = component;
+    this._assets = component.system.app.assets;
+    this._manager = component.system.manager;
+    this.name = name;
+
+    JsValue volume = options.volume;
+    if (volume !== undefined) this._volume = clamp(numberOr0(volume), 0.0, 1.0);
+    JsValue pitch = options.pitch;
+    if (pitch !== undefined) this._pitch = numberOr0(pitch).max(0.01);
+    this._loop = options.loop.truthy();
+    JsValue duration = options.duration;
+    if (duration > 0) this._duration = float(duration);
+    this._startTime = numberOr0(options.startTime).max(0.0);
+    this._overlap = options.overlap.truthy();
+    this._autoPlay = options.autoPlay.truthy();
+
+    JsValue asset = options.asset;
+    JsValue HostAsset = upstreamAsset();
+    if (asset instanceof HostAsset) asset = asset.id;
+    this._asset = asset;
+
+    this._onInstancePlayHandler = (SoundInstanceHost instance) => { this._onInstancePlay(instance); };
+    this._onInstancePauseHandler = (SoundInstanceHost instance) => { this._onInstancePause(instance); };
+    this._onInstanceResumeHandler = (SoundInstanceHost instance) => { this._onInstanceResume(instance); };
+    this._onInstanceStopHandler = (SoundInstanceHost instance) => { this._onInstanceStop(instance); };
+    this._onInstanceEndHandler = (SoundInstanceHost instance) => { this._onInstanceEnd(instance); };
+  }
+
+  JsValue play() {
+    if (!this._overlap) this.stop();
+
+    if (!slotLoaded(this) && !hasAsset(this)) {
+      debugWarn(`Trying to play SoundSlot ${this.name} but it is not loaded and doesn't have an asset.`);
+      return undefined;
+    }
+
+    SoundInstanceHost instance = this._createInstance();
+    this.instances.push(instance);
+
+    // Not loaded: load first, then give the instance its sound.
+    if (!slotLoaded(this)) {
+      JsValue onLoad = (JsValue sound) => {
+        JsValue playWhenLoaded = instance._playWhenLoaded;
+        instance.sound = sound;
+        if (playWhenLoaded.truthy()) instance.play();
+      };
+      this.off("load", onLoad, undefined);
+      this.once("load", onLoad, undefined);
+      this.load();
+    } else {
+      instance.play();
+    }
+    return instance as JsValue;
+  }
+
+  bool pause() {
+    bool paused = false;
+    SoundInstanceHost[] instances = this.instances;
+    int len = instances.length;
+    for (int i = 0; i < len; i++) {
+      if (instances[i].pause()) paused = true;
+    }
+    return paused;
+  }
+
+  bool resume() {
+    bool resumed = false;
+    SoundInstanceHost[] instances = this.instances;
+    int len = instances.length;
+    for (int i = 0; i < len; i++) {
+      if (instances[i].resume()) resumed = true;
+    }
+    return resumed;
+  }
+
+  bool stop() {
+    bool stopped = false;
+    SoundInstanceHost[] instances = this.instances;
+    // In reverse: each stopped instance removes itself from the list in its stop handler.
+    int i = instances.length;
+    while (i > 0) {
+      i--;
+      instances[i].stop();
+      stopped = true;
+    }
+    instances.length = 0;
+    return stopped;
+  }
+
+  void load() {
+    if (!hasAsset(this)) return;
+    JsValue self = this as JsValue;
+    SlotAssetRegistryHost assets = this._assets;
+    SlotAssetHost? found = assets.get(this._asset);
+    if (found == null) {
+      string event = "add:" + this._asset;
+      assets.off(event, onAssetAdd, self);
+      assets.once(event, onAssetAdd, self);
+      return;
+    }
+    SlotAssetHost asset = found;
+    asset.off("remove", onAssetRemoved, self);
+    asset.on("remove", onAssetRemoved, self);
+    if (!asset.resource.truthy()) {
+      asset.off("load", onAssetLoad, self);
+      asset.once("load", onAssetLoad, self);
+      assets.load(asset);
+      return;
+    }
+    emit(this, "load", asset.resource);
+  }
+
+  void setExternalNodes(JsValue firstNode, JsValue lastNode = undefined) {
+    if (!firstNode.truthy()) {
+      console.error("The firstNode must have a valid AudioNode");
+      return;
+    }
+    JsValue last = lastNode;
+    if (!last.truthy()) last = firstNode;
+    this._firstNode = firstNode;
+    this._lastNode = last;
+    // Non-overlapping slots update their instances too.
+    if (!this._overlap) {
+      SoundInstanceHost[] instances = this.instances;
+      int len = instances.length;
+      for (int i = 0; i < len; i++) instances[i].setExternalNodes(firstNode, last);
+    }
+  }
+
+  void clearExternalNodes() {
+    this._firstNode = null;
+    this._lastNode = null;
+    if (!this._overlap) {
+      SoundInstanceHost[] instances = this.instances;
+      int len = instances.length;
+      for (int i = 0; i < len; i++) instances[i].clearExternalNodes();
+    }
+  }
+
+  JsValue[] getExternalNodes() {
+    return [this._firstNode, this._lastNode];
+  }
+
+  bool _hasAsset() {
+    return hasAsset(this);
+  }
+
+  // A new instance with the slot's settings (and the component's position when positional).
+  SoundInstanceHost _createInstance() {
+    SoundComponentHost component = this._component;
+    JsValue sound = null;
+    if (hasAsset(this)) {
+      SlotAssetHost? asset = this._assets.get(this._asset);
+      if (asset != null) sound = asset.resource;
+    }
+
+    InstanceOptions data = instanceOptions;
+    data.volume = this._volume * component.volume;
+    data.pitch = this._pitch * component.pitch;
+    data.loop = this._loop;
+    data.startTime = this._startTime;
+    data.duration = durationValue(this._duration);
+    data.onPlay = this._onInstancePlayHandler;
+    data.onPause = this._onInstancePauseHandler;
+    data.onResume = this._onInstanceResumeHandler;
+    data.onStop = this._onInstanceStopHandler;
+    data.onEnd = this._onInstanceEndHandler;
+
+    JsValue instance = null;
+    if (component.positional) {
+      data.position.copy(component.entity.getPosition());
+      data.maxDistance = component.maxDistance;
+      data.refDistance = component.refDistance;
+      data.rollOffFactor = component.rollOffFactor;
+      data.distanceModel = component.distanceModel;
+      JsValue Instance3d = upstreamSoundInstance3d();
+      instance = new Instance3d(this._manager, sound, data as JsValue);
+    } else {
+      JsValue Instance = upstreamSoundInstance();
+      instance = new Instance(this._manager, sound, data as JsValue);
+    }
+    SoundInstanceHost created = instance as SoundInstanceHost;
+    if (this._firstNode.truthy()) created.setExternalNodes(this._firstNode, this._lastNode);
+    return created;
+  }
+
+  void _onInstancePlay(SoundInstanceHost instance) {
+    emit(this, "play", instance);
+    this._component.fire("play", this as JsValue, instance);
+  }
+
+  void _onInstancePause(SoundInstanceHost instance) {
+    emit(this, "pause", instance);
+    this._component.fire("pause", this as JsValue, instance);
+  }
+
+  void _onInstanceResume(SoundInstanceHost instance) {
+    emit(this, "resume", instance);
+    this._component.fire("resume", this as JsValue, instance);
+  }
+
+  void _onInstanceStop(SoundInstanceHost instance) {
+    forget(this, instance);
+    emit(this, "stop", instance);
+    this._component.fire("stop", this as JsValue, instance);
+  }
+
+  void _onInstanceEnd(SoundInstanceHost instance) {
+    forget(this, instance);
+    emit(this, "end", instance);
+    this._component.fire("end", this as JsValue, instance);
+  }
+
+  void updatePosition(JsValue position) {
+    SoundInstanceHost[] instances = this.instances;
+    int len = instances.length;
+    for (int i = 0; i < len; i++) instances[i].position = position;
+  }
+}
+export constructor SoundSlot;
+
+void setAsset(SoundSlot slot, JsValue value) {
+  JsValue old = slot._asset;
+  JsValue self = slot as JsValue;
+  if (old.truthy()) {
+    slot._assets.off("add:" + old, onAssetAdd, self);
+    SlotAssetHost? oldAsset = slot._assets.get(old);
+    if (oldAsset != null) oldAsset.off("remove", onAssetRemoved, self);
+  }
+  JsValue id = value;
+  JsValue HostAsset = upstreamAsset();
+  if (id instanceof HostAsset) id = id.id;
+  slot._asset = id;
+  // Load the asset when the component and entity are enabled.
+  if (hasAsset(slot) && slot._component.enabled && slot._component.entity.enabled) slot.load();
+}
+
+void setDuration(SoundSlot slot, JsValue value) {
+  slot._duration = numberOr0(value).max(0.0);
+  if (!slot._overlap) {
+    SoundInstanceHost[] instances = slot.instances;
+    JsValue duration = durationValue(slot._duration);
+    int len = instances.length;
+    for (int i = 0; i < len; i++) instances[i].duration = duration;
+  }
+}
+
+// The duration clamped to the time the asset has after the normalized start time.
+float slotDuration(SoundSlot slot) {
+  float assetDuration = 0.0;
+  if (hasAsset(slot)) {
+    SlotAssetHost? asset = slot._assets.get(slot._asset);
+    if (asset != null) {
+      JsValue sound = asset.resource;
+      if (sound.truthy()) assetDuration = (sound as SlotSoundHost).duration;
+    }
+  }
+  if (slot._duration != 0.0) {
+    float startTime = slot._startTime % assetDuration;
+    if (startTime != startTime || startTime == 0.0) startTime = 0.0;
+    return slot._duration.min(assetDuration - startTime);
+  }
+  return assetDuration;
+}
+
+bool slotPaused(SoundSlot slot) {
+  SoundInstanceHost[] instances = slot.instances;
+  int len = instances.length;
+  if (len == 0) return false;
+  for (int i = 0; i < len; i++) {
+    if (!instances[i].isPaused) return false;
+  }
+  return true;
+}
+
+bool slotPlaying(SoundSlot slot) {
+  SoundInstanceHost[] instances = slot.instances;
+  int len = instances.length;
+  for (int i = 0; i < len; i++) {
+    if (instances[i].isPlaying) return true;
+  }
+  return false;
+}
+
+bool slotStopped(SoundSlot slot) {
+  SoundInstanceHost[] instances = slot.instances;
+  int len = instances.length;
+  for (int i = 0; i < len; i++) {
+    if (!instances[i].isStopped) return false;
+  }
+  return true;
+}
+
+void setLoop(SoundSlot slot, JsValue value) {
+  slot._loop = value.truthy();
+  // Every instance follows, overlapping or not (upstream's behaviour).
+  SoundInstanceHost[] instances = slot.instances;
+  int len = instances.length;
+  for (int i = 0; i < len; i++) instances[i].loop = slot._loop;
+}
+
+void setPitch(SoundSlot slot, JsValue value) {
+  slot._pitch = numberOr0(value).max(0.01);
+  if (!slot._overlap) {
+    SoundInstanceHost[] instances = slot.instances;
+    int len = instances.length;
+    for (int i = 0; i < len; i++) instances[i].pitch = slot._pitch * slot._component.pitch;
+  }
+}
+
+void setStartTime(SoundSlot slot, JsValue value) {
+  slot._startTime = numberOr0(value).max(0.0);
+  if (!slot._overlap) {
+    SoundInstanceHost[] instances = slot.instances;
+    int len = instances.length;
+    for (int i = 0; i < len; i++) instances[i].startTime = slot._startTime;
+  }
+}
+
+void setVolume(SoundSlot slot, JsValue value) {
+  slot._volume = clamp(numberOr0(value), 0.0, 1.0);
+  if (!slot._overlap) {
+    SoundInstanceHost[] instances = slot.instances;
+    int len = instances.length;
+    for (int i = 0; i < len; i++) instances[i].volume = slot._volume * slot._component.volume;
+  }
+}
+
+JsValue slotCtor = SoundSlot as JsValue;
+slotCtor.EVENT_PLAY = "play";
+slotCtor.EVENT_PAUSE = "pause";
+slotCtor.EVENT_RESUME = "resume";
+slotCtor.EVENT_STOP = "stop";
+slotCtor.EVENT_END = "end";
+slotCtor.EVENT_LOAD = "load";
+
+JsValue slotProto = slotCtor.prototype;
+defMethod(slotProto, "_onAssetAdd", onAssetAdd);
+defMethod(slotProto, "_onAssetLoad", onAssetLoad);
+defMethod(slotProto, "_onAssetRemoved", onAssetRemoved);
+defAccessor(slotProto, "asset",
+  (this SoundSlot self) => self._asset,
+  (this SoundSlot self, JsValue value) => { setAsset(self, value); });
+defAccessor(slotProto, "autoPlay",
+  (this SoundSlot self) => self._autoPlay,
+  (this SoundSlot self, JsValue value) => { self._autoPlay = value.truthy(); });
+defAccessor(slotProto, "duration",
+  (this SoundSlot self) => slotDuration(self),
+  (this SoundSlot self, JsValue value) => { setDuration(self, value); });
+defAccessor(slotProto, "isLoaded", (this SoundSlot self) => slotLoaded(self));
+defAccessor(slotProto, "isPaused", (this SoundSlot self) => slotPaused(self));
+defAccessor(slotProto, "isPlaying", (this SoundSlot self) => slotPlaying(self));
+defAccessor(slotProto, "isStopped", (this SoundSlot self) => slotStopped(self));
+defAccessor(slotProto, "loop",
+  (this SoundSlot self) => self._loop,
+  (this SoundSlot self, JsValue value) => { setLoop(self, value); });
+defAccessor(slotProto, "overlap",
+  (this SoundSlot self) => self._overlap,
+  (this SoundSlot self, JsValue value) => { self._overlap = value.truthy(); });
+defAccessor(slotProto, "pitch",
+  (this SoundSlot self) => self._pitch,
+  (this SoundSlot self, JsValue value) => { setPitch(self, value); });
+defAccessor(slotProto, "startTime",
+  (this SoundSlot self) => self._startTime,
+  (this SoundSlot self, JsValue value) => { setStartTime(self, value); });
+defAccessor(slotProto, "volume",
+  (this SoundSlot self) => self._volume,
+  (this SoundSlot self, JsValue value) => { setVolume(self, value); });

@@ -1,0 +1,323 @@
+// Port of src/framework/components/layout-group/component.js (playcanvas v2.24.3).
+//
+// The layout options are typed fields (Orientation and Fitting enums, bools, the component's own Vec2/Vec4) and a
+// reflow hands them to LayoutCalculator.layoutGroup() without building an options object. Upstream's setters store
+// any value, and its calculator then throws for an unknown orientation or fitting mode (or treats -0 and "0"
+// specially), so a value that is not exactly one of the ORIENTATION_* / FITTING_* numbers is kept as given: the
+// getter returns it and the reflow goes through the public calculateLayout() edge, which reproduces upstream's
+// handling of it.
+
+import { Object, defAccessor } from "../../host.lil";
+import { emit } from "../../core/event-handler.lil";
+import { debugAssert } from "../../core/debug.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { Orientation } from "../../constants/scene.lil";
+import { Fitting } from "../../constants/components/layout-group.lil";
+import { Component } from "../component.lil";
+import { LayoutCalculator } from "./layout-calculator.lil";
+
+// The int of an enum option when `value` is exactly one of its public numbers (not -0, not a string), else -1.
+int exactOption(JsValue value, int count) {
+  if (typeof value !== "number") return -1;
+  for (int i = 0; i < count; i++) {
+    if (Object.is(value, i) as bool) return i;
+  }
+  return -1;
+}
+
+// Upstream isEnabledAndHasEnabledElement().
+bool hasEnabledElement(JsValue entity) {
+  if (!entity.enabled.truthy()) return false;
+  JsValue element = entity.element;
+  return element.truthy() && element.enabled.truthy();
+}
+
+export class LayoutGroupComponent extends Component {
+  Orientation _orientation = Orientation.Horizontal;
+  Fitting _widthFitting = Fitting.None;
+  Fitting _heightFitting = Fitting.None;
+  // Values outside the enums, as the public setters received them (see the header).
+  bool _orientationIsRaw = false;
+  bool _widthFittingIsRaw = false;
+  bool _heightFittingIsRaw = false;
+  JsValue _orientationRaw = undefined;
+  JsValue _widthFittingRaw = undefined;
+  JsValue _heightFittingRaw = undefined;
+
+  bool _reverseX = false;
+  bool _reverseY = true;
+  Vec2 _alignment = new Vec2(0.0, 1.0);
+  Vec4 _padding = new Vec4();
+  Vec2 _spacing = new Vec2();
+  bool _wrap = false;
+  LayoutCalculator _layoutCalculator = new LayoutCalculator();
+  bool _isPerformingReflow = false;
+
+  init(JsValue system, JsValue entity) {
+    super(system, entity);
+
+    // Listen for the group container being resized
+    this._listenForReflowEvents(this.entity, true);
+
+    // Listen to existing children being resized
+    JsValue children = this.entity.children;
+    int count = float(children.length).toInt();
+    for (int i = 0; i < count; i++) {
+      this._listenForReflowEvents(children[i], true);
+    }
+
+    // Listen to newly added children being resized
+    JsValue self = this as JsValue;
+    this.entity.on("childinsert", self._onChildInsert, self);
+    this.entity.on("childremove", self._onChildRemove, self);
+
+    // Listen for ElementComponents and LayoutChildComponents being added to self or to children - covers cases
+    // where they are not already present at the point when this component is constructed.
+    JsValue systems = system.app.systems;
+    debugAssert(systems.element, "System 'element' doesn't exist");
+    systems.element.on("add", self._onElementOrLayoutComponentAdd, self);
+    systems.element.on("beforeremove", self._onElementOrLayoutComponentRemove, self);
+
+    debugAssert(systems.layoutchild, "System 'layoutchild' doesn't exist");
+    systems.layoutchild.on("add", self._onElementOrLayoutComponentAdd, self);
+    systems.layoutchild.on("beforeremove", self._onElementOrLayoutComponentRemove, self);
+  }
+
+  JsValue orientationValue() {
+    if (this._orientationIsRaw) return this._orientationRaw;
+    return this._orientation.abi as JsValue;
+  }
+
+  JsValue widthFittingValue() {
+    if (this._widthFittingIsRaw) return this._widthFittingRaw;
+    return this._widthFitting.abi as JsValue;
+  }
+
+  JsValue heightFittingValue() {
+    if (this._heightFittingIsRaw) return this._heightFittingRaw;
+    return this._heightFitting.abi as JsValue;
+  }
+
+  bool _isSelfOrChild(JsValue entity) {
+    return entity === this.entity || (this.entity.children.indexOf(entity) as int) != -1;
+  }
+
+  // Component lifecycle changes must leave the other component's subscriptions intact. Hierarchy changes omit the
+  // component to update both sets of subscriptions.
+  void _listenForReflowEvents(JsValue target, bool listen, JsValue component = null) {
+    JsValue self = this as JsValue;
+    JsValue handler = self._scheduleReflow;
+    JsValue element = target.element;
+    if (element.truthy() && (!component.truthy() || component === element)) {
+      if (listen) {
+        element.on("enableelement", handler, self);
+        element.on("disableelement", handler, self);
+        element.on("resize", handler, self);
+        element.on("set:pivot", handler, self);
+      } else {
+        element.off("enableelement", handler, self);
+        element.off("disableelement", handler, self);
+        element.off("resize", handler, self);
+        element.off("set:pivot", handler, self);
+      }
+    }
+
+    JsValue layoutchild = target.layoutchild;
+    if (layoutchild.truthy() && (!component.truthy() || component === layoutchild)) {
+      if (listen) {
+        layoutchild.on("set_enabled", handler, self);
+        layoutchild.on("resize", handler, self);
+      } else {
+        layoutchild.off("set_enabled", handler, self);
+        layoutchild.off("resize", handler, self);
+      }
+    }
+  }
+
+  void _onElementOrLayoutComponentAdd(JsValue entity, JsValue component) {
+    if (this._isSelfOrChild(entity)) {
+      this._listenForReflowEvents(entity, true, component);
+      this._scheduleReflow();
+    }
+  }
+
+  void _onElementOrLayoutComponentRemove(JsValue entity, JsValue component) {
+    if (this._isSelfOrChild(entity)) {
+      this._listenForReflowEvents(entity, false, component);
+      this._scheduleReflow();
+    }
+  }
+
+  void _onChildInsert(JsValue child) {
+    this._listenForReflowEvents(child, true);
+    this._scheduleReflow();
+  }
+
+  void _onChildRemove(JsValue child) {
+    this._listenForReflowEvents(child, false);
+    this._scheduleReflow();
+  }
+
+  void _scheduleReflow() {
+    JsValue entity = this.entity;
+    if (this._enabled && entity.truthy() && entity.enabled.truthy() && !this._isPerformingReflow) {
+      this.system.scheduleReflow(this as JsValue);
+    }
+  }
+
+  void reflow() {
+    JsValue entity = this.entity;
+    JsValue container = entity.element;
+    JsValue children = entity.children;
+    JsValue[] elements = [];
+    int count = float(children.length).toInt();
+    for (int i = 0; i < count; i++) {
+      JsValue child = children[i];
+      if (hasEnabledElement(child)) elements.push(child.element);
+    }
+
+    if (!container.truthy() || elements.length == 0) {
+      return;
+    }
+
+    float containerWidth = float(container.calculatedWidth).max(0.0);
+    float containerHeight = float(container.calculatedHeight).max(0.0);
+
+    // In order to prevent recursive reflow (i.e. whereby setting the size of a child element triggers another
+    // reflow on the next frame, and so on) we flag that a reflow is currently in progress.
+    this._isPerformingReflow = true;
+    JsValue layoutInfo;
+    if (this._orientationIsRaw || this._widthFittingIsRaw || this._heightFittingIsRaw) {
+      JsValue options = object {
+        orientation: this.orientationValue(),
+        reverseX: this._reverseX,
+        reverseY: this._reverseY,
+        alignment: this._alignment,
+        padding: this._padding,
+        spacing: this._spacing,
+        widthFitting: this.widthFittingValue(),
+        heightFitting: this.heightFittingValue(),
+        wrap: this._wrap,
+        containerSize: new Vec2(containerWidth, containerHeight)
+      };
+      layoutInfo = this._layoutCalculator.calculateLayout(elements as JsValue, options) as JsValue;
+    } else {
+      layoutInfo = this._layoutCalculator.layoutGroup(elements as JsValue, this._orientation, this._widthFitting,
+        this._heightFitting, this._wrap, this._reverseX, this._reverseY, this._alignment, this._padding,
+        this._spacing, containerWidth, containerHeight) as JsValue;
+    }
+    this._isPerformingReflow = false;
+
+    emit(this, "reflow", layoutInfo);
+  }
+
+  override void onEnable() {
+    this._scheduleReflow();
+  }
+
+  void onBeforeRemove() {
+    JsValue self = this as JsValue;
+    JsValue entity = this.entity;
+    entity.off("childinsert", self._onChildInsert, self);
+    entity.off("childremove", self._onChildRemove, self);
+
+    this._listenForReflowEvents(entity, false);
+
+    JsValue children = entity.children;
+    int count = float(children.length).toInt();
+    for (int i = 0; i < count; i++) {
+      this._listenForReflowEvents(children[i], false);
+    }
+
+    JsValue systems = this.system.app.systems;
+    systems.element.off("add", self._onElementOrLayoutComponentAdd, self);
+    systems.element.off("beforeremove", self._onElementOrLayoutComponentRemove, self);
+    systems.layoutchild.off("add", self._onElementOrLayoutComponentAdd, self);
+    systems.layoutchild.off("beforeremove", self._onElementOrLayoutComponentRemove, self);
+  }
+}
+export constructor LayoutGroupComponent;
+
+JsValue proto = (LayoutGroupComponent as JsValue).prototype;
+defAccessor(proto, "orientation",
+  (this LayoutGroupComponent self) => self.orientationValue(),
+  (this LayoutGroupComponent self, JsValue value) => {
+    if (value !== self.orientationValue()) {
+      int exact = exactOption(value, 2);
+      self._orientationIsRaw = exact < 0;
+      self._orientationRaw = if (exact < 0) { value } else { undefined };
+      if (exact >= 0) self._orientation = Orientation.from(exact) ?? Orientation.Horizontal;
+      self._scheduleReflow();
+    }
+  });
+defAccessor(proto, "reverseX",
+  (this LayoutGroupComponent self) => self._reverseX,
+  (this LayoutGroupComponent self, bool value) => {
+    if (value !== self._reverseX) {
+      self._reverseX = value;
+      self._scheduleReflow();
+    }
+  });
+defAccessor(proto, "reverseY",
+  (this LayoutGroupComponent self) => self._reverseY,
+  (this LayoutGroupComponent self, bool value) => {
+    if (value !== self._reverseY) {
+      self._reverseY = value;
+      self._scheduleReflow();
+    }
+  });
+defAccessor(proto, "alignment",
+  (this LayoutGroupComponent self) => self._alignment,
+  (this LayoutGroupComponent self, Vec2 value) => {
+    if (!value.equals(self._alignment)) {
+      self._alignment.copy(value);
+      self._scheduleReflow();
+    }
+  });
+defAccessor(proto, "padding",
+  (this LayoutGroupComponent self) => self._padding,
+  (this LayoutGroupComponent self, Vec4 value) => {
+    if (!value.equals(self._padding)) {
+      self._padding.copy(value);
+      self._scheduleReflow();
+    }
+  });
+defAccessor(proto, "spacing",
+  (this LayoutGroupComponent self) => self._spacing,
+  (this LayoutGroupComponent self, Vec2 value) => {
+    if (!value.equals(self._spacing)) {
+      self._spacing.copy(value);
+      self._scheduleReflow();
+    }
+  });
+defAccessor(proto, "widthFitting",
+  (this LayoutGroupComponent self) => self.widthFittingValue(),
+  (this LayoutGroupComponent self, JsValue value) => {
+    if (value !== self.widthFittingValue()) {
+      int exact = exactOption(value, 4);
+      self._widthFittingIsRaw = exact < 0;
+      self._widthFittingRaw = if (exact < 0) { value } else { undefined };
+      if (exact >= 0) self._widthFitting = Fitting.from(exact) ?? Fitting.None;
+      self._scheduleReflow();
+    }
+  });
+defAccessor(proto, "heightFitting",
+  (this LayoutGroupComponent self) => self.heightFittingValue(),
+  (this LayoutGroupComponent self, JsValue value) => {
+    if (value !== self.heightFittingValue()) {
+      int exact = exactOption(value, 4);
+      self._heightFittingIsRaw = exact < 0;
+      self._heightFittingRaw = if (exact < 0) { value } else { undefined };
+      if (exact >= 0) self._heightFitting = Fitting.from(exact) ?? Fitting.None;
+      self._scheduleReflow();
+    }
+  });
+defAccessor(proto, "wrap",
+  (this LayoutGroupComponent self) => self._wrap,
+  (this LayoutGroupComponent self, bool value) => {
+    if (value !== self._wrap) {
+      self._wrap = value;
+      self._scheduleReflow();
+    }
+  });

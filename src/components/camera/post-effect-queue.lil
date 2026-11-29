@@ -1,0 +1,358 @@
+// The public PostEffectQueue (upstream framework/components/camera/post-effect-queue.js).
+//
+// The queue keeps a chain of entries, each an effect with the render target it reads from and the one it writes to.
+// The camera component, the graphics device, render targets, textures and the user's effects belong to other lanes
+// or to the user and are reached through the extern views below. The device and camera listeners are module
+// functions with the queue as receiver, so `off(name, fn, queue)` finds the function `on` registered; they are also
+// the queue's `_onCanvasResized` / `onCameraRectChanged` prototype methods, as upstream has them.
+
+import { upstreamDebugGraphics, upstreamRenderTarget, upstreamTexture } from "./upstream-camera.lil";
+import { defMethod } from "../../host.lil";
+import { debugDeprecated } from "../../core/debug.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { PIXELFORMAT_RGBA16F, PIXELFORMAT_RGBA32F, PIXELFORMAT_RGBA8, PIXELFORMAT_SRGBA8 } from "../../constants/graphics.lil";
+import { LAYERID_DEPTH } from "../../constants/scene.lil";
+
+extern class QueueTextureHost {
+  JsValue format;
+  JsValue name;
+}
+
+extern class QueueRenderTargetHost {
+  float width;
+  float height;
+  QueueTextureHost colorBuffer;
+  JsValue _colorBuffer;
+  JsValue _colorBuffers;
+  JsValue _depth;
+  bool isColorBufferSrgb(int index);
+  void destroyFrameBuffers();
+  void destroyTextureBuffers();
+  void evaluateDimensions();
+  void destroy();
+}
+
+extern class QueueDeviceHost {
+  float width;
+  float height;
+  JsValue samples;
+  JsValue supportsStencil;
+  QueueRenderTargetHost backBuffer;
+  JsValue getRenderableHdrFormat(int[] formats, bool filterable);
+  void on(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+}
+
+extern class QueueLayerHost {
+  void incrementCounter();
+  void decrementCounter();
+}
+
+extern class QueueLayersHost { QueueLayerHost? getLayerById(int id); }
+extern class QueueSceneHost { QueueLayersHost layers; }
+
+extern class QueueAppHost {
+  QueueDeviceHost graphicsDevice;
+  QueueSceneHost scene;
+}
+
+extern class QueueEntityHost { JsValue name; }
+extern class QueueSceneCameraHost { float aspectRatio; }
+
+extern class QueueCameraHost {
+  Vec4 rect;
+  QueueEntityHost entity;
+  QueueSceneCameraHost camera;
+  QueueRenderTargetHost? renderTarget;
+  JsValue onPostprocessing;
+  void requestSceneDepthMap(bool enabled);
+  void on(string name, JsValue callback, JsValue scope);
+}
+
+// One effect of the chain: it renders `inputTarget` into `outputTarget` (the next effect's input).
+class PostEffectEntry {
+  JsValue effect;
+  QueueRenderTargetHost inputTarget;
+  QueueRenderTargetHost? outputTarget = null;
+  JsValue name;
+
+  init(JsValue effect, QueueRenderTargetHost inputTarget) {
+    this.effect = effect;
+    this.inputTarget = inputTarget;
+    this.name = effect.constructor.name;
+  }
+}
+
+// `target?.width ?? device.width`, and the same for the height.
+float targetWidth(QueueRenderTargetHost? target, float fallback) {
+  if (target != null) return target.width;
+  return fallback;
+}
+
+float targetHeight(QueueRenderTargetHost? target, float fallback) {
+  if (target != null) return target.height;
+  return fallback;
+}
+
+JsValue onCanvasResized = (this PostEffectQueue self, float width, float height) => {
+  Vec4 rect = self.camera.rect;
+  QueueRenderTargetHost? renderTarget = self.destinationRenderTarget;
+  float w = targetWidth(renderTarget, width);
+  float h = targetHeight(renderTarget, height);
+  self.camera.camera.aspectRatio = (w * rect.z) / (h * rect.w);
+  self.resizeRenderTargets();
+};
+
+JsValue onCameraRectChanged = (this PostEffectQueue self, JsValue name, JsValue oldValue, JsValue newValue) => {
+  if (self.enabled) self.resizeRenderTargets();
+};
+
+export class PostEffectQueue {
+  QueueAppHost app;
+  QueueCameraHost camera;
+  QueueRenderTargetHost? destinationRenderTarget = null;
+  PostEffectEntry[] effects = [];
+  bool enabled = false;
+  JsValue depthTarget = null; // legacy
+  QueueRenderTargetHost? _sourceTarget = null;
+  JsValue _newPostEffect = undefined;
+
+  init(QueueAppHost app, QueueCameraHost camera) {
+    this.app = app;
+    this.camera = camera;
+    camera.on("set:rect", onCameraRectChanged, this as JsValue);
+  }
+
+  JsValue _allocateColorBuffer(JsValue format, JsValue name) {
+    Vec4 rect = this.camera.rect;
+    QueueRenderTargetHost? renderTarget = this.destinationRenderTarget;
+    QueueDeviceHost device = this.app.graphicsDevice;
+    float width = (rect.z * targetWidth(renderTarget, device.width)).floor();
+    float height = (rect.w * targetHeight(renderTarget, device.height)).floor();
+    return upstreamTexture().createDataTexture2D(device, name, width, height, format);
+  }
+
+  QueueRenderTargetHost _createOffscreenTarget(bool useDepth, JsValue hdr) {
+    QueueDeviceHost device = this.app.graphicsDevice;
+
+    // An sRGB back buffer gets an sRGB LDR format.
+    QueueRenderTargetHost outputRt = this.destinationRenderTarget ?? device.backBuffer;
+    bool srgb = outputRt.isColorBufferSrgb(0);
+
+    // Upstream's `(hdr && hdrFormat) ?? ldrFormat`: a falsy hdr other than null/undefined is the format itself.
+    JsValue format = hdr;
+    if (hdr.truthy()) format = device.getRenderableHdrFormat([PIXELFORMAT_RGBA16F, PIXELFORMAT_RGBA32F], true);
+    if (format == null) {
+      if (srgb) format = PIXELFORMAT_SRGBA8;
+      else format = PIXELFORMAT_RGBA8;
+    }
+    string name = `${this.camera.entity.name}-posteffect-${this.effects.length}`;
+
+    JsValue colorBuffer = this._allocateColorBuffer(format, name);
+
+    JsValue stencil = false;
+    if (useDepth) stencil = this.app.graphicsDevice.supportsStencil;
+    JsValue samples = 1;
+    if (useDepth) samples = device.samples;
+    JsValue RenderTarget = upstreamRenderTarget();
+    JsValue target = new RenderTarget(object {
+      colorBuffer: colorBuffer,
+      depth: useDepth,
+      stencil: stencil,
+      samples: samples
+    });
+    return target as QueueRenderTargetHost;
+  }
+
+  void _resizeOffscreenTarget(QueueRenderTargetHost rt) {
+    JsValue format = rt.colorBuffer.format;
+    JsValue name = rt.colorBuffer.name;
+    rt.destroyFrameBuffers();
+    rt.destroyTextureBuffers();
+    rt._colorBuffer = this._allocateColorBuffer(format, name);
+    rt._colorBuffers = [rt._colorBuffer];
+    rt.evaluateDimensions();
+  }
+
+  void _destroyOffscreenTarget(QueueRenderTargetHost rt) {
+    rt.destroyTextureBuffers();
+    rt.destroy();
+  }
+
+  void addEffect(JsValue effect) {
+    debugDeprecated("Post effects added to CameraComponent#postEffects are deprecated. Use CameraFrame instead, see https://developer.playcanvas.com/user-manual/graphics/posteffects/");
+
+    // The first effect renders the scene, so it needs a depth buffer.
+    PostEffectEntry[] effects = this.effects;
+    bool isFirstEffect = effects.length == 0;
+
+    QueueRenderTargetHost inputTarget = this._createOffscreenTarget(isFirstEffect, effect.hdr);
+    PostEffectEntry newEntry = new PostEffectEntry(effect, inputTarget);
+    effects.push(newEntry);
+
+    this._sourceTarget = newEntry.inputTarget;
+
+    // The previous effect now renders into the new one.
+    if (effects.length > 1) effects[effects.length - 2].outputTarget = newEntry.inputTarget;
+
+    this._newPostEffect = effect;
+    if (effect.needsDepthBuffer.truthy()) this._requestDepthMap();
+
+    this.enable();
+    this._newPostEffect = undefined;
+  }
+
+  void removeEffect(JsValue effect) {
+    PostEffectEntry[] effects = this.effects;
+    int index = -1;
+    int len = effects.length;
+    for (int i = 0; i < len; i++) {
+      if (effects[i].effect === effect) {
+        index = i;
+        break;
+      }
+    }
+
+    if (index >= 0) {
+      if (index > 0) {
+        // The previous effect renders into the one after the removed effect.
+        QueueRenderTargetHost? next = null;
+        if (index + 1 < effects.length) next = effects[index + 1].inputTarget;
+        effects[index - 1].outputTarget = next;
+      } else if (effects.length > 1) {
+        // The effect that becomes first renders the scene: it needs a depth buffer. Upstream passes the entry's
+        // `hdr`, which entries do not have (undefined).
+        PostEffectEntry second = effects[1];
+        if (!second.inputTarget._depth.truthy()) {
+          this._destroyOffscreenTarget(second.inputTarget);
+          second.inputTarget = this._createOffscreenTarget(true, undefined);
+          this._sourceTarget = second.inputTarget;
+        }
+        this.camera.renderTarget = second.inputTarget;
+      }
+
+      // Release the removed effect's target.
+      this._destroyOffscreenTarget(effects[index].inputTarget);
+      effects.splice(index, 1);
+    }
+
+    if (this.enabled && effect.needsDepthBuffer.truthy()) this._releaseDepthMap();
+
+    if (this.effects.length == 0) this.disable();
+  }
+
+  void _requestDepthMaps() {
+    int len = this.effects.length;
+    for (int i = 0; i < len; i++) {
+      JsValue effect = this.effects[i].effect;
+      if (this._newPostEffect === effect) continue;
+      if (effect.needsDepthBuffer.truthy()) this._requestDepthMap();
+    }
+  }
+
+  void _releaseDepthMaps() {
+    int len = this.effects.length;
+    for (int i = 0; i < len; i++) {
+      if (this.effects[i].effect.needsDepthBuffer.truthy()) this._releaseDepthMap();
+    }
+  }
+
+  void _requestDepthMap() {
+    QueueLayerHost? depthLayer = this.app.scene.layers.getLayerById(LAYERID_DEPTH);
+    if (depthLayer != null) {
+      depthLayer.incrementCounter();
+      this.camera.requestSceneDepthMap(true);
+    }
+  }
+
+  void _releaseDepthMap() {
+    QueueLayerHost? depthLayer = this.app.scene.layers.getLayerById(LAYERID_DEPTH);
+    if (depthLayer != null) {
+      depthLayer.decrementCounter();
+      this.camera.requestSceneDepthMap(false);
+    }
+  }
+
+  void destroy() {
+    int len = this.effects.length;
+    for (int i = 0; i < len; i++) this.effects[i].inputTarget.destroy();
+    this.effects.length = 0;
+    this.disable();
+  }
+
+  void enable() {
+    if (this.enabled || this.effects.length == 0) return;
+    this.enabled = true;
+
+    this._requestDepthMaps();
+
+    this.app.graphicsDevice.on("resizecanvas", onCanvasResized, this as JsValue);
+
+    // The camera's own target receives the final output; the camera renders into the first effect's input.
+    this.destinationRenderTarget = this.camera.renderTarget;
+    this.camera.renderTarget = this.effects[0].inputTarget;
+
+    this.camera.onPostprocessing = () => { renderEffects(this); };
+  }
+
+  void disable() {
+    if (!this.enabled) return;
+    this.enabled = false;
+
+    this.app.graphicsDevice.off("resizecanvas", onCanvasResized, this as JsValue);
+
+    this._releaseDepthMaps();
+
+    // Set by every addEffect, so present whenever the queue is enabled.
+    this._destroyOffscreenTarget(this._sourceTarget as JsValue as QueueRenderTargetHost);
+
+    this.camera.renderTarget = this.destinationRenderTarget;
+    this.camera.onPostprocessing = null;
+  }
+
+  void resizeRenderTargets() {
+    QueueDeviceHost device = this.app.graphicsDevice;
+    QueueRenderTargetHost? renderTarget = this.destinationRenderTarget;
+    float width = targetWidth(renderTarget, device.width);
+    float height = targetHeight(renderTarget, device.height);
+
+    Vec4 rect = this.camera.rect;
+    float desiredWidth = (rect.z * width).floor();
+    float desiredHeight = (rect.w * height).floor();
+
+    PostEffectEntry[] effects = this.effects;
+    int len = effects.length;
+    for (int i = 0; i < len; i++) {
+      QueueRenderTargetHost target = effects[i].inputTarget;
+      if (target.width !== desiredWidth || target.height !== desiredHeight) this._resizeOffscreenTarget(target);
+    }
+  }
+}
+export constructor PostEffectQueue;
+
+// The camera's post-processing callback: every effect renders in order, the last one into the camera's own
+// target (when it had one) with the camera's rect.
+void renderEffects(PostEffectQueue queue) {
+  if (!queue.enabled) return;
+  PostEffectEntry[] effects = queue.effects;
+  int len = effects.length;
+  if (len == 0) return;
+  JsValue rect = null;
+  QueueDeviceHost device = queue.app.graphicsDevice;
+  JsValue debugGraphics = upstreamDebugGraphics();
+  for (int i = 0; i < len; i++) {
+    PostEffectEntry fx = effects[i];
+    QueueRenderTargetHost? destTarget = fx.outputTarget;
+    if (i == len - 1) {
+      rect = queue.camera.rect as JsValue;
+      if (queue.destinationRenderTarget != null) destTarget = queue.destinationRenderTarget;
+    }
+    debugGraphics.pushGpuMarker(device, fx.name);
+    fx.effect.render(fx.inputTarget, destTarget, rect);
+    debugGraphics.popGpuMarker(device);
+  }
+}
+
+JsValue queueProto = (PostEffectQueue as JsValue).prototype;
+defMethod(queueProto, "_onCanvasResized", onCanvasResized);
+defMethod(queueProto, "onCameraRectChanged", onCameraRectChanged);
