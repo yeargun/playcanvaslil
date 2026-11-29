@@ -211,3 +211,28 @@ Each decision with the measurement behind it. Newest last.
   1,096 names). This round's merges brought in mostly code with many `JsValue` crossings: the native audit went from
   5,783 to 7,306 `JsValue` uses, 2,319 of them in components. Next: attribute the bytes per group
   (`scripts/size-groups.mjs`) and send each lane its losing row.
+
+### Round 8 (30 Nov, integrator)
+
+- **Merged** shaderlib `f27906e`, components `a7a959d`, framework `d6e166f`, next `f025753`; suite on the merged test
+  build 4,818 / 4,774 / 0 / 44, same list as upstream, 344 redirected; differential 0 differences.
+- **Build memory ceiling.** The merged engine exceeds the compiler's 256 MB service default
+  (`MemoryExhausted(Baseline)` after ~20 s). `[policy.resources] retained_bytes` can only lower that ceiling, so
+  `scripts/build.mjs` passes `--retained-bytes 12000000000` (compiler issue 22). Builds take 55–90 s each.
+- **One class per upstream file in the package.** Framework's `CanvasFont` imported upstream `Texture` and next's
+  gsplat bridge imported upstream `UploadStream` while graphics ships both natively; the package carried two copies
+  of each. Both now use the native class; package externals are 6.
+- **Release builds drop core's debug helpers.** `core/debug.lil` helpers are `debug void` (R15), so `strip_debug`
+  removes their calls. The `Debug`/`DebugHelper` host registrations stay in the published build because lane code
+  still calls `(Debug as JsValue).assert(...)` (40 calls; graphics, shaderlib, scene, components told). Once those go,
+  the registrations can move to the internal entry.
+- **Size, fair row** (1,155 names, 6 externals): ours 949,613 (raw obj) / 269,907 (gzip obj) / 220,610 (Brotli obj)
+  vs best 894,659 Oxc / 233,578 Rolldown / 192,313 Rolldown = 1.061 / 1.156 / 1.147 (round 7 1.070 / 1.163 / 1.159).
+  Still a loss; per-group attribution is next.
+- **Site gallery and examples.** `examples/<app>/app.js` (8 apps, `start(pc, canvas)` takes the engine namespace) and
+  `site/examples.html` run each app on upstream and on playcanvaslil side by side with fps / median frame ms. All 8
+  render on upstream 2.24.3; on playcanvaslil each stops at `pc.Application` (or `pc.ElementInput`) because the
+  framework's app classes are not converted. Assets are copied from the upstream submodule at site build time.
+- **Package validation** is now `scripts/package-check.mjs` (suite + differential + `npm pack`, hashes of the
+  advertised builds into `site/package-build.json`); the Pages deploy had failed since round 6 because the old,
+  externally produced validation no longer matched `dist/`.

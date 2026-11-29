@@ -1,0 +1,22 @@
+// Port of src/framework/app-options.js: the options an AppBase is created from. Every field is user supplied (host
+// devices, input handlers, system constructors, prefixes) and absent until set, so they stay host values.
+export class AppOptions {
+    JsValue elementInput = undefined;
+    JsValue keyboard = undefined;
+    JsValue mouse = undefined;
+    JsValue touch = undefined;
+    JsValue gamepads = undefined;
+    JsValue scriptPrefix = undefined;
+    JsValue assetPrefix = undefined;
+    JsValue scriptsOrder = undefined;
+    JsValue soundManager = undefined;
+    JsValue physicsWorld = undefined;
+    JsValue graphicsDevice = undefined;
+    JsValue lightmapper = undefined;
+    JsValue batchManager = undefined;
+    JsValue xr = undefined;
+    JsValue[] componentSystems = [];
+    JsValue[] resourceHandlers = [];
+    bool devtools = true;
+}
+export constructor AppOptions;

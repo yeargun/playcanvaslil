@@ -1,0 +1,80 @@
+// Port of src/framework/script/script-create.js: `createScript` (a new ScriptType class, registered by name)
+// and `registerScript` (an existing Script class).
+import { EventHandler } from "../../core/event-handler.lil";
+import { Object, Error } from "../../host.lil";
+import { getApplication } from "../globals.lil";
+import { Script, getScriptName, scriptError } from "./script.lil";
+import { ScriptType } from "./script-type.lil";
+import { reservedAttributeNameList } from "./script-attributes.lil";
+import { ScriptRegistry, reservedScriptNames } from "./script-registry.lil";
+import { ScriptTypes } from "./script-types.lil";
+
+bool isReservedName(JsValue name) {
+    return typeof name === "string" && reservedScriptNames.has(name as string);
+}
+
+export Set<string> getReservedScriptNames() {
+    return reservedScriptNames;
+}
+
+// Creates a ScriptType class named `name` and registers it with the app's script registry (by default the
+// current application's). The class is a plain constructor function whose prototype and statics inherit from
+// ScriptType, as upstream builds it.
+export JsValue createScript(JsValue name, JsValue app = undefined) {
+    if (isReservedName(name)) {
+        throw new Error(`Script name '${name as string}' is reserved, please rename the script`);
+    }
+
+    JsValue scriptType = ((this JsValue self, JsValue args) => {
+        (self as EventHandler).initEventHandler();
+        (self as ScriptType).initScriptType(args);
+    }) as JsValue;
+    Object.defineProperty(scriptType, "name", object { value: "scriptType" });
+    scriptType.prototype = Object.create((ScriptType as JsValue).prototype);
+    scriptType.prototype.constructor = scriptType;
+    // the static members as well (`extend`, and the `attributes` getter that creates the class's own attributes)
+    Object.setPrototypeOf(scriptType, ScriptType as JsValue);
+
+    registerScript(scriptType, name, app);
+    return scriptType;
+}
+
+// Registers an existing class that extends Script, under `name` or the name the class declares (its own
+// `__name`, else its verbatim class name, as before 2.19.3).
+export void registerScript(JsValue script, JsValue name = undefined, JsValue app = undefined) {
+    if (typeof script !== "function") {
+        throw new Error(`script class: '${script as string}' must be a constructor function (i.e. class).`);
+    }
+    if (!(script.prototype instanceof Script)) {
+        throw new Error(`script class: '${getScriptName(script) as string}' does not extend Script.`);
+    }
+
+    JsValue resolved = name;
+    if (!resolved.truthy()) {
+        resolved = if (Object.prototype.hasOwnProperty.call(script, "__name").truthy()) { script.__name } else { false };
+    }
+    if (!resolved.truthy()) {
+        resolved = getScriptName(script);
+    }
+    if (!resolved.truthy()) {
+        scriptError(`script class '${(script.name || script) as string}' has no name and cannot be registered. Add a static "scriptName" property or pass an explicit name.`);
+        return;
+    }
+    if (isReservedName(resolved)) {
+        throw new Error(`script name: '${resolved as string}' is reserved, please change script name`);
+    }
+
+    script.__name = resolved;
+
+    JsValue registryApp = if (app.truthy()) { app } else { getApplication() };
+    (registryApp.scripts as ScriptRegistry).add(script);
+
+    (ScriptTypes as JsValue).push(script);
+}
+
+// The editor reads `createScript.reservedAttributes` (name -> 1).
+JsValue reservedAttributes = object {};
+for (string name of reservedAttributeNameList) {
+    reservedAttributes[name] = 1;
+}
+(createScript as JsValue).reservedAttributes = reservedAttributes;

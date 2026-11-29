@@ -1,0 +1,214 @@
+// Port of src/framework/asset/asset-list-loader.js: loads a group of assets and reports once when every one of
+// them has loaded or failed. `_assets` stays a Set (upstream tests read it).
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { setTimeout } from "../../extras/host/dom.lil";
+import { console } from "../../host.lil";
+import { Asset } from "./asset.lil";
+import { AssetKind, AssetRegistry, assetFileUrl, assetKindOf } from "./asset-registry.lil";
+
+// json models are loaded through loadFromUrl, which loads their mapped materials and textures too
+Regex jsonUrl = new Regex(".json$");
+
+// Registry listeners shared by every list loader, subscribed with the loader as scope.
+JsValue onLoad = ((this AssetListLoader self, Asset asset) => {
+    assetLoaded(self, asset);
+}) as JsValue;
+
+JsValue onError = ((this AssetListLoader self, JsValue err, Asset asset) => {
+    self._onError(err, asset);
+}) as JsValue;
+
+JsValue onAddAsset = ((this AssetListLoader self, Asset asset) => {
+    self._assets.add(asset);
+    if (!asset.loaded) {
+        self._loadingAssets.add(asset);
+        self._registry.load(asset);
+    }
+}) as JsValue;
+
+export class AssetListLoader extends EventHandler {
+    Set<Asset> _assets;
+    Set<Asset> _loadingAssets;
+    // `add:<id>` events awaited for ids not registered yet. Upstream removes an arrived asset by the asset
+    // instead of its id, so entries are never removed, and a list with awaited ids never completes from load()
+    // directly: kept.
+    string[] _waitingEvents;
+    bool _loading;
+    bool _loaded;
+    Asset[] _failed;
+    AssetRegistry _registry;
+    JsValue _callback;
+    JsValue _scope;
+
+    init(JsValue assetList, AssetRegistry assetRegistry) {
+        super();
+        this._assets = new Set();
+        this._loadingAssets = new Set();
+        this._waitingEvents = [];
+        this._loading = false;
+        this._loaded = false;
+        this._failed = [];
+        this._registry = assetRegistry;
+        this._callback = undefined;
+        this._scope = undefined;
+        assetList.forEach(((JsValue a) => {
+            if (a instanceof (Asset as JsValue)) {
+                Asset asset = a as Asset;
+                if (!asset.registry.truthy()) {
+                    asset.registry = assetRegistry as JsValue;
+                }
+                this._assets.add(asset);
+                return;
+            }
+            JsValue asset = assetRegistry.get(a);
+            if (asset.truthy()) {
+                this._assets.add(asset as Asset);
+            } else {
+                waitForAsset(this, a);
+            }
+        }) as JsValue);
+    }
+
+    void destroy() {
+        // remove any outstanding listeners
+        this._registry.off("load", onLoad, undefined);
+        this._registry.off("error", onError, undefined);
+        for (string name of this._waitingEvents) {
+            this._registry.off(name, onAddAsset, undefined);
+        }
+        this.off("progress", undefined, undefined);
+        this.off("load", undefined, undefined);
+    }
+
+    void load(JsValue done, JsValue scope = undefined) {
+        if (this._loading) {
+            reportRepeatedLoad();
+            return;
+        }
+        this._loading = true;
+        this._callback = done;
+        this._scope = scope;
+
+        AssetRegistry registry = this._registry;
+        registry.on("load", onLoad, this as JsValue);
+        registry.on("error", onError, this as JsValue);
+
+        bool loadingAssets = false;
+        for (Asset asset of this._assets) {
+            // track the assets not loaded yet, or loading: some may be loading because of this call
+            if (!asset.loaded) {
+                loadingAssets = true;
+                if (hasDependencies(asset)) {
+                    loadWithDependencies(this, asset);
+                }
+                this._loadingAssets.add(asset);
+                registry.add(asset);
+            }
+        }
+        for (Asset asset of this._loadingAssets) {
+            if (!hasDependencies(asset)) {
+                registry.load(asset);
+            }
+        }
+        if (!loadingAssets && this._waitingEvents.length == 0) {
+            loadingComplete(this);
+        }
+    }
+
+    // Called when an asset fails to load (upstream tests call it directly).
+    void _onError(JsValue err, Asset asset) {
+        if (this._loadingAssets.has(asset)) {
+            this._failed.push(asset);
+            this._loadingAssets.delete(asset);
+        }
+        completeWhenSettled(this);
+    }
+
+    void ready(JsValue done, JsValue scope = undefined) {
+        JsValue target = if (scope === undefined) { this as JsValue } else { scope };
+        if (this._loaded) {
+            done.call(target, assetArray(this._assets));
+        } else {
+            this.once("load", ((JsValue assets) => {
+                done.call(target, assets);
+            }) as JsValue);
+        }
+    }
+}
+export constructor AssetListLoader;
+
+bool hasDependencies(Asset asset) {
+    if (assetKindOf(asset._type) != AssetKind.Model) {
+        return false;
+    }
+    string? url = assetFileUrl(asset);
+    return url != null && jsonUrl.test(url);
+}
+
+void loadWithDependencies(AssetListLoader self, Asset asset) {
+    string url = assetFileUrl(asset) ?? "";
+    self._registry.loadFromUrl(url, asset._type, ((JsValue err, JsValue loadedAsset) => {
+        if (err.truthy()) {
+            self._onError(err, asset);
+        } else {
+            assetLoaded(self, asset);
+        }
+    }) as JsValue);
+}
+
+void waitForAsset(AssetListLoader self, JsValue assetId) {
+    string name = "add:" + string(assetId);
+    self._waitingEvents.push(name);
+    self._registry.once(name, onAddAsset, self as JsValue);
+}
+
+Asset[] assetArray(Set<Asset> assets) {
+    Asset[] result = [];
+    for (Asset asset of assets) {
+        result.push(asset);
+    }
+    return result;
+}
+
+debug void reportRepeatedLoad() {
+    console.debug("AssetListLoader: Load function called multiple times.");
+}
+
+void loadingComplete(AssetListLoader self) {
+    if (self._loaded) {
+        return;
+    }
+    self._loaded = true;
+    self._registry.off("load", onLoad, self as JsValue);
+    self._registry.off("error", onError, self as JsValue);
+
+    if (self._failed.length > 0) {
+        if (self._callback.truthy()) {
+            self._callback.call(self._scope, "Failed to load some assets", self._failed);
+        }
+        emit(self, "error", self._failed as JsValue);
+    } else {
+        if (self._callback.truthy()) {
+            self._callback.call(self._scope);
+        }
+        emit(self, "load", assetArray(self._assets) as JsValue);
+    }
+}
+
+// Completes on the next tick, after any other listeners of the last asset's load event.
+void completeWhenSettled(AssetListLoader self) {
+    if (self._loadingAssets.size == 0) {
+        setTimeout(() => {
+            loadingComplete(self);
+        }, 0.0);
+    }
+}
+
+void assetLoaded(AssetListLoader self, Asset asset) {
+    if (self._loadingAssets.has(asset)) {
+        emit(self, "progress", asset);
+        self._loadingAssets.delete(asset);
+    }
+    completeWhenSettled(self);
+}
+

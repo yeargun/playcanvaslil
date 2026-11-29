@@ -345,3 +345,4 @@ device/texture handles that become typed once `GraphicsDevice`/`Texture` are nat
   lanes wait on them): `Shader`, `UniformBufferFormat`/`UniformFormat`, `BindGroupFormat`/`BindTextureFormat`/
   `BindUniformBufferFormat`, `Texture`, `IndexBuffer`, `VertexBuffer`, `VertexIterator`, `SceneColorMapHandle`,
   `SceneDepthMapHandle` (see `src/externs.lil`).
+- **30 Nov, round 8.** 7 calls go through `(Debug as JsValue).assert/warnOnce(...)`, which `strip_debug` cannot drop; `core/debug.lil`'s helpers are now `debug void`, so `debugAssert`/`debugWarnOnce` vanish from release builds. Please switch.

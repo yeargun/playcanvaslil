@@ -1,0 +1,30 @@
+// Port of src/scene/gsplat-unified/gsplat-asset-loader-base.js (playcanvas v2.24.3): the interface every gsplat
+// asset loader implements. Loaders written in JavaScript extend the published class and override its methods.
+import { debugError } from "../../core/debug.lil";
+
+class GSplatAssetLoaderBase {
+  // Starts loading `url` (fire and forget); `priority`, when given, orders queued loads (higher first).
+  void load(string url, JsValue priority = undefined) {
+    debugError("GSplatAssetLoaderBase#load: Not implemented");
+  }
+
+  // Removes a load that has not started yet; loaders without a queue have nothing to remove.
+  bool dequeue(string url) {
+    return false;
+  }
+
+  void unload(string url) {
+    debugError("GSplatAssetLoaderBase#unload: Not implemented");
+  }
+
+  // The loaded resource for `url`, or undefined.
+  JsValue getResource(string url) {
+    debugError("GSplatAssetLoaderBase#getResource: Not implemented");
+    return undefined;
+  }
+
+  void destroy() {}
+}
+
+export { GSplatAssetLoaderBase };
+export constructor GSplatAssetLoaderBase;

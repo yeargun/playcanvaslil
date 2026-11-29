@@ -1,0 +1,157 @@
+// Port of src/scene/gsplat/gsplat-sog-blind.js (playcanvas v2.24.3).
+//
+// SOG v3 blind data: extra per-splat fields packed little-endian into the bytes of RGBA8 textures. The meta's
+// type names are decoded once into `BlindDecode`; the field list is native, and the public functions convert
+// it to and from upstream's `{ texture, name, id, type, offset, bytes, min, max }` objects.
+import { String } from "../../host.lil";
+import { debugAssert } from "../../core/debug.lil";
+import { glslBlindField } from "../../shaderlib/chunks/glsl/gsplat-vert-formats.lil";
+import { wgslBlindField } from "../../shaderlib/chunks/wgsl/gsplat-vert-formats.lil";
+import { ChunkTemplate } from "./gsplat-format.lil";
+
+// The meta's field types, by name.
+enum BlindType: int { U8, U16, U24, U32, F16, F32, Unorm8, Unorm16 }
+const string[] blindTypeNames = ["u8", "u16", "u24", "u32", "f16", "f32", "unorm8", "unorm16"];
+const int[] blindTypeBytes = [1, 2, 3, 4, 2, 4, 1, 2];
+
+// How an accessor turns a field's bits into its value.
+enum BlindDecode: int { Bits, F16, F32, Unorm8, Unorm16 }
+
+// Upstream's rule for a type name: integer types start with 'u' but not 'unorm'; any other name that is
+// neither float type decodes as a 16-bit unorm.
+BlindDecode decodeOf(string type) {
+  if (type == "f16") return BlindDecode.F16;
+  if (type == "f32") return BlindDecode.F32;
+  if (type.charAt(0) == "u" && !type.startsWith("unorm")) return BlindDecode.Bits;
+  return if (type == "unorm8") { BlindDecode.Unorm8 } else { BlindDecode.Unorm16 };
+}
+
+export struct BlindField {
+  int texture;
+  string name;
+  string id;
+  string type;
+  BlindDecode decode;
+  float offset;   // NaN after a field of unknown type, as upstream
+  int bytes;      // 0 for an unknown type
+  float min;
+  float max;
+}
+
+// A field name as a shader identifier: non-word characters become '_', runs of '_' collapse, and one leading
+// and one trailing '_' are dropped.
+string blindFieldId(string name) {
+  string out = "";
+  bool underscore = false;
+  for (int i = 0; i < name.length; i++) {
+    int c = name.codeUnitAt(i);
+    bool word = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
+    if (word && c != 95) {
+      out += name.charAt(i);
+      underscore = false;
+    } else if (!underscore) {
+      out += "_";
+      underscore = true;
+    }
+  }
+  if (out.startsWith("_")) out = out.slice(1);
+  if (out.length > 0 && out.charAt(out.length - 1) == "_") out = out.slice(0, out.length - 1);
+  return out;
+}
+
+// The fields of `meta.blind`, packed in order within each texture.
+export BlindField[] readBlindFields(JsValue meta) {
+  BlindField[] fields = [];
+  JsValue blind = meta.blind;
+  if (blind == null) return fields;
+  int numTextures = blind.length.toInt();
+  for (int t = 0; t < numTextures; t++) {
+    float offset = 0.0;
+    for (JsValue f of blind[t].fields) {
+      string name = f.name as string;
+      string type = f.type as string;
+      int known = blindTypeNames.indexOf(type);
+      int bytes = if (known >= 0) { blindTypeBytes[known] } else { 0 };
+      JsValue range = f.range;
+      float min = if (range == null) { 0.0 } else { range[0] as float };
+      float max = if (range == null) { 1.0 } else { range[1] as float };
+      fields.push(BlindField{t, name, blindFieldId(name), type, decodeOf(type), offset, bytes, min, max});
+      offset = if (known >= 0) { offset + float(bytes) } else { 0.0 / 0.0 };
+    }
+  }
+  checkBlindFields(fields);
+  return fields;
+}
+
+debug void checkBlindFields(BlindField[] fields) {
+  string[] ids = [];
+  for (BlindField f of fields) {
+    debugAssert(f.bytes != 0, "SOG blind field " + f.name + " has unknown type " + f.type);
+    debugAssert(f.offset + float(f.bytes) <= 4.0, "SOG blind field " + f.name + " does not fit in its texture");
+    debugAssert(f.id.length > 0 && !ids.includes(f.id),
+      "SOG blind field " + f.name + " has an empty or repeated shader identifier '" + f.id + "'");
+    ids.push(f.id);
+  }
+}
+
+// A number as a shader float literal.
+string floatLiteral(float v) {
+  string s = String(v) as string;
+  return if (s.indexOf(".") >= 0 || s.indexOf("e") >= 0 || s.indexOf("E") >= 0) { s } else { s + ".0" };
+}
+
+// placeholders of the accessor template
+const string[] accessorKeys = ["id", "returnType", "texture", "offset", "bytes", "decode"];
+ChunkTemplate glslAccessor = new ChunkTemplate(glslBlindField, accessorKeys);
+ChunkTemplate wgslAccessor = new ChunkTemplate(wgslBlindField, accessorKeys);
+
+string decodeExpression(BlindField f) {
+  return match (f.decode) {
+    BlindDecode.Bits => "bits",
+    BlindDecode.F16 => "sogBlindF16(bits)",
+    BlindDecode.F32 => "sogBlindF32(bits)",
+    BlindDecode.Unorm8 => "sogBlindUnorm(bits, 255.0, " + floatLiteral(f.min) + ", " + floatLiteral(f.max) + ")",
+    BlindDecode.Unorm16 => "sogBlindUnorm(bits, 65535.0, " + floatLiteral(f.min) + ", " + floatLiteral(f.max) + ")"
+  };
+}
+
+string returnType(BlindDecode decode, bool wgsl) {
+  bool integer = decode == BlindDecode.Bits;
+  return if (integer) { if (wgsl) { "u32" } else { "uint" } } else { if (wgsl) { "f32" } else { "float" } };
+}
+
+// The shader accessors `getBlind_<id>()` of the fields, after the blind helper include; '' without fields.
+export string blindFieldAccessors(BlindField[] fields, bool wgsl) {
+  if (fields.length == 0) return "";
+  ChunkTemplate template = if (wgsl) { wgslAccessor } else { glslAccessor };
+  string out = "\n#include \"gsplatSogBlindVS\"\n";
+  for (BlindField f of fields) {
+    string bytes = if (f.bytes == 0) { "undefined" } else { f.bytes.toString() };
+    out += template.fill([f.id, returnType(f.decode, wgsl), f.texture.toString(), String(f.offset) as string, bytes,
+      decodeExpression(f)]);
+  }
+  return out;
+}
+
+// Upstream `parseBlindFields(meta)`.
+export JsValue[] parseBlindFields(JsValue meta) {
+  JsValue[] out = [];
+  for (BlindField f of readBlindFields(meta)) {
+    JsValue bytes = if (f.bytes == 0) { undefined } else { f.bytes as JsValue };
+    out.push(object { texture: f.texture, name: f.name, id: f.id, type: f.type, offset: f.offset, bytes: bytes,
+      min: f.min, max: f.max });
+  }
+  return out;
+}
+
+// Upstream `blindAccessors(fields, wgsl)` over parsed field objects.
+export string blindAccessors(JsValue fields, bool wgsl) {
+  BlindField[] native = [];
+  for (JsValue f of fields) {
+    string type = f.type as string;
+    JsValue bytes = f.bytes;
+    native.push(BlindField{f.texture as int, f.name as string, f.id as string, type, decodeOf(type),
+      f.offset as float, if (bytes == null) { 0 } else { bytes as int }, f.min as float, f.max as float});
+  }
+  return blindFieldAccessors(native, wgsl);
+}

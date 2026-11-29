@@ -1,0 +1,146 @@
+// Port of src/framework/asset/asset-reference.js. An AssetReference follows one asset slot of its owner through an
+// AssetRegistry (still upstream, so a host value). The owner, scope and callbacks are user objects; `id` and `url`
+// stay public accessors that rebind the registry events when set.
+import { EventHandle } from "../../core/event-handler.lil";
+import { Error } from "../../host.lil";
+import { accessor } from "../host.lil";
+
+func(this: AssetReference, JsValue)->void onLoad = (this AssetReference self, JsValue asset) => self._onLoad(asset);
+func(this: AssetReference, JsValue)->void onAdd = (this AssetReference self, JsValue asset) => self._onAdd(asset);
+func(this: AssetReference, JsValue)->void onRemove = (this AssetReference self, JsValue asset) => self._onRemove(asset);
+func(this: AssetReference, JsValue)->void onUnload = (this AssetReference self, JsValue asset) => self._onUnload(asset);
+
+void off(EventHandle? handle) {
+    if (handle != null) {
+        handle.off();
+    }
+}
+
+export class AssetReference {
+    string propertyName;
+    JsValue parent;
+    JsValue asset;
+    JsValue _id;                // number or null
+    JsValue _url;               // string or null
+    JsValue _scope;
+    JsValue _registry;
+    JsValue _onAssetLoad;
+    JsValue _onAssetAdd;
+    JsValue _onAssetRemove;
+    JsValue _onAssetUnload;
+    EventHandle? _evtLoadById = null;
+    EventHandle? _evtUnloadById = null;
+    EventHandle? _evtAddById = null;
+    EventHandle? _evtRemoveById = null;
+    EventHandle? _evtLoadByUrl = null;
+    EventHandle? _evtAddByUrl = null;
+    EventHandle? _evtRemoveByUrl = null;
+
+    init(string propertyName, JsValue parent, JsValue registry, JsValue callbacks, JsValue scope = undefined) {
+        this.propertyName = propertyName;
+        this.parent = parent;
+        this._scope = scope;
+        this._registry = registry;
+        this._id = null;
+        this._url = null;
+        this.asset = null;
+        this._onAssetLoad = callbacks.load;
+        this._onAssetAdd = callbacks.add;
+        this._onAssetRemove = callbacks.remove;
+        this._onAssetUnload = callbacks.unload;
+    }
+
+    void setId(JsValue value) {
+        if (this._url.truthy()) {
+            throw Error("Can't set id and url");
+        }
+        this._unbind();
+        this._id = value;
+        this.asset = if (value === null) { null } else { this._registry.get(value) };
+        this._bind();
+    }
+
+    void setUrl(JsValue value) {
+        if (this._id.truthy()) {
+            throw Error("Can't set id and url");
+        }
+        this._unbind();
+        this._url = value;
+        this.asset = if (value === null) { null } else { this._registry.getByUrl(value) };
+        this._bind();
+    }
+
+    void _bind() {
+        JsValue registry = this._registry;
+        if (this._id.truthy()) {
+            if (this._onAssetLoad.truthy()) {
+                this._evtLoadById = registry.on("load:" + this._id, onLoad as JsValue, this as JsValue) as EventHandle?;
+            }
+            if (this._onAssetAdd.truthy()) {
+                this._evtAddById = registry.once("add:" + this._id, onAdd as JsValue, this as JsValue) as EventHandle?;
+            }
+            if (this._onAssetRemove.truthy()) {
+                this._evtRemoveById = registry.on("remove:" + this._id, onRemove as JsValue, this as JsValue) as EventHandle?;
+            }
+            if (this._onAssetUnload.truthy()) {
+                this._evtUnloadById = registry.on("unload:" + this._id, onUnload as JsValue, this as JsValue) as EventHandle?;
+            }
+        }
+        if (this._url.truthy()) {
+            if (this._onAssetLoad.truthy()) {
+                this._evtLoadByUrl = registry.on("load:url:" + this._url, onLoad as JsValue, this as JsValue) as EventHandle?;
+            }
+            if (this._onAssetAdd.truthy()) {
+                this._evtAddByUrl = registry.once("add:url:" + this._url, onAdd as JsValue, this as JsValue) as EventHandle?;
+            }
+            if (this._onAssetRemove.truthy()) {
+                this._evtRemoveByUrl = registry.on("remove:url:" + this._url, onRemove as JsValue, this as JsValue) as EventHandle?;
+            }
+        }
+    }
+
+    void _unbind() {
+        if (this._id.truthy()) {
+            off(this._evtLoadById);
+            this._evtLoadById = null;
+            off(this._evtAddById);
+            this._evtAddById = null;
+            off(this._evtRemoveById);
+            this._evtRemoveById = null;
+            off(this._evtUnloadById);
+            this._evtUnloadById = null;
+        }
+        if (this._url.truthy()) {
+            off(this._evtLoadByUrl);
+            this._evtLoadByUrl = null;
+            off(this._evtAddByUrl);
+            this._evtAddByUrl = null;
+            off(this._evtRemoveByUrl);
+            this._evtRemoveByUrl = null;
+        }
+    }
+
+    void _onLoad(JsValue asset) {
+        this._onAssetLoad.call(this._scope, this.propertyName, this.parent, asset);
+    }
+
+    void _onAdd(JsValue asset) {
+        this.asset = asset;
+        this._onAssetAdd.call(this._scope, this.propertyName, this.parent, asset);
+    }
+
+    void _onRemove(JsValue asset) {
+        this._onAssetRemove.call(this._scope, this.propertyName, this.parent, asset);
+        this.asset = null;
+    }
+
+    void _onUnload(JsValue asset) {
+        this._onAssetUnload.call(this._scope, this.propertyName, this.parent, asset);
+    }
+}
+export constructor AssetReference;
+
+accessor(AssetReference as JsValue, "id", (this AssetReference self) => self._id,
+    (this AssetReference self, JsValue value) => self.setId(value));
+accessor(AssetReference as JsValue, "url", (this AssetReference self) => self._url,
+    (this AssetReference self, JsValue value) => self.setUrl(value));

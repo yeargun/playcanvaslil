@@ -4,7 +4,7 @@
 //   node scripts/lanes/next/build-internals.mjs [--release] [--entry test/lanes/next/<slice>.lil --name <slice>]
 // With --entry, builds that entry alone into test-output/<name>.mjs (an agent's slice, isolated from the others).
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -16,12 +16,23 @@ const arg = (flag) => { const i = process.argv.indexOf(flag); return i >= 0 ? pr
 const entry = arg('--entry');
 const name = arg('--name') ?? 'next-barrel';
 const t0 = performance.now();
-const r = spawnSync(compiler, ['--config', join(root, 'scripts/lanes/next/internals.toml'), '--target', 'js-module',
-  '--mode', release ? 'production' : 'development', '--out-dir', out,
-  ...(entry ? ['--entry', `public=${resolve(root, entry)}`] : [])], { cwd: root, stdio: 'inherit' });
+// A slice replaces the configured `public` entry (a second --entry of that name is refused), through a copy of the
+// config written next to it so its relative paths still resolve.
+const baseConfig = join(root, 'scripts/lanes/next/internals.toml');
+let config = baseConfig;
+if (entry) {
+  config = join(root, 'scripts/lanes/next', `.slice-${process.pid}.toml`);
+  writeFileSync(config, readFileSync(baseConfig, 'utf8')
+    .replace(/^public = ".*"$/m, `public = ${JSON.stringify(resolve(root, entry))}`));
+}
+const r = spawnSync(compiler, ['--config', config, '--target', 'js-module',
+  '--mode', release ? 'production' : 'development', '--out-dir', out], { cwd: root, stdio: 'inherit' });
+if (entry) rmSync(config, { force: true });
 if (r.status === 0) {
   mkdirSync(join(root, 'test-output'), { recursive: true });
-  copyFileSync(join(out, 'next-barrel.mjs'), join(root, `test-output/${name}.mjs`));
+  // Foreign imports come out relative to the config's directory (scripts/lanes/next); rebase them onto test-output.
+  const code = readFileSync(join(out, 'next-barrel.mjs'), 'utf8').replaceAll('"../../../upstream/', '"../upstream/');
+  writeFileSync(join(root, `test-output/${name}.mjs`), code);
 }
 rmSync(out, { recursive: true, force: true });
 console.log(`${r.status === 0 ? 'built' : 'FAILED'} test-output/${name}.mjs in ${((performance.now() - t0) / 1000).toFixed(1)} s`);

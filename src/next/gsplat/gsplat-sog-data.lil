@@ -1,0 +1,725 @@
+// Port of src/scene/gsplat/gsplat-sog-data.js (playcanvas v2.24.3).
+//
+// SOG splats: every attribute is an RGBA8 texture with one texel per splat. Means are 16-bit (low and high
+// textures) lerped between the meta ranges and exp-mapped; rotations are smallest-three (v1, v2) or a 24-bit
+// exponential map (v3); scales and colors go through 256-entry codebooks (v2, v3) or the meta ranges (v1); SH is a
+// palette of centroids indexed by a 16-bit (24-bit in v3) label. The iterator decodes one splat into a flat
+// scratch with upstream's float operation order, so decompress() and read() give bit-identical values; decompress()
+// writes the scratch straight into the columns.
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+import { debugAssert } from "../../core/debug.lil";
+import { Math, defAccessor, defMethod } from "../../host.lil";
+import { ADDRESS_CLAMP_TO_EDGE, FILTER_NEAREST, PIXELFORMAT_RGBA32F, PIXELFORMAT_RGBA32U, SEMANTIC_POSITION }
+  from "../../constants/graphics.lil";
+import { RenderTarget } from "../../graphics/render-target.lil";
+import { ShaderUtils } from "../../shaderlib/shader-utils.lil";
+import { glslSogCentersPS } from "../../shaderlib/chunks/glsl/gsplat-frag.lil";
+import { wgslSogCentersPS } from "../../shaderlib/chunks/wgsl/gsplat-frag.lil";
+import { Texture } from "../../graphics/texture.lil";
+import { RenderPassShaderQuad } from "../../scene/upstream.lil";
+import { QuadRender } from "./upstream-octree.lil";
+import { GSplatData, SH_C0 } from "./gsplat-data.lil";
+
+extern JsValue Promise;
+
+const float HALF_PI = 3.141592653589793 * 0.5;
+const float SQRT2 = 1.4142135623730951;
+
+// Decoded splat layout of GSplatSogIterator.out.
+const int OUT_P = 0;
+const int OUT_R = 3;
+const int OUT_S = 7;
+const int OUT_C = 10;
+const int OUT_SIZE = 14;
+
+float lerp(float a, float b, float t) { return a * (1.0 - t) + b * t; }
+
+// The inverse of the means' log transform.
+float expMap(float v) { return Math.sign(v) * (v.abs().exp() - 1.0); }
+
+// v3 opacity byte: (b / 204)^2, exact at 0 and 1, up to 1.5625.
+float decodeSogOpacity(int b) {
+  float s = float(b) / 204.0;
+  return s * s;
+}
+
+// SH coefficients per color channel for a band count (4 bands: SOG v3).
+int shCoeffsOf(int shBands) {
+  if (shBands == 1) return 3;
+  if (shBands == 2) return 8;
+  if (shBands == 3) return 15;
+  if (shBands == 4) return 24;
+  return 0;
+}
+
+// Bands for a centroids texture width: 64 palette entries per row of 3, 8, 15 or 24 coefficients.
+int calcBands(float centroidsWidth) {
+  if (centroidsWidth == 192.0) return 1;
+  if (centroidsWidth == 512.0) return 2;
+  if (centroidsWidth == 960.0) return 3;
+  if (centroidsWidth == 1536.0) return 4;
+  return 0;
+}
+
+// The CPU-side level 0 of an attribute texture.
+Uint8Array levelData(JsValue texture) { return texture._levels[0] as Uint8Array; }
+
+Float64Array readCodebook(JsValue codebook) {
+  int n = codebook.length as JsValue as int;
+  Float64Array values = new Float64Array(n);
+  for (int i = 0; i < n; i++) values[i] = codebook[i] as float;
+  return values;
+}
+
+// Reads `count` numbers of a meta range array.
+Float64Array readRange(JsValue values, int count) {
+  Float64Array out = new Float64Array(count);
+  for (int i = 0; i < count; i++) out[i] = values[i] as float;
+  return out;
+}
+
+Float64Array EMPTY_F64 = new Float64Array(0);
+Uint8Array EMPTY_U8 = new Uint8Array(0);
+
+// Reads a texture back to the CPU (a zero-filled level on the null device).
+JsValue readImageData(JsValue texture) {
+  if (texture.device.isNull.truthy()) {
+    return Promise.resolve(new Uint8Array((texture.width as int) * (texture.height as int) * 4));
+  }
+  return texture.read(0, 0, texture.width, texture.height, object { mipLevel: 0, face: 0, immediate: true });
+}
+
+// Iterator over SOG splats (upstream `GSplatSogIterator`); the meta and the attribute data the requested outputs
+// need are taken when it is created.
+class GSplatSogIterator {
+  Vec3? p;
+  Quat? r;
+  Vec3? s;
+  Vec4? c;
+  Float32Array? sh;
+  bool v3;
+  // v2 and v3 dequantize through codebooks, v1 through min/max ranges
+  bool codebooks;
+  // means min.xyz, max.xyz
+  Float64Array meansRange = EMPTY_F64;
+  Uint8Array meansL = EMPTY_U8;
+  Uint8Array meansU = EMPTY_U8;
+  Uint8Array quats = EMPTY_U8;
+  Uint8Array scales = EMPTY_U8;
+  Float64Array scaleCodebook = EMPTY_F64;
+  // v1 scales min.xyz, max.xyz
+  Float64Array scaleRange = EMPTY_F64;
+  Uint8Array sh0 = EMPTY_U8;
+  Float64Array sh0Codebook = EMPTY_F64;
+  // v1 sh0 min.xyzw, max.xyzw
+  Float64Array sh0Range = EMPTY_F64;
+  Uint8Array shLabels = EMPTY_U8;
+  Uint8Array shCentroids = EMPTY_U8;
+  Float64Array shNCodebook = EMPTY_F64;
+  float shNMin = 0.0;
+  float shNMax = 0.0;
+  int coeffs;
+  // per-channel stride of the sh output: 15, or 24 for a 4th band
+  int shStride;
+  // texels per row of the centroids texture, times 4
+  int centroidsRow = 0;
+  // the last decoded splat (OUT_* layout); the rotation keeps its previous value for an unknown v2 mode
+  Float64Array out = new Float64Array(OUT_SIZE);
+  bool rotDecoded = false;
+
+  init(GSplatSogData data, Vec3? p, Quat? r, Vec3? s, Vec4? c, Float32Array? sh) {
+    this.p = p;
+    this.r = r;
+    this.s = s;
+    this.c = c;
+    this.sh = sh;
+    JsValue meta = data.meta;
+    int version = meta.version as int;
+    this.v3 = version == 3;
+    this.codebooks = version >= 2;
+    this.coeffs = shCoeffsOf(data.shBands);
+    this.shStride = if (data.shBands > 3) { 24 } else { 15 };
+    this.out[OUT_R + 3] = 1.0;
+    if (p != null) {
+      JsValue means = meta.means;
+      this.meansRange = readRange(means.mins, 3);
+      Float64Array maxs = readRange(means.maxs, 3);
+      this.meansRange = concat3(this.meansRange, maxs);
+      this.meansL = levelData(data.means_l);
+      this.meansU = levelData(data.means_u);
+    }
+    if (r != null) this.quats = levelData(data.quats);
+    if (s != null) {
+      this.scales = levelData(data.scales);
+      JsValue scales = meta.scales;
+      if (this.codebooks) this.scaleCodebook = readCodebook(scales.codebook);
+      else this.scaleRange = concat3(readRange(scales.mins, 3), readRange(scales.maxs, 3));
+    }
+    if (c != null) {
+      this.sh0 = levelData(data.sh0);
+      JsValue sh0 = meta.sh0;
+      if (this.codebooks) this.sh0Codebook = readCodebook(sh0.codebook);
+      else this.sh0Range = concat4(readRange(sh0.mins, 4), readRange(sh0.maxs, 4));
+    }
+    if (sh != null) {
+      this.shLabels = levelData(data.sh_labels);
+      this.shCentroids = levelData(data.sh_centroids);
+      this.centroidsRow = (data.sh_centroids.width as int) * 4;
+      JsValue shN = meta.shN;
+      if (this.codebooks) {
+        this.shNCodebook = readCodebook(shN.codebook);
+      } else {
+        this.shNMin = shN.mins as float;
+        this.shNMax = shN.maxs as float;
+      }
+    }
+  }
+
+  // Decodes splat i into `out` (and the SH into `sh`).
+  void decode(int i) {
+    Float64Array out = this.out;
+    int t = i * 4;
+    if (this.p != null) {
+      Float64Array range = this.meansRange;
+      Uint8Array l = this.meansL;
+      Uint8Array u = this.meansU;
+      float nx = lerp(range[0], range[3], float((u[t] << 8) + l[t]) / 65535.0);
+      float ny = lerp(range[1], range[4], float((u[t + 1] << 8) + l[t + 1]) / 65535.0);
+      float nz = lerp(range[2], range[5], float((u[t + 2] << 8) + l[t + 2]) / 65535.0);
+      out[OUT_P] = expMap(nx);
+      out[OUT_P + 1] = expMap(ny);
+      out[OUT_P + 2] = expMap(nz);
+    }
+    if (this.r != null) {
+      Uint8Array q = this.quats;
+      if (this.v3) this.decodeExpMapRotation(q[t], q[t + 1], q[t + 2]);
+      else this.decodeSmallestThree(q[t], q[t + 1], q[t + 2], q[t + 3]);
+    }
+    if (this.s != null) {
+      Uint8Array sc = this.scales;
+      if (this.codebooks) {
+        Float64Array cb = this.scaleCodebook;
+        out[OUT_S] = cb[sc[t]];
+        out[OUT_S + 1] = cb[sc[t + 1]];
+        out[OUT_S + 2] = cb[sc[t + 2]];
+      } else {
+        Float64Array range = this.scaleRange;
+        out[OUT_S] = lerp(range[0], range[3], float(sc[t]) / 255.0);
+        out[OUT_S + 1] = lerp(range[1], range[4], float(sc[t + 1]) / 255.0);
+        out[OUT_S + 2] = lerp(range[2], range[5], float(sc[t + 2]) / 255.0);
+      }
+    }
+    if (this.c != null) this.decodeColor(t);
+    Float32Array? sh = this.sh;
+    if (sh != null) this.decodeSh(t, sh);
+  }
+
+  // v3: p = (b - 128) / 127, q = (cos t, sin t * p / |p|), t = |p| * pi / 2.
+  void decodeExpMapRotation(int bx, int by, int bz) {
+    float px = float(bx - 128) / 127.0;
+    float py = float(by - 128) / 127.0;
+    float pz = float(bz - 128) / 127.0;
+    float len = (px * px + py * py + pz * pz).sqrt();
+    float t = len * Math.PI * 0.5;
+    float k = if (len > 1e-12) { t.sin() / len } else { HALF_PI };
+    this.setRotation(px * k, py * k, pz * k, t.cos());
+  }
+
+  // v1, v2: the three smallest components, the largest one's index in the alpha byte (252 + index).
+  void decodeSmallestThree(int ba, int bb, int bc, int bmode) {
+    float a = (float(ba) / 255.0 - 0.5) * SQRT2;
+    float b = (float(bb) / 255.0 - 0.5) * SQRT2;
+    float c = (float(bc) / 255.0 - 0.5) * SQRT2;
+    float d = (1.0 - (a * a + b * b + c * c)).max(0.0).sqrt();
+    // any other mode leaves the rotation unchanged
+    int mode = bmode - 252;
+    if (mode == 0) this.setRotation(a, b, c, d);
+    else if (mode == 1) this.setRotation(d, b, c, a);
+    else if (mode == 2) this.setRotation(b, d, c, a);
+    else if (mode == 3) this.setRotation(b, c, d, a);
+  }
+
+  void setRotation(float x, float y, float z, float w) {
+    Float64Array out = this.out;
+    out[OUT_R] = x;
+    out[OUT_R + 1] = y;
+    out[OUT_R + 2] = z;
+    out[OUT_R + 3] = w;
+    this.rotDecoded = true;
+  }
+
+  void decodeColor(int t) {
+    Float64Array out = this.out;
+    Uint8Array c = this.sh0;
+    if (this.codebooks) {
+      Float64Array cb = this.sh0Codebook;
+      float r = cb[c[t]];
+      float g = cb[c[t + 1]];
+      float b = cb[c[t + 2]];
+      out[OUT_C] = 0.5 + r * SH_C0;
+      out[OUT_C + 1] = 0.5 + g * SH_C0;
+      out[OUT_C + 2] = 0.5 + b * SH_C0;
+      // v3 stores the true opacity, which may exceed 1
+      out[OUT_C + 3] = if (this.v3) { decodeSogOpacity(c[t + 3]) } else { float(c[t + 3]) / 255.0 };
+    } else {
+      Float64Array range = this.sh0Range;
+      float r = lerp(range[0], range[4], float(c[t]) / 255.0);
+      float g = lerp(range[1], range[5], float(c[t + 1]) / 255.0);
+      float b = lerp(range[2], range[6], float(c[t + 2]) / 255.0);
+      float a = lerp(range[3], range[7], float(c[t + 3]) / 255.0);
+      out[OUT_C] = 0.5 + r * SH_C0;
+      out[OUT_C + 1] = 0.5 + g * SH_C0;
+      out[OUT_C + 2] = 0.5 + b * SH_C0;
+      out[OUT_C + 3] = 1.0 / (1.0 + (-a).exp());
+    }
+  }
+
+  void decodeSh(int t, Float32Array sh) {
+    Uint8Array labels = this.shLabels;
+    Uint8Array centroids = this.shCentroids;
+    // palette index: 16-bit, 24-bit in v3
+    int n = labels[t] + (labels[t + 1] << 8) + (if (this.v3) { labels[t + 2] << 16 } else { 0 });
+    int coeffs = this.coeffs;
+    int stride = this.shStride;
+    int u = (n % 64) * coeffs;
+    int base = (n >> 6) * this.centroidsRow;
+    if (this.codebooks) {
+      Float64Array cb = this.shNCodebook;
+      for (int j = 0; j < 3; ++j) {
+        for (int k = 0; k < coeffs; ++k) sh[j * stride + k] = cb[centroids[(u + k) * 4 + j + base]];
+      }
+    } else {
+      float lo = this.shNMin;
+      float hi = this.shNMax;
+      for (int j = 0; j < 3; ++j) {
+        for (int k = 0; k < coeffs; ++k) {
+          sh[j * stride + k] = lerp(lo, hi, float(centroids[(u + k) * 4 + j + base]) / 255.0);
+        }
+      }
+    }
+  }
+
+  // Decodes splat i into the outputs the iterator was created with.
+  void readSplat(int i) {
+    this.rotDecoded = false;
+    this.decode(i);
+    Float64Array out = this.out;
+    Vec3? p = this.p;
+    if (p != null) p.set(out[OUT_P], out[OUT_P + 1], out[OUT_P + 2]);
+    Quat? r = this.r;
+    if (r != null && this.rotDecoded) r.set(out[OUT_R], out[OUT_R + 1], out[OUT_R + 2], out[OUT_R + 3]);
+    Vec3? s = this.s;
+    if (s != null) s.set(out[OUT_S], out[OUT_S + 1], out[OUT_S + 2]);
+    Vec4? c = this.c;
+    if (c != null) c.set(out[OUT_C], out[OUT_C + 1], out[OUT_C + 2], out[OUT_C + 3]);
+  }
+}
+
+Float64Array concat3(Float64Array a, Float64Array b) {
+  Float64Array out = new Float64Array(6);
+  out.set(a);
+  out.set(b, 3);
+  return out;
+}
+
+Float64Array concat4(Float64Array a, Float64Array b) {
+  Float64Array out = new Float64Array(8);
+  out.set(a);
+  out.set(b, 4);
+  return out;
+}
+
+JsValue floatProperty(string name, Float32Array storage) {
+  return object { name: name, type: "float", byteSize: 4, storage: storage };
+}
+
+// A prepareGpuData() call waiting for the device to be restored (or destroyed, or the data destroyed).
+class RestoreWait {
+  GSplatSogData data;
+  JsValue device;
+  JsValue resolve;
+  JsValue handler = null;
+
+  init(GSplatSogData data, JsValue device, JsValue resolve) {
+    this.data = data;
+    this.device = device;
+    this.resolve = resolve;
+  }
+
+  void finish() {
+    this.device.off("devicerestored", this.handler);
+    this.device.off("destroy", this.handler);
+    RestoreWait[]? waits = this.data.restoreWaits;
+    if (waits != null) {
+      int index = waits.indexOf(this);
+      if (index >= 0) waits.splice(index, 1);
+      if (waits.length == 0) this.data.restoreWaits = null;
+    }
+    this.resolve();
+  }
+}
+
+class GSplatSogData {
+  JsValue meta = undefined;
+  int numSplats = 0;
+  // attribute textures; their `_levels[0]` holds the CPU-side data the iterator reads
+  JsValue means_l = undefined;
+  JsValue means_u = undefined;
+  JsValue quats = undefined;
+  JsValue scales = undefined;
+  JsValue sh0 = undefined;
+  JsValue sh_centroids = undefined;
+  JsValue sh_labels = undefined;
+  // v3 blind data textures
+  JsValue[] blind = [];
+  // V2/V3 codebook LUT: 256x1 RGBA32F, scales in .r, sh0 in .g, shN in .b
+  JsValue codebookTexture = null;
+  string url = "";
+  // splat centers (xyz per splat), handed out once by getCenters()
+  Float32Array? _centers = null;
+  RestoreWait[]? restoreWaits = null;
+  // set when the resource is destroyed, to abort any in-flight async preparation
+  bool destroyed = false;
+  int shBands = 0;
+
+  void destroyGpuResources() {
+    destroyTexture(this.means_l);
+    destroyTexture(this.means_u);
+    destroyTexture(this.quats);
+    destroyTexture(this.scales);
+    destroyTexture(this.sh0);
+    destroyTexture(this.sh_centroids);
+    destroyTexture(this.sh_labels);
+    JsValue[] blind = this.blind;
+    for (int i = 0; i < blind.length; i++) blind[i].destroy();
+    destroyTexture(this.codebookTexture);
+    this.codebookTexture = null;
+  }
+
+  void destroy() {
+    this.destroyed = true;
+    RestoreWait[]? waits = this.restoreWaits;
+    if (waits != null) {
+      RestoreWait[] pending = waits.slice();
+      for (int i = 0; i < pending.length; i++) pending[i].finish();
+    }
+    this.destroyGpuResources();
+  }
+
+  GSplatSogIterator createIter(Vec3? p, Quat? r, Vec3? s, Vec4? c, Float32Array? sh) {
+    return new GSplatSogIterator(this, p, r, s, c, sh);
+  }
+
+  void calcAabb(BoundingBox result) {
+    JsValue means = this.meta.means;
+    Float64Array mins = readRange(means.mins, 3);
+    Float64Array maxs = readRange(means.maxs, 3);
+    result.center.set(
+      (expMap(mins[0]) + expMap(maxs[0])) * 0.5,
+      (expMap(mins[1]) + expMap(maxs[1])) * 0.5,
+      (expMap(mins[2]) + expMap(maxs[2])) * 0.5);
+    result.halfExtents.set(
+      (expMap(maxs[0]) - expMap(mins[0])) * 0.5,
+      (expMap(maxs[1]) - expMap(mins[1])) * 0.5,
+      (expMap(maxs[2]) - expMap(mins[2])) * 0.5);
+  }
+
+  // The centers, handed out once to avoid copies.
+  Float32Array? getCenters() {
+    Float32Array? centers = this._centers;
+    debugAssert(centers as JsValue);
+    this._centers = null;
+    return centers;
+  }
+
+  // The bound's center is the focal point.
+  void calcFocalPoint(Vec3 result, JsValue pred = undefined) {
+    JsValue means = this.meta.means;
+    Float64Array mins = readRange(means.mins, 3);
+    Float64Array maxs = readRange(means.maxs, 3);
+    result.set(
+      (expMap(mins[0]) + expMap(maxs[0])) * 0.5,
+      (expMap(mins[1]) + expMap(maxs[1])) * 0.5,
+      (expMap(mins[2]) + expMap(maxs[2])) * 0.5);
+  }
+
+  // Reads the textures back and decodes every splat into a GSplatData with float columns.
+  async GSplatData decompress() {
+    // the GPU flow patches the codebooks in prepareCodebook(); the CPU iterator needs them patched too
+    this.patchCodebooks();
+    int shBands = this.shBands;
+    JsValue meta = this.meta;
+    // f_rest columns: 45 (3 bands, lower bands zero-padded) or 72 with a 4th band
+    int restCount = if (shBands > 3) { 72 } else { 45 };
+
+    // v3 blind data is read on the GPU only
+    JsValue means_l = this.means_l;
+    JsValue means_u = this.means_u;
+    JsValue quats = this.quats;
+    JsValue scales = this.scales;
+    JsValue sh0 = this.sh0;
+    means_l._levels[0] = await (readImageData(means_l) as Task<JsValue>);
+    means_u._levels[0] = await (readImageData(means_u) as Task<JsValue>);
+    quats._levels[0] = await (readImageData(quats) as Task<JsValue>);
+    scales._levels[0] = await (readImageData(scales) as Task<JsValue>);
+    sh0._levels[0] = await (readImageData(sh0) as Task<JsValue>);
+    if (shBands > 0) {
+      JsValue sh_labels = this.sh_labels;
+      JsValue sh_centroids = this.sh_centroids;
+      sh_labels._levels[0] = await (readImageData(sh_labels) as Task<JsValue>);
+      sh_centroids._levels[0] = await (readImageData(sh_centroids) as Task<JsValue>);
+    }
+
+    // v3 opacity above 1 (merged gaussians) round-trips as the PLY opacity_linear column
+    bool hasLinear = false;
+    if ((meta.version as int) == 3) {
+      JsValue opacity = meta.opacity;
+      JsValue max = if (opacity != null) { opacity.max } else { undefined };
+      hasLinear = (if (max != null) { max as float } else { 1.0 }) > 1.0;
+    }
+
+    int n = this.numSplats;
+    Float32Array x = new Float32Array(n);
+    Float32Array y = new Float32Array(n);
+    Float32Array z = new Float32Array(n);
+    Float32Array dc0 = new Float32Array(n);
+    Float32Array dc1 = new Float32Array(n);
+    Float32Array dc2 = new Float32Array(n);
+    Float32Array opacity = new Float32Array(n);
+    Float32Array scale0 = new Float32Array(n);
+    Float32Array scale1 = new Float32Array(n);
+    Float32Array scale2 = new Float32Array(n);
+    Float32Array rot0 = new Float32Array(n);
+    Float32Array rot1 = new Float32Array(n);
+    Float32Array rot2 = new Float32Array(n);
+    Float32Array rot3 = new Float32Array(n);
+    Float32Array linear = new Float32Array(if (hasLinear) { n } else { 0 });
+    Float32Array[] rest = [];
+    Float32Array? sh = null;
+    if (shBands > 0) {
+      for (int k = 0; k < restCount; k++) rest.push(new Float32Array(n));
+      sh = new Float32Array(restCount);
+    }
+
+    GSplatSogIterator iter = this.createIter(new Vec3(), new Quat(), new Vec3(), new Vec4(), sh);
+    Float64Array out = iter.out;
+    for (int i = 0; i < n; i++) {
+      iter.decode(i);
+      x[i] = out[OUT_P];
+      y[i] = out[OUT_P + 1];
+      z[i] = out[OUT_P + 2];
+      rot1[i] = out[OUT_R];
+      rot2[i] = out[OUT_R + 1];
+      rot3[i] = out[OUT_R + 2];
+      rot0[i] = out[OUT_R + 3];
+      scale0[i] = out[OUT_S];
+      scale1[i] = out[OUT_S + 1];
+      scale2[i] = out[OUT_S + 2];
+      dc0[i] = (out[OUT_C] - 0.5) / SH_C0;
+      dc1[i] = (out[OUT_C + 1] - 0.5) / SH_C0;
+      dc2[i] = (out[OUT_C + 2] - 0.5) / SH_C0;
+      // opacity as a logit, the infinities at 0 and 1 clamped
+      float w = out[OUT_C + 3];
+      opacity[i] = if (w <= 0.0) { -40.0 } else { if (w >= 1.0) { 40.0 } else { -(1.0 / w - 1.0).log() } };
+      if (hasLinear) linear[i] = w;
+      if (sh != null) {
+        for (int k = 0; k < restCount; ++k) rest[k][i] = sh[k];
+      }
+    }
+
+    // upstream's member order: the f_rest columns follow f_dc_0
+    JsValue[] properties = [floatProperty("x", x), floatProperty("y", y), floatProperty("z", z),
+      floatProperty("f_dc_0", dc0)];
+    for (int k = 0; k < rest.length; k++) properties.push(floatProperty("f_rest_" + k.toString(), rest[k]));
+    properties.push(floatProperty("f_dc_1", dc1));
+    properties.push(floatProperty("f_dc_2", dc2));
+    properties.push(floatProperty("opacity", opacity));
+    properties.push(floatProperty("scale_0", scale0));
+    properties.push(floatProperty("scale_1", scale1));
+    properties.push(floatProperty("scale_2", scale2));
+    properties.push(floatProperty("rot_0", rot0));
+    properties.push(floatProperty("rot_1", rot1));
+    properties.push(floatProperty("rot_2", rot2));
+    properties.push(floatProperty("rot_3", rot3));
+    if (hasLinear) properties.push(floatProperty("opacity_linear", linear));
+
+    JsValue[] elements = [object { name: "vertex", count: n, properties: properties }];
+    GSplatData result = new GSplatData(elements as JsValue);
+    result.extras = meta.extras;
+    return result;
+  }
+
+  // Renders the splat centers on the GPU and reads them back into `_centers`.
+  async void generateCenters() {
+    JsValue meansL = this.means_l;
+    JsValue device = meansL.device;
+    JsValue width = meansL.width;
+    JsValue height = meansL.height;
+    JsValue scope = device.scope;
+
+    // a temporary texture to render the centers into
+    Texture centersTexture = new Texture(device, object {
+      name: "sogCentersTexture",
+      width: width,
+      height: height,
+      format: PIXELFORMAT_RGBA32U,
+      mipmaps: false
+    });
+    JsValue shader = (ShaderUtils as JsValue).createShader(device, object {
+      uniqueName: "GsplatSogCentersShader",
+      attributes: object { vertex_position: SEMANTIC_POSITION },
+      vertexChunk: "fullscreenQuadVS",
+      fragmentGLSL: glslSogCentersPS,
+      fragmentWGSL: wgslSogCentersPS,
+      fragmentOutputTypes: ["uvec4"]
+    });
+    RenderTarget renderTarget = new RenderTarget(object { colorBuffer: centersTexture, depth: false, mipLevel: 0 });
+
+    JsValue means = this.meta.means;
+    scope.resolve("means_l").setValue(this.means_l);
+    scope.resolve("means_u").setValue(this.means_u);
+    scope.resolve("numSplats").setValue(this.numSplats);
+    scope.resolve("means_mins").setValue(means.mins);
+    scope.resolve("means_maxs").setValue(means.maxs);
+
+    JsValue quad = new QuadRender(shader);
+    JsValue renderPass = new RenderPassShaderQuad(device);
+    renderPass.quadRender = quad;
+    renderPass.name = "SogGenerateCenters";
+    renderPass.init(renderTarget as JsValue);
+    renderPass.render();
+    quad.destroy();
+    renderTarget.destroy();
+
+    try {
+      JsValue u32 = await (readImageData(centersTexture as JsValue) as Task<JsValue>);
+      if (this.destroyed || device._destroyed.truthy()) return;
+      Float32Array asFloat = new Float32Array(u32.buffer as ArrayBuffer);
+      int n = this.numSplats;
+      Float32Array result = new Float32Array(n * 3);
+      for (int i = 0; i < n; i++) {
+        int base = i * 4;
+        result[i * 3] = asFloat[base];
+        result[i * 3 + 1] = asFloat[base + 1];
+        result[i * 3 + 2] = asFloat[base + 2];
+      }
+      this._centers = result;
+    } finally {
+      centersTexture.destroy();
+    }
+  }
+
+  void createCodebookTexture() {
+    debugAssert(!this.codebookTexture.truthy(), "GSplatSogData: codebookTexture already exists - _createCodebookTexture() should only be called once per data instance.");
+    JsValue device = this.means_l.device;
+    JsValue meta = this.meta;
+    // scales and sh0 codebooks are mandatory for V2/V3; shN only present when SH > 0
+    JsValue scalesCb = meta.scales.codebook;
+    JsValue sh0Cb = meta.sh0.codebook;
+    JsValue shN = meta.shN;
+    JsValue shNCb = if (shN != null) { shN.codebook } else { undefined };
+    Float32Array data = new Float32Array(256 * 4);
+    for (int i = 0; i < 256; i++) data[i * 4] = scalesCb[i] as float;
+    for (int i = 0; i < 256; i++) data[i * 4 + 1] = sh0Cb[i] as float;
+    if (shNCb.truthy()) {
+      for (int i = 0; i < 256; i++) data[i * 4 + 2] = shNCb[i] as float;
+    }
+    // .a unused (and .b 0 without SH)
+    string urlSuffix = if (this.url.length > 0) { "_" + this.url } else { "" };
+    this.codebookTexture = new Texture(device, object {
+      name: "sogCodebook" + urlSuffix,
+      width: 256,
+      height: 1,
+      format: PIXELFORMAT_RGBA32F,
+      mipmaps: false,
+      minFilter: FILTER_NEAREST,
+      magFilter: FILTER_NEAREST,
+      addressU: ADDRESS_CLAMP_TO_EDGE,
+      addressV: ADDRESS_CLAMP_TO_EDGE,
+      levels: [data]
+    }) as JsValue;
+  }
+
+  // V2 codebooks may have a null first entry: extrapolate it from the next one.
+  void patchCodebooks() {
+    JsValue meta = this.meta;
+    patchCodebook(meta.scales);
+    patchCodebook(meta.sh0);
+    patchCodebook(meta.shN);
+  }
+
+  void prepareCodebook() {
+    JsValue meansL = this.means_l;
+    JsValue device = if (meansL != null) { meansL.device } else { undefined };
+    if (this.destroyed || !device.truthy() || device._destroyed.truthy()) return;
+    this.patchCodebooks();
+    // V2/V3: build the codebook LUT texture
+    if ((this.meta.version as float) >= 2.0) this.createCodebookTexture();
+  }
+
+  async JsValue prepareGpuData() {
+    JsValue meansL = this.means_l;
+    JsValue device = if (meansL != null) { meansL.device } else { undefined };
+    if (this.destroyed || !device.truthy() || device._destroyed.truthy()) return undefined;
+
+    // texture downloads can finish while rendering is paused for device recovery
+    if (device.isContextLost().truthy()) {
+      await (new Promise((JsValue resolve) => this.waitForRestore(device, resolve)) as Task<JsValue>);
+      return (this as JsValue).prepareGpuData();
+    }
+
+    // a readback may fail (WebGL) or return invalid data (WebGPU) when its device is lost; remember the loss even
+    // when recovery finishes before the readback settles
+    bool lost = false;
+    JsValue onLost = device.once("devicelost", () => {
+      lost = true;
+    });
+    try {
+      await ((this as JsValue).generateCenters() as Task<JsValue>);
+      if (!lost) return undefined;
+    } catch (JsValue error) {
+      if (!lost && !this.destroyed && !device._destroyed.truthy() && !device.isContextLost().truthy()) throw error;
+    } finally {
+      onLost.off();
+    }
+    this._centers = null;
+    return (this as JsValue).prepareGpuData();
+  }
+
+  void waitForRestore(JsValue device, JsValue resolve) {
+    RestoreWait wait = new RestoreWait(this, device, resolve);
+    wait.handler = () => wait.finish();
+    RestoreWait[]? waits = this.restoreWaits;
+    if (waits == null) {
+      RestoreWait[] created = [];
+      this.restoreWaits = created;
+      created.push(wait);
+    } else {
+      waits.push(wait);
+    }
+    device.once("devicerestored", wait.handler);
+    device.once("destroy", wait.handler);
+  }
+}
+
+void destroyTexture(JsValue texture) {
+  if (texture != null) texture.destroy();
+}
+
+void patchCodebook(JsValue entry) {
+  if (entry == null) return;
+  JsValue codebook = entry.codebook;
+  if (codebook == null || codebook[0] !== null) return;
+  codebook[0] = (codebook[1] as float) + ((codebook[1] as float) - (codebook[255] as float)) / 255.0;
+}
+
+JsValue sogProto = (GSplatSogData as JsValue).prototype;
+defAccessor(sogProto, "isSog", (this GSplatSogData self) => true);
+defMethod(GSplatSogData as JsValue, "calcBands", (float centroidsWidth) => calcBands(centroidsWidth));
+defMethod((GSplatSogIterator as JsValue).prototype, "read", (this GSplatSogIterator self, int i) => self.readSplat(i));
+
+export { GSplatSogData };
+export constructor GSplatSogData;
