@@ -1,0 +1,612 @@
+// One playback of a sound: an AudioBufferSourceNode, recreated on every start, feeding a gain node for the volume.
+// The playback position is tracked by hand from context time, because the Web Audio API cannot report it once the
+// playback rate differs from 1. Options and accessor arguments are coerced at the API edge, as upstream does.
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { clamp01 } from "./manager.lil";
+import { AudioBuffer, AudioBufferSourceNode, AudioContext, AudioNode, GainNode, ManagerView, SoundView } from "./web-audio.lil";
+import { Number } from "../host/dom.lil";
+import { console, defAccessor } from "../../host.lil";
+
+// Upstream's STATE_* values, kept as the stored ints.
+enum PlayState: int { Playing = 0, Paused = 1, Stopped = 2 }
+
+// A scheduled stop cannot be canceled through the Web Audio API, only replaced by a later one, so an unwanted stop
+// is pushed this many seconds into the future instead.
+const float STOP_NEVER_DELAY = 1e6;
+
+// `time % duration`, or 0 where that is NaN (a zero duration) or -0, as upstream's `(time % duration) || 0`.
+float capTime(float time, float duration) {
+  float wrapped = time % duration;
+  return if (wrapped != wrapped || wrapped == 0.0) { 0.0 } else { wrapped };
+}
+
+// Upstream's `Number(value) || 0`.
+float numberOr0(JsValue value) {
+  return (Number(value) || 0) as float;
+}
+
+void ignoreEvent(JsValue event) {}
+
+// Manager event handlers, subscribed with the instance as scope (one function each, shared by every instance).
+func(this: SoundInstance)->void playAudioImmediateHandler = (this SoundInstance self) => playAudioImmediate(self);
+func(this: SoundInstance)->void managerVolumeChangeHandler = (this SoundInstance self) => setVolume(self, self._volume);
+func(this: SoundInstance)->void managerSuspendHandler = (this SoundInstance self) => {
+  if (self._state == PlayState.Playing && !self._suspended) {
+    self._suspended = true;
+    self.pause();
+  }
+};
+func(this: SoundInstance)->void managerResumeHandler = (this SoundInstance self) => {
+  if (self._suspended) {
+    self._suspended = false;
+    self.resume();
+  }
+};
+func(this: SoundInstance)->void managerDestroyHandler = (this SoundInstance self) => {
+  AudioBufferSourceNode? source = self.source;
+  if (source != null && self._state == PlayState.Playing) {
+    source.stop(0);
+    self.source = null;
+  }
+};
+
+export sealed class SoundInstance extends EventHandler {
+  AudioBufferSourceNode? source = null;
+  GainNode? gain = null;
+  ManagerView _manager;
+  float _volume;
+  float _pitch;
+  bool _loop;
+  SoundView? _sound;
+  PlayState _state;
+  // True while the manager's suspension paused this instance.
+  bool _suspended;
+  // The number of coming `ended` events to swallow: each one a source stopped by hand.
+  int _suspendEndEvent;
+  bool _suspendInstanceEvents;
+  bool _playWhenLoaded;
+  float _startTime;
+  float _duration;
+  // A position the user set that the next start uses, relative to startTime.
+  float? _startOffset;
+  JsValue _onPlayCallback;
+  JsValue _onPauseCallback;
+  JsValue _onResumeCallback;
+  JsValue _onStopCallback;
+  JsValue _onEndCallback;
+  // Context time and position (relative to startTime) when playback last started or changed rate.
+  float _startedAt;
+  float _currentTime;
+  float _currentOffset;
+  // The buffer offset the source played at `_sourceOffsetAt`, for the loop region stop; tracked apart from
+  // `_currentTime`, which is capped to the instance duration rather than the buffer.
+  float _sourceOffset;
+  float _sourceOffsetAt;
+  bool _sourceLooping;
+  bool _regionStopPending;
+  // source -> input -> connector -> [first -> ... -> last] -> destination.
+  AudioNode? _inputNode;
+  AudioNode? _connectorNode;
+  AudioNode? _firstNode;
+  AudioNode? _lastNode;
+  // Set while a play() waits for the suspended manager to resume.
+  bool _waitingContextSuspension;
+  func(JsValue)->void _endedHandler = ignoreEvent;
+
+  init(JsValue manager, JsValue sound, JsValue options) {
+    super();
+    JsValue opts = if (options !== undefined) { options } else { object {} };
+    this._manager = manager as ManagerView;
+    this._volume = if (opts.volume !== undefined) { clamp01(numberOr0(opts.volume)) } else { 1.0 };
+    this._pitch = if (opts.pitch !== undefined) { numberOr0(opts.pitch).max(0.01) } else { 1.0 };
+    this._loop = bool(opts.loop);
+    this._sound = sound as SoundView?;
+    this._state = PlayState.Stopped;
+    this._suspended = false;
+    this._suspendEndEvent = 0;
+    this._suspendInstanceEvents = false;
+    this._playWhenLoaded = true;
+    this._startTime = numberOr0(opts.startTime).max(0.0);
+    this._duration = numberOr0(opts.duration).max(0.0);
+    this._startOffset = null;
+    this._onPlayCallback = opts.onPlay;
+    this._onPauseCallback = opts.onPause;
+    this._onResumeCallback = opts.onResume;
+    this._onStopCallback = opts.onStop;
+    this._onEndCallback = opts.onEnd;
+    this._startedAt = 0.0;
+    this._currentTime = 0.0;
+    this._currentOffset = 0.0;
+    this._sourceOffset = 0.0;
+    this._sourceOffsetAt = 0.0;
+    this._sourceLooping = false;
+    this._regionStopPending = false;
+    this._inputNode = null;
+    this._connectorNode = null;
+    this._firstNode = null;
+    this._lastNode = null;
+    this._waitingContextSuspension = false;
+
+    // Without Web Audio the instance stays inert: play() and the node methods do nothing.
+    if (this._manager.context == null) {
+      return;
+    }
+    this._initializeNodes();
+    this._endedHandler = (JsValue event) => onEnded(this);
+  }
+
+  // The 2D graph: the gain node is both the input and the connector.
+  virtual void _initializeNodes() {
+    AudioContext context = this._manager.context as JsValue as AudioContext;
+    GainNode gain = context.createGain();
+    this.gain = gain;
+    this._inputNode = gain;
+    this._connectorNode = gain;
+    gain.connect(context.destination);
+  }
+
+  // Starts playback, restarting a playing instance. Returns false when it cannot start now: no Web Audio, or a
+  // suspended manager (playback then starts once the manager resumes).
+  bool play() {
+    if (this._manager.context == null) {
+      return false;
+    }
+    if (this._state != PlayState.Stopped) {
+      this.stop();
+    }
+    this._state = PlayState.Playing;
+    this._playWhenLoaded = false;
+    if (this._waitingContextSuspension) {
+      return false;
+    }
+    if (this._manager.suspended) {
+      this._manager.once("resume", playAudioImmediateHandler as JsValue, this as JsValue);
+      this._waitingContextSuspension = true;
+      return false;
+    }
+    playAudioImmediate(this);
+    return true;
+  }
+
+  bool pause() {
+    this._playWhenLoaded = false;
+    if (this._state != PlayState.Playing) {
+      return false;
+    }
+    this._state = PlayState.Paused;
+    if (this._waitingContextSuspension) {
+      return true;
+    }
+    updateCurrentTime(this);
+    // A source cannot be restarted: stop it (swallowing its `ended`) and create a new one on resume.
+    this._suspendEndEvent++;
+    (this.source as JsValue as AudioBufferSourceNode).stop(0);
+    this.source = null;
+    this._startOffset = null;
+    if (!this._suspendInstanceEvents) {
+      fireEvent(this, "pause", this._onPauseCallback);
+    }
+    return true;
+  }
+
+  bool resume() {
+    if (this._state != PlayState.Paused) {
+      return false;
+    }
+    float currentOffset = currentTimeOf(this);
+    this._state = PlayState.Playing;
+    if (this._waitingContextSuspension) {
+      return true;
+    }
+    if (this.source == null) {
+      createSource(this);
+    }
+    // A position set while paused wins over the paused one.
+    float? startOffset = this._startOffset;
+    if (startOffset != null) {
+      currentOffset = capTime(startOffset, durationOf(this));
+      this._startOffset = null;
+    }
+    float offset = capTime(this._startTime + currentOffset, soundOf(this).duration);
+    startSource(this, offset, currentOffset);
+    this._startedAt = contextOf(this).currentTime;
+    this._currentOffset = currentOffset;
+    applyParameters(this);
+    this._playWhenLoaded = false;
+    if (!this._suspendInstanceEvents) {
+      fireEvent(this, "resume", this._onResumeCallback);
+    }
+    return true;
+  }
+
+  bool stop() {
+    this._playWhenLoaded = false;
+    if (this._state == PlayState.Stopped) {
+      return false;
+    }
+    bool wasPlaying = this._state == PlayState.Playing;
+    this._state = PlayState.Stopped;
+    if (this._waitingContextSuspension) {
+      return true;
+    }
+    ManagerView manager = this._manager;
+    JsValue scope = this as JsValue;
+    manager.off("volumechange", managerVolumeChangeHandler as JsValue, scope);
+    manager.off("suspend", managerSuspendHandler as JsValue, scope);
+    manager.off("resume", managerResumeHandler as JsValue, scope);
+    manager.off("destroy", managerDestroyHandler as JsValue, scope);
+    this._startedAt = 0.0;
+    this._currentTime = 0.0;
+    this._currentOffset = 0.0;
+    this._startOffset = null;
+    this._suspendEndEvent++;
+    AudioBufferSourceNode? source = this.source;
+    if (wasPlaying && source != null) {
+      source.stop(0);
+    }
+    this.source = null;
+    if (!this._suspendInstanceEvents) {
+      fireEvent(this, "stop", this._onStopCallback);
+    }
+    return true;
+  }
+
+  // Inserts an external node graph between the instance and the destination; `lastNode` defaults to `firstNode`.
+  void setExternalNodes(JsValue firstNode, JsValue lastNode) {
+    if (!bool(firstNode)) {
+      console.error("The firstNode must be a valid Audio Node");
+      return;
+    }
+    AudioNode? connector = this._connectorNode;
+    if (connector == null) {
+      return;
+    }
+    AudioNode first = firstNode as AudioNode;
+    AudioNode last = (if (bool(lastNode)) { lastNode } else { firstNode }) as AudioNode;
+    JsValue speakers = contextOf(this).destination;
+    if (this._firstNode as JsValue !== first as JsValue) {
+      AudioNode? previous = this._firstNode;
+      // The connector feeds the previous first node, or the speakers when there was none.
+      connector.disconnect(if (previous != null) { previous as JsValue } else { speakers });
+      this._firstNode = first;
+      connector.connect(first as JsValue);
+    }
+    if (this._lastNode as JsValue !== last as JsValue) {
+      AudioNode? previous = this._lastNode;
+      if (previous != null) {
+        previous.disconnect(speakers);
+      }
+      this._lastNode = last;
+      last.connect(speakers);
+    }
+  }
+
+  void clearExternalNodes() {
+    AudioNode? connector = this._connectorNode;
+    if (connector == null) {
+      return;
+    }
+    JsValue speakers = contextOf(this).destination;
+    AudioNode? first = this._firstNode;
+    if (first != null) {
+      connector.disconnect(first as JsValue);
+      this._firstNode = null;
+    }
+    AudioNode? last = this._lastNode;
+    if (last != null) {
+      last.disconnect(speakers);
+      this._lastNode = null;
+    }
+    connector.connect(speakers);
+  }
+
+  JsValue[] getExternalNodes() {
+    return [this._firstNode as JsValue, this._lastNode as JsValue];
+  }
+}
+export constructor SoundInstance;
+
+(SoundInstance as JsValue).EVENT_PLAY = "play";
+(SoundInstance as JsValue).EVENT_PAUSE = "pause";
+(SoundInstance as JsValue).EVENT_RESUME = "resume";
+(SoundInstance as JsValue).EVENT_STOP = "stop";
+(SoundInstance as JsValue).EVENT_END = "end";
+
+// The context of an instance that has nodes (callers have checked that it is not inert).
+AudioContext contextOf(SoundInstance instance) {
+  return instance._manager.context as JsValue as AudioContext;
+}
+
+// The sound of an instance that plays (upstream reads it unchecked too).
+SoundView soundOf(SoundInstance instance) {
+  return instance._sound as JsValue as SoundView;
+}
+
+AudioBufferSourceNode sourceOf(SoundInstance instance) {
+  return instance.source as JsValue as AudioBufferSourceNode;
+}
+
+// Fires a state event, then the matching option callback.
+void fireEvent(SoundInstance instance, string name, JsValue callback) {
+  emit(instance, name);
+  if (bool(callback)) {
+    callback(instance as JsValue);
+  }
+}
+
+void onEnded(SoundInstance instance) {
+  // `ended` arrives asynchronously, so a stop by hand is only discounted when its event comes.
+  if (instance._suspendEndEvent > 0) {
+    instance._suspendEndEvent--;
+    return;
+  }
+  fireEvent(instance, "end", instance._onEndCallback);
+  instance.stop();
+}
+
+// Starts the source of a play() once the context is ready.
+void playAudioImmediate(SoundInstance instance) {
+  instance._waitingContextSuspension = false;
+  // A stop() or pause() came between play() and the manager's resume.
+  if (instance._state != PlayState.Playing) {
+    return;
+  }
+  if (instance.source == null) {
+    createSource(instance);
+  }
+  float currentOffset = capTime(instance._startOffset ?? 0.0, durationOf(instance));
+  float offset = capTime(instance._startTime + currentOffset, soundOf(instance).duration);
+  instance._startOffset = null;
+  startSource(instance, offset, currentOffset);
+  instance._startedAt = contextOf(instance).currentTime;
+  instance._currentTime = 0.0;
+  instance._currentOffset = currentOffset;
+  applyParameters(instance);
+  ManagerView manager = instance._manager;
+  JsValue scope = instance as JsValue;
+  manager.on("volumechange", managerVolumeChangeHandler as JsValue, scope);
+  manager.on("suspend", managerSuspendHandler as JsValue, scope);
+  manager.on("resume", managerResumeHandler as JsValue, scope);
+  manager.on("destroy", managerDestroyHandler as JsValue, scope);
+  if (!instance._suspendInstanceEvents) {
+    fireEvent(instance, "play", instance._onPlayCallback);
+  }
+}
+
+// Volume, loop and pitch go onto a new source after start() (a Chrome bug otherwise).
+void applyParameters(SoundInstance instance) {
+  setVolume(instance, instance._volume);
+  setLoop(instance, instance._loop);
+  setPitch(instance, instance._pitch as JsValue);
+}
+
+// A looping source gets no duration: its region is loopStart/loopEnd, and a duration would end the first pass.
+void startSource(SoundInstance instance, float offset, float currentOffset) {
+  AudioBufferSourceNode source = sourceOf(instance);
+  if (instance._duration != 0.0 && !instance._loop) {
+    source.start(0, offset, durationOf(instance) - currentOffset);
+  } else {
+    source.start(0, offset);
+  }
+  instance._sourceOffset = offset;
+  instance._sourceOffsetAt = contextOf(instance).currentTime;
+  instance._sourceLooping = instance._loop;
+  instance._regionStopPending = false;
+}
+
+// Brings the tracked source position up to date and returns it, as an offset into the buffer.
+float syncSourcePosition(SoundInstance instance) {
+  AudioBufferSourceNode source = sourceOf(instance);
+  float now = contextOf(instance).currentTime;
+  float position = instance._sourceOffset + (now - instance._sourceOffsetAt) * instance._pitch;
+  // A looping source has wrapped around the loop region.
+  float region = source.loopEnd - source.loopStart;
+  if (instance._sourceLooping && region > 0.0 && position > source.loopEnd) {
+    position = source.loopStart + (position - source.loopStart) % region;
+  }
+  instance._sourceOffset = position;
+  instance._sourceOffsetAt = now;
+  instance._sourceLooping = source.loop;
+  return position;
+}
+
+// Schedules, moves or cancels the stop at the end of the loop region. A non-looping instance with a duration
+// whose source was started looping needs one; its deadline is in context time, so loop and pitch changes revisit it.
+void updateRegionStop(SoundInstance instance) {
+  AudioBufferSourceNode source = sourceOf(instance);
+  AudioContext context = contextOf(instance);
+  float position = syncSourcePosition(instance);
+  if (instance._loop) {
+    if (instance._regionStopPending) {
+      source.stop(context.currentTime + STOP_NEVER_DELAY);
+      instance._regionStopPending = false;
+    }
+    return;
+  }
+  float region = source.loopEnd - source.loopStart;
+  if (region <= 0.0) {
+    return;
+  }
+  source.stop(context.currentTime + (source.loopEnd - position).max(0.0) / instance._pitch);
+  instance._regionStopPending = true;
+}
+
+// Creates the source of the sound (when it has a buffer and the instance is not inert) and wires it in.
+void createSource(SoundInstance instance) {
+  SoundView? sound = instance._sound;
+  if (sound == null) {
+    return;
+  }
+  AudioContext? context = instance._manager.context;
+  if (context == null) {
+    return;
+  }
+  AudioBuffer? buffer = sound.buffer;
+  if (buffer == null) {
+    return;
+  }
+  AudioBufferSourceNode source = context.createBufferSource();
+  instance.source = source;
+  source.buffer = buffer;
+  source.connect(instance._inputNode as JsValue);
+  source.onended = instance._endedHandler;
+  // The loop region matches the user's start time and duration. loopEnd is clamped rather than wrapped: a
+  // wrapped loopEnd can collapse onto loopStart, which Web Audio reads as "loop the whole buffer".
+  source.loopStart = capTime(instance._startTime, buffer.duration);
+  if (instance._duration != 0.0) {
+    source.loopEnd = (source.loopStart + instance._duration).min(buffer.duration);
+  }
+}
+
+void updateCurrentTime(SoundInstance instance) {
+  float elapsed = (contextOf(instance).currentTime - instance._startedAt) * instance._pitch;
+  instance._currentTime = capTime(elapsed + instance._currentOffset, durationOf(instance));
+}
+
+// The current position relative to startTime.
+float currentTimeOf(SoundInstance instance) {
+  float? startOffset = instance._startOffset;
+  if (startOffset != null) {
+    return startOffset;
+  }
+  if (instance._state == PlayState.Paused) {
+    return instance._currentTime;
+  }
+  if (instance._state == PlayState.Stopped || instance.source == null) {
+    return 0.0;
+  }
+  updateCurrentTime(instance);
+  return instance._currentTime;
+}
+
+// Seeks; a value past the duration wraps. A playing instance restarts there without firing stop and play.
+void setCurrentTime(SoundInstance instance, JsValue value) {
+  float time = numberOr0(value);
+  if (time < 0.0) {
+    return;
+  }
+  float duration = durationOf(instance);
+  float currentTime = if (duration != 0.0) { capTime(time, duration) } else { time };
+  if (instance._state == PlayState.Playing) {
+    bool suspend = instance._suspendInstanceEvents;
+    instance._suspendInstanceEvents = true;
+    // stop() clears _startOffset, so it is set between the two.
+    instance.stop();
+    instance._startOffset = currentTime;
+    instance.play();
+    instance._suspendInstanceEvents = suspend;
+  } else {
+    instance._startOffset = currentTime;
+    instance._currentTime = currentTime;
+  }
+}
+
+// The duration played from startTime, clamped to what the sound has left after the normalized start time.
+float durationOf(SoundInstance instance) {
+  SoundView? sound = instance._sound;
+  if (sound == null) {
+    return 0.0;
+  }
+  if (instance._duration != 0.0) {
+    float soundDuration = sound.duration;
+    float startTime = capTime(instance._startTime, soundDuration);
+    return instance._duration.min(soundDuration - startTime);
+  }
+  return sound.duration;
+}
+
+// Applies a change of start time or duration: a playing instance restarts.
+void restart(SoundInstance instance) {
+  bool isPlaying = instance._state == PlayState.Playing;
+  instance.stop();
+  if (isPlaying) {
+    instance.play();
+  }
+}
+
+void setLoop(SoundInstance instance, bool loop) {
+  bool wasLooping = instance._loop;
+  instance._loop = loop;
+  AudioBufferSourceNode? source = instance.source;
+  if (source == null) {
+    return;
+  }
+  source.loop = loop;
+  // A looping source is started without a duration, so toggling looping (un)schedules the region's end.
+  if (wasLooping != loop && instance._duration != 0.0 && instance._state == PlayState.Playing) {
+    updateRegionStop(instance);
+  }
+}
+
+void setPitch(SoundInstance instance, JsValue pitch) {
+  // The position so far was played at the old rate: fold it in before the rate changes.
+  AudioContext? context = instance._manager.context;
+  if (context != null) {
+    instance._currentOffset = currentTimeOf(instance);
+    instance._startedAt = context.currentTime;
+    if (instance.source != null) {
+      syncSourcePosition(instance);
+    }
+  }
+  instance._pitch = numberOr0(pitch).max(0.01);
+  AudioBufferSourceNode? source = instance.source;
+  if (source == null) {
+    return;
+  }
+  source.playbackRate.value = instance._pitch;
+  // A pending region stop was scheduled at the old rate.
+  if (instance._regionStopPending) {
+    updateRegionStop(instance);
+  }
+}
+
+void setSound(SoundInstance instance, JsValue value) {
+  instance._sound = value as SoundView?;
+  if (instance._state != PlayState.Stopped) {
+    instance.stop();
+  } else {
+    createSource(instance);
+  }
+}
+
+void setVolume(SoundInstance instance, float volume) {
+  float clamped = clamp01(volume);
+  instance._volume = clamped;
+  GainNode? gain = instance.gain;
+  if (gain != null) {
+    gain.gain.value = clamped * instance._manager.volume;
+  }
+}
+
+JsValue prototype = (SoundInstance as JsValue).prototype;
+defAccessor(prototype, "currentTime",
+  (this SoundInstance self) => currentTimeOf(self),
+  (this SoundInstance self, JsValue value) => setCurrentTime(self, value));
+defAccessor(prototype, "duration",
+  (this SoundInstance self) => durationOf(self),
+  (this SoundInstance self, JsValue value) => {
+    self._duration = numberOr0(value).max(0.0);
+    restart(self);
+  });
+defAccessor(prototype, "isPaused", (this SoundInstance self) => self._state == PlayState.Paused);
+defAccessor(prototype, "isPlaying", (this SoundInstance self) => self._state == PlayState.Playing);
+defAccessor(prototype, "isStopped", (this SoundInstance self) => self._state == PlayState.Stopped);
+defAccessor(prototype, "isSuspended", (this SoundInstance self) => self._suspended);
+defAccessor(prototype, "loop",
+  (this SoundInstance self) => self._loop,
+  (this SoundInstance self, JsValue value) => setLoop(self, bool(value)));
+defAccessor(prototype, "pitch",
+  (this SoundInstance self) => self._pitch,
+  (this SoundInstance self, JsValue value) => setPitch(self, value));
+defAccessor(prototype, "sound",
+  (this SoundInstance self) => self._sound as JsValue,
+  (this SoundInstance self, JsValue value) => setSound(self, value));
+defAccessor(prototype, "startTime",
+  (this SoundInstance self) => self._startTime,
+  (this SoundInstance self, JsValue value) => {
+    self._startTime = numberOr0(value).max(0.0);
+    restart(self);
+  });
+defAccessor(prototype, "volume",
+  (this SoundInstance self) => self._volume,
+  (this SoundInstance self, float volume) => setVolume(self, volume));

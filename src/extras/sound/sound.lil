@@ -1,5 +1,5 @@
 // The decoded audio data of a playable sound. `buffer` is public and host-owned (an AudioBuffer or a stand-in).
-extern JsValue Object;
+import { defAccessor } from "../../host.lil";
 
 export class Sound {
   JsValue buffer;
@@ -10,17 +10,10 @@ export class Sound {
 }
 export constructor Sound;
 
-// The buffer's duration, 0 while it is missing or not a positive number (upstream's `(b && b.duration) || 0`).
-export float soundDuration(Sound sound) {
+// Upstream's `(buffer && buffer.duration) || 0`: a missing buffer or a falsy duration reads as 0.
+JsValue soundDuration(Sound sound) {
   JsValue buffer = sound.buffer;
-  if (!bool(buffer)) {
-    return 0.0;
-  }
-  JsValue duration = buffer.duration;
-  return if (bool(duration)) { duration as float } else { 0.0 };
+  return (buffer && buffer.duration) || 0;
 }
 
-Object.defineProperty((Sound as JsValue).prototype, "duration", object {
-  get: (this Sound self) => soundDuration(self),
-  configurable: true
-});
+defAccessor((Sound as JsValue).prototype, "duration", (this Sound self) => soundDuration(self));
