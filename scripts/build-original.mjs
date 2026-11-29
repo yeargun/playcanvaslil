@@ -56,7 +56,10 @@ while (stack.length) {
 const subsetIdx = process.argv.indexOf('--subset');
 const subsetBuild = subsetIdx >= 0 ? resolve(root, process.argv[subsetIdx + 1]) : null;
 const subsetName = process.argv.includes('--name') ? process.argv[process.argv.indexOf('--name') + 1] : 'converted';
-const subsetNames = subsetBuild ? Object.keys(await import(pathToFileURL(subsetBuild).href)).sort() : null;
+// --subset-names <file.json>: the subset's names listed directly (a JSON array), for builds that can't be imported here.
+const namesIdx = process.argv.indexOf('--subset-names');
+const subsetNames = namesIdx >= 0 ? JSON.parse(readFileSync(resolve(root, process.argv[namesIdx + 1]), 'utf8')).sort()
+  : subsetBuild ? Object.keys(await import(pathToFileURL(subsetBuild).href)).sort() : null;
 let entry = join(tree, 'src/index.js');
 if (subsetNames) {
   entry = join(tree, `subset-${subsetName}.js`);
@@ -137,7 +140,7 @@ const best = Object.fromEntries(['raw', 'gzip9', 'brotli11'].map((m) => {
 }));
 mkdirSync(join(root, 'reports'), { recursive: true });
 writeFileSync(join(root, subsetNames ? `reports/original-lanes-${subsetName}.json` : 'reports/original-lanes.json'), JSON.stringify({ measuredAt: new Date().toISOString(),
-  upstream: `playcanvas@${upstreamVersion}`, revision, entry: subsetNames ? `export { ${subsetNames.length} names of ${relative(root, subsetBuild)} } from src/index.js` : 'src/index.js', target: TARGET,
+  upstream: `playcanvas@${upstreamVersion}`, revision, entry: subsetNames ? `export { ${subsetNames.length} names of ${subsetBuild ? relative(root, subsetBuild) : process.argv[namesIdx + 1]} } from src/index.js` : 'src/index.js', target: TARGET,
   ...(subsetNames ? { names: subsetNames } : {}),
   transforms: 'upstream release pipeline (jscc rel, strip ' + STRIP.length + ' Debug functions, shader chunk compaction, doc-comment strip)',
   sourceFiles: seen.size, lanes: results, best }, null, 1) + '\n');

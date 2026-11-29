@@ -1,0 +1,87 @@
+// Port of src/platform/graphics/depth-state.js (playcanvas v2.24.3).
+import { defAccessor, freeze } from "../host.lil";
+import { bitPackingAll, bitPackingGet, bitPackingSet } from "../core/math/bit-packing.lil";
+import { StringIds } from "../core/string-ids.lil";
+import { FUNC_ALWAYS, FUNC_LESSEQUAL } from "../constants/graphics.lil";
+
+StringIds stringIds = new StringIds();
+
+const int funcMask = 7;
+const int funcShift = 0;
+const int writeShift = 3;
+
+export class DepthState {
+  int data = 0;
+  float _depthBias = 0.0;
+  float _depthBiasSlope = 0.0;
+  int key = 0;
+
+  init(int compareFunc = FUNC_LESSEQUAL, bool write = true) {
+    this.data = bitPackingSet(bitPackingSet(0, compareFunc, funcShift, funcMask), if (write) { 1 } else { 0 }, writeShift);
+    this.updateKey();
+  }
+
+  void updateKey() {
+    string k = "" + this.data + "-" + this._depthBias + "-" + this._depthBiasSlope;
+    this.key = stringIds.get(k);
+  }
+
+  DepthState copy(DepthState rhs) {
+    this.data = rhs.data;
+    this._depthBias = rhs._depthBias;
+    this._depthBiasSlope = rhs._depthBiasSlope;
+    this.key = rhs.key;
+    return this;
+  }
+
+  JsValue clone() {
+    JsValue ctor = (this as JsValue).constructor;
+    JsValue c = new ctor();
+    return c.copy(this);
+  }
+
+  bool equals(DepthState rhs) {
+    return this.key == rhs.key;
+  }
+}
+export constructor DepthState;
+
+JsValue dsProto = (DepthState as JsValue).prototype;
+defAccessor(dsProto, "test",
+  (this DepthState self) => bitPackingGet(self.data, funcShift, funcMask) != FUNC_ALWAYS,
+  (this DepthState self, bool value) => {
+    bool cur = bitPackingGet(self.data, funcShift, funcMask) != FUNC_ALWAYS;
+    if (value != cur) {
+      self.data = bitPackingSet(self.data, if (value) { FUNC_LESSEQUAL } else { FUNC_ALWAYS }, funcShift, funcMask);
+      self.updateKey();
+    }
+  });
+defAccessor(dsProto, "write",
+  (this DepthState self) => bitPackingAll(self.data, writeShift),
+  (this DepthState self, JsValue value) => {
+    self.data = bitPackingSet(self.data, if (value.truthy()) { 1 } else { 0 }, writeShift);
+    self.updateKey();
+  });
+defAccessor(dsProto, "func",
+  (this DepthState self) => bitPackingGet(self.data, funcShift, funcMask),
+  (this DepthState self, int value) => {
+    self.data = bitPackingSet(self.data, value, funcShift, funcMask);
+    self.updateKey();
+  });
+defAccessor(dsProto, "depthBias",
+  (this DepthState self) => self._depthBias,
+  (this DepthState self, float value) => {
+    self._depthBias = value;
+    self.updateKey();
+  });
+defAccessor(dsProto, "depthBiasSlope",
+  (this DepthState self) => self._depthBiasSlope,
+  (this DepthState self, float value) => {
+    self._depthBiasSlope = value;
+    self.updateKey();
+  });
+
+JsValue dsCtor = DepthState as JsValue;
+dsCtor.DEFAULT = freeze(new DepthState() as JsValue);
+dsCtor.NODEPTH = freeze(new DepthState(FUNC_ALWAYS, false) as JsValue);
+dsCtor.WRITEDEPTH = freeze(new DepthState(FUNC_ALWAYS, true) as JsValue);

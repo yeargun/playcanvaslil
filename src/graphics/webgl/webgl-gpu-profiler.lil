@@ -1,0 +1,156 @@
+// Port of src/platform/graphics/webgl/webgl-gpu-profiler.js (playcanvas v2.24.3).
+import { GpuProfiler } from "../gpu-profiler.lil";
+
+// One frame's in-flight timer queries. Entries of `previousFrameQueries` are host objects with upstream's
+// `renderVersion` / `queries` / `destroy(gl)` surface, as code outside the profiler reads and supplies them.
+JsValue frameQueriesInfo(int renderVersion, JsValue[] queries) {
+  return object {
+    renderVersion: renderVersion,
+    queries: queries,
+    destroy: (JsValue gl) => {
+      for (int i = 0; i < queries.length; i++) gl.deleteQuery(queries[i]);
+    }
+  };
+}
+
+export class WebglGpuProfiler extends GpuProfiler {
+  JsValue device;
+  JsValue ext;
+  JsValue[] freeQueries = [];
+  JsValue[] frameQueries = [];
+  JsValue[] previousFrameQueries = [];
+  float[] timings = [];
+  JsValue frameGPUMarkerSlot = undefined;
+
+  init(JsValue device) {
+    super();
+    this.device = device;
+    this.ext = device.extDisjointTimerQuery;
+  }
+
+  void destroy() {
+    this.invalidateTimings();
+    JsValue gl = this.device.gl;
+    JsValue[] fq = this.freeQueries;
+    {
+      for (int i = 0; i < fq.length; i++) gl.deleteQuery(fq[i]);
+    }
+    JsValue[] crq = this.frameQueries;
+    {
+      for (int i = 0; i < crq.length; i++) gl.deleteQuery(crq[i]);
+    }
+    JsValue[] pfq = this.previousFrameQueries;
+    {
+      for (int i = 0; i < pfq.length; i++) pfq[i].destroy(gl);
+    }
+    this.freeQueries = [];
+    this.frameQueries = [];
+    this.previousFrameQueries = [];
+  }
+
+  override void loseContext() {
+    super.loseContext();
+    this.freeQueries = [];
+    this.frameQueries = [];
+    this.previousFrameQueries = [];
+  }
+
+  void restoreContext() {
+    this.ext = this.device.extDisjointTimerQuery;
+  }
+
+  JsValue getQuery() {
+    JsValue[] fq = this.freeQueries;
+    if (fq.length > 0) {
+      return fq.pop() ?? this.device.gl.createQuery();
+    }
+    return this.device.gl.createQuery();
+  }
+
+  JsValue start(string name) {
+    if (this.ext.truthy()) {
+      int slot = this.getSlot(name);
+      JsValue query = this.getQuery();
+      JsValue[] crq = this.frameQueries;
+      {
+        while (crq.length <= slot) crq.push(null);
+        crq[slot] = query;
+      }
+      this.device.gl.beginQuery(this.ext.TIME_ELAPSED_EXT, query);
+      return slot;
+    }
+    return undefined;
+  }
+
+  void end(JsValue slot) {
+    if (slot !== undefined) {
+      this.device.gl.endQuery(this.ext.TIME_ELAPSED_EXT);
+    }
+  }
+
+  void frameStart() {
+    this.processEnableRequest();
+    if (this._enabled) {
+      this.frameGPUMarkerSlot = this.start("GpuFrame");
+    }
+  }
+
+  void frameEnd() {
+    if (this._enabled) {
+      this.end(this.frameGPUMarkerSlot);
+    }
+  }
+
+  override void request(JsValue unused = undefined) {
+    if (this._enabled) {
+      JsValue ext = this.ext;
+      JsValue gl = this.device.gl;
+      int renderVersion = this.device.renderVersion as int;
+
+      JsValue[] frameQueries = this.frameQueries;
+      JsValue[] prevList = this.previousFrameQueries;
+      if (frameQueries.length > 0) {
+        this.frameQueries = [];
+        prevList.push(frameQueriesInfo(renderVersion, frameQueries));
+      }
+
+      if (prevList.length > 0) {
+        JsValue previousQueriesInfo = prevList[0];
+        JsValue[] previousQueries = previousQueriesInfo.queries as JsValue[];
+        if (previousQueries.length > 0) {
+          JsValue lastQuery = previousQueries[previousQueries.length - 1];
+          bool available = gl.getQueryParameter(lastQuery, gl.QUERY_RESULT_AVAILABLE).truthy();
+          bool disjoint = gl.getParameter(ext.GPU_DISJOINT_EXT).truthy();
+
+          if (available && !disjoint) {
+            prevList.splice(0, 1);
+            float[] timings = this.timings;
+            timings.length = 0;
+            JsValue[] fq = this.freeQueries;
+            for (int i = 0; i < previousQueries.length; i++) {
+              JsValue query = previousQueries[i];
+              float duration = gl.getQueryParameter(query, gl.QUERY_RESULT) as float;
+              timings.push(duration * 0.000001);
+              fq.push(query);
+            }
+            this.report(previousQueriesInfo.renderVersion as int, timings as JsValue);
+          }
+
+          if (disjoint) {
+            for (int i = 0; i < prevList.length; i++) {
+              this.report(prevList[i].renderVersion as int, null);
+              prevList[i].destroy(gl);
+            }
+            prevList.length = 0;
+            this.invalidateTimings();
+            this.frameAllocations.length = 0;
+            return;
+          }
+        }
+      }
+
+      super.request(renderVersion);
+    }
+  }
+}
+export constructor WebglGpuProfiler;

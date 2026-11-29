@@ -1,0 +1,240 @@
+// Port of src/scene/animation/skeleton.js (playcanvas v2.24.3).
+// Resolves animation nodes to dense integer indices into `_interpolatedKeys` once per animation,
+// eliminating string dictionary lookups in `addTime`.
+import { defAccessor } from "../../host.lil";
+import { debugWarn } from "../../core/debug.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { GraphNode } from "../graph-node.lil";
+import { Animation, AnimationKey, AnimationNode } from "./animation.lil";
+
+class InterpolatedKey {
+  bool _written = false;
+  string _name = "";
+  JsValue[] _keyFrames = [];
+  Quat _quat = new Quat();
+  Vec3 _pos = new Vec3();
+  Vec3 _scale = new Vec3();
+  GraphNode? _targetNode = null;
+
+  init() {}
+
+  GraphNode? getTarget() { return this._targetNode; }
+  void setTarget(GraphNode? node) { this._targetNode = node; }
+}
+
+void collectInterpolatedKeys(Skeleton skel, GraphNode node) {
+  InterpolatedKey interpKey = new InterpolatedKey();
+  interpKey._name = node.name;
+  int idx = skel._interpolatedKeys.length;
+  skel._interpolatedKeys.push(interpKey);
+  skel._interpolatedKeyDict[node.name] = interpKey as JsValue;
+  skel._interpIndexByName.set(node.name, idx);
+  skel._currKeyIndices[node.name] = 0;
+
+  GraphNode[] children = node._children;
+  for (int i = 0; i < children.length; i++) {
+    collectInterpolatedKeys(skel, children[i]);
+  }
+}
+
+void syncAnimIndexCache(Skeleton skel, Animation anim) {
+  AnimationNode[] nodes = anim._nodes;
+  int n = nodes.length;
+  if (skel._cachedAnim === anim && skel._cachedAnimLen == n) return;
+  skel._cachedAnim = anim;
+  skel._cachedAnimLen = n;
+  Int32Array map = new Int32Array(n);
+  Int32Array curs = new Int32Array(n);
+  for (int i = 0; i < n; i++) {
+    string name = nodes[i]._name;
+    int? found = skel._interpIndexByName.get(name);
+    map[i] = found ?? -1;
+    JsValue prev = skel._currKeyIndices[name];
+    curs[i] = if (prev !== undefined) { prev as int } else { 0 };
+  }
+  skel._animToInterp = map;
+  skel._currKeys = curs;
+}
+
+export class Skeleton {
+  bool looping = true;
+  Animation? _animation = null;
+  float _time = 0.0;
+  InterpolatedKey[] _interpolatedKeys = [];
+  JsValue _interpolatedKeyDict = object {};
+  JsValue _currKeyIndices = object {};
+  GraphNode? graph = null;
+
+  // Internal flat lookup tables (avoid string hashing in `addTime`).
+  Map<string, int> _interpIndexByName = new Map<string, int>();
+  Animation? _cachedAnim = null;
+  int _cachedAnimLen = -1;
+  Int32Array _animToInterp = new Int32Array(0);
+  Int32Array _currKeys = new Int32Array(0);
+
+  init(GraphNode graph) {
+    collectInterpolatedKeys(this, graph);
+  }
+
+  void addTime(float delta) {
+    Animation? anim = this._animation;
+    if (anim != null) {
+      AnimationNode[] nodes = anim._nodes;
+      float duration = anim.duration;
+      if (this._time == duration && !this.looping) return;
+
+      syncAnimIndexCache(this, anim);
+      Int32Array animToInterp = this._animToInterp;
+      Int32Array currKeys = this._currKeys;
+      InterpolatedKey[] interpKeys = this._interpolatedKeys;
+      int numAnimNodes = nodes.length;
+
+      this._time += delta;
+      if (this._time > duration) {
+        this._time = if (this.looping) { 0.0 } else { duration };
+        for (int i = 0; i < numAnimNodes; i++) {
+          currKeys[i] = 0;
+          this._currKeyIndices[nodes[i]._name] = 0;
+        }
+      } else if (this._time < 0.0) {
+        this._time = if (this.looping) { duration } else { 0.0 };
+        for (int i = 0; i < numAnimNodes; i++) {
+          int last = nodes[i]._keys.length - 2;
+          currKeys[i] = last;
+          this._currKeyIndices[nodes[i]._name] = last;
+        }
+      }
+
+      int offset = if (delta >= 0.0) { 1 } else { -1 };
+      float t = this._time;
+
+      for (int i = 0; i < numAnimNodes; i++) {
+        AnimationNode node = nodes[i];
+        int interpIdx = animToInterp[i];
+        if (interpIdx < 0) {
+          debugWarn("Unknown skeleton node name: " + node._name);
+          continue;
+        }
+        InterpolatedKey interpKey = interpKeys[interpIdx];
+        AnimationKey[] keys = node._keys;
+        int keyLen = keys.length;
+        bool foundKey = false;
+        if (keyLen != 1) {
+          for (int currKeyIndex = currKeys[i]; currKeyIndex < keyLen - 1 && currKeyIndex >= 0; currKeyIndex += offset) {
+            AnimationKey k1 = keys[currKeyIndex];
+            AnimationKey k2 = keys[currKeyIndex + 1];
+            if (k1.time <= t && k2.time >= t) {
+              float alpha = (t - k1.time) / (k2.time - k1.time);
+              interpKey._pos.lerp(k1.position, k2.position, alpha);
+              interpKey._quat.slerp(k1.rotation, k2.rotation, alpha);
+              interpKey._scale.lerp(k1.scale, k2.scale, alpha);
+              interpKey._written = true;
+              currKeys[i] = currKeyIndex;
+              this._currKeyIndices[node._name] = currKeyIndex;
+              foundKey = true;
+              break;
+            }
+          }
+        }
+        if (keyLen == 1 || (!foundKey && t == 0.0 && this.looping)) {
+          AnimationKey k0 = keys[0];
+          interpKey._pos.copy(k0.position);
+          interpKey._quat.copy(k0.rotation);
+          interpKey._scale.copy(k0.scale);
+          interpKey._written = true;
+        }
+      }
+    }
+  }
+
+  void blend(Skeleton skel1, Skeleton skel2, float alpha) {
+    InterpolatedKey[] keys1 = skel1._interpolatedKeys;
+    InterpolatedKey[] keys2 = skel2._interpolatedKeys;
+    InterpolatedKey[] dstKeys = this._interpolatedKeys;
+    int numNodes = dstKeys.length;
+    for (int i = 0; i < numNodes; i++) {
+      InterpolatedKey key1 = keys1[i];
+      InterpolatedKey key2 = keys2[i];
+      InterpolatedKey dstKey = dstKeys[i];
+      if (key1._written && key2._written) {
+        dstKey._quat.slerp(key1._quat, key2._quat, alpha);
+        dstKey._pos.lerp(key1._pos, key2._pos, alpha);
+        dstKey._scale.lerp(key1._scale, key2._scale, alpha);
+        dstKey._written = true;
+      } else if (key1._written) {
+        dstKey._quat.copy(key1._quat);
+        dstKey._pos.copy(key1._pos);
+        dstKey._scale.copy(key1._scale);
+        dstKey._written = true;
+      } else if (key2._written) {
+        dstKey._quat.copy(key2._quat);
+        dstKey._pos.copy(key2._pos);
+        dstKey._scale.copy(key2._scale);
+        dstKey._written = true;
+      }
+    }
+  }
+
+  void setGraph(GraphNode? graph) {
+    this.graph = graph;
+    InterpolatedKey[] keys = this._interpolatedKeys;
+    int len = keys.length;
+    if (graph != null) {
+      for (int i = 0; i < len; i++) {
+        InterpolatedKey interpKey = keys[i];
+        GraphNode? graphNode = graph.findByName(interpKey._name as JsValue);
+        interpKey.setTarget(graphNode);
+      }
+    } else {
+      for (int i = 0; i < len; i++) {
+        keys[i].setTarget(null);
+      }
+    }
+  }
+
+  void updateGraph() {
+    if (this.graph != null) {
+      InterpolatedKey[] keys = this._interpolatedKeys;
+      int len = keys.length;
+      for (int i = 0; i < len; i++) {
+        InterpolatedKey interpKey = keys[i];
+        if (interpKey._written) {
+          GraphNode? transform = interpKey.getTarget();
+          if (transform != null) {
+            transform.localPosition.copy(interpKey._pos);
+            transform.localRotation.copy(interpKey._quat);
+            transform.localScale.copy(interpKey._scale);
+            if (!transform._dirtyLocal) transform._dirtifyLocal();
+          }
+          interpKey._written = false;
+        }
+      }
+    }
+  }
+}
+export constructor Skeleton;
+
+JsValue skelProto = (Skeleton as JsValue).prototype;
+defAccessor(skelProto, "animation",
+  (this Skeleton self) => self._animation,
+  (this Skeleton self, Animation? value) => {
+    self._animation = value;
+    self._cachedAnim = null;
+    (self as JsValue).currentTime = 0.0;
+  });
+defAccessor(skelProto, "currentTime",
+  (this Skeleton self) => self._time,
+  (this Skeleton self, float value) => {
+    self._time = value;
+    InterpolatedKey[] keys = self._interpolatedKeys;
+    int numNodes = keys.length;
+    for (int i = 0; i < numNodes; i++) {
+      self._currKeyIndices[keys[i]._name] = 0;
+    }
+    Int32Array ck = self._currKeys;
+    for (int i = 0; i < ck.length; i++) ck[i] = 0;
+    self.addTime(0.0);
+    self.updateGraph();
+  });
+defAccessor(skelProto, "numNodes", (this Skeleton self) => self._interpolatedKeys.length);
