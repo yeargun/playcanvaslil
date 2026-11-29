@@ -1,0 +1,1215 @@
+// Port of src/scene/mesh-instance.js (playcanvas v2.24.3).
+//
+// The upstream renderer, culler, batcher, components and tests read and write a mesh instance's fields directly:
+// `_shaderDefs` (raw SHADERDEF_* bits), `_shaderCache` (a Map whose values have `shader` / `bindGroup`), the
+// parameter lists `_scopeParameters`, `_materialOverrides`, `_materialTextureOverrides` (arrays of parameters
+// with `name`, `data`, `override`, `textureSlot`, ...), `_aabb`, `_aabbVer`, `_customAabb`, `_updateAabb`,
+// `_updateAabbFunc`, `_layer`, `_sortKeyForward`, `_sortKeyDynamic`, `_drawBucket`, `storageSlot*`, the
+// material uniform buffer copy and its versions. Those keep upstream's names; the rest of upstream's private
+// methods are module functions here. Materials are still upstream objects (shaderlib), hence `JsValue`.
+import { defAccessor, defMethod } from "../host.lil";
+import { Math } from "../host.lil";
+import { debugAssert, debugDeprecated, debugErrorOnce, debugRemoved, debugWarn, debugWarnOnce } from "../core/debug.lil";
+import { BoundingBox } from "../core/shape/bounding-box.lil";
+import { indexFormatByteSize } from "../constants/graphics.lil";
+import {
+  LAYER_WORLD, MASK_AFFECT_DYNAMIC, MASK_AFFECT_LIGHTMAPPED, MASK_BAKE, RENDERSTYLE_SOLID, SHADOW_CASCADE_ALL,
+  SHADERDEF_AFFECT_DYNAMIC, SHADERDEF_AFFECT_LIGHTMAPPED, SHADERDEF_BAKE, SHADERDEF_BATCH, SHADERDEF_CLIP,
+  SHADERDEF_DIRLM, SHADERDEF_INSTANCEINDEX, SHADERDEF_INSTANCING, SHADERDEF_LM, SHADERDEF_LMAMBIENT,
+  SHADERDEF_MORPH_NORMAL, SHADERDEF_MORPH_POSITION, SHADERDEF_MORPH_TEXTURE_BASED_INT, SHADERDEF_NOSHADOW,
+  SHADERDEF_SCREENSPACE, SHADERDEF_SKIN, SHADERDEF_TANGENTS, SHADERDEF_UV0, SHADERDEF_UV1, SHADERDEF_UV2,
+  SHADERDEF_UV3, SHADERDEF_UV4, SHADERDEF_UV5, SHADERDEF_UV6, SHADERDEF_UV7, SHADERDEF_VCOLOR,
+  instanceLightmapUniformNames
+} from "../constants/scene.lil";
+import { DrawCommands } from "../graphics/draw-commands.lil";
+import { popGpuMarker, pushGpuMarker } from "../graphics/debug-graphics.lil";
+import { ScopeId } from "../graphics/scope-id.lil";
+import { StencilParameters } from "../graphics/stencil-parameters.lil";
+import { VertexFormat } from "../graphics/vertex-format.lil";
+import { Camera } from "./camera.lil";
+import { ClipPlanes, MAX_CLIP_PLANES } from "./clip-planes.lil";
+import { GraphNode } from "./graph-node.lil";
+import { LightmapCache } from "./graphics/lightmap-cache.lil";
+import { lightMaskToShaderDefs, shaderDefsToLightMask } from "./light-mask.lil";
+import { Mesh } from "./mesh.lil";
+import { Morph, morphAabb } from "./morph.lil";
+import { MorphInstance } from "./morph-instance.lil";
+import { MorphTarget } from "./morph-target.lil";
+import { PickerId } from "./picker-id.lil";
+import { SkinInstance } from "./skin-instance.lil";
+import { isViewTexture } from "./renderer/view-textures.lil";
+import { globalThis } from "../host.lil";
+import { BindGroup, UniformBuffer, UpstreamDebug, VertexBuffer } from "./upstream.lil";
+import { getDefaultMaterial } from "../shaderlib/default-material.lil";
+
+BoundingBox tmpAabb = new BoundingBox();
+BoundingBox tempBoneAabb = new BoundingBox();
+Set<Mesh> meshSet = new Set<Mesh>();
+
+// the reference counts of runtime lightmaps (its static methods are installed dynamically)
+JsValue lightmapCache = LightmapCache as JsValue;
+
+// the shader define of each texture coordinate set of the mesh, by set index
+int[] uvShaderDefs = [
+  SHADERDEF_UV0, SHADERDEF_UV1, SHADERDEF_UV2, SHADERDEF_UV3, SHADERDEF_UV4, SHADERDEF_UV5, SHADERDEF_UV6, SHADERDEF_UV7
+];
+
+// the shader defines that follow the vertex format of the mesh
+const int FORMAT_SHADERDEFS = SHADERDEF_UV0 | SHADERDEF_UV1 | SHADERDEF_UV2 | SHADERDEF_UV3 | SHADERDEF_UV4 |
+  SHADERDEF_UV5 | SHADERDEF_UV6 | SHADERDEF_UV7 | SHADERDEF_VCOLOR | SHADERDEF_TANGENTS;
+
+// the shader defines that hold the light mask, and the values of a light mask
+const int LIGHTMASK_SHADERDEFS = SHADERDEF_AFFECT_DYNAMIC | SHADERDEF_AFFECT_LIGHTMAPPED | SHADERDEF_BAKE;
+const int LIGHTMASK_ALL = MASK_AFFECT_DYNAMIC | MASK_AFFECT_LIGHTMAPPED | MASK_BAKE;
+
+const int LIGHTMAP_SHADERDEFS = SHADERDEF_LM | SHADERDEF_DIRLM | SHADERDEF_LMAMBIENT;
+
+int formatShaderDefs(JsValue vertexBuffer) {
+  if (!vertexBuffer.truthy()) return 0;
+  JsValue formatValue = vertexBuffer.format;
+  if (!formatValue.truthy()) return 0;
+  VertexFormat format = formatValue as VertexFormat;
+  int shaderDefs = 0;
+  for (int i = 0; i < uvShaderDefs.length; i++) {
+    if (format.hasUv(i)) shaderDefs |= uvShaderDefs[i];
+  }
+  if (format.hasColor) shaderDefs |= SHADERDEF_VCOLOR;
+  if (format.hasTangents) shaderDefs |= SHADERDEF_TANGENTS;
+  return shaderDefs;
+}
+
+// FNV-1a over the four 32-bit words of a shader variant (upstream hashes a Uint32Array with hash32Fnv1a), as
+// an unsigned value: the key of the mesh instance's and the material's variant caches.
+float shaderVariantHash(int pass, int lights, int shaderDefs, int camera) {
+  int hash = -2128831035;
+  hash = Math.imul(hash ^ pass, 16777619);
+  hash = Math.imul(hash ^ lights, 16777619);
+  hash = Math.imul(hash ^ shaderDefs, 16777619);
+  hash = Math.imul(hash ^ camera, 16777619);
+  float unsigned = hash;
+  if (unsigned < 0.0) unsigned += 4294967296.0;
+  return unsigned;
+}
+
+// Per-instance vertex data (hardware instancing), or a draw count for instancing without a vertex buffer.
+class InstancingData {
+  JsValue vertexBuffer = null;
+  bool _destroyVertexBuffer = false;
+  int count;
+
+  init(int numObjects) {
+    this.count = numObjects;
+  }
+
+  void destroy() {
+    if (this._destroyVertexBuffer && this.vertexBuffer.truthy()) this.vertexBuffer.destroy();
+    this.vertexBuffer = null;
+  }
+}
+export constructor InstancingData;
+
+// A shader variant of the mesh instance, with its mesh bind group and uniform buffer (see getBindGroup below).
+// The four variant words are kept to report a hash collision.
+class ShaderInstance {
+  JsValue shader = null;
+  JsValue bindGroup = null;
+  JsValue uniformBuffer = null;
+  int _pass;
+  int _lights;
+  int _shaderDefs;
+  int _camera;
+
+  init(int pass, int lights, int shaderDefs, int camera) {
+    this._pass = pass;
+    this._lights = lights;
+    this._shaderDefs = shaderDefs;
+    this._camera = camera;
+  }
+
+  void destroy() {
+    if (this.bindGroup.truthy()) this.bindGroup.destroy();
+    this.bindGroup = null;
+    if (this.uniformBuffer.truthy()) this.uniformBuffer.destroy();
+    this.uniformBuffer = null;
+  }
+}
+export constructor ShaderInstance;
+
+// The renderer's (upstream) entry points: the mesh bind group and the mesh uniform buffer, created on first use.
+// Installed on the prototype because nothing in the port calls them, so the class would not keep them.
+JsValue shaderInstanceBindGroup(ShaderInstance si, JsValue device) {
+  if (!si.bindGroup.truthy()) {
+    JsValue shader = si.shader;
+    debugAssert(shader);
+    JsValue bindGroupFormat = shader.meshBindGroupFormat;
+    debugAssert(bindGroupFormat);
+    JsValue bindGroup = new BindGroup(device, bindGroupFormat);
+    si.bindGroup = bindGroup;
+    nameMeshBindGroup(bindGroup);
+  }
+  return si.bindGroup;
+}
+
+JsValue shaderInstanceUniformBuffer(ShaderInstance si, JsValue device) {
+  if (!si.uniformBuffer.truthy()) {
+    JsValue shader = si.shader;
+    debugAssert(shader);
+    JsValue ubFormat = shader.meshUniformBufferFormat;
+    debugAssert(ubFormat);
+    si.uniformBuffer = new UniformBuffer(device, ubFormat, false);
+  }
+  return si.uniformBuffer;
+}
+
+JsValue shaderInstanceProto = (ShaderInstance as JsValue).prototype;
+defMethod(shaderInstanceProto, "getBindGroup",
+  (this ShaderInstance self, JsValue device) => shaderInstanceBindGroup(self, device));
+defMethod(shaderInstanceProto, "getUniformBuffer",
+  (this ShaderInstance self, JsValue device) => shaderInstanceUniformBuffer(self, device));
+
+debug void nameMeshBindGroup(JsValue bindGroup) {
+  bindGroup.name = "MeshBindGroup_" + bindGroup.id;
+}
+
+// A value set on the mesh instance by name. It overrides a uniform of the material uniform buffer (`override`),
+// a texture of the material bind group (`textureSlot`), or else is set on the device scope for the draw.
+class MeshInstanceParameter {
+  string name;
+  JsValue data;
+  ScopeId? scopeId = null;
+  bool override = false;
+  JsValue uniformFormat = null;
+  int textureSlot = -1;
+  JsValue replacedValue = undefined;
+
+  init(string name, JsValue data) {
+    this.name = name;
+    this.data = data;
+  }
+}
+
+export class MeshInstance {
+  bool castShadows = false;
+  int shadowCascadeMask = SHADOW_CASCADE_ALL;
+  bool cull = true;
+  float drawOrder = 0.0;
+  int _drawBucket = 127;
+  GraphNode? _node = null;
+  bool visible = true;
+  // every shader pass (upstream's 0xFFFFFFFF, a positive number)
+  float shaderPassMask = 4294967295.0;
+  bool visibleThisFrame = false;
+  float flipFacesFactor = 1.0;
+  JsValue gsplatInstance = null;
+  int id = PickerId.get();
+  JsValue isVisibleFunc = null;
+  InstancingData? instancingData = null;
+  // by camera id, or null for the commands every camera shares
+  Map<JsValue, DrawCommands>? drawCommands = null;
+  Int32Array? meshMetaData = null;
+  Map<string, MeshInstanceParameter> parameters = new Map<string, MeshInstanceParameter>();
+  MeshInstanceParameter[] _scopeParameters = [];
+  MeshInstanceParameter[] _materialOverrides = [];
+  MeshInstanceParameter[] _materialTextureOverrides = [];
+  int _materialLayoutVersion = -1;
+  int _materialOverridesVersion = 0;
+  JsValue _materialUniformBuffer = null;
+  JsValue _materialBindGroup = null;
+  int _syncedMaterialDataVersion = -1;
+  int _syncedOverridesVersion = -1;
+  bool pick = true;
+  StencilParameters? stencilFront = null;
+  StencilParameters? stencilBack = null;
+  bool transparent = false;
+  BoundingBox _aabb = new BoundingBox();
+  int _aabbVer = -1;
+  int _aabbMeshVer = -1;
+  int storageSlot = -1;
+  int storageSlotVersion = -1;
+  BoundingBox? _customAabb = null;
+  bool _updateAabb = true;
+  JsValue _updateAabbFunc = null;
+  int _sortKeyForward = 0;
+  float _sortKeyDynamic = 0.0;
+  int _layer = LAYER_WORLD;
+  JsValue _material = null;
+  SkinInstance? _skinInstance = null;
+  MorphInstance? _morphInstance = null;
+  bool _receiveShadows = true;
+  int _renderStyle = RENDERSTYLE_SOLID;
+  bool _screenSpace = false;
+  Map<float, ShaderInstance> _shaderCache = new Map<float, ShaderInstance>();
+  int _shaderDefs = SHADERDEF_AFFECT_DYNAMIC;
+  ClipPlanes? _clipPlanes = null;
+  JsValue _calculateSortDistance = null;
+  // debug state of upstream's material-debug.js, which reads and writes it too: the override version last warned
+  // about, and the values of the array overrides as applied (by parameter, a weak JavaScript map)
+  int _debugWarnedOverridesVersion = -1;
+  JsValue _debugOverrideSnapshots = new globalThis.WeakMap();
+  Mesh? _mesh = null;
+  // the vertex buffer the format defines were taken from
+  JsValue _debugFormatVertexBuffer = undefined;
+
+  init(Mesh mesh, JsValue material, GraphNode? node = null) {
+    debugAssert(!((mesh as JsValue) instanceof GraphNode),
+      "Incorrect parameters for MeshInstance's constructor. Use new MeshInstance(mesh, material, node)");
+    this._node = node;
+    this._mesh = mesh;
+    mesh.incRefCount();
+    setMaterial(this, material);
+    this._updateFormatShaderDefs(mesh.vertexBuffer);
+    this.updateKey();
+  }
+
+  void clearShaders() {
+    for (float hash, ShaderInstance shaderInstance of this._shaderCache) shaderInstance.destroy();
+    this._shaderCache.clear();
+  }
+
+  ShaderInstance getShaderInstance(int shaderPass, JsValue lightList, JsValue scene, JsValue cameraShaderParams,
+      JsValue viewUniformFormat) {
+    checkFormatShaderDefs(this);
+    int shaderDefs = this._shaderDefs;
+    int lights = lightList.hash as int;
+    int camera = cameraShaderParams.hash as int;
+    float hash = shaderVariantHash(shaderPass, lights, shaderDefs, camera);
+    ShaderInstance? cached = this._shaderCache.get(hash);
+    ShaderInstance shaderInstance = if (cached != null) { cached } else {
+      createShaderInstance(this, hash, shaderPass, lights, camera, lightList, scene, cameraShaderParams,
+        viewUniformFormat)
+    };
+    checkShaderHashCollision(shaderInstance, shaderPass, lights, shaderDefs, camera);
+    return shaderInstance;
+  }
+
+  void _updateShaderDefs(int shaderDefs) {
+    if (shaderDefs != this._shaderDefs) {
+      this._shaderDefs = shaderDefs;
+      this.clearShaders();
+    }
+  }
+
+  void _updateFormatShaderDefs(JsValue vertexBuffer) {
+    this._debugFormatVertexBuffer = vertexBuffer;
+    this._updateShaderDefs((this._shaderDefs & ~FORMAT_SHADERDEFS) | formatShaderDefs(vertexBuffer));
+  }
+
+  void _setClipPlanes(ClipPlanes? clipPlanes) {
+    if (this._clipPlanes != null || clipPlanes != null) {
+      ensureClipPlanes(this).copy(clipPlanes);
+      this._updateClipPlanes();
+    }
+  }
+
+  void _updateClipPlanes() {
+    ClipPlanes clipPlanes = this._clipPlanes as JsValue as ClipPlanes;
+    if (clipPlanes.assigned.length > 0) {
+      clipPlanes.updateUniforms();
+      // set again to apply the new contents of the arrays
+      this.setParameter("clipPlanes[0]", clipPlanes.planesData as JsValue);
+      this.setParameter("clipParams", clipPlanes.paramsData as JsValue);
+      this._updateShaderDefs(this._shaderDefs | SHADERDEF_CLIP);
+    } else {
+      this.deleteParameter("clipPlanes[0]");
+      this.deleteParameter("clipParams");
+      this._updateShaderDefs(this._shaderDefs & ~SHADERDEF_CLIP);
+    }
+  }
+
+  void destroy() {
+    Mesh? mesh = this._mesh;
+    if (mesh != null) {
+      // this decreases the ref count on the mesh, and releases the mesh instance storage slot
+      setMesh(this, null);
+      if (mesh._refCount < 1) mesh.destroy();
+    }
+
+    // release ref counted lightmaps
+    this.setRealtimeLightmap(instanceLightmapUniformNames[0], null);
+    this.setRealtimeLightmap(instanceLightmapUniformNames[1], null);
+
+    SkinInstance? skinInstance = this._skinInstance;
+    if (skinInstance != null) skinInstance.destroy();
+    this._skinInstance = null;
+
+    // upstream destroys the morph instance, then again when clearing it through the setter
+    MorphInstance? morphInstance = this._morphInstance;
+    if (morphInstance != null) morphInstance.destroy();
+    setMorphInstance(this, null);
+
+    this.clearShaders();
+    destroyMaterialUniformBuffer(this);
+
+    // make sure the material clears its references to this mesh instance
+    setMaterial(this, null);
+
+    InstancingData? instancingData = this.instancingData;
+    if (instancingData != null) instancingData.destroy();
+    this.destroyDrawCommands();
+  }
+
+  void destroyDrawCommands() {
+    Map<JsValue, DrawCommands>? cmds = this.drawCommands;
+    if (cmds != null) {
+      for (JsValue key, DrawCommands cmd of cmds) cmd.destroy();
+      this.drawCommands = null;
+      this._updateShaderDefs(withInstanceIndexDef(this, this._shaderDefs));
+    }
+  }
+
+  bool _isVisible(Camera camera) {
+    if (!this.visible) return false;
+    // custom visibility method of MeshInstance
+    if (this.isVisibleFunc.truthy()) return this.isVisibleFunc(camera as JsValue).truthy();
+    // note that reading the aabb evaluates it
+    return camera.frustum.containsAabb(meshInstanceWorldAabb(this));
+  }
+
+  // 31: sign bit (left 0), 30-23: draw bucket (highest sorting priority), 22: alpha test / coverage (rendered
+  // after opaque for GPU efficiency), 21-0: material id.
+  void updateKey() {
+    JsValue material = this._material;
+    int alphaBit = if (material.alphaToCoverage.truthy() || material.alphaTest.truthy()) { 0x400000 } else { 0 };
+    this._sortKeyForward = (this._drawBucket << 23) | alphaBit | ((material.id as int) & 0x3fffff);
+  }
+
+  void setInstancing(JsValue vertexBuffer, bool cull = false) {
+    if (vertexBuffer.truthy()) {
+      if (vertexBuffer === true) {
+        this.instancingData = new InstancingData(0);
+      } else {
+        InstancingData data = new InstancingData(vertexBuffer.numVertices as int);
+        data.vertexBuffer = vertexBuffer;
+        this.instancingData = data;
+        // mark the vertex buffer as instancing data
+        vertexBuffer.format.instancing = true;
+      }
+      this.cull = cull;
+    } else {
+      this.instancingData = null;
+      this.cull = true;
+    }
+    int shaderDefs = if (vertexBuffer instanceof VertexBuffer) {
+      this._shaderDefs | SHADERDEF_INSTANCING
+    } else {
+      this._shaderDefs & ~SHADERDEF_INSTANCING
+    };
+    this._updateShaderDefs(withInstanceIndexDef(this, shaderDefs));
+  }
+
+  void setIndirect(JsValue camera, int slot, int count = 1) {
+    JsValue key = drawCommandsKey(camera);
+    JsValue device = meshOf(this).device;
+    if (slot == -1) {
+      deleteDrawCommandsKey(this, key);
+    } else if (device.supportsIndirectDraw.truthy()) {
+      DrawCommands cmd = allocDrawCommands(this, key, false);
+      cmd.slotIndex = slot;
+      cmd.update(count);
+      // the slot is recycled at the end of the frame, so the commands only apply to this frame
+      cmd.validUntilVersion = device.drawCommandsVersion as float;
+    } else {
+      // the backend cannot source draw parameters from a buffer, and draw commands it cannot execute would
+      // take it down its multi-draw path
+      debugWarnOnce("MeshInstance#setIndirect: indirect rendering is only supported on WebGPU, ignoring the call.");
+    }
+  }
+
+  JsValue setMultiDraw(JsValue camera, int maxCount = 1) {
+    JsValue key = drawCommandsKey(camera);
+    if (maxCount == 0) {
+      deleteDrawCommandsKey(this, key);
+      return undefined;
+    }
+    DrawCommands cmd = allocDrawCommands(this, key, true);
+    cmd.allocate(maxCount);
+    return cmd as JsValue;
+  }
+
+  JsValue getDrawCommands(JsValue camera) {
+    Map<JsValue, DrawCommands>? cmds = this.drawCommands;
+    if (cmds == null) return undefined;
+    // commands are cached for reuse, so expired ones are still in the map
+    float version = meshOf(this).device.drawCommandsVersion as float;
+    JsValue key = if (camera === null || camera === undefined) { undefined } else { camera.id };
+    DrawCommands? cmd = cmds.get(key);
+    if (cmd != null && version <= cmd.validUntilVersion) return cmd as JsValue;
+    DrawCommands? shared = cmds.get(null);
+    if (shared != null && version <= shared.validUntilVersion) return shared as JsValue;
+    return undefined;
+  }
+
+  Int32Array getIndirectMetaData() {
+    JsValue prim = meshOf(this).primitive[this._renderStyle] as JsValue;
+    Int32Array? existing = this.meshMetaData;
+    Int32Array data = if (existing != null) { existing } else { new Int32Array(4) };
+    this.meshMetaData = data;
+    data[0] = prim.count as int;
+    data[1] = prim.base as int;
+    data[2] = prim.baseVertex as int;
+    // data[3] is padding, can be used for the first instance in the future
+    return data;
+  }
+
+  void ensureMaterial(JsValue device) {
+    if (!this._material.truthy()) {
+      debugWarn("Mesh attached to entity '" + meshInstanceNode(this).name +
+        "' does not have a material, using a default one.");
+      setMaterial(this, getDefaultMaterial(device));
+    }
+  }
+
+  void clearParameters() {
+    this.parameters.clear();
+    this._scopeParameters.length = 0;
+    this._materialOverrides.length = 0;
+    this._materialTextureOverrides.length = 0;
+    this._materialOverridesVersion++;
+  }
+
+  Map<string, MeshInstanceParameter> getParameters() {
+    return this.parameters;
+  }
+
+  JsValue getParameter(string name) {
+    MeshInstanceParameter? parameter = this.parameters.get(name);
+    if (parameter == null) return undefined;
+    return parameter as JsValue;
+  }
+
+  void setParameter(string name, JsValue data, JsValue passFlags = undefined) {
+    checkSetParameter(this, name, passFlags);
+    MeshInstanceParameter? parameter = this.parameters.get(name);
+    if (parameter != null) {
+      parameter.data = data;
+      // a new value for an override of the material uniform buffer
+      if (parameter.override) this._materialOverridesVersion++;
+    } else {
+      MeshInstanceParameter created = new MeshInstanceParameter(name, data);
+      this.parameters.set(name, created);
+      addParameter(this, created);
+    }
+  }
+
+  // Upstream returns early when the parameter object is the texture, which never holds.
+  void setRealtimeLightmap(string name, JsValue texture) {
+    MeshInstanceParameter? old = this.parameters.get(name);
+    if (old != null) lightmapCache.decRef(old.data);
+    if (texture.truthy()) {
+      lightmapCache.incRef(texture);
+      this.setParameter(name, texture);
+    } else {
+      this.deleteParameter(name);
+    }
+  }
+
+  void deleteParameter(string name) {
+    MeshInstanceParameter? parameter = this.parameters.get(name);
+    if (parameter != null) {
+      this.parameters.delete(name);
+      MeshInstanceParameter[] list = parameterList(this, parameter);
+      list.splice(list.indexOf(parameter), 1);
+      if (parameter.override) this._materialOverridesVersion++;
+    }
+  }
+
+  void setParameters(JsValue device) {
+    MeshInstanceParameter[] parameters = this._scopeParameters;
+    for (int i = 0; i < parameters.length; i++) {
+      MeshInstanceParameter parameter = parameters[i];
+      ScopeId? resolved = parameter.scopeId;
+      ScopeId scopeId = if (resolved != null) { resolved } else { resolveScopeId(parameter, device) };
+      // the value it replaces, such as one set globally, see restoreReplacedParameters
+      parameter.replacedValue = scopeId.value;
+      scopeId.setValue(parameter.data);
+    }
+  }
+
+  void restoreReplacedParameters(JsValue material) {
+    MeshInstanceParameter[] parameters = this._scopeParameters;
+    JsValue materialParameters = material.parameters;
+    for (int i = 0; i < parameters.length; i++) {
+      MeshInstanceParameter parameter = parameters[i];
+      if (!materialParameters[parameter.name].truthy()) {
+        (parameter.scopeId as JsValue as ScopeId).setValue(parameter.replacedValue);
+      }
+    }
+  }
+
+  JsValue getMaterialBindGroup(JsValue device) {
+    JsValue material = this._material;
+    // the set of typed properties of the material changed - split the parameters again
+    if (this._materialLayoutVersion != (material.layoutVersion as int)) rebuildParameterLists(this);
+
+    MeshInstanceParameter[] overrides = this._materialOverrides;
+    MeshInstanceParameter[] textureOverrides = this._materialTextureOverrides;
+    JsValue materialUniformBuffer = material.uniformBuffer;
+    if ((overrides.length == 0 && textureOverrides.length == 0) || !materialUniformBuffer.truthy()) return null;
+
+    // the copy follows the layout of the material: the format of its buffer and the format of its bind
+    // group, which can differ in its textures alone
+    JsValue format = materialUniformBuffer.format;
+    JsValue bindGroupFormat = material.uniformBufferBindGroup.format;
+    JsValue uniformBuffer = this._materialUniformBuffer;
+    if (!uniformBuffer.truthy() || uniformBuffer.format !== format || this._materialBindGroup.format !== bindGroupFormat) {
+      destroyMaterialUniformBuffer(this);
+      uniformBuffer = new UniformBuffer(device, format, true);
+      this._materialUniformBuffer = uniformBuffer;
+      this._materialBindGroup = new BindGroup(device, bindGroupFormat, uniformBuffer);
+      this._syncedMaterialDataVersion = -1;
+      // the uniform formats of the overrides belong to the previous layout
+      for (int i = 0; i < overrides.length; i++) overrides[i].uniformFormat = null;
+    }
+    debugAssert(uniformBuffer.device === device,
+      "A mesh instance can only be rendered by the graphics device that created its material uniform buffer copy.",
+      this as JsValue);
+    checkMutatedOverrides(this, overrides);
+
+    int dataVersion = material.uniformDataVersion as int;
+    if (this._syncedMaterialDataVersion != dataVersion || this._syncedOverridesVersion != this._materialOverridesVersion) {
+      // the material values, with the overrides applied on top
+      uniformBuffer.storageFloat32.set(materialUniformBuffer.storageFloat32);
+      for (int i = 0; i < overrides.length; i++) {
+        MeshInstanceParameter parameter = overrides[i];
+        if (parameter.uniformFormat === null || parameter.uniformFormat === undefined) {
+          parameter.uniformFormat = format.get(parameter.name);
+        }
+        debugAssert(parameter.uniformFormat,
+          "Uniform '" + parameter.name + "' is not part of the material uniform buffer.", this as JsValue);
+        uniformBuffer.setUniform(parameter.uniformFormat, parameter.data);
+      }
+      recordOverrides(this, overrides);
+      uniformBuffer.upload();
+      this._syncedMaterialDataVersion = dataVersion;
+      this._syncedOverridesVersion = this._materialOverridesVersion;
+    }
+
+    // the textures of the material, with the overriding ones on top. Assigning a texture compares a reference,
+    // so no version is tracked, and the bind group is only rebuilt when one of them changed
+    JsValue bindGroup = this._materialBindGroup;
+    JsValue materialTextures = material.uniformBufferBindGroup.textures;
+    int textureCount = materialTextures.length as JsValue as int;
+    for (int i = 0; i < textureCount; i++) {
+      JsValue texture = materialTextures[i];
+      if (texture.truthy()) bindGroup.setTextureAt(i, texture);
+    }
+    for (int i = 0; i < textureOverrides.length; i++) {
+      MeshInstanceParameter parameter = textureOverrides[i];
+      bindGroup.setTextureAt(parameter.textureSlot, parameter.data);
+    }
+    // (re)built when dirty: on creation, which needs the uploaded buffer, and after a lost context
+    bindGroup.commit();
+    return bindGroup;
+  }
+
+  void setLightmapped(bool value) {
+    if (value) {
+      setMask(this, (meshInstanceMask(this) | MASK_AFFECT_LIGHTMAPPED) & ~(MASK_AFFECT_DYNAMIC | MASK_BAKE));
+    } else {
+      this.setRealtimeLightmap(instanceLightmapUniformNames[0], null);
+      this.setRealtimeLightmap(instanceLightmapUniformNames[1], null);
+      this._shaderDefs &= ~LIGHTMAP_SHADERDEFS;
+      setMask(this, (meshInstanceMask(this) | MASK_AFFECT_DYNAMIC) & ~(MASK_AFFECT_LIGHTMAPPED | MASK_BAKE));
+    }
+  }
+
+  void setCustomAabb(BoundingBox? aabb) {
+    if (aabb != null) {
+      // store the override aabb
+      BoundingBox? custom = this._customAabb;
+      if (custom != null) custom.copy(aabb);
+      else this._customAabb = aabb.clone();
+    } else {
+      // no override, force refresh the actual one
+      this._customAabb = null;
+      this._aabbVer = -1;
+    }
+    setupSkinUpdate(this);
+  }
+}
+export constructor MeshInstance;
+
+// Upstream's unguarded `this.node` / `this.mesh` reads.
+GraphNode meshInstanceNode(MeshInstance mi) {
+  return mi._node as JsValue as GraphNode;
+}
+
+Mesh meshOf(MeshInstance mi) {
+  return mi._mesh as JsValue as Mesh;
+}
+
+// The world space bounds of a mesh instance (upstream's `aabb` getter): a fixed world aabb, a callback's, the
+// custom local aabb, the skinned bone bounds, or the mesh bounds (expanded by its morph), transformed by the
+// node. The mesh bounds are transformed only when the node or mesh version moved since the last evaluation.
+export BoundingBox meshInstanceWorldAabb(MeshInstance mi) {
+  if (!mi._updateAabb) return mi._aabb;
+  if (mi._updateAabbFunc.truthy()) return mi._updateAabbFunc(mi._aabb as JsValue) as BoundingBox;
+
+  BoundingBox? custom = mi._customAabb;
+  if (custom != null) {
+    mi._aabb.setFromTransformedAabb(custom, meshInstanceNode(mi).getWorldTransform());
+    return mi._aabb;
+  }
+
+  SkinInstance? skinInstance = mi._skinInstance;
+  if (skinInstance != null) {
+    skinnedLocalAabb(mi, meshOf(mi), skinInstance);
+    mi._aabb.setFromTransformedAabb(tmpAabb, meshInstanceNode(mi).getWorldTransform());
+    return mi._aabb;
+  }
+
+  GraphNode node = meshInstanceNode(mi);
+  Mesh mesh = meshOf(mi);
+  if (node._aabbVer != mi._aabbVer || mesh._aabbVer != mi._aabbMeshVer) {
+    BoundingBox localAabb = mesh._aabb;
+    Morph? morph = mesh._morph;
+    if (morph != null) {
+      // the mesh bounds expanded by the morph targets
+      tmpAabb.center.copy(localAabb.center);
+      tmpAabb.halfExtents.copy(localAabb.halfExtents);
+      BoundingBox targetsAabb = morphAabb(morph);
+      tmpAabb._expand(targetsAabb.getMin(), targetsAabb.getMax());
+      localAabb = tmpAabb;
+    }
+    // the versions are read before the world transform syncs the node
+    mi._aabbVer = node._aabbVer;
+    mi._aabbMeshVer = mesh._aabbVer;
+    mi._aabb.setFromTransformedAabb(localAabb, node.getWorldTransform());
+  }
+  return mi._aabb;
+}
+
+// The local bounds of a skinned mesh instance into tmpAabb: the union of the used bones' bounds transformed
+// by their bone matrices.
+void skinnedLocalAabb(MeshInstance mi, Mesh mesh, SkinInstance skinInstance) {
+  if (mesh.boneAabb == null) {
+    MorphInstance? morphInstance = mi._morphInstance;
+    MorphTarget[]? morphTargets = if (morphInstance != null) {
+      (morphInstance.morph as JsValue as Morph)._targets
+    } else {
+      null
+    };
+    mesh._initBoneAabbs(morphTargets);
+  }
+  BoundingBox[] boneAabb = mesh.boneAabb as JsValue as BoundingBox[];
+  bool[] boneUsed = mesh.boneUsed as JsValue as bool[];
+  bool first = true;
+  for (int i = 0; i < boneAabb.length; i++) {
+    if (boneUsed[i]) {
+      tempBoneAabb.setFromTransformedAabb(boneAabb[i], skinInstance.matrices[i]);
+      if (first) {
+        first = false;
+        tmpAabb.center.copy(tempBoneAabb.center);
+        tmpAabb.halfExtents.copy(tempBoneAabb.halfExtents);
+      } else {
+        tmpAabb.add(tempBoneAabb);
+      }
+    }
+  }
+}
+
+ShaderInstance createShaderInstance(MeshInstance mi, float hash, int shaderPass, int lights, int camera,
+    JsValue lightList, JsValue scene, JsValue cameraShaderParams, JsValue viewUniformFormat) {
+  int shaderDefs = mi._shaderDefs;
+  JsValue material = mi._material;
+  ShaderInstance shaderInstance = new ShaderInstance(shaderPass, lights, shaderDefs, camera);
+  JsValue shader = material.variants.get(hash);
+  // a miss in the material variants
+  if (!shader.truthy()) {
+    Mesh mesh = meshOf(mi);
+    JsValue vertexBuffer = mesh.vertexBuffer;
+    pushNodeMarker(mesh.device, mi);
+    shader = material.getShaderVariant(object {
+      device: mesh.device,
+      scene: scene,
+      objDefs: shaderDefs,
+      cameraShaderParams: cameraShaderParams,
+      pass: shaderPass,
+      lightList: lightList,
+      viewUniformFormat: viewUniformFormat,
+      vertexFormat: if (vertexBuffer.truthy()) { vertexBuffer.format } else { undefined }
+    });
+    popNodeMarker(mesh.device);
+    material.variants.set(hash, shader);
+  }
+  shaderInstance.shader = shader;
+  mi._shaderCache.set(hash, shaderInstance);
+  return shaderInstance;
+}
+
+// marker to see the source node of a shader allocation
+debug void pushNodeMarker(JsValue device, MeshInstance mi) {
+  pushGpuMarker(device, "Node: " + meshInstanceNode(mi).name);
+}
+
+debug void popNodeMarker(JsValue device) {
+  popGpuMarker(device);
+}
+
+// A small number of shaders per instance does not justify handling a hash collision; it is reported instead.
+void checkShaderHashCollision(ShaderInstance si, int pass, int lights, int shaderDefs, int camera) {
+  if (si._pass != pass || si._lights != lights || si._shaderDefs != shaderDefs || si._camera != camera) {
+    debugErrorOnce("Hash collision in the shader cache for mesh instance. This is very unlikely but still possible. Please report this issue.");
+  }
+}
+
+// Upstream's Debug.call checks. They stay live like the port's other warnings (the upstream suite observes them).
+
+// The format defines follow the mesh only when it is assigned, so a mesh whose update added or removed a vertex
+// stream needs to be assigned again (see Mesh#update).
+void checkFormatShaderDefs(MeshInstance mi) {
+  JsValue vertexBuffer = meshOf(mi).vertexBuffer;
+  if (vertexBuffer !== mi._debugFormatVertexBuffer) {
+    mi._debugFormatVertexBuffer = vertexBuffer;
+    if (formatShaderDefs(vertexBuffer) != (mi._shaderDefs & FORMAT_SHADERDEFS)) {
+      GraphNode? node = mi._node;
+      string nodeName = if (node != null) { node.name } else { "" };
+      UpstreamDebug.warnOnce("The mesh of mesh instance " + nodeName + " has vertex streams its shaders are not set up for: an update added or removed one. Assign the mesh to the mesh instance again: meshInstance.mesh = mesh. See Mesh#update.");
+    }
+  }
+}
+
+void checkSetParameter(MeshInstance mi, string name, JsValue passFlags) {
+  if (passFlags !== undefined) {
+    debugRemoved("MeshInstance#setParameter: the \"passFlags\" argument has been removed and is ignored.");
+  }
+  JsValue material = mi._material;
+  if (material.truthy() && material._usesViewTextures.truthy() && isViewTexture(name)) {
+    UpstreamDebug.warnOnce("MeshInstance#setParameter: '" + name + "' is a texture the renderer supplies once per pass, and a value set per mesh instance is ignored on WebGPU.", mi as JsValue);
+  }
+}
+
+// An override array changed in place is not applied until the next setParameter. When no setParameter moved
+// the override version since the last synchronization, warn about such a change once per version.
+void checkMutatedOverrides(MeshInstance mi, MeshInstanceParameter[] overrides) {
+  int version = mi._materialOverridesVersion;
+  if (mi._syncedOverridesVersion == version && mi._debugWarnedOverridesVersion != version) {
+    string[] names = mutatedOverrides(mi, overrides);
+    if (names.length > 0) {
+      mi._debugWarnedOverridesVersion = version;
+      warnMutatedOverrides(mi, names);
+    }
+  }
+}
+
+// Copies the applied values of the array overrides (a number cannot change in place).
+void recordOverrides(MeshInstance mi, MeshInstanceParameter[] overrides) {
+  JsValue snapshots = mi._debugOverrideSnapshots;
+  for (int i = 0; i < overrides.length; i++) {
+    MeshInstanceParameter parameter = overrides[i];
+    JsValue key = parameter as JsValue;
+    JsValue data = parameter.data;
+    if (typeof data === "number") {
+      snapshots.delete(key);
+    } else {
+      JsValue format = parameter.uniformFormat;
+      int count = format.count as int;
+      int applied = (format.numComponents as int) * (if (count > 1) { count } else { 1 });
+      int dataLength = data.length as JsValue as int;
+      int length = if (dataLength < applied) { dataLength } else { applied };
+      JsValue snapshot = snapshots.get(key);
+      if (!snapshot.truthy() || (snapshot.length as JsValue as int) != length) {
+        snapshot = new globalThis.Array(length);
+        snapshots.set(key, snapshot);
+      }
+      for (int j = 0; j < length; j++) snapshot[j] = data[j];
+    }
+  }
+}
+
+// The names of the overrides whose arrays differ from their applied values.
+string[] mutatedOverrides(MeshInstance mi, MeshInstanceParameter[] overrides) {
+  string[] names = [];
+  JsValue snapshots = mi._debugOverrideSnapshots;
+  for (int i = 0; i < overrides.length; i++) {
+    MeshInstanceParameter parameter = overrides[i];
+    JsValue snapshot = snapshots.get(parameter as JsValue);
+    if (snapshot.truthy()) {
+      JsValue data = parameter.data;
+      int length = snapshot.length as JsValue as int;
+      for (int j = 0; j < length; j++) {
+        if (snapshot[j] !== data[j]) {
+          names.push(parameter.name);
+          break;
+        }
+      }
+    }
+  }
+  return names;
+}
+
+void warnMutatedOverrides(MeshInstance mi, string[] names) {
+  GraphNode? node = mi._node;
+  string where = "";
+  if (node != null) {
+    string path = node.getPath();
+    where = " on node '" + (if (path != "") { path } else { node.name }) + "'";
+  }
+  JsValue material = mi._material;
+  string list = "";
+  for (int i = 0; i < names.length; i++) {
+    if (i > 0) list += ", ";
+    list += "'" + names[i] + "'";
+  }
+  string plural = if (names.length == 1) { "" } else { "s" };
+  UpstreamDebug.warnOnce("MeshInstance" + where + " (material '" + material.name + "', id " + material.id +
+    ") changed the array value of parameter" + plural + " " + list +
+    " in place after it was applied to the material uniform buffer; the change is not applied until setParameter() is called again with the value.",
+    mi as JsValue);
+}
+
+ScopeId resolveScopeId(MeshInstanceParameter parameter, JsValue device) {
+  ScopeId scopeId = device.scope.resolve(parameter.name) as ScopeId;
+  parameter.scopeId = scopeId;
+  return scopeId;
+}
+
+// Sorts a parameter into the list it applies through, from what the material declares under its name.
+void addParameter(MeshInstance mi, MeshInstanceParameter parameter) {
+  JsValue material = mi._material;
+  bool hasMaterial = material.truthy();
+  parameter.override = hasMaterial && material.getUniformBufferProperty(parameter.name).truthy();
+  parameter.uniformFormat = null;
+  // a name which is not a uniform of the material buffer can still be one of its textures
+  parameter.textureSlot = if (parameter.override || !hasMaterial) { -1 } else {
+    textureSlotOf(material.getTextureSlot(parameter.name))
+  };
+  if (parameter.override) {
+    mi._materialOverrides.push(parameter);
+    mi._materialOverridesVersion++;
+  } else if (parameter.textureSlot >= 0) {
+    // the bind group copy assigns the overriding textures on every draw, so no version moves for them
+    mi._materialTextureOverrides.push(parameter);
+  } else {
+    mi._scopeParameters.push(parameter);
+  }
+}
+
+int textureSlotOf(JsValue slot) {
+  return if (slot === null || slot === undefined) { -1 } else { slot as int };
+}
+
+void rebuildParameterLists(MeshInstance mi) {
+  mi._scopeParameters.length = 0;
+  mi._materialOverrides.length = 0;
+  mi._materialTextureOverrides.length = 0;
+  for (string name, MeshInstanceParameter parameter of mi.parameters) addParameter(mi, parameter);
+  JsValue material = mi._material;
+  mi._materialLayoutVersion = if (material.truthy()) { layoutVersionOf(material) } else { -1 };
+  mi._materialOverridesVersion++;
+}
+
+int layoutVersionOf(JsValue material) {
+  JsValue version = material.layoutVersion;
+  return if (version === null || version === undefined) { -1 } else { version as int };
+}
+
+void destroyMaterialUniformBuffer(MeshInstance mi) {
+  if (mi._materialBindGroup.truthy()) mi._materialBindGroup.destroy();
+  mi._materialBindGroup = null;
+  if (mi._materialUniformBuffer.truthy()) mi._materialUniformBuffer.destroy();
+  mi._materialUniformBuffer = null;
+}
+
+void setMaterial(MeshInstance mi, JsValue material) {
+  mi.clearShaders();
+  JsValue previous = mi._material;
+  // remove the previous material's reference to this mesh instance
+  if (previous.truthy()) previous.removeMeshInstanceRef(mi as JsValue);
+  mi._material = material;
+  // which parameters override the material uniform buffer depends on the material
+  rebuildParameterLists(mi);
+  if (material.truthy()) {
+    material.addMeshInstanceRef(mi as JsValue);
+    mi.transparent = material.transparent as bool;
+    mi.updateKey();
+  }
+}
+
+void setMesh(MeshInstance mi, Mesh? mesh) {
+  Mesh? previous = mi._mesh;
+  if (mesh != previous) {
+    if (previous != null) {
+      // a mesh instance without a mesh is not drawn, so it releases its slot in the mesh instance storage and
+      // gets a new one when drawn with a mesh again
+      if (mesh == null && mi.storageSlot >= 0) {
+        JsValue storage = previous.device.meshInstanceStorage;
+        if (storage.truthy()) storage.free(mi.storageSlot);
+        mi.storageSlot = -1;
+      }
+      previous.decRefCount();
+    }
+    mi._mesh = mesh;
+    if (mesh != null) mesh.incRefCount();
+  }
+  // the shader defines follow the vertex format of the mesh, so assigning the same mesh again picks up a
+  // vertex buffer it got since
+  if (mesh != null) mi._updateFormatShaderDefs(mesh.vertexBuffer);
+}
+
+void setMorphInstance(MeshInstance mi, MorphInstance? morphInstance) {
+  // release the existing one
+  MorphInstance? previous = mi._morphInstance;
+  if (previous != null) previous.destroy();
+  mi._morphInstance = morphInstance;
+
+  bool positions = false;
+  bool normals = false;
+  bool intFormat = false;
+  if (morphInstance != null) {
+    Morph morph = morphInstance.morph as JsValue as Morph;
+    positions = morph._morphPositions;
+    normals = morph._morphNormals;
+    intFormat = morph.intRenderFormat;
+  }
+  int shaderDefs = mi._shaderDefs & ~(SHADERDEF_MORPH_POSITION | SHADERDEF_MORPH_NORMAL | SHADERDEF_MORPH_TEXTURE_BASED_INT);
+  if (positions) shaderDefs |= SHADERDEF_MORPH_POSITION;
+  if (normals) shaderDefs |= SHADERDEF_MORPH_NORMAL;
+  if (intFormat) shaderDefs |= SHADERDEF_MORPH_TEXTURE_BASED_INT;
+  mi._updateShaderDefs(shaderDefs);
+}
+
+void setSkinInstance(MeshInstance mi, SkinInstance? skinInstance) {
+  mi._skinInstance = skinInstance;
+  int shaderDefs = if (skinInstance != null) { mi._shaderDefs | SHADERDEF_SKIN } else { mi._shaderDefs & ~SHADERDEF_SKIN };
+  mi._updateShaderDefs(shaderDefs);
+  setupSkinUpdate(mi);
+}
+
+// the bones are updated before culling unless a custom aabb makes their bounds unnecessary
+void setupSkinUpdate(MeshInstance mi) {
+  SkinInstance? skinInstance = mi._skinInstance;
+  if (skinInstance != null) skinInstance._updateBeforeCull = mi._customAabb == null;
+}
+
+int meshInstanceMask(MeshInstance mi) {
+  return shaderDefsToLightMask(mi._shaderDefs);
+}
+
+void setMask(MeshInstance mi, int mask) {
+  UpstreamDebug.assert((mask & ~LIGHTMASK_ALL) == 0, "MeshInstance#mask " + mask +
+    " has bits other than MASK_AFFECT_DYNAMIC, MASK_AFFECT_LIGHTMAPPED and MASK_BAKE");
+  mi._updateShaderDefs((mi._shaderDefs & ~LIGHTMASK_SHADERDEFS) | lightMaskToShaderDefs(mask));
+}
+
+// The list of the mesh instance a parameter is in, see addParameter.
+MeshInstanceParameter[] parameterList(MeshInstance mi, MeshInstanceParameter parameter) {
+  if (parameter.override) return mi._materialOverrides;
+  if (parameter.textureSlot >= 0) return mi._materialTextureOverrides;
+  return mi._scopeParameters;
+}
+
+void setReceiveShadows(MeshInstance mi, bool value) {
+  if (mi._receiveShadows != value) {
+    mi._receiveShadows = value;
+    setShaderDefBit(mi, SHADERDEF_NOSHADOW, !value);
+  }
+}
+
+void setShaderDefBit(MeshInstance mi, int bit, bool on) {
+  mi._updateShaderDefs(if (on) { mi._shaderDefs | bit } else { mi._shaderDefs & ~bit });
+}
+
+ClipPlanes ensureClipPlanes(MeshInstance mi) {
+  ClipPlanes? existing = mi._clipPlanes;
+  if (existing != null) return existing;
+  ClipPlanes created = new ClipPlanes();
+  mi._clipPlanes = created;
+  return created;
+}
+
+void setClippingPlanes(MeshInstance mi, JsValue planes) {
+  bool hasPlanes = planes.truthy();
+  UpstreamDebug.assert(!hasPlanes || (planes.length as JsValue as int) <= MAX_CLIP_PLANES,
+    "MeshInstance#clippingPlanes supports up to " + MAX_CLIP_PLANES + " planes, the rest are ignored.", mi as JsValue);
+  if (mi._clipPlanes != null || (hasPlanes && (planes.length as JsValue).truthy())) {
+    ensureClipPlanes(mi).set(planes);
+    mi._updateClipPlanes();
+  }
+}
+
+bool clipIntersection(MeshInstance mi) {
+  ClipPlanes? clipPlanes = mi._clipPlanes;
+  return clipPlanes != null && clipPlanes.intersection;
+}
+
+void setClipIntersection(MeshInstance mi, bool value) {
+  if (clipIntersection(mi) != value) {
+    ensureClipPlanes(mi).intersection = value;
+    // the uniforms are written from the planes as they were assigned, so changes to the returned planes stay
+    // unapplied
+    mi._updateClipPlanes();
+  }
+}
+
+// Draw commands use the first instance of their draws, which the shaders reading the mesh instance storage would
+// take for the slot; so do instanced draws without per-instance vertex data.
+int withInstanceIndexDef(MeshInstance mi, int shaderDefs) {
+  InstancingData? instancingData = mi.instancingData;
+  bool usesInstanceIndex = mi.drawCommands != null || (instancingData != null && !instancingData.vertexBuffer.truthy());
+  return if (usesInstanceIndex) { shaderDefs | SHADERDEF_INSTANCEINDEX } else { shaderDefs & ~SHADERDEF_INSTANCEINDEX };
+}
+
+// The key of the draw commands of a camera component, or null for the commands shared by every camera.
+JsValue drawCommandsKey(JsValue camera) {
+  if (camera === null || camera === undefined) return null;
+  JsValue id = camera.camera.id;
+  return if (id === null || id === undefined) { null } else { id };
+}
+
+DrawCommands allocDrawCommands(MeshInstance mi, JsValue key, bool multiDraw) {
+  Map<JsValue, DrawCommands>? existing = mi.drawCommands;
+  Map<JsValue, DrawCommands> cmds = if (existing != null) { existing } else { new Map<JsValue, DrawCommands>() };
+  mi.drawCommands = cmds;
+  DrawCommands? cmd = cmds.get(key);
+  if (cmd != null && cmd.multiDraw != multiDraw) {
+    cmd.destroy();
+    cmd = null;
+  }
+  if (cmd != null) return cmd;
+
+  mi._updateShaderDefs(withInstanceIndexDef(mi, mi._shaderDefs));
+  // multi-draw on WebGL needs the index size of the current mesh index buffer
+  Mesh mesh = meshOf(mi);
+  int indexSizeBytes = 0;
+  if (multiDraw && mesh.indexBuffer.length > 0) {
+    JsValue indexBuffer = mesh.indexBuffer[0];
+    if (indexBuffer.truthy()) {
+      JsValue indexFormat = indexBuffer.format;
+      if (indexFormat !== undefined) indexSizeBytes = indexFormatByteSize[indexFormat as int];
+    }
+  }
+  DrawCommands created = new DrawCommands(mesh.device, indexSizeBytes);
+  created.multiDraw = multiDraw;
+  cmds.set(key, created);
+  return created;
+}
+
+void deleteDrawCommandsKey(MeshInstance mi, JsValue key) {
+  Map<JsValue, DrawCommands>? cmds = mi.drawCommands;
+  if (cmds != null) {
+    DrawCommands? cmd = cmds.get(key);
+    if (cmd != null) cmd.destroy();
+    cmds.delete(key);
+    if (cmds.size == 0) mi.destroyDrawCommands();
+  }
+}
+
+void prepareRenderStyleForArray(MeshInstance[]? meshInstances, int renderStyle) {
+  if (meshInstances == null) return;
+  for (int i = 0; i < meshInstances.length; i++) {
+    // switch the mesh instance to the requested style
+    MeshInstance mi = meshInstances[i];
+    mi._renderStyle = renderStyle;
+    // process every unique mesh once
+    Mesh mesh = meshOf(mi);
+    if (!meshSet.has(mesh)) {
+      meshSet.add(mesh);
+      mesh.prepareRenderState(renderStyle);
+    }
+  }
+  meshSet.clear();
+}
+
+JsValue meshInstanceCtor = MeshInstance as JsValue;
+// shader uniform names for the lightmaps of a mesh instance
+meshInstanceCtor.lightmapParamNames = instanceLightmapUniformNames;
+defMethod(meshInstanceCtor, "_prepareRenderStyleForArray", prepareRenderStyleForArray);
+
+JsValue proto = meshInstanceCtor.prototype;
+defAccessor(proto, "node",
+  (this MeshInstance self) => self._node,
+  (this MeshInstance self, GraphNode? node) => {
+    if (node != self._node) {
+      self._node = node;
+      // the transform versions cached for the previous node do not apply to this one, whose version counter
+      // can hold the same value
+      self._aabbVer = -1;
+      self.storageSlotVersion = -1;
+    }
+  });
+defAccessor(proto, "drawBucket",
+  (this MeshInstance self) => self._drawBucket,
+  (this MeshInstance self, float bucket) => {
+    // 8bit integer
+    self._drawBucket = bucket.floor().toInt() & 0xff;
+    self.updateKey();
+  });
+defAccessor(proto, "renderStyle",
+  (this MeshInstance self) => self._renderStyle,
+  (this MeshInstance self, int renderStyle) => {
+    self._renderStyle = renderStyle;
+    meshOf(self).prepareRenderState(renderStyle);
+  });
+defAccessor(proto, "mesh",
+  (this MeshInstance self) => self._mesh,
+  (this MeshInstance self, Mesh? mesh) => setMesh(self, mesh));
+defAccessor(proto, "aabb",
+  (this MeshInstance self) => meshInstanceWorldAabb(self),
+  (this MeshInstance self, BoundingBox aabb) => { self._aabb = aabb; });
+defAccessor(proto, "material",
+  (this MeshInstance self) => self._material,
+  (this MeshInstance self, JsValue material) => setMaterial(self, material));
+defAccessor(proto, "calculateSortDistance",
+  (this MeshInstance self) => self._calculateSortDistance,
+  (this MeshInstance self, JsValue fn) => { self._calculateSortDistance = fn; });
+defAccessor(proto, "receiveShadows",
+  (this MeshInstance self) => self._receiveShadows,
+  (this MeshInstance self, bool value) => setReceiveShadows(self, value));
+defAccessor(proto, "batching",
+  (this MeshInstance self) => (self._shaderDefs & SHADERDEF_BATCH) != 0,
+  (this MeshInstance self, bool value) => setShaderDefBit(self, SHADERDEF_BATCH, value));
+defAccessor(proto, "skinInstance",
+  (this MeshInstance self) => self._skinInstance,
+  (this MeshInstance self, SkinInstance? skinInstance) => setSkinInstance(self, skinInstance));
+defAccessor(proto, "morphInstance",
+  (this MeshInstance self) => self._morphInstance,
+  (this MeshInstance self, MorphInstance? morphInstance) => setMorphInstance(self, morphInstance));
+defAccessor(proto, "screenSpace",
+  (this MeshInstance self) => self._screenSpace,
+  (this MeshInstance self, bool value) => {
+    if (self._screenSpace != value) {
+      self._screenSpace = value;
+      setShaderDefBit(self, SHADERDEF_SCREENSPACE, value);
+    }
+  });
+defAccessor(proto, "key",
+  (this MeshInstance self) => self._sortKeyForward,
+  (this MeshInstance self, int key) => { self._sortKeyForward = key; });
+defAccessor(proto, "mask",
+  (this MeshInstance self) => meshInstanceMask(self),
+  (this MeshInstance self, int mask) => setMask(self, mask));
+defAccessor(proto, "clippingPlanes",
+  (this MeshInstance self) => ensureClipPlanes(self).returned,
+  (this MeshInstance self, JsValue planes) => setClippingPlanes(self, planes));
+defAccessor(proto, "clipped", (this MeshInstance self) => (self._shaderDefs & SHADERDEF_CLIP) != 0);
+defAccessor(proto, "clipIntersection",
+  (this MeshInstance self) => clipIntersection(self),
+  (this MeshInstance self, bool value) => setClipIntersection(self, value));
+defAccessor(proto, "instancingCount",
+  (this MeshInstance self) => {
+    InstancingData? data = self.instancingData;
+    return if (data != null) { data.count } else { 0 };
+  },
+  (this MeshInstance self, int count) => {
+    InstancingData? data = self.instancingData;
+    if (data != null) data.count = count;
+  });
+defAccessor(proto, "castShadow",
+  (this MeshInstance self) => {
+    debugDeprecated("MeshInstance#castShadow is deprecated. Use MeshInstance#castShadows instead.");
+    return self.castShadows;
+  },
+  (this MeshInstance self, bool value) => {
+    debugDeprecated("MeshInstance#castShadow is deprecated. Use MeshInstance#castShadows instead.");
+    self.castShadows = value;
+  });
+defAccessor(proto, "receiveShadow",
+  (this MeshInstance self) => {
+    debugDeprecated("MeshInstance#receiveShadow is deprecated. Use MeshInstance#receiveShadows instead.");
+    return self._receiveShadows;
+  },
+  (this MeshInstance self, bool value) => {
+    debugDeprecated("MeshInstance#receiveShadow is deprecated. Use MeshInstance#receiveShadows instead.");
+    setReceiveShadows(self, value);
+  });

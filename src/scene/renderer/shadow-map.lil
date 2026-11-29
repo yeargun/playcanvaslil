@@ -1,0 +1,182 @@
+// Port of src/scene/renderer/shadow-map.js (playcanvas v2.24.3).
+//
+// A shadow map texture and the render targets drawing into it: one for directional and spot lights, six cube faces
+// for omni lights, and the atlas target repeated six times so the omni faces of clustered lights address it alike.
+// The shadow type's texture format and comparison mode come from a native match instead of `shadowTypeInfo`.
+import { defMethod } from "../../host.lil";
+import {
+  ADDRESS_CLAMP_TO_EDGE, FILTER_LINEAR, FILTER_NEAREST, FUNC_LESS,
+  PIXELFORMAT_DEPTH, PIXELFORMAT_DEPTH16, PIXELFORMAT_R16F, PIXELFORMAT_R32F, PIXELFORMAT_RGBA16F,
+  PIXELFORMAT_RGBA32F, RENDERTARGET_ORIGIN_BOTTOM, TEXHINT_SHADOWMAP, pixelFormatInfo
+} from "../../constants/graphics.lil";
+import { LightType, ShadowType } from "../../constants/scene.lil";
+import { debugAssert } from "../../core/debug.lil";
+import { RenderTarget } from "../../graphics/render-target.lil";
+import { Light } from "../light.lil";
+import { Texture } from "../upstream.lil";
+
+// The texture format a shadow type renders to (upstream `shadowTypeInfo.get(type).format`).
+export int shadowFormat(ShadowType type) {
+  return match (type) {
+    ShadowType.Pcf132f => PIXELFORMAT_DEPTH,
+    ShadowType.Pcf332f => PIXELFORMAT_DEPTH,
+    ShadowType.Pcf532f => PIXELFORMAT_DEPTH,
+    ShadowType.Pcf116f => PIXELFORMAT_DEPTH16,
+    ShadowType.Pcf316f => PIXELFORMAT_DEPTH16,
+    ShadowType.Pcf516f => PIXELFORMAT_DEPTH16,
+    ShadowType.Vsm16f => PIXELFORMAT_RGBA16F,
+    ShadowType.Vsm32f => PIXELFORMAT_RGBA32F,
+    ShadowType.Pcss32f => PIXELFORMAT_R32F
+  };
+}
+
+// Whether a shadow type samples a depth texture with hardware comparison.
+bool shadowIsPcf(ShadowType type) {
+  return type != ShadowType.Vsm16f && type != ShadowType.Vsm32f && type != ShadowType.Pcss32f;
+}
+
+// The shadow type of an upstream `SHADOW_*` value.
+export ShadowType shadowTypeOf(int abi) {
+  ShadowType? type = ShadowType.from(abi);
+  debugAssert(type != null);
+  return type ?? ShadowType.Pcf332f;
+}
+
+string formatName(int format) {
+  JsValue info = pixelFormatInfo.get(format);
+  return if (info !== undefined) { info.name as string } else { "undefined" };
+}
+
+JsValue createShadowTexture(JsValue device, int format, int size, int filter, bool cubemap, string name) {
+  JsValue options = object {
+    profilerHint: TEXHINT_SHADOWMAP,
+    format: format,
+    width: size,
+    height: size,
+    mipmaps: false,
+    minFilter: filter,
+    magFilter: filter,
+    addressU: ADDRESS_CLAMP_TO_EDGE,
+    addressV: ADDRESS_CLAMP_TO_EDGE,
+    name: name
+  };
+  if (cubemap) options.cubemap = true;
+  return new Texture(device, options);
+}
+
+export class ShadowMap {
+  // the texture shared by the render targets
+  JsValue texture;
+  // owned by the shadow map cache or the light texture atlas
+  bool cached = false;
+  RenderTarget[] renderTargets;
+
+  init(JsValue texture, RenderTarget[] targets) {
+    this.texture = texture;
+    this.renderTargets = targets;
+  }
+
+  void destroy() {
+    // the texture is shared by all render targets, destroy it once
+    JsValue texture = this.texture;
+    if (texture.truthy()) {
+      texture.destroy();
+      this.texture = null;
+    }
+
+    RenderTarget[] targets = this.renderTargets;
+    for (int i = 0; i < targets.length; i++) {
+      targets[i].destroy();
+    }
+    targets.length = 0;
+  }
+}
+export constructor ShadowMap;
+
+export ShadowMap createShadowMap(JsValue device, Light light) {
+  if (light._type == LightType.Omni) {
+    return createCubeShadowMap(device, light._shadowResolution, light._shadowType);
+  }
+  return create2dShadowMap(device, light._shadowResolution, light._shadowType);
+}
+
+// The shadow map of the light texture atlas (clustered lighting).
+export ShadowMap createAtlasShadowMap(JsValue device, int resolution, ShadowType type) {
+  ShadowMap shadowMap = create2dShadowMap(device, resolution, type);
+
+  // repeat the target 5 more times, so omni light faces address the atlas alike
+  RenderTarget[] targets = shadowMap.renderTargets;
+  RenderTarget target = targets[0];
+  for (int i = 0; i < 5; i++) {
+    targets.push(target);
+  }
+  return shadowMap;
+}
+
+export ShadowMap create2dShadowMap(JsValue device, int size, ShadowType type) {
+  int format = shadowFormat(type);
+
+  // when F32 is needed but not renderable, fall back to F16 (PCSS)
+  if (format == PIXELFORMAT_R32F && !device.textureFloatRenderable.truthy() && device.textureHalfFloatRenderable.truthy()) {
+    format = PIXELFORMAT_R16F;
+  }
+
+  int filter = FILTER_LINEAR;
+  if (type == ShadowType.Vsm32f) {
+    filter = if (device.textureFloatFilterable.truthy()) { FILTER_LINEAR } else { FILTER_NEAREST };
+  }
+  if (type == ShadowType.Pcss32f) {
+    // sampling and comparing depth needs nearest filtering (linear also fails on iOS)
+    filter = FILTER_NEAREST;
+  }
+
+  JsValue texture = createShadowTexture(device, format, size, filter, false, "ShadowMap2D_" + formatName(format));
+
+  // the sampling math (matrix scale-bias uvs, atlas viewport rects) is written against the WebGL layout
+  RenderTarget target;
+  if (shadowIsPcf(type)) {
+    // hardware PCF when sampling the depth texture
+    texture.compareOnRead = true;
+    texture.compareFunc = FUNC_LESS;
+    target = new RenderTarget(object { depthBuffer: texture, origin: RENDERTARGET_ORIGIN_BOTTOM });
+  } else {
+    // encoded rgba depth
+    target = new RenderTarget(object { colorBuffer: texture, depth: true, origin: RENDERTARGET_ORIGIN_BOTTOM });
+  }
+  return new ShadowMap(texture, [target]);
+}
+
+export ShadowMap createCubeShadowMap(JsValue device, int size, ShadowType type) {
+  int format = shadowFormat(type);
+  bool isPcss = type == ShadowType.Pcss32f;
+  int filter = if (isPcss) { FILTER_NEAREST } else { FILTER_LINEAR };
+
+  JsValue cubemap = createShadowTexture(device, format, size, filter, true, "ShadowMapCube_" + formatName(format));
+
+  // hardware PCF when sampling the depth texture
+  if (!isPcss) {
+    cubemap.compareOnRead = true;
+    cubemap.compareFunc = FUNC_LESS;
+  }
+
+  RenderTarget[] targets = [];
+  for (int face = 0; face < 6; face++) {
+    if (isPcss) {
+      // color and depth buffer
+      targets.push(new RenderTarget(object { colorBuffer: cubemap, face: face, depth: true }));
+    } else {
+      // depth buffer only
+      targets.push(new RenderTarget(object { depthBuffer: cubemap, face: face }));
+    }
+  }
+  return new ShadowMap(cubemap, targets);
+}
+
+JsValue shadowMapCtor = ShadowMap as JsValue;
+defMethod(shadowMapCtor, "create", createShadowMap);
+defMethod(shadowMapCtor, "createAtlas",
+  (JsValue device, int resolution, int type) => createAtlasShadowMap(device, resolution, shadowTypeOf(type)));
+defMethod(shadowMapCtor, "create2dMap",
+  (JsValue device, int size, int type) => create2dShadowMap(device, size, shadowTypeOf(type)));
+defMethod(shadowMapCtor, "createCubemap",
+  (JsValue device, int size, int type) => createCubeShadowMap(device, size, shadowTypeOf(type)));

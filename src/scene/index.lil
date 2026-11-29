@@ -24,6 +24,10 @@ import { MorphInstance } from "./morph-instance.lil";
 import { Light } from "./light.lil";
 import { Mesh } from "./mesh.lil";
 import { Sprite } from "./sprite.lil";
+import { MeshInstance } from "./mesh-instance.lil";
+import { Layer } from "./layer.lil";
+import { LayerComposition } from "./composition/layer-composition.lil";
+import { WorldClusters } from "./lighting/world-clusters.lil";
 
 export {
   calculateNormals, calculateTangents, Geometry, BoxGeometry, PlaneGeometry, CircleGeometry,
@@ -33,8 +37,12 @@ export {
   FogParams, RenderView, LightingParams, TextureAtlas, BatchGroup, Camera, Morph,
   SkinInstance, SkinBatchInstance, Batch, MorphInstance,
   Light,
-  Mesh, Sprite
+  Mesh, Sprite, MeshInstance, Layer, LayerComposition, WorldClusters
 };
+export constructor MeshInstance;
+export constructor Layer;
+export constructor LayerComposition;
+export constructor WorldClusters;
 export constructor Geometry;
 export constructor BoxGeometry;
 export constructor PlaneGeometry;

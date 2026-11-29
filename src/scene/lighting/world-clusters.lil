@@ -1,0 +1,482 @@
+// Port of src/scene/lighting/world-clusters.js (playcanvas v2.24.3).
+//
+// Clustered lighting: the omni and spot lights of a frame are placed into a 3D grid of world space cells, each
+// listing up to `maxCellLightCount` light indices (the cluster texture); the LightsBuffer encodes the lights.
+// The collected lights are a typed `Light[]` with their bounding boxes in a Float64Array (min.xyz, max.xyz per
+// light; 64-bit like upstream's Vec3s). `usedLights` (read by the volumetric fog) is materialized on demand from
+// a reused pool of ClusterLight objects; index 0 is the reserved 'no light'.
+import { Array, defAccessor } from "../../host.lil";
+import { PIXELFORMAT_R16U, PIXELFORMAT_R8U } from "../../constants/graphics.lil";
+import { LightType, MASK_AFFECT_DYNAMIC, MASK_AFFECT_LIGHTMAPPED } from "../../constants/scene.lil";
+import { debugAssert, debugWarn, debugWarnOnce } from "../../core/debug.lil";
+import { roundUp } from "../../core/math/math.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+import { Light } from "../light.lil";
+import { LightingParams } from "./lighting-params.lil";
+import { LightsBuffer } from "./lights-buffer.lil";
+
+// the largest texture size that works on all devices
+const float MAX_TEXTURE_SIZE = 4096.0;
+// the number of times a cluster reports having too many lights
+const int REPORT_LIMIT = 5;
+
+Vec3 tempVec3 = new Vec3();
+BoundingBox tempBox = new BoundingBox();
+
+// A collected light and its bounding box, as `usedLights` exposes them.
+export class ClusterLight {
+  Light? light = null;
+  Vec3 min = new Vec3();
+  Vec3 max = new Vec3();
+
+  init() {}
+}
+
+// a lighting params' `areaLightShapes` getter
+int areaLightShapes(LightingParams params) {
+  if (!params._areaLightsEnabled) return 0;
+  int mask = 0;
+  if (params._areaLightRectEnabled) mask |= 1 << 1;
+  if (params._areaLightDiskEnabled) mask |= 1 << 2;
+  if (params._areaLightSphereEnabled) mask |= 1 << 3;
+  return mask;
+}
+
+// Whether the light takes part in clustered lighting this frame.
+bool isClusteredLight(Light light) {
+  bool runtimeLight = (light._mask & (MASK_AFFECT_DYNAMIC | MASK_AFFECT_LIGHTMAPPED)) != 0;
+  bool zeroAngleSpot = light._type == LightType.Spot && light._outerConeAngle == 0.0;
+  return light._enabled && light._type != LightType.Directional && light.visibleThisFrame &&
+    light._intensity > 0.0 && runtimeLight && !zeroAngleSpot;
+}
+
+export class WorldClusters {
+  JsValue device;
+  string name = "Untitled";
+  // the number of times a warning was reported
+  int reportCount = 0;
+
+  // the bounds of all light volumes (the volume the cells cover)
+  Vec3 boundsMin = new Vec3();
+  Vec3 boundsMax = new Vec3();
+  Vec3 boundsDelta = new Vec3();
+
+  // the number of cells along the axes, and that minus one
+  Vec3 _cells = new Vec3(1.0, 1.0, 1.0);
+  Vec3 _cellsLimit = new Vec3();
+  // the number of lights each cell stores
+  int _maxCellLightCount = 4;
+  bool _cellsDirty = true;
+
+  LightsBuffer lightsBuffer;
+  JsValue clusterTexture = undefined;
+  // the light indices of the cells, 8-bit up to 255 lights, else 16-bit (the other one is empty)
+  bool _use16BitIndex = false;
+  Uint8ClampedArray _clusters8 = new Uint8ClampedArray(0);
+  Uint16Array _clusters16 = new Uint16Array(0);
+  // the number of lights in each cell
+  Int32Array counts = new Int32Array(0);
+
+  // the collected lights; light `i` of the clusters (from 1) is `_lights[i - 1]`
+  Light[] _lights = [];
+  int _lightCount = 0;
+  Float64Array _lightBounds = new Float64Array(6 * 16);
+  ClusterLight[] _usedLights = [new ClusterLight()];
+
+  JsValue _numClusteredLightsId;
+  JsValue _clusterMaxCellsId;
+  JsValue _clusterWorldTextureId;
+  JsValue _clusterBoundsMinId;
+  Float32Array _clusterBoundsMinData = new Float32Array(3);
+  JsValue _clusterBoundsDeltaId;
+  Float32Array _clusterBoundsDeltaData = new Float32Array(3);
+  JsValue _clusterCellsCountByBoundsSizeId;
+  Float32Array _clusterCellsCountByBoundsSizeData = new Float32Array(3);
+  JsValue _clusterCellsDotId;
+  Int32Array _clusterCellsDotData = new Int32Array(3);
+  // the number of cells in each direction (ivec3)
+  JsValue _clusterCellsMaxId;
+  Int32Array _clusterCellsMaxData = new Int32Array(3);
+  JsValue _clusterTextureWidthId;
+
+  init(JsValue device) {
+    this.device = device;
+    this.lightsBuffer = new LightsBuffer(device);
+
+    JsValue scope = device.scope;
+    this._numClusteredLightsId = scope.resolve("numClusteredLights");
+    this._clusterMaxCellsId = scope.resolve("clusterMaxCells");
+    this._clusterWorldTextureId = scope.resolve("clusterWorldTexture");
+    this._clusterBoundsMinId = scope.resolve("clusterBoundsMin");
+    this._clusterBoundsDeltaId = scope.resolve("clusterBoundsDelta");
+    this._clusterCellsCountByBoundsSizeId = scope.resolve("clusterCellsCountByBoundsSize");
+    this._clusterCellsDotId = scope.resolve("clusterCellsDot");
+    this._clusterCellsMaxId = scope.resolve("clusterCellsMax");
+    this._clusterTextureWidthId = scope.resolve("clusterTextureWidth");
+  }
+
+  void setMaxCellLightCount(int count) {
+    if (count != this._maxCellLightCount) {
+      this._maxCellLightCount = count;
+      this._cellsDirty = true;
+    }
+  }
+
+  // the maximum number of visible lights; the lights buffer also stores the reserved 'no light' slot
+  int getMaxLights() {
+    return this.lightsBuffer._maxLights - 1;
+  }
+
+  void setMaxLights(int count) {
+    if (count != this.getMaxLights()) {
+      this.lightsBuffer.setMaxLights(count + 1);
+      // the pixel format of the cluster texture depends on the number of lights
+      this._cellsDirty = true;
+    }
+  }
+
+  void setCells(Vec3 value) {
+    // whole numbers only
+    tempVec3.copy(value).floor(null);
+    if (!this._cells.equals(tempVec3)) {
+      this._cells.copy(tempVec3);
+      this._cellsLimit.set(tempVec3.x - 1.0, tempVec3.y - 1.0, tempVec3.z - 1.0);
+      this._cellsDirty = true;
+    }
+  }
+
+  void destroy() {
+    this.lightsBuffer.destroy();
+    this.releaseClusterTexture();
+  }
+
+  void releaseClusterTexture() {
+    JsValue texture = this.clusterTexture;
+    if (texture.truthy()) {
+      texture.destroy();
+      this.clusterTexture = null;
+    }
+  }
+
+  // takes the parameters of the scene's lighting
+  void updateParams(LightingParams? lightingParams) {
+    if (lightingParams == null) return;
+    this.setCells(lightingParams._cells);
+    this.setMaxCellLightCount(lightingParams._maxLightsPerCell.toInt());
+    this.setMaxLights(lightingParams._maxLights.toInt());
+
+    LightsBuffer lightsBuffer = this.lightsBuffer;
+    lightsBuffer.cookiesEnabled = lightingParams._cookiesEnabled;
+    lightsBuffer.shadowsEnabled = lightingParams._shadowsEnabled;
+    lightsBuffer.areaLightShapes = areaLightShapes(lightingParams);
+  }
+
+  void updateCells() {
+    if (!this._cellsDirty) return;
+    this._cellsDirty = false;
+
+    float cx = this._cells.x;
+    float cy = this._cells.y;
+    float cz = this._cells.z;
+    float maxCellLightCount = float(this._maxCellLightCount);
+
+    // one light per pixel
+    float numCells = cx * cy * cz;
+    float totalPixels = maxCellLightCount * numCells;
+
+    // a roughly square texture of all cells, its width a multiple of the cell size to simplify shader math
+    // (TextureUtils.calcTextureSize)
+    float width = totalPixels.sqrt().ceil();
+    if (maxCellLightCount > 1.0) width = roundUp(width, maxCellLightCount);
+    float height = (totalPixels / width).ceil();
+    debugAssert(width <= MAX_TEXTURE_SIZE && height <= MAX_TEXTURE_SIZE,
+      "Clustered lights parameters cause the texture size to be over the limit, please adjust them.");
+
+    // the range of cells
+    Int32Array cellsMax = this._clusterCellsMaxData;
+    cellsMax[0] = cx.toInt();
+    cellsMax[1] = cy.toInt();
+    cellsMax[2] = cz.toInt();
+
+    // one dot product converts cell coordinates to the cluster index
+    Int32Array cellsDot = this._clusterCellsDotData;
+    cellsDot[0] = this._maxCellLightCount;
+    cellsDot[1] = (cx * cz * maxCellLightCount).toInt();
+    cellsDot[2] = (cx * maxCellLightCount).toInt();
+
+    // lights use indices 1 .. maxLights: 8 bits are enough for up to 255 lights
+    bool use16BitIndex = this.getMaxLights() > 255;
+    this._use16BitIndex = use16BitIndex;
+    int pixels = totalPixels.toInt();
+    this._clusters8 = new Uint8ClampedArray(if (use16BitIndex) { 0 } else { pixels });
+    this._clusters16 = new Uint16Array(if (use16BitIndex) { pixels } else { 0 });
+    this.counts = new Int32Array(numCells.toInt());
+
+    this.releaseClusterTexture();
+    this.clusterTexture = this.lightsBuffer.createTexture(this.device, width, height,
+      if (use16BitIndex) { PIXELFORMAT_R16U } else { PIXELFORMAT_R8U }, "ClusterTexture");
+  }
+
+  void uploadTextures() {
+    JsValue texture = this.clusterTexture;
+    if (this._use16BitIndex) {
+      texture.lock().set(this._clusters16);
+    } else {
+      texture.lock().set(this._clusters8);
+    }
+    texture.unlock();
+
+    this.lightsBuffer.uploadTextures();
+  }
+
+  void updateUniforms() {
+    // the number of clustered lights (index 0 is the reserved 'no light')
+    this._numClusteredLightsId.setValue(this._lightCount + 1);
+
+    this.lightsBuffer.updateUniforms();
+
+    this._clusterWorldTextureId.setValue(this.clusterTexture);
+    this._clusterMaxCellsId.setValue(this._maxCellLightCount);
+
+    Vec3 cells = this._cells;
+    Vec3 boundsMin = this.boundsMin;
+    Vec3 boundsDelta = this.boundsDelta;
+    Float32Array countByBoundsSize = this._clusterCellsCountByBoundsSizeData;
+    countByBoundsSize[0] = cells.x / boundsDelta.x;
+    countByBoundsSize[1] = cells.y / boundsDelta.y;
+    countByBoundsSize[2] = cells.z / boundsDelta.z;
+    this._clusterCellsCountByBoundsSizeId.setValue(countByBoundsSize);
+
+    Float32Array minData = this._clusterBoundsMinData;
+    minData[0] = boundsMin.x;
+    minData[1] = boundsMin.y;
+    minData[2] = boundsMin.z;
+
+    Float32Array deltaData = this._clusterBoundsDeltaData;
+    deltaData[0] = boundsDelta.x;
+    deltaData[1] = boundsDelta.y;
+    deltaData[2] = boundsDelta.z;
+
+    this._clusterBoundsMinId.setValue(minData);
+    this._clusterBoundsDeltaId.setValue(deltaData);
+    this._clusterCellsDotId.setValue(this._clusterCellsDotData);
+    this._clusterCellsMaxId.setValue(this._clusterCellsMaxData);
+    this._clusterTextureWidthId.setValue(this.clusterTexture.width);
+  }
+
+  // Collects the lights of the frame: a layer's Set, or an array (the lightmapper, the empty clusters).
+  void collectLights(JsValue lights) {
+    this._lightCount = 0;
+    if (lights instanceof Array) {
+      Light[] list = lights as Light[];
+      for (int i = 0; i < list.length; i++) {
+        this.collectLight(list[i]);
+      }
+    } else {
+      Set<Light> set = lights as Set<Light>;
+      for (Light light of set) {
+        this.collectLight(light);
+      }
+    }
+  }
+
+  void collectLight(Light light) {
+    if (!isClusteredLight(light)) return;
+
+    // index 0 is the reserved 'no light'
+    int maxLights = this.lightsBuffer._maxLights;
+    int index = this._lightCount;
+    if (index + 1 >= maxLights) {
+      debugWarnOnce("Clustered lighting: more than " + (maxLights - 1) + " lights in the frame, ignoring some.");
+      return;
+    }
+
+    if (index < this._lights.length) {
+      this._lights[index] = light;
+    } else {
+      this._lights.push(light);
+    }
+    if (this._lightBounds.length < 6 * (index + 1)) {
+      Float64Array bounds = new Float64Array(this._lightBounds.length * 2);
+      bounds.set(this._lightBounds);
+      this._lightBounds = bounds;
+    }
+
+    light.getBoundingBox(tempBox);
+    Vec3 min = tempBox.getMin();
+    Vec3 max = tempBox.getMax();
+    Float64Array lightBounds = this._lightBounds;
+    int offset = 6 * index;
+    lightBounds[offset] = min.x;
+    lightBounds[offset + 1] = min.y;
+    lightBounds[offset + 2] = min.z;
+    lightBounds[offset + 3] = max.x;
+    lightBounds[offset + 4] = max.y;
+    lightBounds[offset + 5] = max.z;
+    this._lightCount = index + 1;
+  }
+
+  // the volume all lights cover, as upstream's Vec3 `min`/`max` (a NaN coordinate stays)
+  void evaluateBounds() {
+    Vec3 min = this.boundsMin;
+    Vec3 max = this.boundsMax;
+    int count = this._lightCount;
+
+    if (count > 0) {
+      Float64Array bounds = this._lightBounds;
+      float minX = bounds[0];
+      float minY = bounds[1];
+      float minZ = bounds[2];
+      float maxX = bounds[3];
+      float maxY = bounds[4];
+      float maxZ = bounds[5];
+      for (int i = 1; i < count; i++) {
+        int offset = 6 * i;
+        if (bounds[offset] < minX) minX = bounds[offset];
+        if (bounds[offset + 1] < minY) minY = bounds[offset + 1];
+        if (bounds[offset + 2] < minZ) minZ = bounds[offset + 2];
+        if (bounds[offset + 3] > maxX) maxX = bounds[offset + 3];
+        if (bounds[offset + 4] > maxY) maxY = bounds[offset + 4];
+        if (bounds[offset + 5] > maxZ) maxZ = bounds[offset + 5];
+      }
+      min.set(minX, minY, minZ);
+      max.set(maxX, maxY, maxZ);
+    } else {
+      // any small volume without lights
+      min.set(0.0, 0.0, 0.0);
+      max.set(1.0, 1.0, 1.0);
+    }
+
+    this.boundsDelta.sub2(max, min);
+    this.lightsBuffer.setBounds(min, this.boundsDelta);
+  }
+
+  void updateClusters(LightingParams? lightingParams) {
+    Int32Array counts = this.counts;
+    counts.fill(0);
+    bool use16BitIndex = this._use16BitIndex;
+    Uint8ClampedArray clusters8 = this._clusters8;
+    Uint16Array clusters16 = this._clusters16;
+    if (use16BitIndex) clusters16.fill(0); else clusters8.fill(0);
+
+    LightsBuffer lightsBuffer = this.lightsBuffer;
+    lightsBuffer.areaLightShapes = if (lightingParams != null) { areaLightShapes(lightingParams) } else { 0 };
+
+    Vec3 cells = this._cells;
+    Vec3 cellsLimit = this._cellsLimit;
+    Vec3 boundsMin = this.boundsMin;
+    Vec3 boundsDelta = this.boundsDelta;
+    int divX = cells.x.toInt();
+    int divZ = cells.z.toInt();
+    int limit = this._maxCellLightCount;
+    Float64Array bounds = this._lightBounds;
+    bool tooManyLights = false;
+
+    for (int index = 0; index < this._lightCount; index++) {
+      // cluster light indices start at 1, 0 is 'no light'
+      int lightIndex = index + 1;
+      lightsBuffer.addLightData(this._lights[index], lightIndex);
+
+      // the light's bounds in cell space, as upstream's Vec3 ops (sub, div, mul2, floor / ceil, max / min)
+      int offset = 6 * index;
+      float xStart = cellStart(bounds[offset], boundsMin.x, boundsDelta.x, cells.x);
+      float yStart = cellStart(bounds[offset + 1], boundsMin.y, boundsDelta.y, cells.y);
+      float zStart = cellStart(bounds[offset + 2], boundsMin.z, boundsDelta.z, cells.z);
+      float xEnd = cellEnd(bounds[offset + 3], boundsMin.x, boundsDelta.x, cells.x, cellsLimit.x);
+      float yEnd = cellEnd(bounds[offset + 4], boundsMin.y, boundsDelta.y, cells.y, cellsLimit.y);
+      float zEnd = cellEnd(bounds[offset + 5], boundsMin.z, boundsDelta.z, cells.z, cellsLimit.z);
+
+      // an empty or NaN range covers no cell; otherwise both ends are whole cell coordinates
+      if (!(xStart <= xEnd && yStart <= yEnd && zStart <= zEnd)) continue;
+      int x0 = xStart.toInt();
+      int x1 = xEnd.toInt();
+      int y0 = yStart.toInt();
+      int y1 = yEnd.toInt();
+      int z0 = zStart.toInt();
+      int z1 = zEnd.toInt();
+
+      for (int x = x0; x <= x1; x++) {
+        for (int z = z0; z <= z1; z++) {
+          for (int y = y0; y <= y1; y++) {
+            int clusterIndex = x + divX * (z + y * divZ);
+            int count = counts[clusterIndex];
+            if (count < limit) {
+              int pixel = limit * clusterIndex + count;
+              if (use16BitIndex) clusters16[pixel] = lightIndex; else clusters8[pixel] = lightIndex;
+              counts[clusterIndex] = count + 1;
+            } else {
+              tooManyLights = true;
+            }
+          }
+        }
+      }
+    }
+
+    if (tooManyLights && this.reportCount < REPORT_LIMIT) {
+      string suffix = if (this.reportCount == REPORT_LIMIT - 1) { " Giving up on reporting it." } else { "" };
+      debugWarn("Too many lights in light cluster " + this.name + ", please adjust parameters." + suffix);
+      this.reportCount++;
+    }
+  }
+
+  // the cluster data of the frame
+  void update(JsValue lights, LightingParams? lightingParams = null) {
+    this.updateParams(lightingParams);
+    this.updateCells();
+    this.collectLights(lights);
+    this.evaluateBounds();
+    this.updateClusters(lightingParams);
+    this.uploadTextures();
+  }
+
+  // sets up the uniforms and textures of the updated clusters for rendering
+  void activate() {
+    this.updateUniforms();
+  }
+
+  // The collected lights as ClusterLight objects (index 0 is 'no light'), refreshed from the typed storage.
+  ClusterLight[] collectedLights() {
+    ClusterLight[] used = this._usedLights;
+    int count = this._lightCount;
+    Float64Array bounds = this._lightBounds;
+    while (used.length <= count) used.push(new ClusterLight());
+    used.length = count + 1;
+    for (int i = 0; i < count; i++) {
+      ClusterLight entry = used[i + 1];
+      int offset = 6 * i;
+      entry.light = this._lights[i];
+      entry.min.set(bounds[offset], bounds[offset + 1], bounds[offset + 2]);
+      entry.max.set(bounds[offset + 3], bounds[offset + 4], bounds[offset + 5]);
+    }
+    return used;
+  }
+}
+export constructor WorldClusters;
+
+// the first cell of a bounding box minimum along an axis
+float cellStart(float value, float boundsMin, float boundsDelta, float cells) {
+  float cell = ((value - boundsMin) / boundsDelta * cells).floor();
+  return if (0.0 > cell) { 0.0 } else { cell };
+}
+
+// the last cell of a bounding box maximum along an axis
+float cellEnd(float value, float boundsMin, float boundsDelta, float cells, float limit) {
+  float cell = ((value - boundsMin) / boundsDelta * cells).ceil();
+  return if (limit < cell) { limit } else { cell };
+}
+
+JsValue proto = (WorldClusters as JsValue).prototype;
+defAccessor(proto, "usedLights", (this WorldClusters self) => self.collectedLights());
+defAccessor(proto, "maxCellLightCount",
+  (this WorldClusters self) => self._maxCellLightCount,
+  (this WorldClusters self, int count) => self.setMaxCellLightCount(count));
+defAccessor(proto, "maxLights",
+  (this WorldClusters self) => self.getMaxLights(),
+  (this WorldClusters self, int count) => self.setMaxLights(count));
+defAccessor(proto, "cells",
+  (this WorldClusters self) => self._cells,
+  (this WorldClusters self, Vec3 value) => self.setCells(value));
+defAccessor(proto, "clusters", (this WorldClusters self) => {
+  return if (self._use16BitIndex) { self._clusters16 as JsValue } else { self._clusters8 as JsValue };
+});
