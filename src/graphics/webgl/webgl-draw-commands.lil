@@ -1,0 +1,45 @@
+// Port of src/platform/graphics/webgl/webgl-draw-commands.js (playcanvas v2.24.3).
+import { getPrimitiveCount } from "../primitive-utils.lil";
+
+export class WebglDrawCommands {
+  int indexSizeBytes;
+  Int32Array? glCounts = null;
+  Int32Array? glOffsetsBytes = null;
+  Int32Array? glInstanceCounts = null;
+
+  init(int indexSizeBytes) {
+    this.indexSizeBytes = indexSizeBytes;
+  }
+
+  void allocate(int maxCount) {
+    Int32Array? cur = this.glCounts;
+    if (cur != null && cur.length == maxCount) return;
+    this.glCounts = new Int32Array(maxCount);
+    this.glOffsetsBytes = new Int32Array(maxCount);
+    this.glInstanceCounts = new Int32Array(maxCount);
+  }
+
+  void add(int i, int indexOrVertexCount, int instanceCount, int firstIndexOrVertex) {
+    Int32Array? counts = this.glCounts;
+    Int32Array? offsets = this.glOffsetsBytes;
+    Int32Array? insts = this.glInstanceCounts;
+    if (counts != null) counts[i] = indexOrVertexCount;
+    if (offsets != null) offsets[i] = firstIndexOrVertex * this.indexSizeBytes;
+    if (insts != null) insts[i] = instanceCount;
+  }
+
+  int getPrimitiveCount(int count, int type, bool instanced) {
+    int totalPrimitives = 0;
+    Int32Array? counts = this.glCounts;
+    Int32Array? insts = this.glInstanceCounts;
+    if (counts != null && insts != null && count > 0) {
+      for (int d = 0; d < count; d++) {
+        int indexOrVertexCount = counts[d];
+        int instanceCount = if (instanced) { insts[d] } else { 1 };
+        totalPrimitives += getPrimitiveCount(type, indexOrVertexCount) * instanceCount;
+      }
+    }
+    return totalPrimitives;
+  }
+}
+export constructor WebglDrawCommands;

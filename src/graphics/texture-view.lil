@@ -1,0 +1,23 @@
+// Port of src/platform/graphics/texture-view.js (playcanvas v2.24.3).
+import { StringIds } from "../core/string-ids.lil";
+
+StringIds stringIds = new StringIds();
+
+export class TextureView {
+  JsValue texture;
+  int baseMipLevel;
+  int mipLevelCount;
+  int baseArrayLayer;
+  int arrayLayerCount;
+  int key;
+
+  init(JsValue texture, int baseMipLevel = 0, int mipLevelCount = 1, int baseArrayLayer = 0, int arrayLayerCount = 1) {
+    this.texture = texture;
+    this.baseMipLevel = baseMipLevel;
+    this.mipLevelCount = mipLevelCount;
+    this.baseArrayLayer = baseArrayLayer;
+    this.arrayLayerCount = arrayLayerCount;
+    this.key = stringIds.get("" + baseMipLevel + ":" + mipLevelCount + ":" + baseArrayLayer + ":" + arrayLayerCount);
+  }
+}
+export constructor TextureView;

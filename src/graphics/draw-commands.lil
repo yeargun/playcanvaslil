@@ -1,0 +1,70 @@
+// Port of src/platform/graphics/draw-commands.js (playcanvas v2.24.3).
+import { defAccessor } from "../host.lil";
+import { debugAssert } from "../core/debug.lil";
+
+export class DrawCommands {
+  JsValue device;
+  int indexSizeBytes;
+  int _maxCount = 0;
+  JsValue impl = null;
+  int _count = 1;
+  int slotIndex = 0;
+  float validUntilVersion = 9007199254740991.0;
+  bool multiDraw = false;
+  int _primitiveCount = 0;
+  int _primitiveType = -1;
+  bool _primitiveInstanced = false;
+
+  init(JsValue device, int indexSizeBytes = 0) {
+    this.device = device;
+    this.indexSizeBytes = indexSizeBytes;
+    this.impl = device.createDrawCommandImpl(this);
+  }
+
+  void destroy() {
+    if (this.impl.truthy() && this.impl.destroy.truthy()) {
+      this.impl.destroy();
+    }
+    this.impl = null;
+  }
+
+  void allocate(int maxCount) {
+    this._maxCount = maxCount;
+    if (this.impl.allocate.truthy()) {
+      this.impl.allocate(maxCount);
+    }
+    this._primitiveType = -1;
+  }
+
+  void add(int i, int indexOrVertexCount, int instanceCount, int firstIndexOrVertex, int baseVertex = 0, int firstInstance = 0) {
+    debugAssert(i >= 0 && i < this._maxCount);
+    this.impl.add(i, indexOrVertexCount, instanceCount, firstIndexOrVertex, baseVertex, firstInstance);
+  }
+
+  void update(int count) {
+    this._count = count;
+    if (this.impl.update.truthy()) {
+      this.impl.update(count);
+    }
+    this._primitiveType = -1;
+  }
+
+  int getPrimitiveCount(int type, bool instanced = true) {
+    if (this._primitiveType != type || this._primitiveInstanced != instanced) {
+      int prims = 0;
+      if (this.impl.truthy() && this.impl.getPrimitiveCount.truthy()) {
+        JsValue res = this.impl.getPrimitiveCount(this._count, type, instanced);
+        if (res !== undefined && res !== null) prims = res as int;
+      }
+      this._primitiveCount = prims;
+      this._primitiveType = type;
+      this._primitiveInstanced = instanced;
+    }
+    return this._primitiveCount;
+  }
+}
+export constructor DrawCommands;
+
+JsValue dcProto = (DrawCommands as JsValue).prototype;
+defAccessor(dcProto, "maxCount", (this DrawCommands self) => self._maxCount);
+defAccessor(dcProto, "count", (this DrawCommands self) => self._count);

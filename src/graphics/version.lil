@@ -1,0 +1,22 @@
+// Port of src/platform/graphics/version.js (playcanvas v2.24.3).
+export class Version {
+  int globalId = 0;
+  int revision = 0;
+
+  init() {}
+
+  bool equals(Version other) {
+    return this.globalId == other.globalId && this.revision == other.revision;
+  }
+
+  void copy(Version other) {
+    this.globalId = other.globalId;
+    this.revision = other.revision;
+  }
+
+  void reset() {
+    this.globalId = 0;
+    this.revision = 0;
+  }
+}
+export constructor Version;

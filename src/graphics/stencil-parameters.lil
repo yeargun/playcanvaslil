@@ -1,0 +1,88 @@
+// Port of src/platform/graphics/stencil-parameters.js (playcanvas v2.24.3).
+import { defAccessor, freeze } from "../host.lil";
+import { StringIds } from "../core/string-ids.lil";
+import { FUNC_ALWAYS, STENCILOP_KEEP } from "../constants/graphics.lil";
+
+StringIds stringIds = new StringIds();
+
+export class StencilParameters {
+  int _func;
+  int _ref;
+  int _fail;
+  int _zfail;
+  int _zpass;
+  int _readMask;
+  int _writeMask;
+  bool _dirty = true;
+  int _key = 0;
+
+  init(JsValue options = undefined) {
+    JsValue opts = if (options !== undefined && options !== null) { options } else { object {} };
+    JsValue fVal = opts["func"];
+    this._func = if (fVal !== undefined && fVal !== null) { fVal as int } else { FUNC_ALWAYS };
+    this._ref = if (opts.ref !== undefined && opts.ref !== null) { opts.ref as int } else { 0 };
+    this._readMask = if (opts.readMask !== undefined && opts.readMask !== null) { opts.readMask as int } else { 0xff };
+    this._writeMask = if (opts.writeMask !== undefined && opts.writeMask !== null) { opts.writeMask as int } else { 0xff };
+    this._fail = if (opts.fail !== undefined && opts.fail !== null) { opts.fail as int } else { STENCILOP_KEEP };
+    this._zfail = if (opts.zfail !== undefined && opts.zfail !== null) { opts.zfail as int } else { STENCILOP_KEEP };
+    this._zpass = if (opts.zpass !== undefined && opts.zpass !== null) { opts.zpass as int } else { STENCILOP_KEEP };
+    this._evalKey();
+  }
+
+  void _evalKey() {
+    string k = "" + this._func + "," + this._fail + "," + this._zfail + "," + this._zpass + "," + this._readMask + "," + this._writeMask;
+    this._key = stringIds.get(k);
+    this._dirty = false;
+  }
+
+  int getKey() {
+    if (this._dirty) this._evalKey();
+    return this._key;
+  }
+
+  StencilParameters copy(StencilParameters rhs) {
+    this._func = rhs._func;
+    this._ref = rhs._ref;
+    this._readMask = rhs._readMask;
+    this._writeMask = rhs._writeMask;
+    this._fail = rhs._fail;
+    this._zfail = rhs._zfail;
+    this._zpass = rhs._zpass;
+    this._dirty = rhs._dirty;
+    this._key = rhs._key;
+    return this;
+  }
+
+  JsValue clone() {
+    JsValue ctor = (this as JsValue).constructor;
+    JsValue c = new ctor();
+    return c.copy(this);
+  }
+}
+export constructor StencilParameters;
+
+JsValue spProto = (StencilParameters as JsValue).prototype;
+defAccessor(spProto, "func",
+  (this StencilParameters self) => self._func,
+  (this StencilParameters self, int value) => { self._func = value; self._dirty = true; });
+defAccessor(spProto, "ref",
+  (this StencilParameters self) => self._ref,
+  (this StencilParameters self, int value) => { self._ref = value; });
+defAccessor(spProto, "fail",
+  (this StencilParameters self) => self._fail,
+  (this StencilParameters self, int value) => { self._fail = value; self._dirty = true; });
+defAccessor(spProto, "zfail",
+  (this StencilParameters self) => self._zfail,
+  (this StencilParameters self, int value) => { self._zfail = value; self._dirty = true; });
+defAccessor(spProto, "zpass",
+  (this StencilParameters self) => self._zpass,
+  (this StencilParameters self, int value) => { self._zpass = value; self._dirty = true; });
+defAccessor(spProto, "readMask",
+  (this StencilParameters self) => self._readMask,
+  (this StencilParameters self, int value) => { self._readMask = value; self._dirty = true; });
+defAccessor(spProto, "writeMask",
+  (this StencilParameters self) => self._writeMask,
+  (this StencilParameters self, int value) => { self._writeMask = value; self._dirty = true; });
+defAccessor(spProto, "key", (this StencilParameters self) => self.getKey());
+
+(StencilParameters as JsValue).DEFAULT = freeze(new StencilParameters() as JsValue);
