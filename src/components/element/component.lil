@@ -1,0 +1,150 @@
+// ElementComponent (upstream framework/components/element/component.js): the element core from element-base.lil
+// plus its `type`, which builds the image or text element, and the image and text properties it forwards.
+
+import { defAccessor } from "../../host.lil";
+import { ElementType, elementTypeAbi, elementTypeFrom } from "../../constants/components/element.lil";
+import { ElementComponentBase, ImageElementHost, TextElementHost } from "./element-base.lil";
+import { upstreamImageElement, upstreamTextElement } from "./upstream-element.lil";
+
+export class ElementComponent extends ElementComponentBase {
+  ElementType _type = ElementType.Group;
+
+  init(JsValue system, JsValue entity) {
+    super(system, entity);
+  }
+
+  void setType(ElementType value) {
+    if (value == this._type) return;
+
+    this._type = value;
+    ImageElementHost? image = this._image;
+    if (image != null) {
+      image.destroy();
+      this._image = null;
+    }
+    TextElementHost? text = this._text;
+    if (text != null) {
+      text.destroy();
+      this._text = null;
+    }
+    if (value == ElementType.Image) {
+      JsValue ImageElement = upstreamImageElement();
+      this._image = new ImageElement(this) as ImageElementHost;
+    } else if (value == ElementType.Text) {
+      JsValue TextElement = upstreamTextElement();
+      this._text = new TextElement(this) as TextElementHost;
+    }
+  }
+
+  // Sets a property of the text element, or else of the image element.
+  void _setValue(string name, JsValue value) {
+    TextElementHost? text = this._text;
+    ImageElementHost? image = this._image;
+    if (text != null) {
+      JsValue target = text as JsValue;
+      if (target[name] !== value) this._dirtyBatch();
+      target[name] = value;
+    } else if (image != null) {
+      JsValue target = image as JsValue;
+      if (target[name] !== value) this._dirtyBatch();
+      target[name] = value;
+    }
+  }
+}
+export constructor ElementComponent;
+
+// Which element a forwarded property reads from.
+enum Forward: int { Text, Image, TextThenImage }
+
+JsValue forwardedValue(ElementComponent element, string name, Forward from) {
+  TextElementHost? text = element._text;
+  ImageElementHost? image = element._image;
+  if (text != null && from != Forward.Image) return (text as JsValue)[name];
+  if (image != null && from != Forward.Text) return (image as JsValue)[name];
+  return null;
+}
+
+void defForwarded(JsValue proto, string name, Forward from) {
+  defAccessor(proto, name,
+    (this ElementComponent self) => forwardedValue(self, name, from),
+    (this ElementComponent self, JsValue value) => { self._setValue(name, value); });
+}
+
+JsValue elementCtor = ElementComponent as JsValue;
+JsValue elementProto = elementCtor.prototype;
+
+const string[] textProperties = [
+  "fontSize", "minFontSize", "maxFontSize", "maxLines", "autoFitWidth", "autoFitHeight", "font", "spacing",
+  "letterSpacing", "lineHeight", "wrapLines", "justify", "alignment", "autoWidth", "autoHeight", "rtlReorder",
+  "unicodeConverter", "text", "key", "outlineColor", "outlineThickness", "shadowColor", "shadowOffset",
+  "enableMarkup", "rangeStart", "rangeEnd"
+];
+const string[] imageProperties = [
+  "texture", "textureAsset", "material", "materialAsset", "sprite", "spriteAsset", "spriteFrame", "pixelsPerUnit",
+  "rect", "mask"
+];
+for (int i = 0; i < textProperties.length; i++) {
+  defForwarded(elementProto, textProperties[i], Forward.Text);
+}
+for (int i = 0; i < imageProperties.length; i++) {
+  defForwarded(elementProto, imageProperties[i], Forward.Image);
+}
+defForwarded(elementProto, "color", Forward.TextThenImage);
+defForwarded(elementProto, "opacity", Forward.TextThenImage);
+
+defAccessor(elementProto, "type",
+  (this ElementComponent self) => elementTypeAbi(self._type),
+  (this ElementComponent self, string value) => { self.setType(elementTypeFrom(value) ?? ElementType.Group); });
+defAccessor(elementProto, "aabb", (this ElementComponent self) => elementAabb(self));
+defAccessor(elementProto, "textWidth", (this ElementComponent self) => textWidth(self));
+defAccessor(elementProto, "textHeight", (this ElementComponent self) => textHeight(self));
+// the asset id of the text's font, only when it was set by id
+defAccessor(elementProto, "fontAsset",
+  (this ElementComponent self) => fontAssetId(self),
+  (this ElementComponent self, JsValue value) => { self._setValue("fontAsset", value); });
+defAccessor(elementProto, "lines", (this ElementComponent self) => forwardedValue(self, "lines", Forward.Text));
+
+JsValue elementAabb(ElementComponent element) {
+  ImageElementHost? image = element._image;
+  TextElementHost? text = element._text;
+  if (image != null) return image.aabb;
+  if (text != null) return text.aabb;
+  return null;
+}
+
+float textWidth(ElementComponent element) {
+  TextElementHost? text = element._text;
+  if (text == null) return 0.0;
+  return text.width;
+}
+
+float textHeight(ElementComponent element) {
+  TextElementHost? text = element._text;
+  if (text == null) return 0.0;
+  return text.height;
+}
+
+JsValue fontAssetId(ElementComponent element) {
+  TextElementHost? text = element._text;
+  if (text == null) return null;
+  JsValue id = (text as JsValue).fontAsset;
+  if (typeof id === "number") return id;
+  return null;
+}
+
+elementCtor.EVENT_MOUSEDOWN = "mousedown";
+elementCtor.EVENT_MOUSEUP = "mouseup";
+elementCtor.EVENT_MOUSEENTER = "mouseenter";
+elementCtor.EVENT_MOUSELEAVE = "mouseleave";
+elementCtor.EVENT_MOUSEMOVE = "mousemove";
+elementCtor.EVENT_MOUSEWHEEL = "mousewheel";
+elementCtor.EVENT_CLICK = "click";
+elementCtor.EVENT_TOUCHSTART = "touchstart";
+elementCtor.EVENT_TOUCHEND = "touchend";
+elementCtor.EVENT_TOUCHMOVE = "touchmove";
+elementCtor.EVENT_TOUCHCANCEL = "touchcancel";
+elementCtor.EVENT_SELECTSTART = "selectstart";
+elementCtor.EVENT_SELECTEND = "selectend";
+elementCtor.EVENT_SELECTENTER = "selectenter";
+elementCtor.EVENT_SELECTLEAVE = "selectleave";
+elementCtor.EVENT_SELECTMOVE = "selectmove";

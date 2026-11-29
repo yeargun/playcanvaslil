@@ -1,0 +1,847 @@
+// The public ScriptComponent (upstream framework/components/script/component.js).
+//
+// Script instances are user objects (subclasses of `Script`/`ScriptType` written in plain JavaScript), reached
+// through the `ScriptHost` view; everything the component keeps about them is typed. The five lifecycle calls are
+// one `ScriptMethod` enum dispatched by `match` to a direct member call, not `script[method]`. The index of declared
+// scripts is a record of typed `ScriptEntry` objects keyed by script name: upstream's ScriptRegistry and user code
+// read it as `_scriptsIndex[name].instance` / `.awaiting`, so it keeps its name and its entries their field names.
+// The registry swap listener and the attribute pre-initialization hook are module functions with a receiver, so no
+// closure is created per script. The update and postUpdate lists are `SortedLoopArray`s ordered by the instances'
+// `__executionOrder`, safe to change while they are being looped through; destroyed scripts are only taken out of
+// `_scripts` once every loop over them has ended.
+
+import { Object, TypeError, console, defAccessor } from "../../host.lil";
+import { emit } from "../../core/event-handler.lil";
+import { SortedLoopArray } from "../../core/sorted-loop-array.lil";
+import { Component } from "../component.lil";
+import { loadUpstream, upstreamDebug } from "../upstream.lil";
+import { upstreamEntity } from "../screen/upstream-ui.lil";
+
+// Framework classes and helpers the component uses (framework lane, still upstream).
+JsValue _ScriptType = null;
+JsValue upstreamScriptType() {
+  if (_ScriptType === null) _ScriptType = loadUpstream("./framework/script/script-type.js", "ScriptType");
+  return _ScriptType;
+}
+
+JsValue _ScriptAttributes = null;
+JsValue upstreamScriptAttributes() {
+  if (_ScriptAttributes === null) {
+    _ScriptAttributes = loadUpstream("./framework/script/script-attributes.js", "ScriptAttributes");
+  }
+  return _ScriptAttributes;
+}
+
+JsValue _getScriptName = null;
+JsValue getScriptName(JsValue scriptType) {
+  if (_getScriptName === null) _getScriptName = loadUpstream("./framework/script/script.js", "getScriptName");
+  return _getScriptName(scriptType);
+}
+
+JsValue _getScriptRegistryName = null;
+JsValue getScriptRegistryName(JsValue scriptType) {
+  if (_getScriptRegistryName === null) {
+    _getScriptRegistryName = loadUpstream("./framework/script/script.js", "getScriptRegistryName");
+  }
+  return _getScriptRegistryName(scriptType);
+}
+
+JsValue _toLowerCamelCase = null;
+JsValue toLowerCamelCase(JsValue name) {
+  if (_toLowerCamelCase === null) _toLowerCamelCase = loadUpstream("./framework/script/script.js", "toLowerCamelCase");
+  return _toLowerCamelCase(name);
+}
+
+// A user script instance (`Script` or `ScriptType`). The lifecycle members are optional user methods: read as
+// values for the presence tests upstream makes, called through `invoke`.
+export extern class ScriptHost {
+  JsValue entity;
+  bool enabled;
+  bool _enabled;
+  bool _initialized;
+  bool _postInitialized;
+  bool _destroyed;
+  int __executionOrder;
+  JsValue __scriptType;
+  JsValue __attributes;
+  JsValue __attributesRaw;
+  JsValue initialize;
+  JsValue postInitialize;
+  JsValue update;
+  JsValue postUpdate;
+  JsValue swap;
+  bool hasEvent(string name);
+  void fire(string name, JsValue... args);
+  void once(string name, JsValue callback, JsValue scope);
+  void __initializeAttributes();
+}
+
+extern class ScriptEntityHost {
+  bool enabled;
+  bool _beingEnabled;
+  JsValue name;
+}
+
+extern class ScriptRegistryHost {
+  JsValue get(JsValue name);
+  JsValue getSchema(JsValue name);
+  void on(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+}
+
+extern class ScriptAppHost {
+  // null once the app is destroyed
+  JsValue scripts;
+}
+
+// The calls the component makes on its ScriptComponentSystem (system.lil imports this file).
+extern class ScriptSystemHost {
+  ScriptAppHost app;
+  void _addComponentToEnabled(JsValue component);
+  void _removeComponentFromEnabled(JsValue component);
+}
+
+// The script methods the component calls (upstream's SCRIPT_* names, kept for the `error` event and messages).
+export enum ScriptMethod: int { Initialize = 0, PostInitialize = 1, Update = 2, PostUpdate = 3, Swap = 4 }
+const string[] scriptMethodNames = ["initialize", "postInitialize", "update", "postUpdate", "swap"];
+
+ScriptMethod? scriptMethodFrom(string name) {
+  if (name == "initialize") return ScriptMethod.Initialize;
+  if (name == "postInitialize") return ScriptMethod.PostInitialize;
+  if (name == "update") return ScriptMethod.Update;
+  if (name == "postUpdate") return ScriptMethod.PostUpdate;
+  if (name == "swap") return ScriptMethod.Swap;
+  return null;
+}
+
+void invoke(ScriptHost script, ScriptMethod method, JsValue arg) {
+  JsValue target = script as JsValue;
+  match (method) {
+    ScriptMethod.Initialize => target.initialize(arg),
+    ScriptMethod.PostInitialize => target.postInitialize(arg),
+    ScriptMethod.Update => target.update(arg),
+    ScriptMethod.PostUpdate => target.postUpdate(arg),
+    ScriptMethod.Swap => target.swap(arg)
+  };
+}
+
+// What the component knows about one declared script: its instance once created, or, while its class is still
+// missing from the registry, the options it is to be created with (`ind` is the script count when it was declared).
+export class ScriptEntry {
+  ScriptHost? instance = null;
+  bool awaiting = false;
+  int ind = 0;
+  JsValue enabled = undefined;
+  JsValue attributes = undefined;
+  JsValue properties = undefined;
+  ScriptComponent component;
+  string name;
+
+  init(ScriptComponent component, string name) {
+    this.component = component;
+    this.name = name;
+  }
+}
+
+// Registry `swap:<name>` listener, scoped to the entry it hot-swaps.
+JsValue onScriptTypeSwap = (this ScriptEntry entry) => {
+  entry.component.swap(entry.name);
+};
+
+// `preInitialize` listener scoped to the script: attributes are initialized right before the first initialize call.
+JsValue onScriptPreInitialize = (this ScriptHost script) => {
+  (script.entity.script as ScriptComponent).initializeAttributes(script as JsValue);
+};
+
+JsValue onScriptComponentSetEnabled = (this ScriptComponent self, JsValue prop, JsValue oldValue, JsValue value) => {
+  self._beingEnabled = true;
+  checkState(self);
+  self._beingEnabled = false;
+};
+
+bool hasOwn(JsValue target, string key) {
+  return Object.prototype.hasOwnProperty.call(target, key) as bool;
+}
+
+JsValue copyOf(JsValue source) {
+  return Object.assign(object {}, source);
+}
+
+JsValue orNull(ScriptHost? script) {
+  return if (script != null) { script as JsValue } else { null };
+}
+
+// The name a script given by name or by class is indexed under.
+string scriptKey(JsValue nameOrType) {
+  if (typeof nameOrType === "string") return nameOrType as string;
+  if (nameOrType.truthy()) return string(nameOrType.__name);
+  return string(nameOrType);
+}
+
+ScriptEntityHost ownerOf(ScriptComponent component) {
+  return component.entity as ScriptEntityHost;
+}
+
+ScriptSystemHost systemOf(ScriptComponent component) {
+  return component.system as ScriptSystemHost;
+}
+
+ScriptRegistryHost registryOf(ScriptComponent component) {
+  return systemOf(component).app.scripts as ScriptRegistryHost;
+}
+
+// Calls a script method, and in upstream's debug builds turns an exception into a disabled script and `error` events.
+void callScript(ScriptComponent component, ScriptHost script, ScriptMethod method, JsValue arg) {
+  try {
+    invoke(script, method, arg);
+  } catch (JsValue ex) {
+    script.enabled = false;
+    string name = scriptMethodNames[method.ordinal];
+    if (!script.hasEvent("error")) {
+      console.warn(`unhandled exception while calling "${name}" for "${script.__scriptType.__name}" script: `, ex);
+      console.error(ex);
+    }
+    script.fire("error", ex, name);
+    emit(component, "error", script as JsValue, ex, name);
+  }
+}
+
+// Starts a loop over the scripts and returns whether one was already running.
+bool beginLooping(ScriptComponent component) {
+  bool looping = component._isLoopingThroughScripts;
+  component._isLoopingThroughScripts = true;
+  return looping;
+}
+
+// Ends a loop; once the outermost loop is over, the scripts destroyed meanwhile are taken out.
+void endLooping(ScriptComponent component, bool wasLoopingBefore) {
+  component._isLoopingThroughScripts = wasLoopingBefore;
+  if (!wasLoopingBefore) removeDestroyedScripts(component);
+}
+
+void removeDestroyedScripts(ScriptComponent component) {
+  ScriptHost[] destroyed = component._destroyedScripts;
+  int len = destroyed.length;
+  if (len == 0) return;
+  for (int i = 0; i < len; i++) removeScriptInstance(component, destroyed[i]);
+  (destroyed as JsValue).length = 0;
+  resetExecutionOrder(component, 0, component._scripts.length);
+}
+
+void resetExecutionOrder(ScriptComponent component, int startIndex, int scriptsLength) {
+  ScriptHost[] scripts = component._scripts;
+  for (int i = startIndex; i < scriptsLength; i++) scripts[i].__executionOrder = i;
+}
+
+// Puts a new instance into `_scripts` at `index` (-1 appends) and into the update lists it has methods for.
+void insertScriptInstance(ScriptComponent component, ScriptHost script, int index, int scriptsLength) {
+  JsValue item = script as JsValue;
+  if (index == -1) {
+    component._scripts.push(script);
+    script.__executionOrder = scriptsLength;
+    if (script.update.truthy()) component._updateList.append(item);
+    if (script.postUpdate.truthy()) component._postUpdateList.append(item);
+  } else {
+    (component._scripts as JsValue).splice(index, 0, script);
+    script.__executionOrder = index;
+    resetExecutionOrder(component, index + 1, scriptsLength + 1);
+    if (script.update.truthy()) component._updateList.insert(item);
+    if (script.postUpdate.truthy()) component._postUpdateList.insert(item);
+  }
+}
+
+int removeScriptInstance(ScriptComponent component, ScriptHost script) {
+  int idx = component._scripts.indexOf(script);
+  if (idx == -1) return idx;
+  component._scripts.splice(idx, 1);
+  JsValue item = script as JsValue;
+  if (script.update.truthy()) component._updateList.remove(item);
+  if (script.postUpdate.truthy()) component._postUpdateList.remove(item);
+  return idx;
+}
+
+void checkState(ScriptComponent component) {
+  bool state = component._enabled && ownerOf(component).enabled;
+  if (state == component._oldState) return;
+  component._oldState = state;
+
+  emit(component, if (state) { "enable" } else { "disable" });
+  emit(component, "state", state);
+
+  if (state) {
+    systemOf(component)._addComponentToEnabled(component as JsValue);
+  } else {
+    systemOf(component)._removeComponentFromEnabled(component as JsValue);
+  }
+
+  bool wasLooping = beginLooping(component);
+  ScriptHost[] scripts = component._scripts;
+  int len = scripts.length;
+  for (int i = 0; i < len; i++) {
+    ScriptHost script = scripts[i];
+    script.once("preInitialize", onScriptPreInitialize, script as JsValue);
+    script.enabled = script._enabled;
+  }
+  endLooping(component, wasLooping);
+}
+
+// Initializes and post-initializes a script created outside the preload, as upstream's `create` does.
+void startScript(ScriptComponent component, ScriptHost script) {
+  if (script.enabled && !script._initialized) {
+    script._initialized = true;
+    if (script.initialize.truthy()) callScript(component, script, ScriptMethod.Initialize, undefined);
+  }
+  if (script.enabled && !script._postInitialized) {
+    script._postInitialized = true;
+    if (script.postInitialize.truthy()) callScript(component, script, ScriptMethod.PostInitialize, undefined);
+  }
+}
+
+// The name a script class is created under (registering it as the class's own `__name`), or null when it has none.
+string? classScriptName(ScriptComponent component, JsValue scriptType) {
+  JsValue inferredScriptName = getScriptName(scriptType);
+  // a `scriptName` declared on THIS class; an inherited one would belong to a base class
+  bool ownScriptName = hasOwn(scriptType, "scriptName") && scriptType.scriptName.truthy();
+  if (!(scriptType.prototype instanceof upstreamScriptType()) && !ownScriptName) {
+    upstreamDebug().warnOnce(`The Script class "${inferredScriptName}" must have a static "scriptName" property: \`${inferredScriptName}.scriptName = "${toLowerCamelCase(inferredScriptName)}";\`. This will be an error in future versions of PlayCanvas.`);
+  }
+
+  // an own `__name`, so this class is never confused with a base class's name
+  if (!hasOwn(scriptType, "__name")) scriptType.__name = getScriptRegistryName(scriptType);
+  JsValue name = scriptType.__name;
+  if (!name.truthy()) {
+    upstreamDebug().error(`The script class could not be added to entity '${ownerOf(component).name}' because its name could not be resolved. Add a static "scriptName" property to the class.`);
+    return null;
+  }
+  return name as string;
+}
+
+JsValue createInstance(ScriptComponent component, JsValue scriptType, string scriptName, JsValue args, bool declared) {
+  ScriptHost script = new scriptType(object {
+    app: systemOf(component).app,
+    entity: component.entity,
+    enabled: if (hasOwn(args, "enabled")) { args.enabled } else { true },
+    attributes: args.attributes || object {}
+  }) as ScriptHost;
+
+  JsValue properties = args.properties;
+  if (properties.truthy() && typeof properties === "object") Object.assign(script, properties);
+
+  // the attribute data of an ESM script is kept on the component, a ScriptType keeps its own
+  if (!((script as JsValue) instanceof upstreamScriptType()) && args.attributes.truthy()) {
+    component._attributeDataMap.set(scriptName, copyOf(args.attributes));
+  }
+
+  int len = component._scripts.length;
+  int ind = -1;
+  JsValue requested = args.ind;
+  if (typeof requested === "number") {
+    float at = requested as float;
+    if (at != -1.0 && float(len) > at) ind = at.toInt();
+  }
+  insertScriptInstance(component, script, ind, len);
+
+  if (!declared) component._declarationOrder.push(scriptName);
+  ScriptEntry entry = new ScriptEntry(component, scriptName);
+  entry.instance = script;
+  component._scriptsIndex[scriptName] = entry;
+  (component as JsValue)[scriptName] = script;
+
+  bool preloading = args.preloading.truthy();
+  if (!preloading) component.initializeAttributes(script as JsValue);
+
+  emit(component, "create", scriptName, script as JsValue);
+  emit(component, `create:${scriptName}`, script as JsValue);
+
+  registryOf(component).on(`swap:${scriptName}`, onScriptTypeSwap, entry);
+
+  if (!preloading) startScript(component, script);
+  return script as JsValue;
+}
+
+// Records a script whose class is not in the registry yet; ScriptRegistry#add creates it once the class arrives.
+void declareAwaiting(ScriptComponent component, string scriptName, JsValue args, bool declared) {
+  if (!declared) component._declarationOrder.push(scriptName);
+  ScriptEntry entry = new ScriptEntry(component, scriptName);
+  entry.awaiting = true;
+  entry.ind = component._scripts.length;
+  entry.enabled = if (hasOwn(args, "enabled")) { args.enabled } else { true };
+  entry.attributes = args.attributes;
+  entry.properties = args.properties;
+  component._scriptsIndex[scriptName] = entry;
+}
+
+// The `type` of an attribute definition, as far as entity references in clones are concerned.
+enum AttributeKind: int { Entity = 0, Json = 1, Other = 2 }
+
+AttributeKind attributeKindOf(JsValue type) {
+  if (type === "entity") return AttributeKind.Entity;
+  if (type === "json") return AttributeKind.Json;
+  return AttributeKind.Other;
+}
+
+// Points an entity attribute of a clone (a guid, an entity, or an array of them) at the cloned entities.
+void resolveEntityAttribute(JsValue attribute, JsValue attributeName, JsValue oldValue, bool useGuid,
+    JsValue newAttributes, JsValue duplicatedIdsMap) {
+  JsValue Entity = upstreamEntity();
+  if (attribute.array.truthy()) {
+    int len = oldValue["length"] as int;
+    if (len == 0) return;
+
+    JsValue newGuidArray = oldValue.slice();
+    for (int i = 0; i < len; i++) {
+      JsValue item = newGuidArray[i];
+      JsValue guid = if (item instanceof Entity) { item.guid } else { item };
+      JsValue duplicate = duplicatedIdsMap[guid];
+      if (duplicate.truthy()) newGuidArray[i] = if (useGuid) { duplicate.guid } else { duplicate };
+    }
+    newAttributes[attributeName] = newGuidArray;
+  } else {
+    JsValue guid = oldValue;
+    if (oldValue instanceof Entity) {
+      guid = oldValue.guid;
+    } else if (typeof oldValue !== "string") {
+      return;
+    }
+    JsValue duplicate = duplicatedIdsMap[guid];
+    if (duplicate.truthy()) newAttributes[attributeName] = duplicate;
+  }
+}
+
+JsValue nullish(JsValue value, JsValue fallback) {
+  return if (value === null || value === undefined) { fallback } else { value };
+}
+
+export class ScriptComponent extends Component {
+  // Attribute data of the ESM scripts by name (a ScriptType keeps its own).
+  Map<string, JsValue> _attributeDataMap = new Map();
+  ScriptHost[] _scripts = [];
+  SortedLoopArray _updateList = new SortedLoopArray(object { sortBy: "__executionOrder" });
+  SortedLoopArray _postUpdateList = new SortedLoopArray(object { sortBy: "__executionOrder" });
+  Record<ScriptEntry> _scriptsIndex = record {};
+  // Every declared script name, created or awaiting, in declaration order (unaffected by `move`).
+  string[] _declarationOrder = [];
+  ScriptHost[] _destroyedScripts = [];
+  JsValue _scriptsData = null;
+  bool _oldState = true;
+  // Read by Script#enabled: post-initialization waits until every script of the component is initialized.
+  bool _beingEnabled = false;
+  bool _isLoopingThroughScripts = false;
+  // The order the system updates this component in, set by the system.
+  int _executionOrder = -1;
+
+  init(JsValue system, JsValue entity) {
+    super(system, entity);
+    this.on("set_enabled", onScriptComponentSetEnabled, this as JsValue);
+  }
+
+  override void onEnable() {
+    this._beingEnabled = true;
+    checkState(this);
+    if (!ownerOf(this)._beingEnabled) this.onPostStateChange();
+    this._beingEnabled = false;
+  }
+
+  override void onDisable() {
+    checkState(this);
+  }
+
+  override void onPostStateChange() {
+    bool wasLooping = beginLooping(this);
+    ScriptHost[] scripts = this._scripts;
+    int len = scripts.length;
+    for (int i = 0; i < len; i++) {
+      ScriptHost script = scripts[i];
+      if (script._initialized && !script._postInitialized && script.enabled) {
+        script._postInitialized = true;
+        if (script.postInitialize.truthy()) callScript(this, script, ScriptMethod.PostInitialize, undefined);
+      }
+    }
+    endLooping(this, wasLooping);
+  }
+
+  void onBeforeRemove() {
+    emit(this, "remove");
+
+    bool wasLooping = beginLooping(this);
+    // destroy all scripts
+    ScriptHost[] scripts = this._scripts;
+    for (int i = 0; i < scripts.length; i++) {
+      JsValue script = scripts[i] as JsValue;
+      if (!script.truthy()) continue;
+      this.destroy(script.__scriptType.__name);
+    }
+    endLooping(this, wasLooping);
+  }
+
+  void _onInitializeAttributes() {
+    ScriptHost[] scripts = this._scripts;
+    int len = scripts.length;
+    for (int i = 0; i < len; i++) this.initializeAttributes(scripts[i] as JsValue);
+  }
+
+  void initializeAttributes(JsValue script) {
+    // a ScriptType initializes its attributes from its runtime schema
+    if (script instanceof upstreamScriptType()) {
+      (script as ScriptHost).__initializeAttributes();
+      return;
+    }
+
+    // otherwise the data stored on the component is assigned against the registry's schema
+    JsValue name = script.__scriptType.__name;
+    JsValue? data = this._attributeDataMap.get(name as string);
+    if (data == null) return;
+
+    ScriptAppHost app = systemOf(this).app;
+    JsValue registry = app.scripts;
+    JsValue schema = if (registry === null || registry === undefined) { undefined } else { registry.getSchema(name) };
+    if (!schema.truthy()) {
+      upstreamDebug().warnOnce(`No schema exists for the script '${name}'. A schema must exist for data to be instantiated on the script.`);
+      return;
+    }
+    upstreamScriptAttributes().assignAttributesToScript(app, schema.attributes, data, script);
+  }
+
+  // Called by Script#enabled with upstream's SCRIPT_* method names.
+  void _scriptMethod(JsValue script, string method, JsValue arg = undefined) {
+    ScriptMethod? known = scriptMethodFrom(method);
+    if (known != null) callScript(this, script as ScriptHost, known, arg);
+  }
+
+  void _onInitialize() {
+    bool wasLooping = beginLooping(this);
+    ScriptHost[] scripts = this._scripts;
+    int len = scripts.length;
+    for (int i = 0; i < len; i++) {
+      ScriptHost script = scripts[i];
+      if (!script._initialized && script.enabled) {
+        script._initialized = true;
+        if (script.initialize.truthy()) callScript(this, script, ScriptMethod.Initialize, undefined);
+      }
+    }
+    endLooping(this, wasLooping);
+  }
+
+  void _onPostInitialize() {
+    this.onPostStateChange();
+  }
+
+  void _onUpdate(float dt) {
+    this._runList(this._updateList, ScriptMethod.Update, dt);
+  }
+
+  void _onPostUpdate(float dt) {
+    this._runList(this._postUpdateList, ScriptMethod.PostUpdate, dt);
+  }
+
+  void _runList(SortedLoopArray list, ScriptMethod method, float dt) {
+    if (list.length == 0) return;
+    bool wasLooping = beginLooping(this);
+    for (list.loopIndex = 0; list.loopIndex < list.length; list.loopIndex++) {
+      ScriptHost script = list.items[list.loopIndex] as ScriptHost;
+      if (script.enabled) callScript(this, script, method, dt);
+    }
+    endLooping(this, wasLooping);
+  }
+
+  // Where a script that was awaiting its class is created: right after the closest script declared before it that
+  // exists now, wherever that one has since been moved.
+  int _awaitingInsertIndex(string scriptName) {
+    ScriptHost? previous = null;
+    string[] names = this._declarationOrder;
+    for (int i = 0; i < names.length; i++) {
+      string name = names[i];
+      if (name == scriptName) break;
+      ScriptEntry? entry = this._scriptsIndex[name];
+      if (entry != null && entry.instance != null) previous = entry.instance;
+    }
+    return if (previous != null) { this._scripts.indexOf(previous) + 1 } else { 0 };
+  }
+
+  bool has(JsValue nameOrType) {
+    if (typeof nameOrType === "string") return this._scriptsIndex[nameOrType as string] != null;
+    if (!nameOrType.truthy()) return false;
+    ScriptEntry? entry = this._scriptsIndex[string(nameOrType.__name)];
+    JsValue script = if (entry != null) { orNull(entry.instance) } else { undefined };
+    return script instanceof nameOrType;
+  }
+
+  JsValue get(JsValue nameOrType) {
+    if (typeof nameOrType === "string") {
+      // an entry still awaiting its script class has no instance yet
+      ScriptEntry? found = this._scriptsIndex[nameOrType as string];
+      return if (found != null) { orNull(found.instance) } else { null };
+    }
+    if (!nameOrType.truthy()) return null;
+    ScriptEntry? entry = this._scriptsIndex[string(nameOrType.__name)];
+    JsValue script = if (entry != null) { orNull(entry.instance) } else { undefined };
+    return if (script instanceof nameOrType) { script } else { null };
+  }
+
+  JsValue create(JsValue nameOrType, JsValue args = undefined) {
+    if (args === undefined) args = object {};
+
+    JsValue scriptType = nameOrType;
+    string scriptName;
+    if (typeof nameOrType === "string") {
+      scriptName = nameOrType as string;
+      scriptType = registryOf(this).get(nameOrType);
+    } else if (nameOrType.truthy()) {
+      string? resolved = classScriptName(this, nameOrType);
+      if (resolved == null) return null;
+      scriptName = resolved;
+    } else {
+      scriptName = string(nameOrType);
+    }
+
+    ScriptEntry? existing = this._scriptsIndex[scriptName];
+    if (scriptType.truthy()) {
+      if (existing == null || existing.instance == null) {
+        return createInstance(this, scriptType, scriptName, args, existing != null);
+      }
+      upstreamDebug().warn(`script '${scriptName}' is already added to entity '${ownerOf(this).name}'`);
+    } else {
+      declareAwaiting(this, scriptName, args, existing != null);
+      upstreamDebug().warn(`script '${scriptName}' is not found, awaiting it to be added to registry`);
+    }
+    return null;
+  }
+
+  bool destroy(JsValue nameOrType) {
+    string scriptName = scriptKey(nameOrType);
+    ScriptEntry? entry = this._scriptsIndex[scriptName];
+    delete (this._scriptsIndex as JsValue)[scriptName];
+    if (entry == null) return false;
+
+    int declarationIndex = this._declarationOrder.indexOf(scriptName);
+    if (declarationIndex != -1) this._declarationOrder.splice(declarationIndex, 1);
+    this._attributeDataMap.delete(scriptName);
+
+    ScriptHost? script = entry.instance;
+    if (script != null && !script._destroyed) {
+      script.enabled = false;
+      script._destroyed = true;
+
+      // outside a loop over the scripts it can go now, otherwise once the loop is over
+      if (!this._isLoopingThroughScripts) {
+        int ind = removeScriptInstance(this, script);
+        if (ind >= 0) resetExecutionOrder(this, ind, this._scripts.length);
+      } else {
+        this._destroyedScripts.push(script);
+      }
+    }
+
+    // an awaiting entry never listened, and upstream's `off` without a callback drops every listener of the name
+    if (entry.awaiting) {
+      registryOf(this).off(`swap:${scriptName}`, undefined, undefined);
+    } else {
+      registryOf(this).off(`swap:${scriptName}`, onScriptTypeSwap, entry);
+    }
+
+    delete (this as JsValue)[scriptName];
+
+    JsValue removed = orNull(script);
+    emit(this, "destroy", scriptName, removed);
+    emit(this, `destroy:${scriptName}`, removed);
+    if (script != null) script.fire("destroy");
+    return true;
+  }
+
+  bool swap(JsValue nameOrType) {
+    string scriptName = scriptKey(nameOrType);
+    JsValue scriptType = if (typeof nameOrType === "string") { registryOf(this).get(nameOrType) } else { nameOrType };
+
+    ScriptEntry? entry = this._scriptsIndex[scriptName];
+    if (entry == null) return false;
+    ScriptHost? old = entry.instance;
+    if (old == null) return false;
+    int ind = this._scripts.indexOf(old);
+
+    ScriptHost script = new scriptType(object {
+      app: systemOf(this).app,
+      entity: this.entity,
+      enabled: old.enabled,
+      attributes: old.__attributes
+    }) as ScriptHost;
+
+    if (!script.swap.truthy()) return false;
+
+    this.initializeAttributes(script as JsValue);
+
+    this._scripts[ind] = script;
+    entry.instance = script;
+    (this as JsValue)[scriptName] = script;
+
+    // the new instance takes the old one's place in the update lists
+    script.__executionOrder = ind;
+    JsValue oldItem = old as JsValue;
+    JsValue item = script as JsValue;
+    if (old.update.truthy()) this._updateList.remove(oldItem);
+    if (old.postUpdate.truthy()) this._postUpdateList.remove(oldItem);
+    if (script.update.truthy()) this._updateList.insert(item);
+    if (script.postUpdate.truthy()) this._postUpdateList.insert(item);
+
+    callScript(this, script, ScriptMethod.Swap, oldItem);
+
+    emit(this, "swap", scriptName, item);
+    emit(this, `swap:${scriptName}`, item);
+    return true;
+  }
+
+  // Points the entity attributes of this clone's scripts that refer to entities of the cloned subtree at their
+  // clones. Attributes not yet initialized (`__attributesRaw` or the component's data) take the guid, initialized
+  // ones the entity.
+  void resolveDuplicatedEntityReferenceProperties(JsValue oldScriptComponent, JsValue duplicatedIdsMap) {
+    ScriptComponent source = oldScriptComponent as ScriptComponent;
+    ScriptRegistryHost registry = registryOf(this);
+    for (string scriptName in source._scriptsIndex) {
+      JsValue scriptType = registry.get(scriptName);
+      ScriptEntry? entry = source._scriptsIndex[scriptName];
+      if (scriptType.truthy() && entry != null) {
+        ScriptHost? sourceScript = entry.instance;
+        if (sourceScript != null) {
+          resolveScriptReferences(this, registry, scriptType, scriptName, sourceScript, duplicatedIdsMap);
+        }
+      }
+    }
+  }
+
+  bool move(JsValue nameOrType, int ind) {
+    int len = this._scripts.length;
+    if (ind >= len || ind < 0) return false;
+
+    JsValue scriptType = null;
+    string scriptName;
+    if (typeof nameOrType !== "string") {
+      scriptName = string(nameOrType.__name);
+      scriptType = nameOrType;
+    } else {
+      scriptName = nameOrType as string;
+    }
+
+    ScriptEntry? entry = this._scriptsIndex[scriptName];
+    if (entry == null) return false;
+    ScriptHost? script = entry.instance;
+    if (script == null) return false;
+
+    // a class must match the instance's
+    JsValue item = script as JsValue;
+    if (scriptType.truthy() && !(item instanceof scriptType)) return false;
+
+    int indOld = this._scripts.indexOf(script);
+    if (indOld == -1 || indOld == ind) return false;
+
+    // move the script, renumber, and re-sort the update lists
+    (this._scripts as JsValue).splice(ind, 0, this._scripts.splice(indOld, 1)[0]);
+    resetExecutionOrder(this, 0, len);
+    this._updateList.sort();
+    this._postUpdateList.sort();
+
+    emit(this, "move", scriptName, item, ind, indOld);
+    emit(this, `move:${scriptName}`, item, ind, indOld);
+    return true;
+  }
+}
+export constructor ScriptComponent;
+
+// The entity references of one cloned script.
+void resolveScriptReferences(ScriptComponent component, ScriptRegistryHost registry, JsValue scriptType,
+    string scriptName, ScriptHost sourceScript, JsValue duplicatedIdsMap) {
+  JsValue newScript = (component as JsValue)[scriptName];
+  JsValue newAttributesRaw = nullish(newScript.__attributesRaw, orUndefined(component._attributeDataMap.get(scriptName)));
+  JsValue newAttributes = newScript.__attributes;
+  if (!newAttributesRaw.truthy() && !newAttributes.truthy()) return;
+
+  bool useGuid = newAttributesRaw.truthy();
+  JsValue target = if (useGuid) { newAttributesRaw } else { newAttributes };
+
+  // upstream reads the source's attributes, or this component's data for an ESM script
+  JsValue oldAttributes = nullish(sourceScript.__attributes, orUndefined(component._attributeDataMap.get(scriptName)));
+  for (string attributeName in oldAttributes) {
+    JsValue oldValue = oldAttributes[attributeName];
+    if (!oldValue.truthy()) continue;
+
+    JsValue attribute = definitionOf(scriptType, registry, scriptName, attributeName);
+    if (!attribute.truthy()) continue;
+
+    AttributeKind kind = attributeKindOf(attribute.type);
+    if (kind == AttributeKind.Entity) {
+      resolveEntityAttribute(attribute, attributeName, oldValue, useGuid, target, duplicatedIdsMap);
+    } else if (kind == AttributeKind.Json && attribute.schema.isArray()) {
+      resolveJsonAttribute(attribute, oldValue, target[attributeName], useGuid, duplicatedIdsMap);
+    }
+  }
+}
+
+JsValue orUndefined(JsValue? value) {
+  return if (value != null) { value } else { undefined };
+}
+
+// An attribute definition from the ScriptType's attributes, or else from the registry's schema of an ESM script.
+JsValue definitionOf(JsValue scriptType, ScriptRegistryHost registry, string scriptName, string attributeName) {
+  JsValue attributes = scriptType.attributes;
+  JsValue fromType = if (attributes === null || attributes === undefined) { undefined } else { attributes.get(attributeName) };
+  if (fromType !== null && fromType !== undefined) return fromType;
+  JsValue schema = registry.getSchema(scriptName);
+  if (schema === null || schema === undefined) return undefined;
+  JsValue schemaAttributes = schema.attributes;
+  if (schemaAttributes === null || schemaAttributes === undefined) return undefined;
+  return schemaAttributes[attributeName];
+}
+
+// The entity fields of a json attribute (one object, or an array of them).
+void resolveJsonAttribute(JsValue attribute, JsValue oldValue, JsValue newValue, bool useGuid, JsValue duplicatedIdsMap) {
+  JsValue fields = attribute.schema;
+  for (int i = 0; i < (fields["length"] as int); i++) {
+    JsValue field = fields[i];
+    if (attributeKindOf(field.type) != AttributeKind.Entity) continue;
+
+    JsValue fieldName = field.name;
+    if (attribute.array.truthy()) {
+      for (int j = 0; j < (oldValue["length"] as int); j++) {
+        resolveEntityAttribute(field, fieldName, oldValue[j][fieldName], useGuid, newValue[j], duplicatedIdsMap);
+      }
+    } else {
+      resolveEntityAttribute(field, fieldName, oldValue[fieldName], useGuid, newValue, duplicatedIdsMap);
+    }
+  }
+}
+
+JsValue scriptCtor = ScriptComponent as JsValue;
+scriptCtor.EVENT_CREATE = "create";
+scriptCtor.EVENT_DESTROY = "destroy";
+scriptCtor.EVENT_ENABLE = "enable";
+scriptCtor.EVENT_DISABLE = "disable";
+scriptCtor.EVENT_REMOVE = "remove";
+scriptCtor.EVENT_STATE = "state";
+scriptCtor.EVENT_MOVE = "move";
+scriptCtor.EVENT_ERROR = "error";
+
+// Upstream's setter only handles scripts it already has, and it reads their index entry where it means the script
+// instance: an entry has no `once` nor `__attributes`, so setting the enabled state or a non-reserved attribute of
+// an existing script throws a TypeError. Names it does not have are only logged (with the missing `order`).
+void setScriptsData(ScriptComponent component, JsValue value) {
+  component._scriptsData = value;
+  for (string key in value) {
+    if (!(value.hasOwnProperty(key) as bool)) continue;
+
+    if (component._scriptsIndex[key] != null) {
+      JsValue data = value[key];
+      if (typeof data.enabled === "boolean") throw new TypeError("script.once is not a function");
+      JsValue attributes = data.attributes;
+      if (typeof attributes === "object") {
+        JsValue reserved = upstreamScriptAttributes().reservedNames;
+        for (string attr in attributes) {
+          if (reserved.has(attr).truthy()) continue;
+          throw new TypeError("Cannot read properties of undefined (reading 'hasOwnProperty')");
+        }
+      }
+    } else {
+      console.log((component as JsValue).order);
+    }
+  }
+}
+
+defAccessor(scriptCtor.prototype, "scripts",
+  (this ScriptComponent self) => self._scripts,
+  (this ScriptComponent self, JsValue value) => { setScriptsData(self, value); });
