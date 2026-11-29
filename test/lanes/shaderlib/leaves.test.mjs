@@ -25,6 +25,11 @@ const profile = effortArg > 0 ? ['--effort', process.argv[effortArg + 1]] : ['--
 export const REDIRECTED = [
     'src/core/debug.js',
     'src/core/tracing.js',
+    'src/core/math/color.js',
+    'src/core/math/vec2.js',
+    'src/core/math/vec3.js',
+    'src/core/math/mat4.js',
+    'src/core/shape/bounding-box.js',
     'src/scene/shader-lib/shader-chunks.js',
     'src/scene/shader-lib/get-program-library.js',
     'src/scene/shader-lib/programs/shader-generator.js',
@@ -56,7 +61,8 @@ export const REDIRECTED = [
     'src/scene/materials/standard-material-options-builder.js',
     'src/scene/materials/standard-material-parameters.js',
     'src/scene/materials/standard-material-textures.js',
-    'src/scene/materials/standard-material-validator.js'
+    'src/scene/materials/standard-material-validator.js',
+    'src/scene/materials/standard-material.js'
 ];
 
 // The entry's external imports are rebased to its directory, so the build sits at the same depth.

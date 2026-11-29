@@ -34,13 +34,20 @@ import { StandardMaterialOptionsBuilder } from "../../../src/shaderlib/standard-
 import { standardMaterialParameterTypes, standardMaterialCubemapParameters, standardMaterialTextureParameters, standardMaterialRemovedParameters } from "../../../src/shaderlib/standard-material-parameters";
 import { getTextureDescriptors, getTextureIdentifiers, getTextureSharing } from "../../../src/shaderlib/standard-material-textures";
 import { StandardMaterialValidator } from "../../../src/shaderlib/standard-material-validator";
+import { StandardMaterial } from "../../../src/shaderlib/standard-material";
 
 // Core modules the lane calls natively; redirected too, so upstream tests that stub them reach our calls.
 import { Debug, DebugHelper } from "../../../src/core/debug";
 import { Tracing } from "../../../src/core/tracing";
+// Core values StandardMaterial creates; redirected so upstream tests' `instanceof Color` sees one class.
+import { Color } from "../../../src/core/math/color";
+import { Vec2 } from "../../../src/core/math/vec2";
+import { Vec3 } from "../../../src/core/math/vec3";
+import { Mat4 } from "../../../src/core/math/mat4";
+import { BoundingBox } from "../../../src/core/shape/bounding-box";
 
 export {
-  ChunkUtils, ShaderPass, ShaderPassInfo, CameraShaderParams, ShaderChunks, getProgramLibrary,
+  Color, Vec2, Vec3, Mat4, BoundingBox, StandardMaterial, ChunkUtils, ShaderPass, ShaderPassInfo, CameraShaderParams, ShaderChunks, getProgramLibrary,
   setProgramLibrary, ShaderGenerator, LitOptionsUtils, LitShaderOptions, ProgramLibrary, ShaderUtils, createShader,
   createShaderFromCode, StandardMaterialOptions, LitMaterialOptions, MaterialProperty, convertBoolean,
   convertColorToLinear, convertFloat, MaterialUniformBufferLayout, getMaterialLayout, getMaterialLayoutKey,
@@ -79,3 +86,9 @@ export constructor StandardMaterialValidator;
 export constructor Debug;
 export constructor DebugHelper;
 export constructor Tracing;
+export constructor StandardMaterial;
+export constructor Color;
+export constructor Vec2;
+export constructor Vec3;
+export constructor Mat4;
+export constructor BoundingBox;
