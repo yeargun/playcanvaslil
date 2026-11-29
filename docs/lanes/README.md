@@ -67,6 +67,13 @@ Every upstream `constants.js` (except `platform/graphics/webgpu/constants.js`, l
 
 ## Unconverted dependencies
 
+- **Externs order (round 4):** keep `import extern` lines in your lane's `upstream.lil`. `scripts/lane-entry.mjs`
+  collects every lane's externs into `src/externs.lil`, which the entry imports first (compiler issue 18). Never
+  mix native imports into the same module ahead of externs yourself; the generated module handles the order.
+- **External closures:** an external's own imports load as upstream originals. `npm run external-closure` lists
+  the converted modules each external drags in a second copy of. Never import, as an external, an upstream file
+  whose closure reaches a converted module with identity (registries, caches, `instanceof` classes).
+
 - **Core is native:** `Vec2/3/4`, `Quat`, `Mat3/4`, `Color`, `Curve`, `CurveSet`, `math`, `FloatPacking`, `Kernel`,
   `EventHandler`, `EventHandle`, `Tags` live in `src/core/**`. Import and extend those directly
   (`import { EventHandler } from "../../core/event-handler.lil"`); never bridge the upstream copies of converted

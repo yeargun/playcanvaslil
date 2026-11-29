@@ -6,7 +6,7 @@
 //   node scripts/test-upstream.mjs --lane <lane>     redirect the integrator's converted files (PORT_STATUS.md) plus the
 //                                                    lane's converted/verified files (docs/lanes/<lane>.status.json) to
 //                                                    .tmp/lane-<lane>.mjs (`node scripts/build.mjs --lane <lane>`)
-//   --also a.js,b.js  redirect these upstream files too (work in progress).  Extra args filter test files by substring.
+//   --also a.js,b.js  redirect these upstream files too (work in progress). --except a.js,b.js keeps these upstream.  Extra args filter test files by substring.
 // Exit code 0 means the same pass/fail list as the upstream baseline. Runs hold the machine-wide test lock
 // (upstream test/fixtures.mjs listens on the fixed port 3210, so two runs at once collide).
 import { spawnSync } from 'node:child_process';
@@ -30,7 +30,10 @@ const build = resolve(root, buildIdx >= 0 ? argv[buildIdx + 1] : lane ? `.tmp/la
 // --also a.js,b.js: redirect these upstream files too (work in progress, not yet `converted` in the ledger).
 const alsoIdx = argv.indexOf('--also');
 const also = alsoIdx >= 0 ? argv[alsoIdx + 1].split(',').filter(Boolean) : [];
-const only = argv.filter((a, i) => !a.startsWith('--') && !['--build', '--also', '--lane'].includes(argv[i - 1]));
+// --except a.js,b.js: keep these upstream (bisecting which converted file breaks a test).
+const exceptIdx = argv.indexOf('--except');
+const except = exceptIdx >= 0 ? argv[exceptIdx + 1].split(',').filter(Boolean) : [];
+const only = argv.filter((a, i) => !a.startsWith('--') && !['--build', '--also', '--lane', '--except'].includes(argv[i - 1]));
 const out = join(root, 'test-output');
 mkdirSync(out, { recursive: true });
 
@@ -51,6 +54,7 @@ for (const line of readFileSync(join(root, 'PORT_STATUS.md'), 'utf8').split('\n'
 }
 if (lane) for (const [f, v] of laneStatus(root, lane)) if (v.status !== 'todo' && !converted.includes(f)) converted.push(f);
 for (const f of also) if (!converted.includes(f)) converted.push(f);
+for (const f of except) if (converted.includes(f)) converted.splice(converted.indexOf(f), 1);
 // A lane may mark a file converted before its barrel publishes it (the lane build still uses a lane-local entry).
 // Such a file is not in the package yet: it stays upstream here and is listed, instead of failing the whole run.
 const notInPackage = [];

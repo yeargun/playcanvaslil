@@ -573,4 +573,7 @@ Nothing is wired yet. Planned, so other lanes can design against it:
 
 ## Integrator notes
 
-(none yet)
+- **29 Nov, round 4: merged `8fdef5b`** (17 XR classes). `src/constants/xr.lil`'s enum is now `XrHandedness`
+  (`xrHandednessAbi`/`xrHandednessFrom`), so the class `XrHand` can be exported (your request 6). Internal names
+  (`GSplatBudgetBalancer`, `XrMesh`) now reach the test build (`src/playcanvaslil-internal.lil`, request 7); the
+  published package still drops them. Lane builds are `.tmp/lane-next.mjs`.

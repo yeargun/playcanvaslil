@@ -1,30 +1,11 @@
-// Upstream anim classes the anim component layer uses (framework/anim, the framework lane's files). Resolved once
-// through the lane bridge, so `instanceof` sees the same class the caller constructed; replace with native imports
-// when that lane publishes them.
-import { loadUpstream } from "../upstream.lil";
+// Anim classes the anim component layer uses (framework/anim, the framework lane's files). They are native on main
+// (round 4 integration): each getter returns the native class, so `instanceof` sees the class the caller built.
+import { AnimBinder } from "../../framework/anim/binder/anim-binder.lil";
+import { AnimTransition } from "../../framework/anim/controller/anim-transition.lil";
+import { AnimTarget } from "../../framework/anim/evaluator/anim-target.lil";
+import { AnimTrack } from "../../framework/anim/evaluator/anim-track.lil";
 
-JsValue _AnimTrack = null;
-export JsValue upstreamAnimTrack() {
-  if (_AnimTrack === null) _AnimTrack = loadUpstream("./framework/anim/evaluator/anim-track.js", "AnimTrack");
-  return _AnimTrack;
-}
-
-JsValue _AnimTransition = null;
-export JsValue upstreamAnimTransition() {
-  if (_AnimTransition === null) {
-    _AnimTransition = loadUpstream("./framework/anim/controller/anim-transition.js", "AnimTransition");
-  }
-  return _AnimTransition;
-}
-
-JsValue _AnimBinder = null;
-export JsValue upstreamAnimBinder() {
-  if (_AnimBinder === null) _AnimBinder = loadUpstream("./framework/anim/binder/anim-binder.js", "AnimBinder");
-  return _AnimBinder;
-}
-
-JsValue _AnimTarget = null;
-export JsValue upstreamAnimTarget() {
-  if (_AnimTarget === null) _AnimTarget = loadUpstream("./framework/anim/evaluator/anim-target.js", "AnimTarget");
-  return _AnimTarget;
-}
+export JsValue upstreamAnimTrack() { return AnimTrack as JsValue; }
+export JsValue upstreamAnimTransition() { return AnimTransition as JsValue; }
+export JsValue upstreamAnimBinder() { return AnimBinder as JsValue; }
+export JsValue upstreamAnimTarget() { return AnimTarget as JsValue; }
