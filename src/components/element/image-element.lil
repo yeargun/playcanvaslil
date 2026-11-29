@@ -1,0 +1,1476 @@
+// ImageElement (upstream framework/components/element/image-element.js): the image an element component of type
+// `image` draws, a textured quad or a 9-sliced / tiled sprite frame.
+//
+// The quad is the element's own vertex buffer (position, normal, uv as float32, a 4 vertex tristrip). Its float
+// view is kept with the element, so resizing writes the 32 floats in place; the values and their operation order
+// are upstream's, so the buffer bytes are identical. A 9-sliced sprite renders the sprite's own mesh and gets the
+// inner offset, atlas rect and outer scale as float uniforms, one Float32Array each, allocated once.
+//
+// State is typed: asset ids `float?` (an Asset converts to its id once, at the setter), texture and sprite the
+// native classes, the frame an int, the 9-slice outer scale two floats. Materials are held through the element
+// system's material view, since users assign any material. Mesh instances and models come from the scene lane's
+// upstream classes through typed views. Event listeners are module functions with the image element as scope, so
+// `off` finds what `on` registered. `_updateMesh` is always called through the prototype: tests spy on it.
+//
+// Upstream code and tests read `_renderable` (`model`, `meshInstance`, `unmaskMeshInstance`), `_maskRef`,
+// `_meshDirty`, `_targetAspectRatio`, `mesh` and call `_updateMesh`, `_setStencil`, `refreshMesh`; those keep their
+// names.
+
+import { defAccessor } from "../../host.lil";
+import { emit, EventHandle } from "../../core/event-handler.lil";
+import { debugTrace, debugWarn, debugWarnOnce } from "../../core/debug.lil";
+import { clamp } from "../../core/math/math.lil";
+import { Color } from "../../core/math/color.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+import { TRACEID_ELEMENT } from "../../constants/core.lil";
+import {
+  FUNC_EQUAL, PRIMITIVE_TRISTRIP, SEMANTIC_NORMAL, SEMANTIC_POSITION, SEMANTIC_TEXCOORD0, STENCILOP_DECREMENT,
+  TYPE_FLOAT32
+} from "../../constants/graphics.lil";
+import { LAYER_HUD, LAYER_WORLD, SpriteRenderMode } from "../../constants/scene.lil";
+import { FitMode } from "../../constants/components/element.lil";
+import { DeviceCache } from "../../graphics/device-cache.lil";
+import { StencilParameters } from "../../graphics/stencil-parameters.lil";
+import { Texture } from "../../graphics/texture.lil";
+import { VertexBuffer } from "../../graphics/vertex-buffer.lil";
+import { VertexFormat } from "../../graphics/vertex-format.lil";
+import { GraphNode, nodeEnabled } from "../../scene/graph-node.lil";
+import { Mesh, MeshPrimitive } from "../../scene/mesh.lil";
+import { Sprite } from "../../scene/sprite.lil";
+import { TextureAtlas } from "../../scene/texture-atlas.lil";
+import { upstreamAsset } from "../upstream.lil";
+import {
+  CameraHost, ElementComponentBase, ElementSystemBase, ModelHost, StandardMaterialHost, elementOf, imageMaterialSlot,
+  maskRef, screenOn
+} from "./element-base.lil";
+import { upstreamMeshInstance, upstreamModel } from "../render/upstream-render.lil";
+
+// --- views of upstream scene and framework objects ---
+
+extern class ParameterHost { JsValue data; }
+
+extern class MeshInstanceHost {
+  string name;
+  Mesh? mesh;
+  StandardMaterialHost? material;
+  bool visible;
+  bool castShadows;
+  bool receiveShadows;
+  bool pick;
+  bool cull;
+  bool screenSpace;
+  int layer;
+  float drawOrder;
+  JsValue isVisibleFunc;
+  int _aabbVer;
+  JsValue _updateAabbFunc;
+  StencilParameters? stencilFront;
+  StencilParameters? stencilBack;
+  BoundingBox aabb;
+  Map<string, ParameterHost> parameters;
+  void setParameter(string name, JsValue data);
+  void deleteParameter(string name);
+  void destroy();
+}
+
+extern class AssetHost {
+  float id;
+  JsValue resource;
+  JsValue data;
+  void on(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+}
+
+extern class AssetRegistryHost {
+  AssetHost? get(float id);
+  void load(AssetHost asset);
+  void on(string name, JsValue callback, JsValue scope);
+  void once(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+}
+
+extern class AppAssetsHost { AssetRegistryHost assets; }
+
+// One frame of a texture atlas, as the atlas stores it.
+extern class AtlasFrameHost {
+  Vec4 rect;
+  Vec4 border;
+}
+
+const string PARAM_EMISSIVE_MAP = "texture_emissiveMap";
+const string PARAM_OPACITY_MAP = "texture_opacityMap";
+const string PARAM_COLOR = "mesh_color";
+const string PARAM_EMISSIVE = "material_emissive";
+const string PARAM_OPACITY = "material_opacity";
+const string PARAM_INNER_OFFSET = "innerOffset";
+const string PARAM_ATLAS_RECT = "atlasRect";
+const string PARAM_OUTER_SCALE = "outerScale";
+const string DEFINE_MESH_COLOR = "MESH_COLOR";
+
+// floats per vertex of the quad: position 3, normal 3, uv 2
+const int QUAD_STRIDE = 8;
+
+Color tempColor = new Color();
+Vec3 aabbMin = new Vec3();
+Vec3 aabbMax = new Vec3();
+// the quad's vertex format, shared by every vertex buffer of a device
+DeviceCache vertexFormatCache = new DeviceCache();
+
+// --- helpers ---
+
+bool isAssetId(float? id) {
+  if (id != null) return id != 0.0 && id == id;
+  return false;
+}
+
+// The asset id an `*Asset` setter stores: an Asset's id, or the number given.
+float? assetIdOf(JsValue value) {
+  if (value instanceof upstreamAsset()) return (value as AssetHost).id;
+  if (typeof value === "number") return value as float;
+  return null;
+}
+
+bool isNineSliced(Sprite? sprite) {
+  if (sprite == null) return false;
+  return sprite._renderMode == SpriteRenderMode.Sliced || sprite._renderMode == SpriteRenderMode.Tiled;
+}
+
+// math.clamp(frame, 0, frameCount - 1) on frame indices
+int clampFrame(int frame, Sprite sprite) {
+  int last = (sprite._frameKeys["length"] as int) - 1;
+  if (frame >= last) return last;
+  if (frame <= 0) return 0;
+  return frame;
+}
+
+// The atlas frame a sprite frame index shows (undefined when there is none).
+JsValue atlasFrame(TextureAtlas atlas, Sprite sprite, int frame) {
+  return atlas._frames[sprite._frameKeys[frame]];
+}
+
+// The texture of a sprite's atlas, when the sprite has an atlas with a texture.
+JsValue atlasTexture(Sprite? sprite) {
+  if (sprite == null) return null;
+  TextureAtlas? atlas = sprite._atlas;
+  if (atlas == null) return null;
+  return atlas._texture;
+}
+
+// Calls `_updateMesh` through the prototype (tests spy on it).
+export void updateImageMesh(ImageElement image, Mesh? mesh) {
+  (image as JsValue)._updateMesh(mesh);
+}
+
+// The last descendant of `node` with an element, following the last element child at each level.
+GraphNode? lastElementChild(GraphNode node) {
+  GraphNode[] children = node._children;
+  if (children.length == 0) return null;
+  GraphNode? last = null;
+  for (int i = 0; i < children.length; i++) {
+    if (elementOf(children[i]) != null) last = children[i];
+  }
+  if (last == null) return null;
+  GraphNode? child = lastElementChild(last);
+  if (child != null) return child;
+  return last;
+}
+
+// The quad as upstream creates it, before _updateMesh positions it.
+void writeDefaultQuad(Float32Array d, float w, float h, Vec4 r) {
+  d[0] = w;
+  d[6] = r.x + r.z;
+  d[7] = 1.0 - r.y;
+  d[8] = w;
+  d[9] = h;
+  d[14] = r.x + r.z;
+  d[15] = 1.0 - (r.y + r.w);
+  d[22] = r.x;
+  d[23] = 1.0 - r.y;
+  d[25] = h;
+  d[30] = r.x;
+  d[31] = 1.0 - (r.y + r.w);
+  for (int i = 0; i < 4; i++) {
+    d[i * QUAD_STRIDE + 5] = 1.0;
+  }
+}
+
+JsValue createQuadFormat(JsValue device) {
+  return new VertexFormat(device, [
+    object { semantic: SEMANTIC_POSITION, components: 3, type: TYPE_FLOAT32 },
+    object { semantic: SEMANTIC_NORMAL, components: 3, type: TYPE_FLOAT32 },
+    object { semantic: SEMANTIC_TEXCOORD0, components: 2, type: TYPE_FLOAT32 }
+  ]) as JsValue;
+}
+
+// --- ImageRenderable: the model, node and mesh instances an image element renders with ---
+
+export class ImageRenderable {
+  GraphNode _entity;
+  ElementComponentBase _element;
+  ModelHost? model;
+  GraphNode? node;
+  Mesh? mesh = null;
+  MeshInstanceHost? meshInstance = null;
+  MeshInstanceHost? unmaskMeshInstance = null;
+  // the culling test of a screen space element, created on first use
+  JsValue _isVisibleFunc = null;
+
+  init(ElementComponentBase element) {
+    this._entity = element.node();
+    this._element = element;
+    JsValue Model = upstreamModel();
+    ModelHost model = new Model() as ModelHost;
+    GraphNode node = new GraphNode();
+    model.graph = node;
+    this.model = model;
+    this.node = node;
+  }
+
+  // Creates the mesh instance and adds the model's graph to the entity. Until then every method is a no-op, as
+  // after destroy().
+  void attach(Mesh mesh, StandardMaterialHost? material) {
+    ModelHost model = this.model as JsValue as ModelHost;
+    GraphNode node = this.node as JsValue as GraphNode;
+    JsValue MeshInstance = upstreamMeshInstance();
+    this.mesh = mesh;
+    MeshInstanceHost mi = new MeshInstance(mesh, material, node) as MeshInstanceHost;
+    mi.name = `ImageElement: ${this._entity.name}`;
+    mi.castShadows = false;
+    mi.receiveShadows = false;
+    this.meshInstance = mi;
+
+    model.meshInstances.push(mi);
+
+    this._entity.addChild(node);
+    model._entity = this._entity;
+  }
+
+  void destroy() {
+    this.setMaterial(null); // clear material references
+    ModelHost? model = this.model;
+    if (model != null) {
+      this._element.removeModelFromLayers(model);
+      model.destroy();
+      this.model = null;
+    }
+
+    // the node was added as a child of the entity, so detach it - otherwise it lingers in
+    // entity.children for the lifetime of the entity
+    GraphNode? node = this.node;
+    if (node != null) {
+      node.remove();
+      this.node = null;
+    }
+    this.mesh = null;
+    MeshInstanceHost? mi = this.meshInstance;
+    if (mi != null) mi.destroy();
+    this.meshInstance = null;
+    MeshInstanceHost? unmask = this.unmaskMeshInstance;
+    if (unmask != null) unmask.destroy();
+    this.unmaskMeshInstance = null;
+  }
+
+  void setMesh(Mesh? mesh) {
+    MeshInstanceHost? mi = this.meshInstance;
+    if (mi == null) return;
+
+    this.mesh = mesh;
+    mi.mesh = mesh;
+    mi.visible = mesh != null;
+
+    MeshInstanceHost? unmask = this.unmaskMeshInstance;
+    if (unmask != null) unmask.mesh = mesh;
+    this.forceUpdateAabb();
+  }
+
+  void setMask(bool mask) {
+    MeshInstanceHost? mi = this.meshInstance;
+    ModelHost? model = this.model;
+    if (mi == null || model == null) return;
+
+    // remove model to remove mesh instance from layers
+    bool enabled = nodeEnabled(this._entity) && this._element._enabled;
+    if (enabled) this._element.removeModelFromLayers(model);
+
+    if (mask) {
+      JsValue MeshInstance = upstreamMeshInstance();
+      MeshInstanceHost unmask = new MeshInstance(this.mesh, mi.material, this.node) as MeshInstanceHost;
+      unmask.name = `Unmask: ${this._entity.name}`;
+      unmask.castShadows = false;
+      unmask.receiveShadows = false;
+      unmask.pick = false;
+      this.unmaskMeshInstance = unmask;
+
+      model.meshInstances.push(unmask);
+
+      // copy parameters
+      for (string name, ParameterHost parameter of mi.parameters) {
+        unmask.setParameter(name, parameter.data);
+      }
+    } else {
+      // remove unmask mesh instance from model
+      int idx = model.meshInstances.indexOf(this.unmaskMeshInstance) as int;
+      if (idx >= 0) model.meshInstances.splice(idx, 1);
+    }
+
+    // re-add to update to current mesh instances
+    if (nodeEnabled(this._entity) && this._element._enabled) this._element.addModelToLayers(model);
+
+    if (!mask) {
+      MeshInstanceHost? unmask = this.unmaskMeshInstance;
+      if (unmask != null) unmask.destroy();
+      this.unmaskMeshInstance = null;
+    }
+  }
+
+  void setMaterial(StandardMaterialHost? material) {
+    MeshInstanceHost? mi = this.meshInstance;
+    if (mi == null) return;
+    mi.material = material;
+    MeshInstanceHost? unmask = this.unmaskMeshInstance;
+    if (unmask != null) unmask.material = material;
+  }
+
+  void setParameter(string name, JsValue value) {
+    MeshInstanceHost? mi = this.meshInstance;
+    if (mi == null) return;
+    mi.setParameter(name, value);
+    MeshInstanceHost? unmask = this.unmaskMeshInstance;
+    if (unmask != null) unmask.setParameter(name, value);
+  }
+
+  void deleteParameter(string name) {
+    MeshInstanceHost? mi = this.meshInstance;
+    if (mi == null) return;
+    mi.deleteParameter(name);
+    MeshInstanceHost? unmask = this.unmaskMeshInstance;
+    if (unmask != null) unmask.deleteParameter(name);
+  }
+
+  // The unmask mesh instance renders into the stencil buffer with the ref of the previous mask, which "clears" the
+  // mask value. Its drawOrder is mid-way between the last child of the masked hierarchy and the next child drawn;
+  // the offset shrinks a little each time, so masks ending on the same last child unmask in the right order.
+  void setUnmaskDrawOrder() {
+    MeshInstanceHost? mi = this.meshInstance;
+    MeshInstanceHost? unmask = this.unmaskMeshInstance;
+    if (mi == null || unmask == null) return;
+
+    ElementComponentBase? lastElement = elementOf(lastElementChild(this._entity));
+    if (lastElement != null) {
+      unmask.drawOrder = lastElement._drawOrder + lastElement.getMaskOffset();
+    } else {
+      unmask.drawOrder = mi.drawOrder + this._element.getMaskOffset();
+    }
+    debugTrace(TRACEID_ELEMENT, "setDrawOrder: ", unmask.name, unmask.drawOrder);
+  }
+
+  void setDrawOrder(float drawOrder) {
+    MeshInstanceHost? mi = this.meshInstance;
+    if (mi == null) return;
+    debugTrace(TRACEID_ELEMENT, "setDrawOrder: ", mi.name, drawOrder);
+    mi.drawOrder = drawOrder;
+  }
+
+  void setCull(bool cull) {
+    MeshInstanceHost? mi = this.meshInstance;
+    if (mi == null) return;
+
+    JsValue visibleFn = null;
+    if (cull && this._element._isScreenSpace()) visibleFn = this.isVisibleFunc();
+
+    mi.cull = cull;
+    mi.isVisibleFunc = visibleFn;
+    MeshInstanceHost? unmask = this.unmaskMeshInstance;
+    if (unmask != null) {
+      unmask.cull = cull;
+      unmask.isVisibleFunc = visibleFn;
+    }
+  }
+
+  JsValue isVisibleFunc() {
+    if (this._isVisibleFunc === null) {
+      ElementComponentBase element = this._element;
+      this._isVisibleFunc = (JsValue camera) => element.isVisibleForCamera(camera as CameraHost);
+    }
+    return this._isVisibleFunc;
+  }
+
+  void setScreenSpace(bool screenSpace) {
+    MeshInstanceHost? mi = this.meshInstance;
+    if (mi == null) return;
+    mi.screenSpace = screenSpace;
+    MeshInstanceHost? unmask = this.unmaskMeshInstance;
+    if (unmask != null) unmask.screenSpace = screenSpace;
+  }
+
+  void setLayer(int layer) {
+    MeshInstanceHost? mi = this.meshInstance;
+    if (mi == null) return;
+    mi.layer = layer;
+    MeshInstanceHost? unmask = this.unmaskMeshInstance;
+    if (unmask != null) unmask.layer = layer;
+  }
+
+  void forceUpdateAabb() {
+    MeshInstanceHost? mi = this.meshInstance;
+    if (mi == null) return;
+    mi._aabbVer = -1;
+    MeshInstanceHost? unmask = this.unmaskMeshInstance;
+    if (unmask != null) unmask._aabbVer = -1;
+  }
+
+  void setAabbFunc(JsValue fn) {
+    MeshInstanceHost? mi = this.meshInstance;
+    if (mi == null) return;
+    mi._updateAabbFunc = fn;
+    MeshInstanceHost? unmask = this.unmaskMeshInstance;
+    if (unmask != null) unmask._updateAabbFunc = fn;
+  }
+}
+export constructor ImageRenderable;
+
+// --- listeners (scope: the image element) ---
+
+JsValue onParentResizeOrPivotChange = (this ImageElement self) => {
+  Mesh? mesh = self._renderable.mesh;
+  if (mesh != null) updateImageMesh(self, mesh);
+};
+JsValue onScreenSpaceChange = (this ImageElement self, bool value) => { self._updateMaterial(value); };
+JsValue onScreenChange = (this ImageElement self, GraphNode? screen) => { self._onScreenChange(screen); };
+JsValue onDrawOrderChange = (this ImageElement self, float order) => { self._onDrawOrderChange(order); };
+JsValue onResolutionChange = (this ImageElement self) => {};
+JsValue onSyncDrawOrder = (this ImageElement self) => { self._renderable.setUnmaskDrawOrder(); };
+
+JsValue onMaterialAdded = (this ImageElement self, AssetHost asset) => {
+  self.assets().off(`add:${asset.id}`, onMaterialAdded, self as JsValue);
+  if (self._materialAsset == asset.id) self._bindMaterialAsset(asset);
+};
+JsValue onMaterialLoad = (this ImageElement self, AssetHost asset) => {
+  self.setMaterial(asset.resource as StandardMaterialHost?);
+};
+JsValue onMaterialChange = (this ImageElement self) => {};
+JsValue onMaterialRemove = (this ImageElement self) => {};
+
+JsValue onTextureAdded = (this ImageElement self, AssetHost asset) => {
+  self.assets().off(`add:${asset.id}`, onTextureAdded, self as JsValue);
+  if (self._textureAsset == asset.id) self._bindTextureAsset(asset);
+};
+JsValue onTextureLoad = (this ImageElement self, AssetHost asset) => {
+  self.setTexture(asset.resource as Texture?);
+};
+JsValue onTextureChange = (this ImageElement self) => {};
+JsValue onTextureRemove = (this ImageElement self) => {};
+
+JsValue onSpriteAssetAdded = (this ImageElement self, AssetHost asset) => {
+  self.assets().off(`add:${asset.id}`, onSpriteAssetAdded, self as JsValue);
+  if (self._spriteAsset == asset.id) self._bindSpriteAsset(asset);
+};
+JsValue onSpriteAssetLoad = (this ImageElement self, AssetHost? asset) => { self._onSpriteAssetLoad(asset); };
+JsValue onSpriteAssetRemove = (this ImageElement self) => {};
+// When the atlas is loaded try to reset the sprite asset
+JsValue onTextureAtlasLoad = (this ImageElement self) => {
+  float? id = self._spriteAsset;
+  if (id != null) {
+    self._onSpriteAssetLoad(self.assets().get(id));
+  } else {
+    self._onSpriteAssetLoad(null);
+  }
+};
+
+JsValue onSpriteMeshesChange = (this ImageElement self) => {
+  // clamp frame
+  Sprite? sprite = self._sprite;
+  if (sprite != null) self._spriteFrame = clampFrame(self._spriteFrame, sprite);
+  // force update
+  self._updateSprite();
+};
+// Force an update when the sprite is 9-sliced; otherwise its meshes change with the ppu, handled by
+// onSpriteMeshesChange.
+JsValue onSpritePpuChange = (this ImageElement self) => {
+  Sprite sprite = self._sprite as JsValue as Sprite;
+  if (sprite._renderMode != SpriteRenderMode.Simple && self._pixelsPerUnit == null) self._updateSprite();
+};
+JsValue onAtlasTextureChange = (this ImageElement self) => { self.setAtlasTextureParameters(); };
+
+export class ImageElement {
+  ElementComponentBase _element;
+  GraphNode _entity;
+  ElementSystemBase _system;
+
+  float? _textureAsset = null;
+  Texture? _texture = null;
+  float? _materialAsset = null;
+  StandardMaterialHost? _material = null;
+  float? _spriteAsset = null;
+  Sprite? _sprite = null;
+  int _spriteFrame = 0;
+  float? _pixelsPerUnit = null;
+  // will be set when assigning textures
+  float _targetAspectRatio = -1.0;
+
+  // x, y, w, h
+  Vec4 _rect = new Vec4(0.0, 0.0, 1.0, 1.0);
+
+  // this image element is a mask
+  bool _mask = false;
+  // id used in stencil buffer to mask
+  int _maskRef = 0;
+  bool _meshDirty = false;
+
+  // 9-slicing
+  float _outerScaleX = 0.0;
+  float _outerScaleY = 0.0;
+  Float32Array _outerScaleUniform = new Float32Array(2);
+  Float32Array _innerOffsetUniform = new Float32Array(4);
+  Float32Array _atlasRectUniform = new Float32Array(4);
+
+  Mesh? _defaultMesh = null;
+  // the float view of the last vertex buffer storage _updateMesh wrote
+  JsValue _vertexStorage = null;
+  Float32Array _vertexData = new Float32Array(0);
+  ImageRenderable _renderable;
+
+  Color _color = new Color(1.0, 1.0, 1.0, 1.0);
+  Float32Array _colorUniform;
+  // custom materials can still consume the legacy vec3 emissive uniform
+  Float32Array _emissiveUniform;
+  JsValue _updateAabbFunc = null;
+  EventHandle? _evtSetMeshes = null;
+
+  init(ElementComponentBase element) {
+    Float32Array colorUniform = new Float32Array(4);
+    this._colorUniform = colorUniform;
+    this._emissiveUniform = colorUniform.subarray(0, 3);
+    this._element = element;
+    this._entity = element.node();
+    this._system = element.elementSystem();
+    this._renderable = new ImageRenderable(element);
+    for (int i = 0; i < 4; i++) {
+      this._colorUniform[i] = 1.0;
+    }
+
+    Mesh mesh = this._createMesh();
+    this._defaultMesh = mesh;
+    this._renderable.attach(mesh, this._material);
+
+    // set default colors
+    this._updateRenderableEmissive();
+    this._updateRenderableOpacity();
+
+    this._updateAabbFunc = (BoundingBox aabb) => this._updateAabb(aabb);
+
+    // initialize based on screen
+    this._onScreenChange(element.screen);
+
+    // listen for events
+    JsValue scope = this as JsValue;
+    element.on("resize", onParentResizeOrPivotChange, scope);
+    element.on("set:pivot", onParentResizeOrPivotChange, scope);
+    element.on("screen:set:screenspace", onScreenSpaceChange, scope);
+    element.on("set:screen", onScreenChange, scope);
+    element.on("set:draworder", onDrawOrderChange, scope);
+    element.on("screen:set:resolution", onResolutionChange, scope);
+
+    // if not being initialized (the type changed after the component was enabled), add the model to the layers
+    if (!element._beingInitialized && element._enabled && nodeEnabled(this._entity)) {
+      this.onEnable();
+    }
+  }
+
+  void destroy() {
+    // reset all assets to unbind all asset events
+    this.setTextureAsset(null);
+    this.setSpriteAsset(null);
+    this.setMaterialAsset(null);
+
+    this._renderable.setMesh(this._defaultMesh);
+    this._renderable.destroy();
+    this._defaultMesh = null;
+
+    ElementComponentBase element = this._element;
+    JsValue scope = this as JsValue;
+    element.off("resize", onParentResizeOrPivotChange, scope);
+    element.off("set:pivot", onParentResizeOrPivotChange, scope);
+    element.off("screen:set:screenspace", onScreenSpaceChange, scope);
+    element.off("set:screen", onScreenChange, scope);
+    element.off("set:draworder", onDrawOrderChange, scope);
+    element.off("screen:set:resolution", onResolutionChange, scope);
+  }
+
+  AssetRegistryHost assets() {
+    return (this._system.app as AppAssetsHost).assets;
+  }
+
+  void _onScreenChange(GraphNode? screen) {
+    if (screen != null) {
+      this._updateMaterial(screenOn(screen)._screenSpace);
+    } else {
+      this._updateMaterial(false);
+    }
+  }
+
+  void _onDrawOrderChange(float order) {
+    this._renderable.setDrawOrder(order);
+
+    GraphNode? screen = this._element.screen;
+    if (this._mask && screen != null) {
+      screenOn(screen).once("syncdraworder", onSyncDrawOrder, this as JsValue);
+    }
+  }
+
+  // Whether the material is a user material, not one of the system's defaults.
+  bool _hasUserMaterial() {
+    if (isAssetId(this._materialAsset)) return true;
+    StandardMaterialHost? material = this._material;
+    return material != null && this._system.defaultImageMaterials.indexOf(material) == -1;
+  }
+
+  void _updateMaterial(bool screenSpace) {
+    Sprite? sprite = this._sprite;
+    bool nineSliced = sprite != null && sprite._renderMode == SpriteRenderMode.Sliced;
+    bool nineTiled = sprite != null && sprite._renderMode == SpriteRenderMode.Tiled;
+
+    if (!this._hasUserMaterial()) {
+      this._material = this._system.getImageElementMaterial(screenSpace, this._mask, nineSliced, nineTiled);
+    }
+
+    ImageRenderable renderable = this._renderable;
+    ElementComponentBase element = this._element;
+    // culling is always true for non-screenspace (frustum is used); for screenspace, use the 'cull' property
+    renderable.setCull(!element._isScreenSpace() || element._isScreenCulled());
+    renderable.setMaterial(this._material);
+    renderable.setScreenSpace(screenSpace);
+    if (screenSpace) {
+      renderable.setLayer(LAYER_HUD);
+    } else {
+      renderable.setLayer(LAYER_WORLD);
+    }
+  }
+
+  // Builds the quad for the image.
+  Mesh _createMesh() {
+    ElementComponentBase element = this._element;
+    float w = element._calculatedWidth;
+    float h = element._calculatedHeight;
+    JsValue device = this._system.app.graphicsDevice;
+
+    // content of the vertex buffer for 4 vertices, rendered as a tristrip
+    Float32Array vertexData = new Float32Array(4 * QUAD_STRIDE);
+    writeDefaultQuad(vertexData, w, h, this._rect);
+
+    VertexFormat vertexFormat = vertexFormatCache.get(device, () => createQuadFormat(device)) as VertexFormat;
+    VertexBuffer vertexBuffer = new VertexBuffer(device, vertexFormat, 4, object { data: vertexData.buffer });
+    this._vertexStorage = vertexData.buffer as JsValue;
+    this._vertexData = vertexData;
+
+    Mesh mesh = new Mesh(device);
+    mesh.vertexBuffer = vertexBuffer as JsValue;
+    MeshPrimitive? primitive = mesh.primitive[0];
+    if (primitive != null) {
+      primitive.type = PRIMITIVE_TRISTRIP;
+      primitive.base = 0;
+      primitive.count = 4;
+      primitive.indexed = false;
+    }
+    aabbMin.set(0.0, 0.0, 0.0);
+    aabbMax.set(w, h, 0.0);
+    mesh._aabb.setMinMax(aabbMin, aabbMax);
+
+    updateImageMesh(this, mesh);
+
+    return mesh;
+  }
+
+  void _updateMesh(Mesh mesh) {
+    ElementComponentBase element = this._element;
+    float w = element._calculatedWidth;
+    float h = element._calculatedHeight;
+
+    FitMode fitMode = element._fitMode;
+    float targetRatio = this._targetAspectRatio;
+    if (fitMode != FitMode.Stretch && targetRatio > 0.0) {
+      float actualRatio = element._calculatedWidth / element._calculatedHeight;
+      // check which coordinate must change in order to preserve the source aspect ratio
+      if ((fitMode == FitMode.Contain && actualRatio > targetRatio) ||
+          (fitMode == FitMode.Cover && actualRatio < targetRatio)) {
+        // use 'height' to re-calculate width
+        w = element._calculatedHeight * targetRatio;
+      } else {
+        // use 'width' to re-calculate height
+        h = element._calculatedWidth / targetRatio;
+      }
+    }
+
+    // update material
+    this._updateMaterial(element._isScreenSpace());
+
+    // force update meshInstance aabb
+    this._renderable.forceUpdateAabb();
+
+    Sprite? sprite = this._sprite;
+    if (sprite != null && isNineSliced(sprite)) {
+      this.updateNineSliced(sprite, w, h);
+    } else {
+      this.updateQuad(mesh, w, h);
+    }
+
+    this._meshDirty = false;
+  }
+
+  // Sets the 9-slice uniforms and scales the sprite mesh's node to the element size.
+  void updateNineSliced(Sprite sprite, float w, float h) {
+    TextureAtlas atlas = sprite._atlas as JsValue as TextureAtlas;
+    AtlasFrameHost frameData = atlasFrame(atlas, sprite, this._spriteFrame) as AtlasFrameHost;
+    Vec4 rect = frameData.rect;
+    Vec4 border = frameData.border;
+
+    // calculate inner offset from the frame's border
+    float borderWidthScale = 2.0 / rect.z;
+    float borderHeightScale = 2.0 / rect.w;
+    float innerX = border.x * borderWidthScale;
+    float innerY = border.y * borderHeightScale;
+    float innerZ = border.z * borderWidthScale;
+    float innerW = border.w * borderHeightScale;
+
+    Texture tex = atlas._texture as Texture;
+    float texWidth = tex._width;
+    float texHeight = tex._height;
+
+    // scale: apply PPU
+    float? ownPpu = this._pixelsPerUnit;
+    float ppu = sprite._pixelsPerUnit;
+    if (ownPpu != null) ppu = ownPpu;
+    float scaleMulX = rect.z / ppu;
+    float scaleMulY = rect.w / ppu;
+
+    // scale borders if necessary instead of overlapping
+    this._outerScaleX = w.max(innerX * scaleMulX) / scaleMulX;
+    this._outerScaleY = h.max(innerY * scaleMulY) / scaleMulY;
+
+    // scale: shrinking below 1
+    float scaleX = scaleMulX * clamp(w / (innerX * scaleMulX), 0.0001, 1.0);
+    float scaleY = scaleMulY * clamp(h / (innerY * scaleMulY), 0.0001, 1.0);
+
+    ImageRenderable renderable = this._renderable;
+    Float32Array inner = this._innerOffsetUniform;
+    inner[0] = innerX;
+    inner[1] = innerY;
+    inner[2] = innerZ;
+    inner[3] = innerW;
+    renderable.setParameter(PARAM_INNER_OFFSET, inner);
+    Float32Array atlasRect = this._atlasRectUniform;
+    atlasRect[0] = rect.x / texWidth;
+    atlasRect[1] = rect.y / texHeight;
+    atlasRect[2] = rect.z / texWidth;
+    atlasRect[3] = rect.w / texHeight;
+    renderable.setParameter(PARAM_ATLAS_RECT, atlasRect);
+    Float32Array outer = this._outerScaleUniform;
+    outer[0] = this._outerScaleX;
+    outer[1] = this._outerScaleY;
+    renderable.setParameter(PARAM_OUTER_SCALE, outer);
+    renderable.setAabbFunc(this._updateAabbFunc);
+
+    GraphNode? node = renderable.node;
+    if (node != null) {
+      node.setLocalScale(scaleX, scaleY, 1.0);
+      node.setLocalPosition((0.5 - this._element._pivot.x) * w, (0.5 - this._element._pivot.y) * h, 0.0);
+    }
+  }
+
+  // Writes the quad's positions (offset by the pivot) and uvs (the rect, or the sprite frame in its atlas).
+  void updateQuad(Mesh mesh, float w, float h) {
+    JsValue vb = mesh.vertexBuffer;
+    JsValue storage = vb.lock();
+    if (storage !== this._vertexStorage) {
+      this._vertexStorage = storage;
+      this._vertexData = new Float32Array(storage as ArrayBuffer);
+    }
+    Float32Array d = this._vertexData;
+
+    // offset for pivot
+    float hp = this._element._pivot.x;
+    float vp = this._element._pivot.y;
+
+    // update vertex positions, accounting for the pivot offset
+    d[0] = w - hp * w;
+    d[1] = 0.0 - vp * h;
+    d[8] = w - hp * w;
+    d[9] = h - vp * h;
+    d[16] = 0.0 - hp * w;
+    d[17] = 0.0 - vp * h;
+    d[24] = 0.0 - hp * w;
+    d[25] = h - vp * h;
+
+    float atlasTextureWidth = 1.0;
+    float atlasTextureHeight = 1.0;
+    Vec4 rect = this._rect;
+
+    Sprite? sprite = this._sprite;
+    if (sprite != null && sprite._frameKeys[this._spriteFrame].truthy() && sprite._atlas != null) {
+      TextureAtlas atlas = sprite._atlas as JsValue as TextureAtlas;
+      JsValue frame = atlasFrame(atlas, sprite, this._spriteFrame);
+      if (frame.truthy()) {
+        rect = (frame as AtlasFrameHost).rect;
+        Texture tex = atlas._texture as Texture;
+        atlasTextureWidth = tex._width;
+        atlasTextureHeight = tex._height;
+      }
+    }
+
+    // update vertex texture coordinates
+    d[6] = (rect.x + rect.z) / atlasTextureWidth;
+    d[7] = 1.0 - rect.y / atlasTextureHeight;
+    d[14] = (rect.x + rect.z) / atlasTextureWidth;
+    d[15] = 1.0 - (rect.y + rect.w) / atlasTextureHeight;
+    d[22] = rect.x / atlasTextureWidth;
+    d[23] = 1.0 - rect.y / atlasTextureHeight;
+    d[30] = rect.x / atlasTextureWidth;
+    d[31] = 1.0 - (rect.y + rect.w) / atlasTextureHeight;
+
+    vb.unlock();
+
+    aabbMin.set(0.0 - hp * w, 0.0 - vp * h, 0.0);
+    aabbMax.set(w - hp * w, h - vp * h, 0.0);
+    mesh._aabb.setMinMax(aabbMin, aabbMax);
+
+    ImageRenderable renderable = this._renderable;
+    GraphNode? node = renderable.node;
+    if (node != null && renderable.meshInstance != null) {
+      node.setLocalScale(1.0, 1.0, 1.0);
+      node.setLocalPosition(0.0, 0.0, 0.0);
+    }
+    renderable.setAabbFunc(null);
+  }
+
+  // Takes the mesh from the sprite when it is 9-sliced, or else the default mesh, and updates it (or marks it dirty
+  // while the component is initialized). Also updates the aspect ratio. Called whenever something related to the
+  // sprite changes.
+  void _updateSprite() {
+    bool nineSlice = false;
+    Mesh? mesh = null;
+
+    // reset target aspect ratio
+    this._targetAspectRatio = -1.0;
+
+    Sprite? sprite = this._sprite;
+    if (sprite != null) {
+      TextureAtlas? atlas = sprite._atlas;
+      if (atlas != null) {
+        // take mesh from sprite
+        int frame = this._spriteFrame;
+        Mesh?[] meshes = sprite._meshes;
+        if (frame >= 0 && frame < meshes.length) mesh = meshes[frame];
+        nineSlice = isNineSliced(sprite);
+
+        // re-calculate aspect ratio from sprite frame
+        JsValue frameData = atlasFrame(atlas, sprite, frame);
+        if (frameData.truthy()) {
+          Vec4 rect = (frameData as AtlasFrameHost).rect;
+          if (rect.w > 0.0) this._targetAspectRatio = rect.z / rect.w;
+        }
+      }
+    }
+
+    // if we use 9 slicing then use that mesh otherwise keep using the default mesh
+    if (nineSlice) {
+      this.setMesh(mesh);
+    } else {
+      this.setMesh(this._defaultMesh);
+    }
+
+    this.refreshMesh();
+  }
+
+  void refreshMesh() {
+    Mesh? mesh = this._renderable.mesh;
+    if (mesh != null) {
+      if (!this._element._beingInitialized) {
+        updateImageMesh(this, mesh);
+      } else {
+        this._meshDirty = true;
+      }
+    }
+  }
+
+  // updates AABB while 9-slicing
+  BoundingBox _updateAabb(BoundingBox aabb) {
+    aabb.center.set(0.0, 0.0, 0.0);
+    aabb.halfExtents.set(this._outerScaleX * 0.5, this._outerScaleY * 0.5, 0.001);
+    GraphNode node = this._renderable.node as JsValue as GraphNode;
+    aabb.setFromTransformedAabb(aabb, node.getWorldTransform());
+    return aabb;
+  }
+
+  void _toggleMask() {
+    this._element._dirtifyMask();
+    this._updateMaterial(this._element._isScreenSpace());
+    this._renderable.setMask(this._mask);
+  }
+
+  // --- assets ---
+
+  void _bindMaterialAsset(AssetHost asset) {
+    if (!nodeEnabled(this._entity)) return; // don't bind until element is enabled
+
+    JsValue scope = this as JsValue;
+    asset.on("load", onMaterialLoad, scope);
+    asset.on("change", onMaterialChange, scope);
+    asset.on("remove", onMaterialRemove, scope);
+
+    if (asset.resource.truthy()) {
+      this.setMaterial(asset.resource as StandardMaterialHost?);
+    } else {
+      this.assets().load(asset);
+    }
+  }
+
+  void _removeMaterialAssetEvents() {
+    float? id = this._materialAsset;
+    if (id == null || !isAssetId(id)) return;
+    AssetRegistryHost assets = this.assets();
+    JsValue scope = this as JsValue;
+    assets.off(`add:${id}`, onMaterialAdded, scope);
+    AssetHost? asset = assets.get(id);
+    if (asset != null) {
+      asset.off("load", onMaterialLoad, scope);
+      asset.off("change", onMaterialChange, scope);
+      asset.off("remove", onMaterialRemove, scope);
+    }
+  }
+
+  void _bindTextureAsset(AssetHost asset) {
+    if (!nodeEnabled(this._entity)) return; // don't bind until element is enabled
+
+    JsValue scope = this as JsValue;
+    asset.on("load", onTextureLoad, scope);
+    asset.on("change", onTextureChange, scope);
+    asset.on("remove", onTextureRemove, scope);
+
+    if (asset.resource.truthy()) {
+      this.setTexture(asset.resource as Texture?);
+    } else {
+      this.assets().load(asset);
+    }
+  }
+
+  void _unbindTextureAsset(AssetHost asset) {
+    JsValue scope = this as JsValue;
+    asset.off("load", onTextureLoad, scope);
+    asset.off("change", onTextureChange, scope);
+    asset.off("remove", onTextureRemove, scope);
+  }
+
+  // Hooks up the sprite asset's events.
+  void _bindSpriteAsset(AssetHost asset) {
+    if (!nodeEnabled(this._entity)) return; // don't bind until element is enabled
+
+    JsValue scope = this as JsValue;
+    asset.on("load", onSpriteAssetLoad, scope);
+    asset.on("change", onSpriteAssetLoad, scope);
+    asset.on("remove", onSpriteAssetRemove, scope);
+
+    if (asset.resource.truthy()) {
+      this._onSpriteAssetLoad(asset);
+    } else {
+      this.assets().load(asset);
+    }
+  }
+
+  void _unbindSpriteAsset(AssetHost asset) {
+    JsValue scope = this as JsValue;
+    asset.off("load", onSpriteAssetLoad, scope);
+    asset.off("change", onSpriteAssetLoad, scope);
+    asset.off("remove", onSpriteAssetRemove, scope);
+
+    JsValue atlasAssetId = asset.data.textureAtlasAsset;
+    if (atlasAssetId.truthy()) {
+      this.assets().off(`load:${string(atlasAssetId)}`, onTextureAtlasLoad, scope);
+    }
+  }
+
+  // Sets the sprite once its texture atlas is loaded too, or else waits for the atlas.
+  void _onSpriteAssetLoad(AssetHost? asset) {
+    if (asset == null || !asset.resource.truthy()) {
+      this.setSprite(null);
+    } else if (!asset.resource.atlas.truthy()) {
+      JsValue atlasAssetId = asset.data.textureAtlasAsset;
+      if (atlasAssetId.truthy()) {
+        AssetRegistryHost assets = this.assets();
+        string name = `load:${string(atlasAssetId)}`;
+        assets.off(name, onTextureAtlasLoad, this as JsValue);
+        assets.once(name, onTextureAtlasLoad, this as JsValue);
+      }
+    } else {
+      this.setSprite(asset.resource as Sprite?);
+    }
+  }
+
+  // --- sprite ---
+
+  void _bindSprite(Sprite sprite) {
+    JsValue scope = this as JsValue;
+    this._evtSetMeshes = sprite.on("set:meshes", onSpriteMeshesChange, scope);
+    sprite.on("set:pixelsPerUnit", onSpritePpuChange, scope);
+    sprite.on("set:atlas", onAtlasTextureChange, scope);
+    TextureAtlas? atlas = sprite._atlas;
+    if (atlas != null) atlas.on("set:texture", onAtlasTextureChange, scope);
+  }
+
+  void _unbindSprite(Sprite sprite) {
+    EventHandle? evt = this._evtSetMeshes;
+    if (evt != null) evt.off();
+    this._evtSetMeshes = null;
+    JsValue scope = this as JsValue;
+    sprite.off("set:pixelsPerUnit", onSpritePpuChange, scope);
+    sprite.off("set:atlas", onAtlasTextureChange, scope);
+    TextureAtlas? atlas = sprite._atlas;
+    if (atlas != null) atlas.off("set:texture", onAtlasTextureChange, scope);
+  }
+
+  // The emissive and opacity maps from the sprite's atlas texture, or none.
+  void setAtlasTextureParameters() {
+    JsValue texture = atlasTexture(this._sprite);
+    if (texture.truthy()) {
+      this._renderable.setParameter(PARAM_EMISSIVE_MAP, texture);
+      this._renderable.setParameter(PARAM_OPACITY_MAP, texture);
+    } else {
+      this._renderable.deleteParameter(PARAM_EMISSIVE_MAP);
+      this._renderable.deleteParameter(PARAM_OPACITY_MAP);
+    }
+  }
+
+  void onEnable() {
+    AssetRegistryHost? assets = null;
+    float? materialId = this._materialAsset;
+    if (materialId != null && isAssetId(materialId)) {
+      AssetHost? asset = this.assets().get(materialId);
+      if (asset != null && asset.resource !== this._material as JsValue) this._bindMaterialAsset(asset);
+    }
+    float? textureId = this._textureAsset;
+    if (textureId != null && isAssetId(textureId)) {
+      AssetHost? asset = this.assets().get(textureId);
+      if (asset != null && asset.resource !== this._texture as JsValue) this._bindTextureAsset(asset);
+    }
+    float? spriteId = this._spriteAsset;
+    if (spriteId != null && isAssetId(spriteId)) {
+      AssetHost? asset = this.assets().get(spriteId);
+      if (asset != null && asset.resource !== this._sprite as JsValue) this._bindSpriteAsset(asset);
+    }
+
+    ModelHost? model = this._renderable.model;
+    if (model != null) this._element.addModelToLayers(model);
+  }
+
+  void onDisable() {
+    ModelHost? model = this._renderable.model;
+    if (model != null) this._element.removeModelFromLayers(model);
+  }
+
+  void _setStencil(StencilParameters? stencilParams) {
+    MeshInstanceHost? mi = this._renderable.meshInstance;
+    if (mi != null) {
+      mi.stencilFront = stencilParams;
+      mi.stencilBack = stencilParams;
+    }
+
+    int ref = 0;
+    GraphNode? maskedBy = this._element._maskedBy;
+    if (maskedBy != null) ref = maskRef(maskedBy);
+
+    MeshInstanceHost? unmask = this._renderable.unmaskMeshInstance;
+    if (unmask != null) {
+      StencilParameters sp = new StencilParameters(object {
+        ref: ref + 1,
+        func: FUNC_EQUAL,
+        zpass: STENCILOP_DECREMENT
+      });
+      unmask.stencilFront = sp;
+      unmask.stencilBack = sp;
+    }
+  }
+
+  // upstream `material?.getDefine('MESH_COLOR') ?? true`
+  bool usesMeshColor() {
+    StandardMaterialHost? material = this._material;
+    if (material == null) return true;
+    JsValue define = material.getDefine(DEFINE_MESH_COLOR);
+    if (define === null || define === undefined) return true;
+    return define.truthy();
+  }
+
+  void _updateRenderableEmissive() {
+    // color uniforms are in linear space
+    tempColor.linear(this._color);
+    Float32Array uniform = this._colorUniform;
+    uniform[0] = tempColor.r;
+    uniform[1] = tempColor.g;
+    uniform[2] = tempColor.b;
+    if (this.usesMeshColor()) {
+      this._renderable.setParameter(PARAM_COLOR, uniform);
+    } else {
+      this._renderable.setParameter(PARAM_EMISSIVE, this._emissiveUniform);
+    }
+  }
+
+  void _updateRenderableOpacity() {
+    this._colorUniform[3] = this._color.a;
+    if (this.usesMeshColor()) {
+      this._renderable.setParameter(PARAM_COLOR, this._colorUniform);
+    } else {
+      this._renderable.setParameter(PARAM_OPACITY, this._color.a);
+    }
+  }
+
+  // --- public properties ---
+
+  void setColor(Color value) {
+    if (this._color == value) {
+      debugWarn("Setting element.color to itself will have no effect");
+    }
+
+    float r = value.r;
+    float g = value.g;
+    float b = value.b;
+    Color color = this._color;
+    if (color.r != r || color.g != g || color.b != b) {
+      color.r = r;
+      color.g = g;
+      color.b = b;
+      this._updateRenderableEmissive();
+    }
+
+    emit(this._element, "set:color", color);
+  }
+
+  void setOpacity(float value) {
+    if (value != this._color.a) {
+      this._color.a = value;
+      this._updateRenderableOpacity();
+    }
+
+    emit(this._element, "set:opacity", value);
+  }
+
+  // `value` is a Vec4 or an array of 4 numbers.
+  void setRect(JsValue value) {
+    Vec4 rect = this._rect;
+    if (value === rect as JsValue) {
+      debugWarn("Setting element.rect to itself will have no effect");
+    }
+
+    float x = 0.0;
+    float y = 0.0;
+    float z = 0.0;
+    float w = 0.0;
+    if (value instanceof Vec4) {
+      Vec4 v = value as Vec4;
+      x = v.x;
+      y = v.y;
+      z = v.z;
+      w = v.w;
+    } else {
+      x = value[0] as float;
+      y = value[1] as float;
+      z = value[2] as float;
+      w = value[3] as float;
+    }
+
+    if (x == rect.x && y == rect.y && z == rect.z && w == rect.w) return;
+
+    rect.set(x, y, z, w);
+    this.refreshMesh();
+  }
+
+  void setMaterial(StandardMaterialHost? material) {
+    if (this._material == material) return;
+
+    StandardMaterialHost? value = material;
+    if (value == null) {
+      int slot = imageMaterialSlot(this._element._isScreenSpace(), this._mask, false, false);
+      value = this._system._imageMaterials[slot];
+    }
+
+    this._material = value;
+
+    // remove the material asset if it changed
+    float? id = this._materialAsset;
+    if (id != null && isAssetId(id)) {
+      AssetHost? asset = this.assets().get(id);
+      if (asset == null || asset.resource !== value as JsValue) {
+        this._removeMaterialAssetEvents();
+        this._materialAsset = null;
+      }
+    }
+
+    if (value != null) {
+      if (!value.transparent) this.warnOpaqueWithoutPass(value);
+
+      ImageRenderable renderable = this._renderable;
+      renderable.setMaterial(value);
+
+      // preserve custom material colors until the element setters are used again
+      renderable.deleteParameter(PARAM_OPACITY);
+      renderable.deleteParameter(PARAM_EMISSIVE);
+      renderable.deleteParameter(PARAM_COLOR);
+      if (!this._hasUserMaterial() || value.getDefine(DEFINE_MESH_COLOR).truthy()) {
+        this._updateRenderableEmissive();
+        this._updateRenderableOpacity();
+      }
+    }
+  }
+
+  void warnOpaqueWithoutPass(StandardMaterialHost material) {
+    JsValue composition = this._system.app.scene.layers;
+    int[] layers = this._element._layers;
+    for (int i = 0; i < layers.length; i++) {
+      JsValue layer = composition.getLayerById(layers[i]);
+      if (layer.truthy() && (composition.getOpaqueIndex(layer) as int) != -1) return;
+    }
+    debugWarnOnce("Image element assigned an opaque material, but none of its layers has an opaque render pass. Enable material blending or assign the element to a layer with an opaque pass.",
+      this._entity, material);
+  }
+
+  void setMaterialAsset(JsValue value) {
+    float? id = assetIdOf(value);
+    if (this._materialAsset == id) return;
+
+    this._removeMaterialAssetEvents();
+
+    this._materialAsset = id;
+    if (id != null && isAssetId(id)) {
+      AssetRegistryHost assets = this.assets();
+      AssetHost? asset = assets.get(id);
+      if (asset == null) {
+        this._materialAsset = null;
+        this.setMaterial(null);
+
+        this._materialAsset = id;
+        assets.on(`add:${id}`, onMaterialAdded, this as JsValue);
+      } else {
+        this._bindMaterialAsset(asset);
+      }
+    } else {
+      this._materialAsset = null;
+      this.setMaterial(null);
+
+      this._materialAsset = id;
+    }
+  }
+
+  void setTexture(Texture? value) {
+    if (this._texture == value) return;
+
+    float? assetId = this._textureAsset;
+    if (assetId != null && isAssetId(assetId)) {
+      AssetHost? textureAsset = this.assets().get(assetId);
+      if (textureAsset != null && textureAsset.resource !== value as JsValue) this.setTextureAsset(null);
+    }
+
+    this._texture = value;
+
+    ImageRenderable renderable = this._renderable;
+    if (value != null) {
+      // clear sprite asset if texture is set
+      if (isAssetId(this._spriteAsset)) this.setSpriteAsset(null);
+
+      // default texture just uses emissive and opacity maps
+      renderable.setParameter(PARAM_EMISSIVE_MAP, value as JsValue);
+      renderable.setParameter(PARAM_OPACITY_MAP, value as JsValue);
+      this._updateRenderableEmissive();
+      this._updateRenderableOpacity();
+
+      // if texture's aspect ratio changed and the element needs to preserve aspect ratio, refresh the mesh
+      float width = value._width;
+      float newAspectRatio = width / value._height;
+      if (newAspectRatio != this._targetAspectRatio) {
+        this._targetAspectRatio = newAspectRatio;
+        if (this._element._fitMode != FitMode.Stretch) this.refreshMesh();
+      }
+    } else {
+      // clear texture params
+      renderable.deleteParameter(PARAM_EMISSIVE_MAP);
+      renderable.deleteParameter(PARAM_OPACITY_MAP);
+
+      // reset target aspect ratio and refresh mesh if there is an aspect ratio setting, so the mesh stretches across
+      // the entire element bounds again
+      this._targetAspectRatio = -1.0;
+      if (this._element._fitMode != FitMode.Stretch) this.refreshMesh();
+    }
+  }
+
+  void setTextureAsset(JsValue value) {
+    float? id = assetIdOf(value);
+    if (this._textureAsset == id) return;
+
+    AssetRegistryHost assets = this.assets();
+    JsValue scope = this as JsValue;
+    float? previous = this._textureAsset;
+    if (previous != null && isAssetId(previous)) {
+      assets.off(`add:${previous}`, onTextureAdded, scope);
+      AssetHost? prev = assets.get(previous);
+      if (prev != null) this._unbindTextureAsset(prev);
+    }
+
+    this._textureAsset = id;
+    if (id != null && isAssetId(id)) {
+      AssetHost? asset = assets.get(id);
+      if (asset == null) {
+        this.setTexture(null);
+        assets.on(`add:${id}`, onTextureAdded, scope);
+      } else {
+        this._bindTextureAsset(asset);
+      }
+    } else {
+      this.setTexture(null);
+    }
+  }
+
+  void setSpriteAsset(JsValue value) {
+    float? id = assetIdOf(value);
+    if (this._spriteAsset != id) {
+      AssetRegistryHost assets = this.assets();
+      JsValue scope = this as JsValue;
+      float? previous = this._spriteAsset;
+      if (previous != null && isAssetId(previous)) {
+        assets.off(`add:${previous}`, onSpriteAssetAdded, scope);
+        AssetHost? prev = assets.get(previous);
+        if (prev != null) this._unbindSpriteAsset(prev);
+      }
+
+      this._spriteAsset = id;
+      if (id != null && isAssetId(id)) {
+        AssetHost? asset = assets.get(id);
+        if (asset == null) {
+          this.setSprite(null);
+          assets.on(`add:${id}`, onSpriteAssetAdded, scope);
+        } else {
+          this._bindSpriteAsset(asset);
+        }
+      } else {
+        this.setSprite(null);
+      }
+    }
+
+    emit(this._element, "set:spriteAsset", id as JsValue);
+  }
+
+  void setSprite(Sprite? value) {
+    if (this._sprite == value) return;
+
+    Sprite? current = this._sprite;
+    if (current != null) this._unbindSprite(current);
+
+    float? assetId = this._spriteAsset;
+    if (assetId != null && isAssetId(assetId)) {
+      AssetHost? spriteAsset = this.assets().get(assetId);
+      if (spriteAsset != null && spriteAsset.resource !== value as JsValue) this.setSpriteAsset(null);
+    }
+
+    this._sprite = value;
+
+    if (value != null) {
+      this._bindSprite(value);
+
+      // clear texture if sprite is being set
+      if (isAssetId(this._textureAsset)) this.setTextureAsset(null);
+    }
+
+    this.setAtlasTextureParameters();
+
+    // clamp frame
+    Sprite? sprite = this._sprite;
+    if (sprite != null) this._spriteFrame = clampFrame(this._spriteFrame, sprite);
+
+    this._updateSprite();
+  }
+
+  void setSpriteFrame(int value) {
+    int oldValue = this._spriteFrame;
+
+    Sprite? sprite = this._sprite;
+    if (sprite != null) {
+      // clamp frame
+      this._spriteFrame = clampFrame(value, sprite);
+    } else {
+      this._spriteFrame = value;
+    }
+
+    if (this._spriteFrame != oldValue) this._updateSprite();
+
+    emit(this._element, "set:spriteFrame", value);
+  }
+
+  void setMesh(Mesh? value) {
+    this._renderable.setMesh(value);
+    if (this._defaultMesh == value) {
+      this._renderable.setAabbFunc(null);
+    } else {
+      this._renderable.setAabbFunc(this._updateAabbFunc);
+    }
+  }
+
+  void setMask(bool value) {
+    if (this._mask != value) {
+      this._mask = value;
+      this._toggleMask();
+    }
+  }
+
+  void setPixelsPerUnit(float? value) {
+    if (this._pixelsPerUnit == value) return;
+
+    this._pixelsPerUnit = value;
+    if (isNineSliced(this._sprite)) this._updateSprite();
+  }
+
+  JsValue boundingBox() {
+    MeshInstanceHost? mi = this._renderable.meshInstance;
+    if (mi != null) return mi.aabb as JsValue;
+    return null;
+  }
+}
+export constructor ImageElement;
+
+JsValue imageProto = (ImageElement as JsValue).prototype;
+defAccessor(imageProto, "color",
+  (this ImageElement self) => self._color,
+  (this ImageElement self, Color value) => { self.setColor(value); });
+defAccessor(imageProto, "opacity",
+  (this ImageElement self) => self._color.a,
+  (this ImageElement self, float value) => { self.setOpacity(value); });
+defAccessor(imageProto, "rect",
+  (this ImageElement self) => self._rect,
+  (this ImageElement self, JsValue value) => { self.setRect(value); });
+defAccessor(imageProto, "material",
+  (this ImageElement self) => self._material,
+  (this ImageElement self, StandardMaterialHost? value) => { self.setMaterial(value); });
+defAccessor(imageProto, "materialAsset",
+  (this ImageElement self) => self._materialAsset,
+  (this ImageElement self, JsValue value) => { self.setMaterialAsset(value); });
+defAccessor(imageProto, "texture",
+  (this ImageElement self) => self._texture,
+  (this ImageElement self, Texture? value) => { self.setTexture(value); });
+defAccessor(imageProto, "textureAsset",
+  (this ImageElement self) => self._textureAsset,
+  (this ImageElement self, JsValue value) => { self.setTextureAsset(value); });
+defAccessor(imageProto, "spriteAsset",
+  (this ImageElement self) => self._spriteAsset,
+  (this ImageElement self, JsValue value) => { self.setSpriteAsset(value); });
+defAccessor(imageProto, "sprite",
+  (this ImageElement self) => self._sprite,
+  (this ImageElement self, Sprite? value) => { self.setSprite(value); });
+defAccessor(imageProto, "spriteFrame",
+  (this ImageElement self) => self._spriteFrame,
+  (this ImageElement self, int value) => { self.setSpriteFrame(value); });
+defAccessor(imageProto, "mesh",
+  (this ImageElement self) => self._renderable.mesh,
+  (this ImageElement self, Mesh? value) => { self.setMesh(value); });
+defAccessor(imageProto, "mask",
+  (this ImageElement self) => self._mask,
+  (this ImageElement self, bool value) => { self.setMask(value); });
+defAccessor(imageProto, "pixelsPerUnit",
+  (this ImageElement self) => self._pixelsPerUnit,
+  (this ImageElement self, float? value) => { self.setPixelsPerUnit(value); });
+defAccessor(imageProto, "aabb", (this ImageElement self) => self.boundingBox());
