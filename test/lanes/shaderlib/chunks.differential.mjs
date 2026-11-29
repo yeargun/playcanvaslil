@@ -1,20 +1,23 @@
 #!/usr/bin/env node
 // Differential test of the generated shader chunks: compiles every module under
 // src/shaderlib/chunks with LilScript and checks that every chunk and every collection entry is
-// byte-identical to the value of the upstream module it came from.
+// byte-identical to the value of the upstream module it came from. `--release` builds with
+// `SHADER_CHUNKS_RELEASE = true` and compares with upstream's release-transformed sources
+// (scripts/lanes/shaderlib/upstream.mjs, upstreamReleaseShaderLib).
 //
-// Usage: LILSCRIPT_COMPILER=~/eddocu-work/playcanvaslil/lilc node test/lanes/shaderlib/chunks.differential.mjs [--effort N]
+// Usage: LILSCRIPT_COMPILER=~/eddocu-work/playcanvaslil/lilc node test/lanes/shaderlib/chunks.differential.mjs [--effort N] [--release]
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { upstreamSrc as upstreamSrc_ } from '../../../scripts/lanes/shaderlib/upstream.mjs';
+import { upstreamReleaseShaderLib, upstreamSrc as upstreamSrc_ } from '../../../scripts/lanes/shaderlib/upstream.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const chunksDir = path.join(root, 'src/shaderlib/chunks');
-const upstreamSrc = upstreamSrc_();
+const release = process.argv.includes('--release');
+const upstreamSrc = release ? path.dirname(path.dirname(await upstreamReleaseShaderLib())) : upstreamSrc_();
 const compiler = process.env.LILSCRIPT_COMPILER;
 if (!compiler) throw new Error('set LILSCRIPT_COMPILER (lanes use ~/eddocu-work/playcanvaslil/lilc)');
 const effortArg = process.argv.indexOf('--effort');
@@ -51,7 +54,7 @@ for (const lang of ['glsl', 'wgsl']) {
 lines.push(`export { ${exported.join(', ')} };`);
 const entry = path.join(work, 'chunks.lil');
 fs.writeFileSync(entry, `${lines.join('\n')}\n`);
-fs.writeFileSync(path.join(work, 'lilscript.toml'), '[execution]\njobs = 1\n');
+fs.writeFileSync(path.join(work, 'lilscript.toml'), `[execution]\njobs = 1\n${release ? '\n[defines]\nSHADER_CHUNKS_RELEASE = true\n' : ''}`);
 
 const out = path.join(work, 'chunks.mjs');
 const started = performance.now();
@@ -99,7 +102,7 @@ for (const [lang, files] of Object.entries(collectionFiles)) {
 
 const bundleBytes = fs.statSync(out).size;
 if (process.env.KEEP_WORK) console.log('work dir', work); else fs.rmSync(work, { recursive: true, force: true });
-console.log(`chunks: ${checked} upstream bindings, ${entries} collection entries compared; bundle ${bundleBytes} bytes, build ${(buildMs / 1000).toFixed(1)} s (${profile.join(' ')})`);
+console.log(`chunks: ${checked} upstream bindings, ${entries} collection entries compared${release ? ' (release text)' : ''}; bundle ${bundleBytes} bytes, build ${(buildMs / 1000).toFixed(1)} s (${profile.join(' ')})`);
 if (failures.length) {
     console.error(`${failures.length} mismatch(es):\n  ${failures.slice(0, 20).join('\n  ')}`);
     process.exit(1);

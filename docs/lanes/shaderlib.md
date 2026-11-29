@@ -40,6 +40,19 @@ Ledger: `docs/lanes/shaderlib.status.json`, written by `node scripts/lanes/shade
   [--effort N]` compiles all chunk modules through one entry and compares every one of the 538 upstream
   bindings and 511 collection entries (names, order, code) with upstream. Last run: all identical at
   `--profile dev` and `--effort 12` (build 18.3 s).
+- Release chunk text (round 10): upstream's release builds rewrite every `/* glsl */`/`/* wgsl */` template with
+  `processShaders` (utils/plugins/esbuild-transform-pipeline.mjs: comments, blank lines and 4-space indents
+  removed), so `playcanvas.min.mjs` ships 588,032 chars of chunk text where the sources have 855,770 (−31 %).
+  `gen-chunks.mjs` now emits both texts, `SHADER_CHUNKS_RELEASE ? <release> : <source>`, under
+  `define bool SHADER_CHUNKS_RELEASE = false;` in each chunk module. The release text is read from a copy of
+  the release tree transformed by upstream's own `applyTransforms` (`upstreamReleaseShaderLib()` in
+  `upstream.mjs`), never re-implemented. The define folds at compile time and the dead text is dropped
+  (checked: no source-only comment survives in a release build). `chunks.differential.mjs --release` builds
+  with the define set and compares with the transformed upstream: 538 bindings + 511 entries identical, same
+  as the source mode. Tests keep the source text (the upstream suite and snapshots read it); published builds
+  need the define (request R11).
+- `node scripts/lanes/shaderlib/literals.mjs <ours.mjs> <original.mjs> [--min N] [--top N]`: string and
+  template literals only one bundle has, largest first. Used for the size-row attribution below.
 
 ## Data layout
 
@@ -285,6 +298,29 @@ copies.
   `update` 0.377 / 0.488, `setParameters` 0.35 / 0.339, `variantHit` 1.096 / 0.948, `variantMiss` 0.39 / 0.394.
   `variantHit` is the borderline row (median loses, min wins): options build + key + library lookup per call;
   next round profiles it (standard-material-options-builder still goes through JsValue).
+- Size attribution (round 10, round 9's row bundles, `literals.mjs`, literals ≥ 40 chars): ours has 85 literals
+  (15,610 B) the original lacks, the original 14 (11,124 B). (1) Shader text: graphics'
+  `src/graphics/shader-chunks.lil` (gles3/webgpu/shared/half-types) is the source text, upstream ships it
+  release-compacted: ~8.8 K vs ~7.4 K (graphics, same define approach: request G-ReleaseChunks). (2) Debug
+  text upstream strips: 50+ messages. This lane's own (`Material.chunks has been removed`, `Material#shader
+  was removed`, emissive-map warning, anisotropy deprecation, `ShaderUtils.createShader` asserts, ...) went
+  through `publicDebug.*` / `(Debug as JsValue).*` or core's `debugWarnOnce`/`debugDeprecated`, none of them
+  `debug` declarations, so `strip_debug` kept them. Round 10 routes every Debug call in `src/shaderlib`
+  through `debug` declarations in `src/shaderlib/debug.lil` (`deprecated`, `removed`, `warn`, `warnOnce`,
+  `error`, `errorOnce`, `assert`, forwarding to the public `Debug`, so development builds and the upstream
+  suite still observe upstream's calls). The rest (~4 K: `Texture#...`, `BlendState#setAttachment`,
+  `uSceneDepthMap`, `UniformBuffer#upload`) is graphics' code calling core's helpers, which are plain
+  functions: request R12 makes them `debug` declarations for every lane.
+- Size (round 10, after merging `main` round 7 and this round's changes): 1.217 / 1.259 / 1.207, ours
+  +198,020 / 56,270 / 46,936 B vs terser +162,742 / 44,701 / 38,871. Worse than round 9 (+172,670) because main
+  switched `Shader`, `ShaderProcessorOptions` and `BindGroupFormat`/`BindTextureFormat`/`BindUniformBufferFormat`
+  in `upstream.lil` from upstream externals (which the row did not count on our side) to graphics' natives,
+  now in the bundle; the only externals left are `view-textures`, `render-pass-shader-quad`,
+  `frame-pass-color-grab`, `frame-pass-depth-grab`. This lane's own debug messages are gone from the bundle
+  (none of round 9's `Material.*`/`StandardMaterial#anisotropy`/`ShaderUtils.createShader` strings remain).
+  Literals only ours: 81 (20,069 B), only the original: 12 (10,920 B), net +9.1 K, all graphics: shader-chunk
+  source text (G-ReleaseChunks, ~7 K) and messages through core's non-`debug` helpers (R12, ~4 K). The other
+  ~26 K is code; next round splits it by lane (graphics natives vs src/shaderlib) with a graphics-only row.
 - Size (round 9, the lane's size-group row): 1.061 / 1.08 / 1.03 (raw / gzip / brotli) vs the best original
   (terser): ours +172,670 / 48,298 / 40,037 B over the externals, terser +162,742 / 44,701 / 38,871. Was 1.88 /
   1.68 / 1.63 with the collections in the barrel (they keep all 855K chars of chunk text alive in a closed
@@ -461,6 +497,17 @@ Workarounds for C3–C5 are in the converted leaves; each goes away when the lan
   `cp .tmp/lanes/shaderlib.mjs .tmp/shaderlib-lane.mjs` and pass `--build`. Fix: write lane builds at depth 1
   (`.tmp/lane-<lane>.mjs`) or rebase the externals.
 - **R5/R7 closed**: the lane build compiles (R5) and the 23 R7 failures are gone after `main`'s graphics merge.
+- **R11 (release chunk text)**: published builds set `[defines] SHADER_CHUNKS_RELEASE = true` (in
+  `lilscript.toml` or the per-codec configs `build.mjs` writes), and the internal test entry keeps it `false`
+  (same place `build.mjs` turns `strip_debug` off for `INTERNAL_ENTRY`). Upstream's release build ships the
+  compacted text (above); with the define the package's chunk text drops 855,770 → 588,032 chars once the
+  collections are in the package (R7b). Until R11, nothing changes: the default is the source text.
+- **R12 (core debug helpers)**: `src/core/debug.lil` exports `debugDeprecated`, `debugRemoved`, `debugAssert`,
+  `debugWarn`, `debugWarnOnce`, `debugError`, `debugErrorOnce`, `debugLog`, ... as plain functions, so
+  `strip_debug` keeps every call and its message in release; upstream's release strips them
+  (`STRIP_FUNCTIONS`). Mark them `debug` (`export debug void debugWarnOnce(...)`; `src/shaderlib/debug.lil`
+  shows the shape compiles). In the shaderlib size row ~4 K of graphics' messages (`Texture#...`) remain
+  because of it; every lane's rows pay the same.
 - **Size row**: not remeasured this round. `size-groups.mjs` builds at release effort, and the row now covers
   13 public names, not 4. Remeasure once R9 lands, so the row matches what `main` ships.
 
@@ -475,6 +522,19 @@ Workarounds for C3–C5 are in the converted leaves; each goes away when the lan
   gives `byteSize` 0 natively, `NaN` upstream (`uniformTypeToNumComponents` has no entry). Invalid input only; no
   material declares such a property, so the materials differential no longer generates it.
 
+- **graphics (G-ReleaseChunks)**: `src/graphics/shader-chunks.lil` holds the source text of
+  `platform/graphics/shader-chunks/**`; upstream's release ships it through `processShaders` (comments, blank
+  lines, 4-space indents removed). Same fix as this lane's chunks: emit both texts under
+  `define bool SHADER_CHUNKS_RELEASE` (see `scripts/lanes/shaderlib/gen-chunks.mjs` and
+  `upstreamReleaseShaderLib()` in `scripts/lanes/shaderlib/upstream.mjs`, reusable as is).
+- **graphics (G-Include, found by this lane's differential after merging main's native `Shader`)**:
+  `materials.differential.mjs` now differs on 604 of 42,567 checks, all from graphics natives: ShaderMaterial
+  definitions whose vertex code includes a chunk that does not exist (`#include "myChunkVS"`) fail upstream
+  (`Include "myChunkVS" not resolved ...` logged, `definition.vshader` null) but the native `Shader` processes
+  them without the error (ShaderMaterial programs 256, ShaderUtils 348). `materials-api.differential.mjs`: 12
+  `[material layout]` checks, native `BindTextureFormat` own fields differ (`dimension`, `sampleType` present,
+  `substituteTexture` missing, different order). Repro: `node test/lanes/shaderlib/materials.differential.mjs`
+  and `materials-api.differential.mjs` on the leaves build.
 - **scene (S1)**: when `scene/graphics/env-lighting.js` is native, call
   `setEnvLighting(EnvLighting as JsValue)` (from `src/shaderlib/standard-material.lil`) in the scene barrel.
   Until then `StandardMaterial#prefilteredCubemaps` with six cubemaps throws (no upstream test reaches it).

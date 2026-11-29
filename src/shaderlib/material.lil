@@ -1,6 +1,6 @@
 // Port of upstream scene/materials/material.js.
 import { Object, TypeError, defAccessor } from "../host";
-import { Debug } from "../core/debug";
+import { assert as debugAssert, deprecated as debugDeprecated, error as debugError, removed as debugRemoved, warn as debugWarn, warnOnce as debugWarnOnce } from "./debug";
 import {
   BLENDMODE_ZERO, BLENDMODE_ONE, BLENDMODE_SRC_COLOR,
   BLENDMODE_DST_COLOR, BLENDMODE_ONE_MINUS_DST_COLOR, BLENDMODE_SRC_ALPHA,
@@ -24,10 +24,6 @@ import {
 import { getDefaultMaterial } from "./default-material";
 import { ShaderChunks } from "./shader-chunks";
 import { sortNames } from "./sort";
-
-// The public Debug: its methods are called through it, as upstream does, since users and the upstream
-// suite replace them.
-JsValue publicDebug = Debug as JsValue;
 
 // Flat blend mode tables indexed by BLEND_* (0..10): src, dst, op, alphaSrc (-1 = same as src).
 Int8Array blendSrc = new Int8Array(11);
@@ -89,17 +85,17 @@ debug void debugResetWarned(Material m) {
 
 debug void debugWarnSetParamSimple(Material m, string name, JsValue data) {
   if (data === undefined) {
-    publicDebug.warnOnce(`Material#setParameter: Attempting to set undefined data for parameter "${name}", this is likely not expected.`, m);
+    debugWarnOnce(`Material#setParameter: Attempting to set undefined data for parameter "${name}", this is likely not expected.`, m);
   }
 }
 
 debug void debugWarnSetParam(Material m, string name) {
   // dynamic: JavaScript subclasses override it
   if (bool((m as JsValue).getUniformBufferProperty(name))) {
-    publicDebug.warnOnce(`Material#setParameter: '${name}' is the uniform of a typed material property, stored in the material uniform buffer, and is ignored as a parameter. Set the material property instead.`, m);
+    debugWarnOnce(`Material#setParameter: '${name}' is the uniform of a typed material property, stored in the material uniform buffer, and is ignored as a parameter. Set the material property instead.`, m);
   }
   if (m._usesViewTextures && isViewTexture(name)) {
-    publicDebug.warnOnce(`Material#setParameter: '${name}' is a texture the renderer supplies once per pass, and a value set per material is ignored on WebGPU.`, m);
+    debugWarnOnce(`Material#setParameter: '${name}' is a texture the renderer supplies once per pass, and a value set per material is ignored on WebGPU.`, m);
   }
 }
 
@@ -151,7 +147,7 @@ export sealed class Material {
     this.id = nextMaterialId++;
     this._blendState = new BlendState();
     if ((this as JsValue).constructor === (Material as JsValue)) {
-      publicDebug.error("Material class cannot be instantiated, use ShaderMaterial instead");
+      debugError("Material class cannot be instantiated, use ShaderMaterial instead");
     }
     debugInitMaterial(this);
   }
@@ -340,7 +336,7 @@ export sealed class Material {
   }
 
   virtual JsValue getShaderVariant(JsValue params) {
-    publicDebug.assert(false, "Not implemented");
+    debugAssert(false, "Not implemented");
     return undefined;
   }
 
@@ -568,7 +564,7 @@ export void materialDestroy(Material self) {
         meshInstance.material = defaultMaterial;
       }
     } else {
-      publicDebug.warn("Material: MeshInstance.mesh is null, default material cannot be assigned to the MeshInstance");
+      debugWarn("Material: MeshInstance.mesh is null, default material cannot be assigned to the MeshInstance");
     }
   }
   self.meshInstances.clear();
@@ -602,7 +598,7 @@ int blendModeOf(JsValue value) {
 void setBlendType(Material self, JsValue value) {
   int type = blendModeOf(value);
   // upstream asserts the table entry, undefined for an unknown mode
-  publicDebug.assert(if (type >= 0) { true as JsValue } else { undefined }, `Unknown blend mode ${value}`);
+  debugAssert(if (type >= 0) { true as JsValue } else { undefined }, `Unknown blend mode ${value}`);
   // upstream reads the mode's fields from the missing table entry
   if (type < 0) throw new TypeError("Cannot read properties of undefined (reading 'op')");
   JsValue bs = self._blendState;
@@ -658,12 +654,12 @@ void installMaterialAccessors() {
     (this Material self, string v) => { self._ensureShaderChunks().version = v; });
   defAccessor(proto, "chunks",
     (this Material self) => {
-      publicDebug.deprecated("Material.chunks has been removed, please use Material.getShaderChunks instead. For example: material.getShaderChunks(SHADERLANGUAGE_GLSL).set(\"chunkName\", \"chunkCode\")");
+      debugDeprecated("Material.chunks has been removed, please use Material.getShaderChunks instead. For example: material.getShaderChunks(SHADERLANGUAGE_GLSL).set(\"chunkName\", \"chunkCode\")");
       Object.assign(self._oldChunks, Object.fromEntries(self._ensureShaderChunks().glsl));
       return self._oldChunks;
     },
     (this Material self, JsValue v) => {
-      publicDebug.deprecated("Material.chunks has been removed, please use Material.getShaderChunks instead. For example: material.getShaderChunks(SHADERLANGUAGE_GLSL).set(\"chunkName\", \"chunkCode\")");
+      debugDeprecated("Material.chunks has been removed, please use Material.getShaderChunks instead. For example: material.getShaderChunks(SHADERLANGUAGE_GLSL).set(\"chunkName\", \"chunkCode\")");
       self._oldChunks = v;
     });
   defAccessor(proto, "alphaTest",
@@ -684,7 +680,7 @@ void installMaterialAccessors() {
   Object.defineProperty(proto, "uniformDataVersion", object { get: (this Material self) => self._uniformDataVersion, configurable: true });
   Object.defineProperty(proto, "dirty", object {
     get: (this Material self) => {
-      publicDebug.removed("Material#dirty has been removed. Call Material#update() after modifying material properties.");
+      debugRemoved("Material#dirty has been removed. Call Material#update() after modifying material properties.");
       return undefined;
     },
     configurable: true
@@ -730,12 +726,12 @@ void installMaterialAccessors() {
     (this Material self, bool v) => { (self._depthState as JsValue).write = v; });
   Object.defineProperty(proto, "definesKey", object { get: (this Material self) => computeDefinesKey(self), configurable: true });
   defAccessor(proto, "shader",
-    (this Material self) => { publicDebug.removed("Material#shader was removed. Use ShaderMaterial instead."); return null; },
-    (this Material self, JsValue _v) => { publicDebug.removed("Material#shader was removed. Use ShaderMaterial instead."); });
+    (this Material self) => { debugRemoved("Material#shader was removed. Use ShaderMaterial instead."); return null; },
+    (this Material self, JsValue _v) => { debugRemoved("Material#shader was removed. Use ShaderMaterial instead."); });
   defAccessor(proto, "blend",
     (this Material self) => self._blendState.blend,
     (this Material self, bool v) => {
-      publicDebug.deprecated("Material#blend is deprecated, use Material.blendState.");
+      debugDeprecated("Material#blend is deprecated, use Material.blendState.");
       self._blendState.blend = v;
     });
 }

@@ -5,7 +5,7 @@
 import { BindGroupFormat, BindTextureFormat, BindUniformBufferFormat, DeviceCache, UniformBufferFormat, UniformFormat } from "./upstream";
 import { SHADERSTAGE_FRAGMENT, SHADERSTAGE_VERTEX, UNIFORM_BUFFER_DEFAULT_SLOT_NAME } from "../constants/graphics";
 import { MaterialProperty } from "./material-property";
-import { Debug } from "../core/debug";
+import { assert as debugAssert } from "./debug";
 import { TypeError } from "../host";
 
 export class MaterialUniformBufferLayout {
@@ -114,7 +114,7 @@ export MaterialUniformBufferLayout getMaterialLayout(JsValue device, MaterialPro
   MaterialUniformBufferLayout? existing = cache.layouts.get(key);
   if (existing != null) return existing;
   // through the public Debug.assert, which the upstream suite observes
-  (Debug as JsValue).assert(hasUniqueUniformNames(sorted), "Material properties must use unique uniform names.", sorted);
+  debugAssert(hasUniqueUniformNames(sorted), "Material properties must use unique uniform names.", sorted);
   MaterialUniformBufferLayout layout = new MaterialUniformBufferLayout(device, key, sorted, list);
   cache.layouts.set(key, layout);
   return layout;
