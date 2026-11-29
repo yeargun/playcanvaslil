@@ -16,9 +16,10 @@ upstream `core/`, which stays an external import until the integrator converts i
 | `core/preprocessor.js` | 1 | 30,000 | converted: `src/graphics/preprocessor.lil`; differential 370k cases, 0 failures; benchmark 1.2–1.7× faster |
 | L0+L1 leaves (round 2): blend/depth/stencil state, blend-state-utils, device-cache, draw-commands, primitive-utils, debug-graphics, gpu-profiler, mesh-instance-storage, multi-sampled-texture-cache, render-target, scope-id, shader-definition-utils, storage-buffer, texture-utils, texture-view, version, versioned-object, vertex-format, 9 null impls, 7 webgl leaves | 36 | ~180,000 | converted: full upstream suite with the lane redirected matches the baseline |
 | shader chunks (16 default-export modules) | 16 | ~30,000 | converted: `src/graphics/shader-chunks.lil`, byte-identical (`test/lanes/graphics/shader-chunks.check.mjs`) |
-| everything else (device, textures, shaders, buffers, uniform/bind-group formats, webgl device) | 44 | 772,396 | todo |
+| L2 resources (round 3): texture, webgl-texture, built-in-textures, scene color/depth map handles, vertex/index buffers, vertex-iterator, webgl-vertex-buffer, uniform-buffer(-format), scope-space, bind-group, dynamic-buffer(s), webgl/null dynamic buffers, compute, webgl-xr-msaa-copy | 20 | 259,233 | converted: graphics tests with the lane barrel redirected match the baseline |
+| everything else (graphics-device, webgl device, shader, shader processors, bind-group-format, render/frame/compute passes, upload streams, transform feedback, mipmap renderer, xr bridges, buffer-utils, constants, device-create) | 24 | 513,163 | todo |
 
-Total converted: **53 / 97 files, 240,113 / 1,012,509 B**.
+Total converted: **73 / 97 files, 499,346 / 1,012,509 B**.
 
 Per-file state: `docs/lanes/graphics.status.json`.
 
@@ -163,10 +164,11 @@ External (unconverted, not ours) imports, by use count: `core/debug` 35 (release
   `.tmp/lane-graphics/graphics.mjs` and compares every test with `test/upstream-baseline.json`. 37
   `test/platform/graphics/*.test.mjs` files plus `test/core/preprocessor.test.mjs` touch this scope
   directly; the full suite runs because scene/framework tests draw through the device.
-- **Lane build**: `$LILSCRIPT_COMPILER scripts/lanes/graphics/entry.lil --config
-  scripts/lanes/graphics/lilscript.toml --target js-module --mode production -o
-  .tmp/lane-graphics/graphics.mjs` (effort 4, policy v3; ~0.2 s for the preprocessor). It moves to the
-  integrator's `config/lanes/graphics.toml` and `src/graphics/index.lil` when `main` has them.
+- **Lane build**: `LILSCRIPT_COMPILER=~/eddocu-work/playcanvaslil/lilc npm run build:lane -- graphics` (main's test
+  entry: package plus internals, ~280 s) then `node scripts/test-upstream.mjs --lane graphics`; this is what the
+  integrator merges on. For fast iteration `scripts/lanes/graphics/build-lane.sh` compiles the barrel alone
+  (`scripts/lanes/graphics/lane-build.toml`, ~3 s) into `.tmp/lane-graphics/graphics.mjs`; test it with
+  `--build .tmp/lane-graphics/graphics.mjs`. It lacks core internals, so tests that stub `Debug` differ there.
 - **Differential**: `test/lanes/graphics/<file>.differential.mjs`, upstream module vs lane build on the
   same call sequence, results compared exactly (strings, thrown error type+message, console calls).
   Preprocessor: random directive soup, well-formed nested blocks, and every GLSL/WGSL engine chunk with
@@ -202,6 +204,18 @@ External (unconverted, not ours) imports, by use count: `core/debug` 35 (release
   no warnings. Upstream suite with the lane redirected: 312 files, 4,818 tests, 4,774 passed, 0 failed, 44
   pending, **0 differences**; 94 files redirected. Shader chunks 16/16 byte-identical. Preprocessor
   differential seeds 1 and 3 × 50,000: 0 failures. `JsValue` mentions in `src/graphics/`: 320.
+
+- Round 3 (L2 resources, 20 files, 259,233 B; 19 recovered from the interrupted round plus a new native
+  `bind-group.lil`): lane barrel build 328,952 B (development, effort 4) in ~3 s; package `--check` with no errors
+  or warnings. Upstream suite with the lane redirected: 312 files, 4,818 tests, 4,774 passed, 0 failed, 44
+  pending, **0 differences**. Fixes on the way: `else if` inside expression `if`, a `func` local (keyword),
+  template-literal consts, R3 field initialization (fields read after `this` escapes to `create*Impl`), the
+  `BindGroup` external (could not be ordered in the single-file build, so converted), `Texture.createDataTexture2D`
+  as a module function, `VertexIteratorAccessor` get/set/getToArray/setFromArray published on the prototype
+  over native `read/write/readTo/writeFrom` (the accessor is reached only from JS), and
+  `UniformBufferFormat.get` returning `undefined` for an unknown name. `JsValue` mentions in `src/graphics/`:
+  705 (texture 60, compute 50, bind-group 49, webgl-texture 35); most are device and bind-group-format handles
+  that become typed when `GraphicsDevice`/`BindGroupFormat` are native.
 
 ### Round 2 review of the slice (finished from the interrupted Antigravity round)
 
@@ -240,10 +254,47 @@ device/texture handles that become typed once `GraphicsDevice`/`Texture` are nat
 6. The lane barrel exports internal names (`DeviceCache`, `GpuProfiler`, `Null*`, `Webgl*`,
    `getPrimitiveCount`, ...) because the redirect needs them in the build. They are not upstream public
    names; the package's public export list should filter them (an internal export channel would do both).
+   Done in round 4 together with G4 (the test entry `src/playcanvaslil-internal.lil` exports internals); the
+   barrel's `Debug` re-export is gone.
+7. **(G7, round 3) Switch the externs to the native graphics modules** converted this round: `Texture`,
+   `IndexBuffer`, `VertexBuffer`, `VertexIterator`, `UniformBufferFormat`/`UniformFormat`, `SceneColorMapHandle`,
+   `SceneDepthMapHandle` (in `src/shaderlib/upstream.lil` and the other lanes' bridges that feed
+   `src/externs.lil`). Until then the package holds two copies of each. Still upstream in this lane: `Shader`,
+   `BindGroupFormat`/`BindTextureFormat`/`BindUniformBufferFormat` (next slice), imported through the shaderlib
+   bridge.
+8. **(G8) `npm run build:lane` and external paths** (G-C1 below): the externals are written relative to the
+   entry's directory, not the output file's. Check that `.tmp/lanes/<lane>.mjs` resolves them after round 4.
+9. **(G9, round 3) One suite difference after the merge of round-4 `main`:** `Tracked resource counts reflects
+   allocation and destruction in the existing registries` (`test/platform/graphics/resource-counts.test.mjs`).
+   Cause: scene's externs `FramePassColorGrab`/`FramePassDepthGrab` reach upstream `render-target.js` →
+   `graphics-device.js` inside the redirect loader's external closure, so the one `graphics-device.js` instance
+   imports the `?upstream` copies of `vertex-buffer.js`, `index-buffer.js` and `uniform-buffer.js` (converted this
+   round), and its `instanceof` in `getResourceCounts` misses the test's (build) buffers. `graphics-device.js`
+   uses those classes only at call time, so adding `src/platform/graphics/{vertex-buffer,index-buffer,
+   uniform-buffer,storage-buffer,texture}.js` to `SHARED_FROM_BUILD` in `test/redirect-loader.mjs` fixes it
+   (measured with that edit applied locally and reverted: `test-upstream --lane graphics` 4,818 tests, 4,774 passed,
+   0 failed, 44 pending, 129 files redirected);
+   it goes away by itself when graphics converts `graphics-device.js` (next slice) or scene converts the grab
+   passes. Measured: with the lane's barrel build (`build-lane.sh`, no scene externs) the full suite has 0
+   differences.
 
 ## Compiler issues
 
-None filed this round. The preprocessor compiles with no warnings.
+- **G-C1 External import paths follow the entry, not the output.** `import extern { X } from
+  "../../upstream/engine/src/x.js"` in `src/shaderlib/upstream.lil` is emitted as `from"../upstream/engine/..."`
+  when the entry is `src/playcanvaslil.lil` and `from"../../upstream/..."` when it is `src/graphics/index.lil`:
+  the path is made relative to the entry's directory, whatever `--out-dir` is. `npm run build:lane` writes
+  `.tmp/lanes/<lane>.mjs` (two levels down) from the one-level entry, so its externals do not resolve
+  (`ERR_MODULE_NOT_FOUND .tmp/upstream/engine/...`). Workaround: copy the build one level down
+  (`.tmp/x.mjs`), or build the barrel and place it two levels down (`build-lane.sh`). Expected: paths relative
+  to the written file.
+- **G-C2 A `const string` initialized by a template literal without substitutions** (`const string vs = \`...\`;`)
+  fails with "const evaluation encountered a host, effectful or unsupported operation"; a plain string literal of
+  the same text works. Workaround: double-quoted literals (`webgl-xr-msaa-copy.lil`).
+- **G-C3 Expression `if` takes no `else if` chain** ("expected `{` before expression-if else value") and its
+  branches take a single expression, not statements. Workaround: statement `if`/`else if` or a helper
+  (`layerCount` in `texture.lil`). Language-doc question rather than a bug, recorded so the lanes stop
+  rediscovering it.
 
 ## Integrator notes
 

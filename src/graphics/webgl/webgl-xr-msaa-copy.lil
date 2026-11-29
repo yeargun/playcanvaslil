@@ -1,0 +1,126 @@
+// Port of src/platform/graphics/webgl/webgl-xr-msaa-copy.js (playcanvas v2.24.3).
+// Resolves the MSAA color buffer into the WebXR framebuffer where a direct blit into it fails (visionOS): a blit
+// into an owned scratch texture, then one fullscreen quad into the XR framebuffer. Created lazily by the device.
+import { PRIMITIVE_TRIANGLES, SEMANTIC_POSITION } from "../../constants/graphics.lil";
+import { BlendState } from "../blend-state.lil";
+import { DepthState } from "../depth-state.lil";
+import { RenderTarget } from "../render-target.lil";
+import { ShaderDefinitionUtils } from "../shader-definition-utils.lil";
+import { Shader } from "../../shaderlib/upstream.lil";
+import { Texture, createDataTexture2D } from "../texture.lil";
+
+JsValue quadPrimitive = object { type: PRIMITIVE_TRIANGLES, base: 0, count: 6, indexed: true };
+
+const string vsSrc = "\n    attribute vec2 vertex_position;\n    varying vec2 pcTexCoord;\n    void main() {\n        gl_Position = vec4(vertex_position, 0.0, 1.0);\n        pcTexCoord = vertex_position * 0.5 + 0.5;\n    }\n";
+
+const string fsSrc = "\n    uniform sampler2D pcSource;\n    varying vec2 pcTexCoord;\n    void main() {\n        gl_FragColor = texture2D(pcSource, pcTexCoord);\n    }\n";
+
+export class WebglXrMsaaCopy {
+  JsValue _device = null;
+  JsValue _shader = null;
+  Texture? _scratchTex = null;
+  RenderTarget? _scratchRt = null;
+  JsValue _sourceId = null;
+
+  init(JsValue device) {
+    this._device = device;
+  }
+
+  JsValue _getShader() {
+    if (this._shader == null) {
+      JsValue device = this._device;
+      JsValue attributes = object { vertex_position: SEMANTIC_POSITION };
+      this._shader = new Shader(device, (ShaderDefinitionUtils as JsValue).createDefinition(device, object {
+        name: "XrMsaaCopy",
+        attributes: attributes,
+        vertexCode: vsSrc,
+        fragmentCode: fsSrc
+      }));
+      this._sourceId = device.scope.resolve("pcSource");
+    }
+    return this._shader;
+  }
+
+  // Keeps the scratch texture and its render target at the framebuffer size (it changes only with the XR layer).
+  RenderTarget _ensureScratch(int width, int height) {
+    JsValue device = this._device;
+
+    Texture? tex = this._scratchTex;
+    RenderTarget? current = this._scratchRt;
+    if (tex != null && (tex._width != width || tex._height != height)) {
+      if (current != null) current.destroy();
+      this._scratchRt = null;
+      tex.destroy();
+      this._scratchTex = null;
+      current = null;
+    }
+
+    RenderTarget rt = current ?? this._createScratch(width, height);
+    // First use, or a lost context: this target bypasses startRenderPass, so its framebuffer is created here.
+    if (!rt.impl.initialized.truthy()) {
+      rt.impl.init(device, rt);
+    }
+    return rt;
+  }
+
+  RenderTarget _createScratch(int width, int height) {
+    Texture tex = createDataTexture2D(this._device, "XrMsaaScratch", width, height, this._device.backBufferFormat as int, undefined);
+    RenderTarget rt = new RenderTarget(object { colorBuffer: tex, depth: false, stencil: false });
+    this._scratchTex = tex;
+    this._scratchRt = rt;
+    return rt;
+  }
+
+  void copy(JsValue msaaReadFbo, JsValue xrDrawFbo, int width, int height) {
+    RenderTarget rt = this._ensureScratch(width, height);
+
+    JsValue device = this._device;
+    JsValue gl = device.gl;
+
+    // 1) resolve MSAA into the scratch texture
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msaaReadFbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, rt.impl._glFrameBuffer);
+    gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+
+    // 2) one fullscreen quad of the scratch texture into the XR framebuffer
+    device.setDrawStates((BlendState as JsValue).NOBLEND, (DepthState as JsValue).NODEPTH);
+    device.setFramebuffer(xrDrawFbo);
+    device.setShader(this._getShader());
+    // setVertexBuffer appends, so the scene's vertex buffers are cleared first
+    device.clearVertexBuffer();
+    device.setVertexBuffer(device.quadVertexBuffer);
+    this._sourceId.setValue(this._scratchTex);
+
+    JsValue vx = device.vx;
+    JsValue vy = device.vy;
+    JsValue vw = device.vw;
+    JsValue vh = device.vh;
+    JsValue sx = device.sx;
+    JsValue sy = device.sy;
+    JsValue sw = device.sw;
+    JsValue sh = device.sh;
+    device.setViewport(0, 0, width, height);
+    device.setScissor(0, 0, width, height);
+
+    device.draw(quadPrimitive, device.quadIndexBuffer);
+
+    device.setViewport(vx, vy, vw, vh);
+    device.setScissor(sx, sy, sw, sh);
+
+    // callers expect the MSAA framebuffer active
+    device.setFramebuffer(msaaReadFbo);
+  }
+
+  void destroy() {
+    if (this._shader != null) this._shader.destroy();
+    this._shader = null;
+    RenderTarget? rt = this._scratchRt;
+    if (rt != null) rt.destroy();
+    this._scratchRt = null;
+    Texture? tex = this._scratchTex;
+    if (tex != null) tex.destroy();
+    this._scratchTex = null;
+    this._sourceId = null;
+  }
+}
+export constructor WebglXrMsaaCopy;
