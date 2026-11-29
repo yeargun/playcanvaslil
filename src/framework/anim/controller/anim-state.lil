@@ -3,8 +3,7 @@
 import { truthy, getter, accessor } from "../../host.lil";
 import { Anim, animFrom, ANIM_CONTROL_STATES } from "../../../constants/anim-controller.lil";
 import { AnimTrack } from "../evaluator/anim-track.lil";
-import { AnimNode, nodePath } from "./anim-node.lil";
-import { AnimBlendTree } from "./anim-blend-tree.lil";
+import { AnimNode, AnimBlendTree, nodePath, nodeTrack } from "./anim-node.lil";
 import { AnimBlendTree1D } from "./anim-blend-tree-1d.lil";
 import { AnimBlendTreeCartesian2D } from "./anim-blend-tree-2d-cartesian.lil";
 import { AnimBlendTreeDirectional2D } from "./anim-blend-tree-2d-directional.lil";
@@ -46,7 +45,7 @@ export class AnimState {
     AnimNode? _getNodeFromPath(string[] path) {
         AnimNode? currNode = this._blendTree;
         for (int i = 1; i < path.length; ++i) {
-            currNode = (currNode as AnimBlendTree).getChild(path[i]);
+            currNode = (currNode as JsValue as AnimBlendTree).getChild(path[i]);
         }
         return currNode;
     }
@@ -57,7 +56,7 @@ export class AnimState {
         if (indexOfAnimation >= 0) {
             this._animationList[indexOfAnimation]._animTrack = animTrack;
         } else {
-            AnimNode node = this._getNodeFromPath(path) as AnimNode;
+            AnimNode node = this._getNodeFromPath(path) as JsValue as AnimNode;
             node._animTrack = animTrack;
             this._animationList.push(node);
         }
@@ -86,7 +85,7 @@ export float totalWeight(AnimState state) {
 export float timelineDuration(AnimState state) {
     float duration = 0.0;
     for (AnimNode animation of state._animationList) {
-        float trackDuration = (animation._animTrack as AnimTrack)._duration;
+        float trackDuration = nodeTrack(animation)._duration;
         if (trackDuration > duration) {
             duration = trackDuration;
         }
@@ -97,7 +96,7 @@ export float timelineDuration(AnimState state) {
 int nodeCount(AnimState state) {
     AnimNode? blendTree = state._blendTree;
     if (blendTree == null || isLeaf(blendTree)) return 1;
-    return (blendTree as AnimBlendTree).getNodeCount();
+    return (blendTree as JsValue as AnimBlendTree).getNodeCount();
 }
 
 export bool isPlayable(AnimState state) {
@@ -157,7 +156,7 @@ getter(AnimState as JsValue, "timelineDuration", (this AnimState self) => timeli
 // Whether the clip of the state's first animation loops; false without one.
 bool looping(AnimState state) {
     if (state._animationList.length > 0) {
-        AnimTrack track = state._animationList[0]._animTrack as AnimTrack;
+        AnimTrack track = nodeTrack(state._animationList[0]);
         JsValue trackClip = state._controller.animEvaluator.findClip(`${state._name}.${track._name}`);
         if (truthy(trackClip)) {
             return trackClip.loop as bool;
@@ -165,3 +164,11 @@ bool looping(AnimState state) {
     }
     return false;
 }
+
+// Installed here, not in anim-node.lil, so that the base class module imports no state code.
+export float normalizedWeight(AnimNode node) {
+    float stateWeight = totalWeight(node._state);
+    if (stateWeight == 0.0) return 0.0;
+    return node._resolvedWeight() / stateWeight;
+}
+getter(AnimNode as JsValue, "normalizedWeight", (this AnimNode self) => normalizedWeight(self));

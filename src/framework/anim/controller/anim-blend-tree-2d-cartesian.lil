@@ -1,54 +1,13 @@
-// Port of src/framework/anim/controller/anim-blend-tree-2d-cartesian.js: a blend tree over two
-// independent parameters, weighting the children by where the parameter point lies among their points
-// (gradient band interpolation, chapter 6.3 of Rune Skovbo Johansen's thesis).
-import { clamp } from "../../../core/math/math.lil";
-import { Vec2 } from "../../../core/math/vec2.lil";
-import { AnimTrack } from "../evaluator/anim-track.lil";
-import { AnimNode, absoluteSpeed } from "./anim-node.lil";
-import { AnimBlendTree, weightedDuration } from "./anim-blend-tree.lil";
-
-Vec2 p = new Vec2(0.0, 0.0);
-Vec2 pip = new Vec2(0.0, 0.0);
+// Port of src/framework/anim/controller/anim-blend-tree-2d-cartesian.js: a blend tree over two independent parameters.
+// Its weights are computed in anim-node.lil (NodeKind.Cartesian2D).
+import { AnimNode, AnimBlendTree, NodeKind } from "./anim-node.lil";
+import { AnimState } from "./anim-state.lil";
 
 export class AnimBlendTreeCartesian2D extends AnimBlendTree {
-    // The vector from child i's point to child j's, computed once.
-    Vec2 pointDistanceCache(int i, int j) {
-        string pointKey = `${i}${j}`;
-        Vec2? cached = this._pointCache.get(pointKey);
-        if (cached != null) return cached;
-        Vec2 pipj = new Vec2(0.0, 0.0).copy(this._children[j]._point as Vec2).sub(this._children[i]._point as Vec2);
-        this._pointCache.set(pointKey, pipj);
-        return pipj;
-    }
-
-    override void calculateWeights() {
-        if (this.updateParameterValues()) return;
-        AnimNode[] children = this._children;
-        p.set(this._parameterValues[0], this._parameterValues[1]);
-        float weightSum = 0.0;
-        float weightedDurationSum = 0.0;
-        for (int i = 0; i < children.length; ++i) {
-            AnimNode child = children[i];
-            pip.set(p.x, p.y).sub(child._point as Vec2);
-            float minj = 1.7976931348623157e308;   // Number.MAX_VALUE
-            for (int j = 0; j < children.length; ++j) {
-                if (i == j) continue;
-                Vec2 pipj = this.pointDistanceCache(i, j);
-                float result = clamp(1.0 - (pip.dot(pipj) / pipj.lengthSq()), 0.0, 1.0);
-                if (result < minj) minj = result;
-            }
-            child._weight = minj;
-            weightSum += minj;
-            if (this._syncAnimations) {
-                weightedDurationSum += weightedDuration(child);
-            }
-        }
-        for (AnimNode child of children) {
-            child._weight = child._weight / weightSum;
-            if (this._syncAnimations) {
-                child._weightedSpeed = (child._animTrack as AnimTrack)._duration / absoluteSpeed(child) / weightedDurationSum;
-            }
-        }
+    init(AnimState state, AnimNode? parent, string name, JsValue point, string[] parameters, JsValue children,
+         JsValue syncAnimations, JsValue createTree, JsValue findParameter) {
+        super(state, parent, name, point, parameters, children, syncAnimations, createTree, findParameter);
+        this._kind = NodeKind.Cartesian2D;
     }
 }
 export constructor AnimBlendTreeCartesian2D;

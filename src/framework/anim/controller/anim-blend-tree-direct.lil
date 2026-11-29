@@ -1,37 +1,13 @@
-// Port of src/framework/anim/controller/anim-blend-tree-direct.js: a blend tree with one parameter per
-// child, whose weights are those parameters normalized to sum to one.
-import { AnimTrack } from "../evaluator/anim-track.lil";
-import { AnimNode, absoluteSpeed } from "./anim-node.lil";
-import { AnimBlendTree, weightedDuration } from "./anim-blend-tree.lil";
+// Port of src/framework/anim/controller/anim-blend-tree-direct.js: a blend tree over one parameter per child.
+// Its weights are computed in anim-node.lil (NodeKind.Direct).
+import { AnimNode, AnimBlendTree, NodeKind } from "./anim-node.lil";
+import { AnimState } from "./anim-state.lil";
 
 export class AnimBlendTreeDirect extends AnimBlendTree {
-    override void calculateWeights() {
-        if (this.updateParameterValues()) return;
-        AnimNode[] children = this._children;
-        float[] values = this._parameterValues;
-        float weightSum = 0.0;
-        float weightedDurationSum = 0.0;
-        for (int i = 0; i < children.length; ++i) {
-            weightSum += values[i].max(0.0);
-            if (this._syncAnimations) {
-                weightedDurationSum += weightedDuration(children[i]);
-            }
-        }
-        for (int i = 0; i < children.length; ++i) {
-            AnimNode child = children[i];
-            float weight = values[i].max(0.0);
-            if (weightSum != 0.0 && weightSum == weightSum) {
-                child._weight = weight / weightSum;
-                if (this._syncAnimations) {
-                    child._weightedSpeed = (child._animTrack as AnimTrack)._duration / absoluteSpeed(child) / weightedDurationSum;
-                }
-            } else {
-                child._weight = 0.0;
-                if (this._syncAnimations) {
-                    child._weightedSpeed = 0.0;
-                }
-            }
-        }
+    init(AnimState state, AnimNode? parent, string name, JsValue point, string[] parameters, JsValue children,
+         JsValue syncAnimations, JsValue createTree, JsValue findParameter) {
+        super(state, parent, name, point, parameters, children, syncAnimations, createTree, findParameter);
+        this._kind = NodeKind.Direct;
     }
 }
 export constructor AnimBlendTreeDirect;

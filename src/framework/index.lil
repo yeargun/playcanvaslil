@@ -28,3 +28,23 @@ export constructor AnimEvaluator;
 // i18n/utils (internal upstream; exported for the path redirect of utils.js, which asset.js imports)
 import { getLang, replaceLang, findAvailableLocale, getPluralFn } from "./i18n/utils.lil";
 export { getLang, replaceLang, findAvailableLocale, getPluralFn };
+
+// anim/controller. The nodes and transitions are internal upstream (tests import them by path).
+// anim-state.lil first: it imports the node classes, which import it back, and must be entered first so that
+// AnimNode evaluates before the trees that extend it.
+import { AnimState } from "./anim/controller/anim-state.lil";
+import { AnimNode, AnimBlendTree } from "./anim/controller/anim-node.lil";
+import { AnimBlendTree1D } from "./anim/controller/anim-blend-tree-1d.lil";
+import { AnimBlendTreeCartesian2D } from "./anim/controller/anim-blend-tree-2d-cartesian.lil";
+import { AnimBlendTreeDirectional2D } from "./anim/controller/anim-blend-tree-2d-directional.lil";
+import { AnimBlendTreeDirect } from "./anim/controller/anim-blend-tree-direct.lil";
+import { AnimTransition } from "./anim/controller/anim-transition.lil";
+export { AnimNode, AnimBlendTree, AnimBlendTree1D, AnimBlendTreeCartesian2D, AnimBlendTreeDirectional2D, AnimBlendTreeDirect, AnimState, AnimTransition };
+export constructor AnimNode;
+export constructor AnimBlendTree;
+export constructor AnimBlendTree1D;
+export constructor AnimBlendTreeCartesian2D;
+export constructor AnimBlendTreeDirectional2D;
+export constructor AnimBlendTreeDirect;
+export constructor AnimState;
+export constructor AnimTransition;
