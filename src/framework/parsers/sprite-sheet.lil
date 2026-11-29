@@ -1,0 +1,145 @@
+// Port of src/framework/parsers/sprite-sheet.js: converts TexturePacker and Aseprite sprite sheet JSON into texture
+// atlas frames. A sheet frame is measured from the top-left and may be trimmed out of a larger sprite; an atlas frame
+// is measured from the bottom-left, so the pivot of a trimmed frame moves to keep the frame where it sat.
+import { Error, Object } from "../../host.lil";
+import { Array, isFinite } from "../host.lil";
+
+bool isNumber(JsValue value) {
+    return typeof value === "number" && isFinite(value as float);
+}
+
+bool isObject(JsValue value) {
+    return value.truthy() && typeof value === "object";
+}
+
+// Whether parsed JSON is a sprite sheet rather than texture atlas data: it names its image in `meta.image`, or its
+// first frame holds a `frame` rectangle.
+export bool isSpriteSheet(JsValue data) {
+    if (data == null) {
+        return false;
+    }
+    JsValue meta = data.meta;
+    if (meta != null && typeof meta.image === "string") {
+        return true;
+    }
+    JsValue frames = data.frames;
+    if (!isObject(frames)) {
+        return false;
+    }
+    JsValue first = Object.values(frames)[0];
+    return first != null && isObject(first.frame);
+}
+
+// The texture atlas frames of a sprite sheet, keyed by frame name. `width` and `height` are the image's, used when
+// the sheet has no `meta.size`. Throws for a sheet whose frames would sample the wrong part of the image.
+export JsValue parseSpriteSheet(JsValue data, float width, float height) {
+    JsValue meta = if (data.meta == null) { object {} } else { data.meta };
+    JsValue size = meta.size;
+    JsValue sheetWidth = if (size.truthy()) { size.w } else { width as JsValue };
+    JsValue sheetHeight = if (size.truthy()) { size.h } else { height as JsValue };
+    if (!isNumber(sheetWidth) || !isNumber(sheetHeight) || sheetWidth <= 0.0 || sheetHeight <= 0.0) {
+        throw new Error("the sheet has no valid meta.size");
+    }
+
+    // TexturePacker's PlayCanvas exporter measures pivots from the bottom, the others from the top
+    bool pivotFromBottom = meta.exporter === "playcanvas";
+    JsValue frames = object {};
+    JsValue source = data.frames;
+    if (source instanceof Array) {
+        // every frame is checked for its name before any is converted
+        int count = source.length as JsValue as int;
+        for (int i = 0; i < count; i++) {
+            JsValue entry = source[i];
+            if (entry == null || typeof entry.filename !== "string") {
+                throw new Error(`frame ${i} has no filename`);
+            }
+        }
+        for (int i = 0; i < count; i++) {
+            JsValue entry = source[i];
+            frames[entry.filename] = atlasFrame(entry.filename as string, entry, sheetWidth as float,
+                sheetHeight as float, pivotFromBottom);
+        }
+    } else if (isObject(source)) {
+        string[] names = Object.keys(source) as string[];
+        for (string name of names) {
+            frames[name] = atlasFrame(name, source[name], sheetWidth as float, sheetHeight as float, pivotFromBottom);
+        }
+    } else {
+        throw new Error("the sheet has no frames");
+    }
+    return frames;
+}
+
+JsValue orDefault(JsValue value, JsValue fallback) {
+    return if (value == null) { fallback } else { value };
+}
+
+// One sheet frame as an atlas frame: `{ rect, pivot, border }` arrays.
+JsValue atlasFrame(string name, JsValue entry, float sheetWidth, float sheetHeight, bool pivotFromBottom) {
+    JsValue rect = if (entry == null) { undefined } else { entry.frame };
+    if (rect == null || !isNumber(rect.x) || !isNumber(rect.y) || !isNumber(rect.w) || !isNumber(rect.h)) {
+        throw new Error(`frame "${name}" has no frame rectangle`);
+    }
+    if (entry.rotated.truthy()) {
+        throw new Error(`frame "${name}" is rotated, which is not supported. ` +
+            "Export the sheet with rotation disabled.");
+    }
+
+    float x = rect.x as float;
+    float y = rect.y as float;
+    float w = rect.w as float;
+    float h = rect.h as float;
+    if (x < 0.0 || y < 0.0 || w < 0.0 || h < 0.0 || x + w > sheetWidth || y + h > sheetHeight) {
+        throw new Error(`frame "${name}" lies outside the ${sheetWidth}x${sheetHeight} sheet`);
+    }
+
+    // a trimmed frame sits at an offset in its untrimmed sprite, which the pivot is relative to. Crop modes mark
+    // their frames as untrimmed, as their pivots are relative to the frame.
+    JsValue sourceSize = entry.sourceSize;
+    JsValue offset = entry.spriteSourceSize;
+    bool trimmed = entry.trimmed !== false && sourceSize.truthy() && offset.truthy();
+    float sourceWidth = if (trimmed) { sourceSize.w as float } else { w };
+    float sourceHeight = if (trimmed) { sourceSize.h as float } else { h };
+    float offsetX = if (trimmed) { offset.x as float } else { 0.0 };
+    float offsetY = if (trimmed) { offset.y as float } else { 0.0 };
+
+    // written so that a missing size or offset (NaN) fails too
+    bool fits = offsetX >= 0.0 && offsetY >= 0.0 && offsetX + w <= sourceWidth && offsetY + h <= sourceHeight;
+    if (!fits) {
+        throw new Error(`frame "${name}" does not fit in its untrimmed sprite (sourceSize)`);
+    }
+
+    // the pivot in pixels from the top-left of the untrimmed sprite, centered by default
+    JsValue pivot = orDefault(entry.pivot, entry.anchor);
+    float px = if (pivot == null) { 0.5 } else { orDefault(pivot.x, 0.5 as JsValue) as float };
+    float py = if (pivot == null) { 0.5 } else { orDefault(pivot.y, 0.5 as JsValue) as float };
+    float pivotX = px * sourceWidth;
+    float pivotY = (if (pivotFromBottom) { 1.0 - py } else { py }) * sourceHeight;
+
+    return object {
+        rect: [x, sheetHeight - y - h, w, h] as JsValue,
+        pivot: [
+            if (w > 0.0) { (pivotX - offsetX) / w } else { 0.5 },
+            if (h > 0.0) { 1.0 - (pivotY - offsetY) / h } else { 0.5 }
+        ] as JsValue,
+        border: border(entry.borders, w, h)
+    };
+}
+
+// 9-slice borders, given as the four borders or as TexturePacker's center rectangle.
+JsValue border(JsValue borders, float w, float h) {
+    if (!borders.truthy()) {
+        return [0.0, 0.0, 0.0, 0.0] as JsValue;
+    }
+    if ("left" in borders) {
+        return [borders.left, borders.bottom, borders.right, borders.top];
+    }
+    float bx = borders.x as float;
+    float by = borders.y as float;
+    return [
+        (0.0).max(bx),
+        (0.0).max(h - by - (borders.h as float)),
+        (0.0).max(w - bx - (borders.w as float)),
+        (0.0).max(by)
+    ] as JsValue;
+}

@@ -1,0 +1,286 @@
+// Port of src/framework/handlers/texture.js: the handler of `texture` assets. It picks a texture parser by file
+// extension (the image parser is the catch-all), turns the asset data's JSON strings (`addressu: 'clamp'`,
+// `minfilter: 'linear_mip_linear'`, `type: 'rgbm'`) into the engine's int constants once, and hands the resulting
+// Texture options to the parser. Parsers are user-replaceable objects, so they are called as host values.
+import { Object, accessor } from "../host.lil";
+import { globalThis } from "../../host.lil";
+import { pathGetExtension } from "../../core/path.lil";
+import {
+    AddressMode, Filter, TextureType,
+    PIXELFORMAT_RGB8, PIXELFORMAT_RGBA8, PIXELFORMAT_RGBA32F, TEXHINT_ASSET,
+    textureTypeAbi, textureTypeFrom
+} from "../../constants/graphics.lil";
+import { Texture } from "../../graphics/texture.lil";
+import { calcMipLevelsCount } from "../../graphics/texture-utils.lil";
+import { BasisParser } from "../parsers/texture/basis.lil";
+import { DdsParser } from "../parsers/texture/dds.lil";
+import { HdrParser } from "../parsers/texture/hdr.lil";
+import { ImgParser } from "../parsers/texture/img.lil";
+import { KtxParser } from "../parsers/texture/ktx.lil";
+import { Ktx2Parser } from "../parsers/texture/ktx2.lil";
+import { ResourceHandler } from "./handler.lil";
+
+// The asset data spellings of the address modes and filters, in the order of their enums.
+const string[] JSON_ADDRESS_MODES = ["repeat", "clamp", "mirror"];
+const string[] JSON_FILTERS = [
+    "nearest", "linear", "nearest_mip_nearest", "nearest_mip_linear", "linear_mip_nearest", "linear_mip_linear"
+];
+
+// The `opt` bit of a file (variant) that flags a swizzled (GGGR) normal map.
+const int OPT_SWIZZLED_GGGR = 8;
+
+// An asset data string as the Texture option it names: the enum's int, or undefined for an unknown spelling.
+JsValue jsonAddressMode(JsValue value) {
+    AddressMode? mode = if (typeof value === "string") { AddressMode.from(JSON_ADDRESS_MODES.indexOf(value as string)) } else { null };
+    return if (mode == null) { undefined } else { mode.abi as JsValue };
+}
+
+JsValue jsonFilter(JsValue value) {
+    Filter? filter = if (typeof value === "string") { Filter.from(JSON_FILTERS.indexOf(value as string)) } else { null };
+    return if (filter == null) { undefined } else { filter.abi as JsValue };
+}
+
+JsValue textureTypeOption(TextureType? type) {
+    return if (type == null) { undefined } else { textureTypeAbi(type) as JsValue };
+}
+
+// The type of the texture of a texture asset, as its data specifies it (this is bit of a mess); null for a type
+// spelling the engine doesn't know.
+TextureType? assetDataTextureType(JsValue asset) {
+    JsValue data = asset.data;
+    if (data.hasOwnProperty("type").truthy()) {
+        JsValue type = data.type;
+        return if (typeof type === "string") { textureTypeFrom(type as string) } else { null };
+    }
+    if (data.hasOwnProperty("rgbm").truthy() && data.rgbm.truthy()) {
+        return TextureType.Rgbm;
+    }
+    // basis normal maps flag the variant as swizzled
+    JsValue file = asset.file;
+    if (file.truthy() && ((file.opt as int) & OPT_SWIZZLED_GGGR) != 0) {
+        return TextureType.Swizzlegggr;
+    }
+    return TextureType.Default;
+}
+
+// Whether the file of a texture asset is an .hdr file, by the extension the parser is selected by.
+bool isHdrFile(JsValue asset) {
+    JsValue file = asset.file;
+    if (file == null) {
+        return false;
+    }
+    JsValue name = file.filename || file.url;
+    return name.truthy() && pathGetExtension((name as string).split("?")[0]).toLowerCase() == ".hdr";
+}
+
+// Whether the texture of a texture asset is sRGB, and its type, which together decide how a shader decodes the
+// texture. Both are known before the asset loads: its data specifies them, unless its per-load texture options
+// override them. A few files decide these themselves, and are only known once loaded: a KTX file storing an sRGB
+// format when the asset data does not specify srgb, a basis normal map which the transcoder unswizzles, and a
+// DXT5 normal map. Returns `{ srgb, type }`.
+export JsValue getTextureAssetEncoding(JsValue asset) {
+    JsValue options = if (asset.options == null) { undefined } else { asset.options.texture };
+    JsValue data = asset.data;
+
+    // the hdr parser records the rgbe type of an .hdr file in the asset data as it starts loading the file, which
+    // can be after this is needed - such as when the file is in a bundle
+    TextureType? dataType = if (!data.type.truthy() && isHdrFile(asset)) { TextureType.Rgbe } else { assetDataTextureType(asset) };
+
+    JsValue srgb = if (options == null || options.srgb == null) { data.srgb } else { options.srgb };
+    JsValue type = if (options == null || options.type == null) { textureTypeOption(dataType) } else { options.type };
+    return object { srgb: srgb.truthy(), type: type };
+}
+
+// The image formats a partial mip chain is completed for.
+bool resamplable(Texture texture) {
+    return texture._format == PIXELFORMAT_RGBA8 || texture._format == PIXELFORMAT_RGBA32F;
+}
+
+bool isHtmlElement(JsValue object) {
+    JsValue canvas = globalThis.HTMLCanvasElement;
+    JsValue image = globalThis.HTMLImageElement;
+    JsValue video = globalThis.HTMLVideoElement;
+    return (canvas !== undefined && object instanceof canvas) ||
+        (image !== undefined && object instanceof image) ||
+        (video !== undefined && object instanceof video);
+}
+
+int atLeastOne(int value) {
+    return if (value > 1) { value } else { 1 };
+}
+
+// Halves an RGBA level (of the typed array type of `data`), averaging each block of texels.
+JsValue downsample(int width, int height, JsValue data) {
+    int sampledWidth = atLeastOne(width >> 1);
+    int sampledHeight = atLeastOne(height >> 1);
+    JsValue sampledData = new data.constructor(sampledWidth * sampledHeight * 4);
+
+    int xs = width / sampledWidth;
+    int ys = height / sampledHeight;
+    float xsys = float(xs * ys);
+
+    for (int y = 0; y < sampledHeight; ++y) {
+        for (int x = 0; x < sampledWidth; ++x) {
+            for (int e = 0; e < 4; ++e) {
+                float sum = 0.0;
+                for (int sy = 0; sy < ys; ++sy) {
+                    for (int sx = 0; sx < xs; ++sx) {
+                        sum += data[(x * xs + sx + (y * ys + sy) * width) * 4 + e] as float;
+                    }
+                }
+                sampledData[(x + y * sampledWidth) * 4 + e] = sum / xsys;
+            }
+        }
+    }
+
+    return sampledData;
+}
+
+// When a texture has more than one level of mip data, but not the full mip chain, the missing levels are generated
+// here. This overcomes an issue where iphone xr and xs ignore further updates to the mip data after
+// gl.generateMipmap is invoked on the texture (which was the previous method of completing the mip chain).
+// Only RGBA8 and RGBA32F data is resampled.
+void completePartialMipmapChain(Texture texture) {
+    int requiredMipLevels = calcMipLevelsCount(texture._width, texture._height);
+    JsValue levels = texture._levels;
+    int levelCount = levels["length"] as int;
+    JsValue first = if (texture._cubemap) { levels[0][0] } else { levels[0] };
+    if (!resamplable(texture) || texture._volume || texture._compressed || levelCount == 1 ||
+        levelCount == requiredMipLevels || isHtmlElement(first)) {
+        return;
+    }
+
+    for (int level = levelCount; level < requiredMipLevels; ++level) {
+        int width = atLeastOne(texture._width >> (level - 1));
+        int height = atLeastOne(texture._height >> (level - 1));
+        if (texture._cubemap) {
+            JsValue mips = [];
+            for (int face = 0; face < 6; ++face) {
+                mips.push(downsample(width, height, levels[level - 1][face]));
+            }
+            levels.push(mips);
+        } else {
+            levels.push(downsample(width, height, levels[level - 1]));
+        }
+    }
+
+    texture._levelsUpdated = if (texture._cubemap) { [[true, true, true, true, true, true]] } else { [true] };
+}
+
+export sealed class TextureHandler extends ResourceHandler {
+    JsValue _device;
+    // the catch-all, registered first so that the format-specific parsers below, and any user-registered parsers,
+    // take precedence during newest-first selection
+    ImgParser imgParser;
+
+    init(JsValue app) {
+        super(app, "texture");
+        JsValue device = app.graphicsDevice;
+        this._device = device;
+        this.imgParser = new ImgParser(app.assets, device);
+
+        this.addParser(this.imgParser as JsValue);
+        this.addParser(new DdsParser() as JsValue);
+        this.addParser(new KtxParser() as JsValue);
+        this.addParser(new Ktx2Parser(device) as JsValue);
+        this.addParser(new BasisParser(device) as JsValue);
+        this.addParser(new HdrParser() as JsValue);
+    }
+
+    // The Texture options of a texture asset: its data's sampler state, mipmaps, flipY, srgb and type, overridden by
+    // its per-load creation options (raw Texture options, for example { mipmaps: false, minFilter: FILTER_LINEAR }).
+    JsValue _getTextureOptions(JsValue asset) {
+        JsValue options = object { profilerHint: TEXHINT_ASSET as JsValue };
+        if (!asset.truthy()) {
+            return options;
+        }
+
+        JsValue name = asset.name;
+        if (name != null && (name["length"] as int) > 0) {
+            options.name = name;
+        }
+
+        JsValue data = asset.data;
+        if (data.hasOwnProperty("minfilter").truthy()) {
+            options.minFilter = jsonFilter(data.minfilter);
+        }
+        if (data.hasOwnProperty("magfilter").truthy()) {
+            options.magFilter = jsonFilter(data.magfilter);
+        }
+        if (data.hasOwnProperty("addressu").truthy()) {
+            options.addressU = jsonAddressMode(data.addressu);
+        }
+        if (data.hasOwnProperty("addressv").truthy()) {
+            options.addressV = jsonAddressMode(data.addressv);
+        }
+        if (data.hasOwnProperty("mipmaps").truthy()) {
+            options.mipmaps = data.mipmaps;
+        }
+        if (data.hasOwnProperty("anisotropy").truthy()) {
+            options.anisotropy = data.anisotropy;
+        }
+        if (data.hasOwnProperty("flipY").truthy()) {
+            options.flipY = data.flipY.truthy();
+        }
+        if (data.hasOwnProperty("srgb").truthy()) {
+            options.srgb = data.srgb.truthy();
+        }
+        options.type = textureTypeOption(assetDataTextureType(asset));
+
+        JsValue loadOptions = asset.options;
+        if (loadOptions != null && loadOptions.texture.truthy()) {
+            Object.assign(options, loadOptions.texture);
+        }
+        return options;
+    }
+
+    override JsValue open(JsValue url, JsValue data, JsValue asset = undefined) {
+        // no url means no parser can be selected (the loader.open path), which textures don't support
+        if (!url.truthy()) {
+            return undefined;
+        }
+
+        // texture parsers take an extended open(url, data, device, textureOptions), so the handler drives the
+        // delegation instead of the base open. The img catch-all normally guarantees a parser, unless the user
+        // removed it (for example to reject unknown formats).
+        JsValue parser = this._selectParser(this._makeContext(url, asset));
+        if (parser == null) {
+            return undefined;
+        }
+        JsValue texture = parser.open(url, data, this._device, this._getTextureOptions(asset));
+
+        if (texture === null) {
+            return new Texture(this._device, object { width: 4, height: 4, format: PIXELFORMAT_RGB8 as JsValue }) as JsValue;
+        }
+        if (texture instanceof (Texture as JsValue)) {
+            completePartialMipmapChain(texture as Texture);
+        }
+        // if the basis transcoder unswizzled a GGGR texture, remove the flag from the asset
+        if (data.unswizzledGGGR.truthy()) {
+            JsValue variant = asset.file.variants.basis;
+            variant.opt = (variant.opt as int) & ~OPT_SWIZZLED_GGGR;
+        }
+        return texture;
+    }
+
+    // Applies the asset's (changed) options to its loaded texture through the texture's public setters.
+    override void patch(JsValue asset, JsValue assets) {
+        JsValue texture = asset.resource;
+        if (!texture.truthy()) {
+            return;
+        }
+        JsValue options = this._getTextureOptions(asset);
+        JsValue keys = Object.keys(options);
+        int count = keys["length"] as int;
+        for (int i = 0; i < count; i++) {
+            JsValue key = keys[i];
+            texture[key] = options[key];
+        }
+    }
+}
+export constructor TextureHandler;
+
+accessor(TextureHandler as JsValue, "crossOrigin", (this TextureHandler self) => self.imgParser.crossOrigin,
+    (this TextureHandler self, JsValue value) => {
+        self.imgParser.crossOrigin = value;
+    });

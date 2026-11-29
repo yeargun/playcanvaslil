@@ -1,0 +1,74 @@
+// Port of src/framework/parsers/texture/img-alpha-test.js: a development diagnostic (trace channel IMG_ALPHA_TEST)
+// that logs whether ImageBitmap and the image element decode PNG alpha correctly.
+//
+// Current state of ImageBitmap (April 2023):
+//   Chrome MacOS and Android (Pixel 3a and Pixel 7 Pro): correctly loads PNG alpha and runs faster (significantly so
+//   on mobile) than HTMLImageElement.
+//   Firefox MacOS: correctly loads PNG alpha, but runs significantly slower than HTMLImageElement.
+//   Safari MacOS and iOS (iPhone 8 and iPhone 13 Pro Max): incorrectly loads PNG alpha and runs significantly slower
+//   than HTMLImageElement.
+import { console, globalThis } from "../../../host.lil";
+import { PIXELFORMAT_RGBA8 } from "../../../constants/graphics.lil";
+import { RenderTarget } from "../../../graphics/render-target.lil";
+import { Texture } from "../../../graphics/texture.lil";
+
+// A 1x1 png image containing rgba(1, 2, 3, 63).
+JsValue pngImage() {
+    return new globalThis.Uint8Array([
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21,
+        196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 218, 99, 100, 100, 98, 182, 7, 0, 0, 89, 0, 71, 67, 133, 148, 237,
+        0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130
+    ]);
+}
+
+// Whether `image`, uploaded to a texture and read back, holds the png's texel exactly.
+bool testAlpha(JsValue device, JsValue image) {
+    Texture texture = new Texture(device, object {
+        width: 1,
+        height: 1,
+        format: PIXELFORMAT_RGBA8 as JsValue,
+        mipmaps: false,
+        levels: [image]
+    });
+
+    RenderTarget rt = new RenderTarget(object { colorBuffer: texture as JsValue, depth: false });
+    device.setFramebuffer(rt.impl._glFrameBuffer);
+    device.initRenderTarget(rt as JsValue);
+
+    JsValue gl = device.gl;
+    Uint8ClampedArray data = new Uint8ClampedArray(4);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, data);
+
+    rt.destroy();
+    texture.destroy();
+
+    return data[0] == 1 && data[1] == 2 && data[2] == 3 && data[3] == 63;
+}
+
+// Whether ImageBitmap correctly loads PNG alpha data.
+JsValue testImageBitmapAlpha(JsValue device) {
+    JsValue blob = new globalThis.Blob([pngImage()], object { type: "image/png" });
+    return globalThis.createImageBitmap(blob, object { premultiplyAlpha: "none", colorSpaceConversion: "none" })
+        .then(((JsValue image) => testAlpha(device, image)) as JsValue)
+        .catch(((JsValue e) => false) as JsValue);
+}
+
+// Whether the image element correctly loads PNG alpha data.
+JsValue testImgElementAlpha(JsValue device) {
+    return new globalThis.Promise(((JsValue resolve, JsValue reject) => {
+        JsValue image = new globalThis.Image();
+        image.src = globalThis.URL.createObjectURL(new globalThis.Blob([pngImage()]));
+        image.onload = (() => {
+            resolve(testAlpha(device, image));
+        }) as JsValue;
+    }) as JsValue);
+}
+
+export debug void runImgAlphaTest(JsValue device) {
+    testImageBitmapAlpha(device).then(((JsValue result) => {
+        console.log(`imageBitmapIsCorrect=${string(result)}`);
+    }) as JsValue);
+    testImgElementAlpha(device).then(((JsValue result) => {
+        console.log(`imgElementIsCorrect=${string(result)}`);
+    }) as JsValue);
+}

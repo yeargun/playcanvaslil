@@ -1,0 +1,91 @@
+// Port of src/framework/handlers/bundle.js: loads a tar bundle, streaming its files into a Bundle as they arrive.
+import { Error, Math, console, globalThis } from "../../host.lil";
+import { clamp } from "../../core/math/math.lil";
+import { Http, getFetchCredentials } from "../../extras/net/http.lil";
+import { Promise, setTimeout } from "../../extras/host/dom.lil";
+import { Bundle } from "../bundle/bundle.lil";
+import { ResourceHandler } from "./handler.lil";
+import { Untar } from "./untar.lil";
+
+// Longest wait between attempts, matching the default `Http.request` uses for its own retries.
+const float MAX_RETRY_DELAY = 5000.0;
+
+export sealed class BundleHandler extends ResourceHandler {
+    JsValue _assets;
+
+    init(JsValue app) {
+        super(app, "bundle");
+        this._assets = app.assets;
+    }
+
+    // Fetches the bundle, retrying `maxRetries` times on a network error. Only a rejected fetch is retried: an
+    // HTTP error status resolves instead, and is failed by the caller.
+    JsValue _fetchRetries(string url, JsValue options) {
+        return new Promise(((JsValue resolve, JsValue reject) => {
+            tryFetch(this, url, options, resolve, reject, 0);
+        }) as JsValue);
+    }
+
+    override void load(JsValue url, JsValue callback, JsValue asset = undefined) {
+        string loadUrl = if (typeof url === "string") { url as string } else { url.load as string };
+
+        this._fetchRetries(loadUrl, object { mode: "cors", credentials: getFetchCredentials() }).then(((JsValue res) => {
+            // fetch resolves an HTTP error status rather than rejecting it. Without this check the error response
+            // is handed over as a successful bundle, and the load reports success before failing on the body.
+            if (!res.ok.truthy()) {
+                throw new Error(`Error loading bundle: ${string(res.status)} ${string(res.statusText)}`);
+            }
+
+            Bundle bundle = new Bundle();
+            callback(null, bundle as JsValue);
+            readBundle(bundle, new Untar(res, prefixOf(this._assets)), callback);
+        }) as JsValue).catch(((JsValue err) => {
+            console.error(err);
+            callback(err);
+        }) as JsValue);
+    }
+
+    override JsValue open(JsValue url, JsValue bundle, JsValue asset = undefined) {
+        return bundle;
+    }
+}
+export constructor BundleHandler;
+
+string prefixOf(JsValue assets) {
+    JsValue prefix = assets.prefix;
+    return if (prefix.truthy()) { prefix as string } else { "" };
+}
+
+void readBundle(Bundle bundle, Untar untar, JsValue callback) {
+    untar.on("file", ((JsValue file) => {
+        bundle.addFile(file.name as string, file.data);
+    }) as JsValue);
+    untar.on("done", (() => {
+        (bundle as JsValue).loaded = true;
+    }) as JsValue);
+    untar.on("error", ((JsValue err) => {
+        console.error(err);
+        callback(err);
+    }) as JsValue);
+}
+
+void tryFetch(BundleHandler handler, string url, JsValue options, JsValue resolve, JsValue reject, int retries) {
+    globalThis.fetch(url, options).then(resolve).catch(((JsValue err) => {
+        float maxRetries = handler._maxRetries;
+        if (retries < maxRetries) {
+            int attempt = retries + 1;
+            // back off exponentially, as Http.request does, so a retry gives whatever failed a chance to recover
+            float delay = clamp(Math.pow(2.0, float(attempt)) * ((Http as JsValue).retryDelay as float), 0.0, MAX_RETRY_DELAY);
+            logRetry(delay, attempt, maxRetries);
+            setTimeout(() => {
+                tryFetch(handler, url, options, resolve, reject, attempt);
+            }, delay);
+        } else {
+            reject(err);
+        }
+    }) as JsValue);
+}
+
+debug void logRetry(float delay, int attempt, float maxRetries) {
+    console.log(`Bundle failed to load, retrying in ${delay}ms (attempt ${attempt} of ${maxRetries})`);
+}

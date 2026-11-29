@@ -1,0 +1,24 @@
+// Port of src/framework/handlers/animation.js: loads an AnimTrack from a GLB file, or a legacy Animation from a
+// PlayCanvas JSON animation file.
+import extern { GlbAnimationParser } from "../../../upstream/engine/src/framework/parsers/glb-animation.js";
+import { JsonAnimationParser } from "../parsers/json-animation.lil";
+
+extern JsValue GlbAnimationParser;
+import { ResourceHandler } from "./handler.lil";
+
+export sealed class AnimationHandler extends ResourceHandler {
+    // read by GlbAnimationParser through its handler
+    JsValue device;
+    JsValue assets;
+
+    init(JsValue app) {
+        super(app, "animation");
+        this.device = app.graphicsDevice;
+        this.assets = app.assets;
+
+        // JSON is the catch-all (non-glb) format; glb is registered last so it wins for .glb
+        this.addParser(new JsonAnimationParser() as JsValue);
+        this.addParser(new GlbAnimationParser());
+    }
+}
+export constructor AnimationHandler;

@@ -1,0 +1,11 @@
+// Port of src/framework/handlers/anim-state-graph.js: loads a PlayCanvas JSON animation state graph.
+import { AnimStateGraphParser } from "../parsers/anim-state-graph.lil";
+import { ResourceHandler } from "./handler.lil";
+
+export sealed class AnimStateGraphHandler extends ResourceHandler {
+    init(JsValue app) {
+        super(app, "animstategraph");
+        this.addParser(new AnimStateGraphParser() as JsValue);
+    }
+}
+export constructor AnimStateGraphHandler;

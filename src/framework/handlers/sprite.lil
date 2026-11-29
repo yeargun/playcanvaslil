@@ -1,0 +1,136 @@
+// Port of src/framework/handlers/sprite.js: builds a Sprite from sprite JSON, loaded from a file or given as asset
+// data, and binds the TextureAtlas asset it references.
+import { console, globalThis } from "../../host.lil";
+import { pathGetExtension } from "../../core/path.lil";
+import { http } from "../../extras/net/http.lil";
+import { Sprite } from "../../scene/sprite.lil";
+import { Asset } from "../asset/asset.lil";
+import { AssetRegistry } from "../asset/asset-registry.lil";
+import { ResourceHandler } from "./handler.lil";
+
+// The JSON a sprite was loaded from, by sprite. It stays after patching, as a sprite from the loader's cache is
+// patched into every asset loading the same url.
+JsValue spriteFileData = new globalThis.WeakMap();
+
+// Registry events, with the sprite asset as scope.
+JsValue onTextureAtlasLoaded = ((this Asset spriteAsset, JsValue atlasAsset) => {
+    JsValue sprite = spriteAsset._resources[0];
+    if (sprite.truthy()) {
+        sprite.atlas = atlasAsset.resource;
+    }
+}) as JsValue;
+
+JsValue onTextureAtlasAdded = ((this Asset spriteAsset, Asset atlasAsset) => {
+    (spriteAsset.registry as AssetRegistry).load(atlasAsset);
+}) as JsValue;
+
+// When the asset's data references another atlas, the events of the old atlas are dropped.
+JsValue onAssetChange = ((this SpriteHandler self, Asset asset, string attribute, JsValue value, JsValue oldValue) => {
+    if (attribute != "data") {
+        return;
+    }
+    if (value.truthy() && value.textureAtlasAsset.truthy() && oldValue.truthy() &&
+        value.textureAtlasAsset !== oldValue.textureAtlasAsset) {
+        JsValue scope = asset as JsValue;
+        self._assets.off(`load:${string(oldValue.textureAtlasAsset)}`, onTextureAtlasLoaded, scope);
+        self._assets.off(`add:${string(oldValue.textureAtlasAsset)}`, onTextureAtlasAdded, scope);
+    }
+}) as JsValue;
+
+export sealed class SpriteHandler extends ResourceHandler {
+    AssetRegistry _assets;
+    JsValue _device;
+
+    init(JsValue app) {
+        super(app, "sprite");
+        this._assets = app.assets as AssetRegistry;
+        this._device = app.graphicsDevice;
+    }
+
+    override void load(JsValue url, JsValue callback, JsValue asset = undefined) {
+        JsValue request = if (typeof url === "string") { object { load: url, original: url } } else { url };
+        // only a JSON file (probably engine-only) is loaded; sprite assets otherwise open from their data
+        if (pathGetExtension(request.original as string) == ".json") {
+            (http as JsValue).get(request.load, object { retry: this._maxRetries > 0.0, maxRetries: this._maxRetries },
+                ((JsValue err, JsValue response) => {
+                    if (err.truthy()) {
+                        callback(err);
+                    } else {
+                        callback(null, response);
+                    }
+                }) as JsValue);
+        }
+    }
+
+    override JsValue open(JsValue url, JsValue data, JsValue asset = undefined) {
+        Sprite sprite = new Sprite(this._device);
+        if (url.truthy()) {
+            spriteFileData.set(sprite, data);
+        }
+        return sprite as JsValue;
+    }
+
+    override void patch(JsValue assetValue, JsValue assets) {
+        Asset asset = assetValue as Asset;
+        JsValue sprite = assetValue.resource;
+        JsValue fileData = spriteFileData.get(sprite);
+        if (fileData.truthy()) {
+            copyFileData(asset, fileData, assets as AssetRegistry);
+        }
+
+        JsValue data = asset._data;
+        (sprite as Sprite).startUpdate();
+        sprite.renderMode = data.renderMode;
+        sprite.pixelsPerUnit = data.pixelsPerUnit;
+        sprite.frameKeys = data.frameKeys;
+        this._updateAtlas(asset);
+        (sprite as Sprite).endUpdate();
+
+        assetValue.off("change", onAssetChange, this as JsValue);
+        assetValue.on("change", onAssetChange, this as JsValue);
+    }
+
+    void _updateAtlas(Asset asset) {
+        JsValue sprite = asset._resources[0];
+        JsValue atlasId = asset._data.textureAtlasAsset;
+        if (!atlasId.truthy()) {
+            sprite.atlas = null;
+            return;
+        }
+
+        AssetRegistry registry = this._assets;
+        JsValue scope = asset as JsValue;
+        registry.off(`load:${string(atlasId)}`, onTextureAtlasLoaded, scope);
+        registry.on(`load:${string(atlasId)}`, onTextureAtlasLoaded, scope);
+
+        JsValue atlasAsset = registry.get(atlasId);
+        if (atlasAsset.truthy() && atlasAsset.resource.truthy()) {
+            sprite.atlas = atlasAsset.resource;
+        } else if (!atlasAsset.truthy()) {
+            registry.off(`add:${string(atlasId)}`, onTextureAtlasAdded, scope);
+            registry.on(`add:${string(atlasId)}`, onTextureAtlasAdded, scope);
+        } else {
+            registry.load(atlasAsset as Asset);
+        }
+    }
+}
+export constructor SpriteHandler;
+
+// Loading from a JSON file, the data is copied into the asset (the atlas is referenced by url there, by id here).
+void copyFileData(Asset asset, JsValue fileData, AssetRegistry registry) {
+    JsValue data = asset._data;
+    data.pixelsPerUnit = fileData.pixelsPerUnit;
+    data.renderMode = fileData.renderMode;
+    data.frameKeys = fileData.frameKeys;
+
+    JsValue atlasUrl = fileData.textureAtlasAsset;
+    if (atlasUrl.truthy()) {
+        JsValue atlas = registry.getByUrl(atlasUrl as string);
+        if (atlas.truthy()) {
+            data.textureAtlasAsset = atlas.id;
+        } else {
+            console.warn(`Could not find textureatlas with url: ${string(atlasUrl)}`);
+        }
+    }
+}
+
