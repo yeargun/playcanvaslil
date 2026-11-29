@@ -20,7 +20,22 @@ converted the next leaf, `element/markup.js`.
 Round 4: `main` unchanged (`d82d8e6`), still no lane scaffolding. The lane converted
 `sprite/sprite-animation-clip.js` on top of main's native `EventHandler`.
 
-Converted: 3 / 70 files (57,760 B of upstream source by the ledger's byte count).
+Round 5 (29 Nov): merged `main` `0e1b649`. Slice A (round 4b, `198ce29`: component, system, registry, zone,
+audio-listener, layout-child, trigger, the four rigid-body result classes) was already merged. This round landed
+slice B, written in the interrupted round: `sound/slot`, `camera/post-effect-queue`, `anim/component-layer`,
+`screen/component` + `system`, `layout-group/component` + `system`, `button/component` + `system` (9 files).
+`anim/component-binder.lil` is written but stays `todo`: it is internal, so the package (public names only)
+cannot carry it until `anim/component.js` is converted.
+
+Converted: 26 / 70 files (244,320 B of 1,256,235 B by the status file's byte count).
+
+Round 5 evidence (lane build `node scripts/build.mjs --lane components --out .lane-out/components.mjs`, see
+request 6 for why the out path is one level deep):
+- `node scripts/test-upstream.mjs --lane components --build .lane-out/components.mjs`: 312 files, 4,818 tests,
+  4,774 passed, 44 pending, same pass/fail list as upstream.
+- Differentials (all identical): `button` 2,000 cases / 79,328 ops / 29,511 trace entries; `sound-slot` 2,000
+  cases / 67,962 ops; `layout-group` 500 cases / 26,421 log entries; `screen` 500 cases / 29,553 log entries.
+- Native audit (lane, 36 files): jsvalue 914, stringCmp 51, stringMatch 0, optionals 107.
 
 `sprite/sprite-animation-clip.js` (15.6 KB) became `src/components/sprite/sprite-animation-clip.lil`:
 - clip state is scalar (`float` time/frame/fps, `bool` flags); the class extends `src/core/event-handler.lil`;
@@ -409,6 +424,16 @@ Stable once slice A lands. Everything here is also reachable as upstream's JS su
    (like `with-lock`) around `test-upstream` runs would remove the race for everyone.
 5. **Framework lane:** int-typed `PhysicsWorld` descriptors (shape, body type, joint type, motion). Until then
    this lane passes ABI strings at that one call.
+
+6. **Lane build output depth** (new, r5). `build.mjs --lane` writes `.tmp/lanes/<lane>.mjs` (two levels deep),
+   but externals are spelled for a depth-1 output (`../upstream/engine/...`), so they resolve to
+   `.tmp/upstream/...` and fail to load; with a symlink there, the redirect loader's external-closure check
+   compares symlink URLs against realpaths and the shaderlib externals cycle back into the half-evaluated build
+   (`Cannot access 'SEMANTIC_POSITION' before initialization`). Workaround: `--out .lane-out/<lane>.mjs` plus
+   `--build .lane-out/<lane>.mjs`. Please emit lane builds at depth 1 (or rewrite externals to the out dir).
+7. **Internal names in the package** (new, r5). `AnimComponentBinder`, `Markup`, `Trigger` are not upstream public
+   names, so the entry drops them and their redirects silently stay upstream. A lane-internal-names list the test
+   build keeps (not the published one) would let internal files count as converted.
 
 ## Compiler issues
 
