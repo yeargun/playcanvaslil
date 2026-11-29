@@ -109,7 +109,7 @@ export class AnimController {
         this._timeInStateBefore = 0.0;
         this._transitions = [];
         this._activate = activate;
-        this.findParameter = null;
+        this.findParameter = null;      // R3: every field is set before the closure below captures `this`
         this.findParameter = ((string name) => this._findParameter(name)) as JsValue;
         for (JsValue data of states) {
             string name = data.name as string;

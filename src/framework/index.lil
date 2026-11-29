@@ -57,3 +57,26 @@ export constructor AnimBlendTreeDirect;
 export constructor AnimState;
 export constructor AnimTransition;
 export constructor AnimController;
+
+// globals and asset files (internal upstream). Asset (asset/asset.lil) and I18n (i18n/i18n.lil) are native but
+// not exported yet: the handler tests stub upstream's `http`, which stays upstream until extras exports it.
+import { getApplication, setApplication } from "./globals.lil";
+import { AssetFile } from "./asset/asset-file.lil";
+export { getApplication, setApplication, AssetFile };
+export constructor AssetFile;
+
+// scene registry, bundles, fonts, the script namespace (ScriptTypes is internal upstream)
+import { SceneRegistryItem } from "./scene/scene-registry-item.lil";
+import { SceneRegistry } from "./scene/scene-registry.lil";
+import { Bundle } from "./bundle/bundle.lil";
+import { BundleRegistry } from "./bundle/bundle-registry.lil";
+import { Font } from "./font/font.lil";
+import { ScriptTypes } from "./script/script-types.lil";
+import { script } from "./script/script-namespace.lil";
+export { SceneRegistryItem, SceneRegistry, Bundle, BundleRegistry, Font, ScriptTypes, script };
+export constructor SceneRegistryItem;
+export constructor SceneRegistry;
+export constructor Bundle;
+export constructor BundleRegistry;
+export constructor Font;
+export constructor ScriptTypes;

@@ -2,7 +2,7 @@
 // (https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html); each language maps
 // to one PluralRule and pluralIndex evaluates it. getPluralFn keeps upstream's function-returning API.
 import { DEFAULT_LOCALE } from "../../constants/i18n.lil";
-import { Number } from "../host.lil";
+import { isInteger } from "../host.lil";
 
 
 export enum PluralRule: int {
@@ -106,7 +106,7 @@ export int pluralIndex(PluralRule rule, float n) {
         PluralRule.Other => 0,
         PluralRule.ZeroToOne => if (n >= 0.0 && n <= 1.0) { 0 } else { 1 },
         PluralRule.BelowTwo => if (n >= 0.0 && n < 2.0) { 0 } else { 1 },
-        PluralRule.Danish => if (n == 1.0 || !Number.isInteger(n) && n >= 0.0 && n <= 1.0) { 0 } else { 1 },
+        PluralRule.Danish => if (n == 1.0 || !isInteger(n) && n >= 0.0 && n <= 1.0) { 0 } else { 1 },
         PluralRule.One => if (n == 1.0) { 0 } else { 1 },
         PluralRule.EastSlavic => eastSlavicIndex(n),
         PluralRule.Polish => polishIndex(n),
@@ -115,7 +115,7 @@ export int pluralIndex(PluralRule rule, float n) {
 }
 
 int eastSlavicIndex(float n) {
-    if (Number.isInteger(n)) {
+    if (isInteger(n)) {
         float mod10 = n % 10.0;
         float mod100 = n % 100.0;
         if (mod10 == 1.0 && mod100 != 11.0) {
@@ -130,7 +130,7 @@ int eastSlavicIndex(float n) {
 }
 
 int polishIndex(float n) {
-    if (Number.isInteger(n)) {
+    if (isInteger(n)) {
         if (n == 1.0) {
             return 0; // one
         }
@@ -153,7 +153,7 @@ int arabicIndex(float n) {
     } else if (n == 2.0) {
         return 2; // two
     }
-    if (Number.isInteger(n)) {
+    if (isInteger(n)) {
         float mod100 = n % 100.0;
         if (mod100 >= 3.0 && mod100 <= 10.0) {
             return 3; // few

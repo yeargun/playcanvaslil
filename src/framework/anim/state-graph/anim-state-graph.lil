@@ -1,7 +1,7 @@
 // Port of src/framework/anim/state-graph/anim-state-graph.js: the state graph asset's data, normalized to the
 // array form the anim component reads (layers with their states and transitions inline). The graph is user
 // JSON and its layers are handed back as they are, so it stays a host value at this edge.
-import { Object, Array, Number, truthy, getter } from "../../host.lil";
+import { Object, Array, isIntegerValue, truthy, getter } from "../../host.lil";
 
 export class AnimStateGraph {
     JsValue _layers;
@@ -62,10 +62,10 @@ void normalizeTransition(JsValue data, JsValue transition) {
         }
         transition.conditions = kept;
     }
-    if (Number.isInteger(transition.from)) {
+    if (isIntegerValue(transition.from)) {
         transition.from = data.states[transition.from].name;
     }
-    if (Number.isInteger(transition.to)) {
+    if (isIntegerValue(transition.to)) {
         transition.to = data.states[transition.to].name;
     }
 }
