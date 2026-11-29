@@ -7,17 +7,26 @@
 // chunk directory, plus one `collections.lil` per language holding each upstream collection
 // object as two parallel const arrays (names, code).
 //
+// Each chunk carries two texts: upstream's source text, and the text upstream's release builds ship
+// (its `processShaders` transform strips comments, blank lines and 4-space indents; read from a
+// transformed copy of the release, see upstream.mjs). `define bool SHADER_CHUNKS_RELEASE` picks one
+// at compile time; it defaults to the source text, which the upstream test suite and differentials
+// compare against. Published builds set it in `[defines]`.
+//
 // Usage: node scripts/lanes/shaderlib/gen-chunks.mjs [--check]
 //   --check  fail if the files on disk differ from what would be generated
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { TARGET, upstreamSrc as upstreamSrc_ } from './upstream.mjs';
+import { TARGET, upstreamReleaseShaderLib, upstreamSrc as upstreamSrc_ } from './upstream.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const upstreamSrc = upstreamSrc_();
 const shaderLib = path.join(upstreamSrc, 'scene/shader-lib');
+const releaseShaderLib = await upstreamReleaseShaderLib();
+const releaseOf = file => path.join(releaseShaderLib, path.relative(shaderLib, file));
+const DEFINE = 'SHADER_CHUNKS_RELEASE';
 const outRoot = path.join(root, 'src/shaderlib/chunks');
 const checkOnly = process.argv.includes('--check');
 
@@ -79,10 +88,12 @@ function cook(raw) {
 }
 
 // Splits every tagged template of `src` into literal parts and interpolated identifiers, keyed by
-// the binding it initializes (`export default` is keyed as 'default').
-function parseTemplates(src) {
+// the binding it initializes (`export default` is keyed as 'default'). Upstream's release transform
+// drops the `/* glsl */` marker, so a release source is parsed with `marked` false.
+function parseTemplates(src, marked = true) {
     const out = new Map();
-    const re = /(?:export\s+const\s+(\w+)\s*=|const\s+(\w+)\s*=|export\s+default)\s*\/\*\s*(?:glsl|wgsl)\s*\*\/\s*`/g;
+    const marker = marked ? '\\/\\*\\s*(?:glsl|wgsl)\\s*\\*\\/\\s*' : '';
+    const re = new RegExp(`(?:export\\s+const\\s+(\\w+)\\s*=|const\\s+(\\w+)\\s*=|export\\s+default)\\s*${marker}\``, 'g');
     let m;
     while ((m = re.exec(src))) {
         const key = m[1] ?? m[2] ?? 'default';
@@ -140,8 +151,10 @@ for (const lang of LANGUAGES) {
     for (const file of walk(path.join(shaderLib, lang, 'chunks'))) {
         if (SKIP.has(rel(file))) continue;
         const mod = await import(pathToFileURL(file).href);
+        const releaseMod = await import(pathToFileURL(releaseOf(file)).href);
         const src = fs.readFileSync(file, 'utf8');
         const templates = parseTemplates(src);
+        const releaseTemplates = parseTemplates(fs.readFileSync(releaseOf(file), 'utf8'), false);
         const dir = path.dirname(rel(file)).split('/').slice(2).join('-') || 'root';
         const module = `${lang}/${dir}`;
         const seen = new Map(); // value -> chunk, so `export default x` of a named x is one chunk
@@ -152,11 +165,13 @@ for (const lang of LANGUAGES) {
             let chunk = binding !== 'default' ? null : seen.get(value);
             if (!chunk) {
                 const name = binding === 'default' ? defaultName(file) : binding;
-                chunk = { lang, file, module, name, value, parts: templates.get(binding) };
+                chunk = { lang, file, module, name, value, release: releaseMod[binding],
+                    parts: templates.get(binding), releaseParts: releaseTemplates.get(binding) };
                 if (binding === 'default' && !chunk.parts) {
                     // `export default name;` re-exports a binding parsed above
                     const m = src.match(/export\s+default\s+(\w+)\s*;/);
                     chunk.parts = m ? templates.get(m[1]) : undefined;
+                    chunk.releaseParts = m ? releaseTemplates.get(m[1]) : undefined;
                 }
                 chunks.push(chunk);
                 seen.set(value, chunk);
@@ -168,8 +183,10 @@ for (const lang of LANGUAGES) {
 
 // resolve interpolations to chunks and verify the concatenation reproduces upstream's value
 for (const chunk of chunks) {
-    if (!chunk.parts?.some(p => p.ref)) { chunk.parts = undefined; continue; }
+    if (!chunk.parts?.some(p => p.ref)) { chunk.parts = chunk.releaseParts = undefined; continue; }
     const src = fs.readFileSync(chunk.file, 'utf8');
+    const refs = parts => parts.filter(p => p.ref).map(p => p.ref).join();
+    if (!chunk.releaseParts || refs(chunk.releaseParts) !== refs(chunk.parts)) throw new Error(`${rel(chunk.file)}: release interpolations differ`);
     for (const p of chunk.parts) {
         if (!p.ref) continue;
         const named = src.match(new RegExp(`import\\s*\\{[^}]*\\b${p.ref}\\b[^}]*\\}\\s*from\\s*['"]([^'"]+)['"]`));
@@ -181,7 +198,14 @@ for (const chunk of chunks) {
     }
     const joined = chunk.parts.map(p => (p.chunk ? p.chunk.value : p.text)).join('');
     if (joined !== chunk.value) throw new Error(`${rel(chunk.file)}: interpolation rebuild differs from upstream`);
+    const chunkOf = new Map(chunk.parts.filter(p => p.ref).map(p => [p.ref, p.chunk]));
+    for (const p of chunk.releaseParts) if (p.ref) p.chunk = chunkOf.get(p.ref);
+    const releaseJoined = chunk.releaseParts.map(p => (p.chunk ? p.chunk.release : p.text)).join('');
+    if (releaseJoined !== chunk.release) throw new Error(`${rel(chunk.file)}: release interpolation rebuild differs from upstream`);
 }
+
+// `SHADER_CHUNKS_RELEASE ? release : source`, or the one text when both are the same
+const pick = (source, release) => (source === release ? source : `${DEFINE} ? ${release} : ${source}`);
 
 for (const lang of LANGUAGES) {
     const names = new Map();
@@ -207,7 +231,7 @@ for (const [module, list] of modules) {
     for (const c of list) {
         let expr;
         if (c.parts) {
-            expr = c.parts.map((p) => {
+            const concat = parts => parts.map((p) => {
                 if (!p.chunk) return lit(p.text);
                 if (p.chunk.module !== module) {
                     if (!imports.has(p.chunk.module)) imports.set(p.chunk.module, new Set());
@@ -215,8 +239,10 @@ for (const [module, list] of modules) {
                 }
                 return p.chunk.name;
             }).join(' + ');
+            const source = concat(c.parts), release = concat(c.releaseParts);
+            expr = source === release ? source : `${DEFINE} ? (${release}) : (${source})`;
         } else {
-            expr = lit(c.value);
+            expr = pick(lit(c.value), lit(c.release));
         }
         // A concatenation is a plain module string, not `const`: required const evaluation spends
         // ~25 steps per character and these exceed the default bound (docs/lanes/shaderlib.md, C1).
@@ -228,7 +254,8 @@ for (const [module, list] of modules) {
         return `import { ${[...set].sort().join(', ')} } from "${from.startsWith('.') ? from : `./${from}`}";\n`;
     });
     const source = `scene/shader-lib/${module.split('/')[0]}/chunks/${module.split('/')[1].replace(/-/g, '/')}`;
-    files.set(`${module}.lil`, header(source) + (importLines.length ? `\n${importLines.join('')}` : '') + `\n${body.join('\n')}`);
+    const define = body.some(b => b.includes(DEFINE)) ? `\ndefine bool ${DEFINE} = false;\n` : '';
+    files.set(`${module}.lil`, header(source) + (importLines.length ? `\n${importLines.join('')}` : '') + define + `\n${body.join('\n')}`);
 }
 
 // collections: each upstream collection object becomes parallel name/code arrays, in key order
@@ -237,6 +264,7 @@ for (const lang of LANGUAGES) {
     const body = [];
     for (const file of walk(path.join(shaderLib, lang, 'collections'))) {
         const mod = await import(pathToFileURL(file).href);
+        const releaseMod = await import(pathToFileURL(releaseOf(file)).href);
         const src = fs.readFileSync(file, 'utf8');
         const bindingFile = new Map();
         for (const m of src.matchAll(/import\s+(\w+)\s+from\s+['"]([^'"]+)['"]/g)) {
@@ -244,16 +272,19 @@ for (const lang of LANGUAGES) {
         }
         for (const [exportName, object] of Object.entries(mod)) {
             const keys = Object.keys(object);
+            const releaseObject = releaseMod[exportName];
+            if (Object.keys(releaseObject).join() !== keys.join()) throw new Error(`${exportName}: release keys differ`);
             const code = keys.map((key) => {
                 const value = object[key];
                 const ref = collectionRef(src, key);
                 const chunk = ref && bindingFile.has(ref) ? byFileBinding.get(`${bindingFile.get(ref)}#default`) : null;
                 if (chunk && chunk.value === value) {
+                    if (chunk.release !== releaseObject[key]) throw new Error(`${exportName}.${key}: release text differs from its chunk`);
                     if (!imports.has(chunk.module)) imports.set(chunk.module, new Set());
                     imports.get(chunk.module).add(chunk.name);
                     return chunk.name;
                 }
-                return lit(value);
+                return pick(lit(value), lit(releaseObject[key]));
             });
             const base = exportName.replace(/(GLSL|WGSL)$/, '').replace(/Chunks$/, 'Chunk');
             const suffix = exportName.match(/(GLSL|WGSL)$/)[0];
@@ -267,7 +298,8 @@ for (const lang of LANGUAGES) {
     }
     const importLines = [...imports].sort().map(([m, set]) => `import {\n  ${[...set].sort().join(',\n  ')}\n} from "./${path.basename(m)}";\n`);
     importLines.push('import { chunkCollection } from "../../chunk-collection";\n');
-    files.set(`${lang}/collections.lil`, header(`scene/shader-lib/${lang}/collections`) + `\n${importLines.join('')}\n${body.join('\n')}`);
+    const define = body.some(b => b.includes(DEFINE)) ? `\ndefine bool ${DEFINE} = false;\n` : '';
+    files.set(`${lang}/collections.lil`, header(`scene/shader-lib/${lang}/collections`) + `\n${importLines.join('')}${define}\n${body.join('\n')}`);
 }
 
 // the identifier a collection entry `key` is initialized from: shorthand `key,` or `key: ident`
@@ -315,5 +347,6 @@ if (fs.existsSync(outRoot)) {
 }
 
 const bytes = chunks.reduce((n, c) => n + c.value.length, 0);
-console.log(`${chunks.length} chunks (${bytes} chars) in ${modules.size} modules + ${LANGUAGES.length} collections; ${stale} file(s) ${checkOnly ? 'stale' : 'written'}`);
+const releaseBytes = chunks.reduce((n, c) => n + c.release.length, 0);
+console.log(`${chunks.length} chunks (${bytes} chars, release ${releaseBytes}) in ${modules.size} modules + ${LANGUAGES.length} collections; ${stale} file(s) ${checkOnly ? 'stale' : 'written'}`);
 if (checkOnly && stale) process.exit(1);

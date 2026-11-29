@@ -1,6 +1,6 @@
 // Port of upstream scene/materials/material-debug.js.
 import { Error } from "../host";
-import { Debug } from "../core/debug";
+import { warnOnce as debugWarnOnce } from "./debug";
 import { Tracing } from "../core/tracing";
 import { TRACEID_MATERIAL_UPDATE } from "../constants/core";
 
@@ -82,16 +82,16 @@ export void warnUnappliedMaterialProperties(JsValue material, string[] names) {
     JsValue cStack = material._debugCreationStack;
     JsValue mStack = material._debugChangeStack;
     if (bool(cStack) && bool(mStack)) {
-      (Debug as JsValue).warnOnce(message, material, cStack, mStack);
+      debugWarnOnce(message, material, cStack, mStack);
     } else if (bool(cStack)) {
-      (Debug as JsValue).warnOnce(message, material, cStack);
+      debugWarnOnce(message, material, cStack);
     } else if (bool(mStack)) {
-      (Debug as JsValue).warnOnce(message, material, mStack);
+      debugWarnOnce(message, material, mStack);
     } else {
-      (Debug as JsValue).warnOnce(message, material);
+      debugWarnOnce(message, material);
     }
   } else {
-    (Debug as JsValue).warnOnce(message, material);
+    debugWarnOnce(message, material);
   }
 }
 
@@ -163,7 +163,7 @@ export void warnMutatedOverrides(JsValue meshInstance, string[] names) {
     list += `'${names[i]}'`;
   }
   string plural = if (names.length == 1) { "" } else { "s" };
-  (Debug as JsValue).warnOnce(`MeshInstance${where} (material '${material.name as string}', id ${material.id as int}) changed the array value of parameter${plural} ${list} in place after it was applied to the material uniform buffer; the change is not applied until setParameter() is called again with the value.`, meshInstance);
+  debugWarnOnce(`MeshInstance${where} (material '${material.name as string}', id ${material.id as int}) changed the array value of parameter${plural} ${list} in place after it was applied to the material uniform buffer; the change is not applied until setParameter() is called again with the value.`, meshInstance);
 }
 
 export void warnViewUniformMaterialParameters(JsValue material, JsValue viewUniformFormat) {
@@ -171,7 +171,7 @@ export void warnViewUniformMaterialParameters(JsValue material, JsValue viewUnif
     JsValue params = material.parameters;
     for (string name in params) {
       if (bool(viewUniformFormat.get(name))) {
-        (Debug as JsValue).warnOnce(`Material#setParameter: '${name}' is a uniform the renderer supplies once per pass, and a value set per material is ignored.`, material);
+        debugWarnOnce(`Material#setParameter: '${name}' is a uniform the renderer supplies once per pass, and a value set per material is ignored.`, material);
       }
     }
   }
@@ -184,7 +184,7 @@ export void warnViewUniformMeshInstanceParameters(JsValue meshInstance, JsValue 
     for (int i = 0; i < len; i++) {
       string name = parameters[i].name as string;
       if (bool(viewUniformFormat.get(name))) {
-        (Debug as JsValue).warnOnce(`MeshInstance#setParameter: '${name}' is a uniform the renderer supplies once per pass, and a value set per mesh instance is ignored.`, meshInstance);
+        debugWarnOnce(`MeshInstance#setParameter: '${name}' is a uniform the renderer supplies once per pass, and a value set per mesh instance is ignored.`, meshInstance);
       }
     }
   }

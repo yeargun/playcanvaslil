@@ -1,6 +1,6 @@
 // Port of upstream scene/materials/shader-material.js.
 import { defAccessor } from "../host";
-import { Debug } from "../core/debug";
+import { deprecated as debugDeprecated } from "./debug";
 import { SHADERLANGUAGE_GLSL, SHADERLANGUAGE_WGSL } from "../constants/graphics";
 import {
   SHADERDEF_CLIP, SHADERDEF_INSTANCING, SHADERDEF_MORPH_NORMAL, SHADERDEF_MORPH_POSITION,
@@ -71,7 +71,7 @@ void setShaderDesc(ShaderMaterial self, JsValue value) {
     self._shaderDesc = desc;
 
     if (bool(value.vertexCode) || bool(value.fragmentCode) || bool(value.shaderLanguage)) {
-      (Debug as JsValue).deprecated(`ShaderMaterial [${value.uniqueName as string}]: vertexCode, fragmentCode and shaderLanguage properties of ShaderDesc is deprecated. Use vertexGLSL, fragmentGLSL, vertexWGSL or fragmentWGSL instead.`);
+      debugDeprecated(`ShaderMaterial [${value.uniqueName as string}]: vertexCode, fragmentCode and shaderLanguage properties of ShaderDesc is deprecated. Use vertexGLSL, fragmentGLSL, vertexWGSL or fragmentWGSL instead.`);
       string language = if (value.shaderLanguage == null) { SHADERLANGUAGE_GLSL } else { value.shaderLanguage as string };
       if (language == SHADERLANGUAGE_GLSL) {
         desc.vertexGLSL = value.vertexCode;

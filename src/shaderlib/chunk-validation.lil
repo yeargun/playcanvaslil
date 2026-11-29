@@ -1,5 +1,5 @@
 // Port of upstream scene/shader-lib/glsl/chunks/chunk-validation.js.
-import { Debug } from "../core/debug";
+import { warnOnce as debugWarnOnce } from "./debug";
 
 JsValue chunkVersions = object {
   aoPS: "1.57", clearCoatPS: "1.57", clearCoatGlossPS: "1.60", clearCoatNormalPS: "1.57",
@@ -105,14 +105,14 @@ export void validateUserChunks(JsValue userChunks, JsValue userAPIVersion) {
   userChunks.forEach((JsValue _v, string chunkName) => {
     if (bool(removedChunks.hasOwnProperty(chunkName))) {
       string removedVersion = removedChunks[chunkName] as string;
-      (Debug as JsValue).warnOnce(`Shader chunk '${chunkName}' was removed in API ${removedVersion} and is no longer supported.`);
+      debugWarnOnce(`Shader chunk '${chunkName}' was removed in API ${removedVersion} and is no longer supported.`);
     } else {
       JsValue engineAPIVersion = chunkVersions[chunkName];
       if (bool(engineAPIVersion)) {
         bool outdated = !bool(userAPIVersion) || semverLess(userAPIVersion as string, engineAPIVersion as string);
         if (outdated) {
           string ver = if (bool(userAPIVersion)) { userAPIVersion as string } else { "undefined" };
-          (Debug as JsValue).warnOnce(`Shader chunk '${chunkName}' is API version ${engineAPIVersion as string}, but the supplied chunk is version ${ver}. Please update to the latest API: https://developer.playcanvas.com/user-manual/graphics/shaders/migrations/`);
+          debugWarnOnce(`Shader chunk '${chunkName}' is API version ${engineAPIVersion as string}, but the supplied chunk is version ${ver}. Please update to the latest API: https://developer.playcanvas.com/user-manual/graphics/shaders/migrations/`);
         }
       }
     }
