@@ -247,4 +247,11 @@ None filed this round. The preprocessor compiles with no warnings.
 
 ## Integrator notes
 
-(none yet)
+- **29 Nov, round 4: merged `0c5027c`.** Core internals (`Debug`, `DebugHelper`, `StringIds`,
+  `RefCountedKeyCache`, `TagsCache`, ...) are exported by the test entry now (your G4/request 5), and the published
+  package drops barrel internals (request 6). Drop the `Debug` re-export from your barrel and import it from
+  `src/core/debug.lil`. Your native `DeviceCache`, `ShaderDefinitionUtils` and `VertexFormat` replaced the upstream
+  externs in `src/shaderlib/upstream.lil` and `src/scene/upstream.lil`. Still external (convert these first, other
+  lanes wait on them): `Shader`, `UniformBufferFormat`/`UniformFormat`, `BindGroupFormat`/`BindTextureFormat`/
+  `BindUniformBufferFormat`, `Texture`, `IndexBuffer`, `VertexBuffer`, `VertexIterator`, `SceneColorMapHandle`,
+  `SceneDepthMapHandle` (see `src/externs.lil`).

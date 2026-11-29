@@ -1,0 +1,87 @@
+// Port of src/framework/anim/binder/anim-binder.js: the interface that resolves animation curve paths to
+// targets, plus its static path helpers. Users subclass it in JavaScript and override the three methods;
+// nothing in the engine calls them on this class directly.
+import { defMethod } from "../../../host.lil";
+import { Array } from "../../host.lil";
+
+export class AnimBinder {
+    init() {}
+
+    // Returns the AnimTarget of a path, or null when it does not resolve.
+    JsValue resolve(JsValue path) {
+        return null;
+    }
+
+    // Called when a resolved path is no longer used.
+    void unresolve(JsValue path) {}
+
+    // Called each frame after the targets were written.
+    void update(float deltaTime) {}
+}
+export constructor AnimBinder;
+
+const int BACKSLASH = 92;
+
+// Joins path segments with `character` (default '.'), escaping backslashes and the separator.
+string joinPath(string[] pathSegments, string? character) {
+    string separator = separatorOr(character);
+    string escapedSeparator = "\\" + separator;
+    string[] escaped = [];
+    for (string segment of pathSegments) {
+        escaped.push(segment.split("\\").join("\\\\").split(separator).join(escapedSeparator));
+    }
+    return escaped.join(separator);
+}
+
+// Splits a path at unescaped `character`s (default '.'), resolving `\\` and `\<character>`; any other escape
+// is kept as written. A trailing empty segment is dropped.
+string[] splitPath(string path, string? character) {
+    string separator = separatorOr(character);
+    // A multi-character separator never equals one character, so it never splits (as upstream).
+    int separatorCode = if (separator.length == 1) { separator.codeUnitAt(0) } else { -1 };
+    string[] result = [];
+    string curr = "";
+    int i = 0;
+    int length = path.length;
+    while (i < length) {
+        int c = path.codeUnitAt(i);
+        i++;
+        if (c == BACKSLASH && i < length) {
+            int escaped = path.codeUnitAt(i);
+            i++;
+            if (escaped == BACKSLASH || escaped == separatorCode) {
+                curr += path.slice(i - 1, i);
+            } else {
+                curr += path.slice(i - 2, i);
+            }
+        } else if (c == separatorCode) {
+            result.push(curr);
+            curr = "";
+        } else {
+            curr += path.slice(i - 1, i);
+        }
+    }
+    if (curr.length > 0) {
+        result.push(curr);
+    }
+    return result;
+}
+
+// `entityPath/component/propertyPath`, joining array paths with '/'.
+string encode(JsValue entityPath, JsValue component, JsValue propertyPath) {
+    return `${slashJoined(entityPath)}/${string(component)}/${slashJoined(propertyPath)}`;
+}
+
+// `character || '.'`
+string separatorOr(string? character) {
+    return if (character != null && character.length > 0) { character } else { "." };
+}
+
+string slashJoined(JsValue path) {
+    return if (path instanceof Array) { path.join("/") as string } else { string(path) };
+}
+
+JsValue binderCtor = AnimBinder as JsValue;
+defMethod(binderCtor, "joinPath", joinPath);
+defMethod(binderCtor, "splitPath", splitPath);
+defMethod(binderCtor, "encode", encode);

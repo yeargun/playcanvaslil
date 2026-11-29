@@ -1,0 +1,10 @@
+// Upstream classes the screen and layout-group components need from lanes that have not converted them yet
+// (framework: Entity). Same lazy bridge as ../upstream.lil; replace each getter with a native import on merge.
+
+import { loadUpstream } from "../upstream.lil";
+
+JsValue _Entity = null;
+export JsValue upstreamEntity() {
+  if (_Entity === null) _Entity = loadUpstream("./framework/entity.js", "Entity");
+  return _Entity;
+}

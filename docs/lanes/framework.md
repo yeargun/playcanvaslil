@@ -313,6 +313,32 @@ Levels are from the in-lane import graph (`L0` imports nothing else in the lane)
   classes is 22,541 B raw / 7,148 gz / 6,413 br, against the lane's 13,395 / 4,639 / 4,210 (Map variant).
   esbuild's bundle also pulls in Debug and math, so this is indicative only.
 
+### Round 3 (29 Nov): into the package; i18n utils; Asset/I18n drafted
+
+`main` now has the scaffolding, so the lane builds the package entry (`npm run build:lane -- framework` →
+`.tmp/lanes/framework.mjs`) and tests with `node scripts/test-upstream.mjs --lane framework`. The lane-local entry
+(`lane.lil`, `scripts/lanes/framework/*`) is gone; every name is exported from `src/framework/index.lil`.
+
+- Shared constants: the evaluator uses `Interpolation` from `src/constants/anim.lil`; i18n uses
+  `DEFAULT_LOCALE` from `src/constants/i18n.lil`. Lane copies deleted. `defaultLocaleFallback` (the fallback table
+  as a `match`) lives in `i18n/utils.lil`.
+- `field_initialization = "explicit"` (package config) required two `init` reorders (AnimTargetValue,
+  AnimEvaluator's TargetSlot).
+- Converted: `i18n/utils.js` (plural rules as `enum PluralRule: int` + `match`; `getPluralFn` returns one
+  prebuilt function per rule).
+- Drafted, not wired: `asset/asset.lil`, `asset/asset-file.lil`, `globals.lil`, `i18n/i18n.lil`,
+  `i18n/i18n-parser.lil`. Blocked:
+  - `import extern` of upstream `asset.js` from a lane module fails in the single-file package ("a foreign
+    module must evaluate after a source initializer"), so I18n cannot reach the upstream `Asset` for its
+    `instanceof` check. I18n waits for the native Asset.
+  - Native `Asset.fetchArrayBuffer` must call the same `http` object the upstream handler tests stub
+    (`stub(http, 'get')`). Extras' `src/extras/net/http.lil` is not in the extras barrel and does not compile
+    with the current compiler (`encodeURIComponent(postdata[key])`: expected `string`, found `JsValue`, line 176).
+    Asset waits for extras to publish `http`/`Http` (request 7).
+- Tests: full suite with the lane redirected (67 files): 4,670 passed, 44 pending, 1 failed. The failure was a
+  5 s `beforeEach` timeout in `components/script/component.test.mjs` under machine load; that file alone gives
+  104/104, same list as upstream.
+
 ## Observed privates (tests or editor read them; keep the names)
 
 To be filled per slice from the upstream tests. Known so far: `ElementInput.buildHitCorners`,
@@ -337,6 +363,17 @@ To be filled per slice from the upstream tests. Known so far: `ElementInput.buil
 6. When scaffolding lands: re-export `src/framework/lane.lil`'s names (`AnimData`, `AnimCurve`, `AnimCache`,
    `AnimEvents`, `AnimSnapshot`, `AnimTrack`, `AnimClip`, `AnimTarget`, `AnimTargetValue`, `AnimEvaluator`,
    `INTERPOLATION_*`) from `src/framework/index.lil`. The lane will do this itself once the file exists.
+
+7. Extras: publish `Http`/`http` from `src/extras/index.lil` (and fix `http.lil` for the current compiler),
+   so the native `Asset.fetchArrayBuffer` and the upstream tests share one `http` (blocks Asset, I18n,
+   AssetRegistry, every handler).
+8. Internal classes the upstream tests import by path (`AnimCache`, `AnimTargetValue`, `getLang`,
+   `findAvailableLocale`, the anim controller nodes, later `getApplication`, `AssetFile`...) are exported from the
+   lane barrel only so the test redirect reaches them, which makes them public package names upstream does not
+   have. Please give the package a separate internal entry (or a barrel marker such as `// internal:`) that the
+   test build exports and the published entry drops.
+9. `import extern` from a lane module that is reached after source initializers fails in the single-file
+   package (see round 3). A bridge for upstream singletons (`http`) is needed until each is native.
 
 ## Compiler issues
 
@@ -385,3 +422,8 @@ console.log(m.hits); // 0: expected 0.5
   upstream). Merge `main` before your next commit to that file.
   Size (round 4 attribution, `reports/size-groups.json`, increment over core/math): ours +13,814 / 4,500 / 3,941 vs best original +12,369 / 3,632 / 3,337 (ratio 1.117 / 1.239 / 1.181):
   a loss; find the bytes (`node scripts/size-groups.mjs lane-framework` rebuilds just that row) before converting more.
+- **29 Nov, round 4: merged `8670d14`.** Conflict in `i18n/utils.lil` resolved to `main`'s native `isInteger`
+  (no `Number` host import there). `framework/host.lil` still declares `extern NumberHost Number`; the extras lane
+  declares `extern JsValue Number` (one contract per global), so when extras merges one of you renames. Prefer
+  native code over `Number.*`. Internal names now reach the test build (request 8); lane builds are
+  `.tmp/lane-framework.mjs`.

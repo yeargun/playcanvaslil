@@ -1,0 +1,42 @@
+// Port of src/scene/batching/batch-group.js (playcanvas v2.24.3).
+import { LAYERID_WORLD } from "../../constants/scene.lil";
+
+// The component kinds a batch group holds entities of (public names: BatchGroup.MODEL/ELEMENT/SPRITE/RENDER).
+export enum BatchGroupType: int { Model = 0, Element = 1, Sprite = 2, Render = 3 }
+
+export class BatchGroup {
+  bool _ui = false;
+  bool _sprite = false;
+  // The entities of each component kind, indexed by BatchGroupType.
+  JsValue[][] _lists;
+  // The same lists by public type name, as upstream BatchManager and tests index them.
+  JsValue _obj;
+  int id;
+  string name;
+  bool dynamic;
+  float maxAabbSize;
+  int[] layers;
+
+  init(int id, string name, bool dynamic, float maxAabbSize, JsValue layers = undefined) {
+    JsValue[][] lists = [[], [], [], []];
+    this._lists = lists;
+    this._obj = object {
+      model: lists[BatchGroupType.Model.abi],
+      element: lists[BatchGroupType.Element.abi],
+      sprite: lists[BatchGroupType.Sprite.abi],
+      render: lists[BatchGroupType.Render.abi]
+    };
+    this.id = id;
+    this.name = name;
+    this.dynamic = dynamic;
+    this.maxAabbSize = maxAabbSize;
+    this.layers = if (layers === undefined) { [LAYERID_WORLD] } else { layers as int[] };
+  }
+}
+export constructor BatchGroup;
+
+JsValue batchGroupCtor = BatchGroup as JsValue;
+batchGroupCtor.MODEL = "model";
+batchGroupCtor.ELEMENT = "element";
+batchGroupCtor.SPRITE = "sprite";
+batchGroupCtor.RENDER = "render";

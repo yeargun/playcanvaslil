@@ -1,0 +1,345 @@
+// AnimComponentBinder (upstream framework/components/anim/component-binder.js; not public in upstream's index).
+//
+// Binds anim curve paths to entity, graph-node and component properties. The path's component is parsed once to a
+// `PathRoot`, the resolved property once to a `ValueKind`, and every setter is chosen from those kinds. Property
+// paths are user data (authored curve paths), so walking them stays dynamic, at that edge only.
+//
+// NOT WIRED YET: upstream's class extends DefaultAnimBinder (framework lane, still upstream), and a LilScript class
+// cannot extend an upstream class (docs/compiler-issues.md issue 10). `DefaultAnimBinderHost` below is the view the
+// shared upstream-class bridge (or the framework lane's native DefaultAnimBinder) has to back before the barrel can
+// export this class.
+
+import { upstreamAnimBinder, upstreamAnimTarget } from "./upstream-anim.lil";
+import { defMethod } from "../../host.lil";
+import { debugWarnOnce } from "../../core/debug.lil";
+import { Color } from "../../core/math/color.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+
+extern class BinderNodeHost {
+  JsValue name;
+  JsValue path;
+  BinderNodeHost[] children;
+  BinderNodeHost? _parent;
+  JsValue findByPath(string[] path);
+  JsValue findComponent(JsValue type);
+  void _dirtifyLocal();
+}
+
+extern class BinderAnimComponentHost {
+  BinderNodeHost entity;
+  BinderNodeHost? rootBone;
+}
+
+// An AnimBinder path: the entity path, the component name and the property path.
+extern class BinderPathHost {
+  string[] entityPath;
+  JsValue component;
+  string[] propertyPath;
+}
+
+extern class DefaultAnimBinderHost {
+  JsValue graph;
+  JsValue nodes;
+  JsValue targetCache;
+  JsValue visitedFallbackGraphPaths;
+  JsValue handlers;
+  BinderNodeHost[]? activeNodes;
+  init(JsValue graph);
+  JsValue findNode(BinderPathHost path);
+}
+
+// What the path's component names.
+enum PathRoot: int { Entity = 0, Graph = 1, Component = 2 }
+
+PathRoot pathRootOf(JsValue component) {
+  if (component === "entity") return PathRoot.Entity;
+  if (component === "graph") return PathRoot.Graph;
+  return PathRoot.Component;
+}
+
+// The type of an animated property, from `typeof` and the constructor of objects.
+enum ValueKind: int { Float = 0, Boolean = 1, Vec2 = 2, Vec3 = 3, Vec4 = 4, Color = 5, Quat = 6, Unsupported = 7, Other = 8 }
+
+ValueKind kindOf(JsValue property) {
+  if (typeof property === "number") return ValueKind.Float;
+  if (typeof property === "boolean") return ValueKind.Boolean;
+  if (typeof property !== "object") return ValueKind.Other;
+  JsValue ctor = property.constructor;
+  if (ctor === Vec2 as JsValue) return ValueKind.Vec2;
+  if (ctor === Vec3 as JsValue) return ValueKind.Vec3;
+  if (ctor === Vec4 as JsValue) return ValueKind.Vec4;
+  if (ctor === Color as JsValue) return ValueKind.Color;
+  if (ctor === Quat as JsValue) return ValueKind.Quat;
+  return ValueKind.Unsupported;
+}
+
+// `[Vec2, Vec3, Vec4, Color, Quat].indexOf(ctor) !== -1`
+bool isMathType(JsValue ctor) {
+  return ctor === Vec2 as JsValue || ctor === Vec3 as JsValue || ctor === Vec4 as JsValue ||
+    ctor === Color as JsValue || ctor === Quat as JsValue;
+}
+
+Vec2 v2 = new Vec2();
+Vec3 v3 = new Vec3();
+Vec4 v4 = new Vec4();
+Color c = new Color();
+Quat q = new Quat();
+
+// The static pack functions (public as `AnimComponentBinder._packX`): animation values to the property's type.
+JsValue packFloat = (JsValue values) => values[0];
+JsValue packBoolean = (JsValue values) => values[0].truthy();
+JsValue packVec2 = (float[] values) => {
+  v2.x = values[0];
+  v2.y = values[1];
+  return v2;
+};
+JsValue packVec3 = (float[] values) => {
+  v3.x = values[0];
+  v3.y = values[1];
+  v3.z = values[2];
+  return v3;
+};
+JsValue packVec4 = (float[] values) => {
+  v4.x = values[0];
+  v4.y = values[1];
+  v4.z = values[2];
+  v4.w = values[3];
+  return v4;
+};
+JsValue packColor = (float[] values) => {
+  c.r = values[0];
+  c.g = values[1];
+  c.b = values[2];
+  c.a = values[3];
+  return c;
+};
+JsValue packQuat = (float[] values) => {
+  q.x = values[0];
+  q.y = values[1];
+  q.z = values[2];
+  q.w = values[3];
+  return q;
+};
+
+JsValue packOf(ValueKind kind) {
+  return match (kind) {
+    ValueKind.Float => packFloat,
+    ValueKind.Boolean => packBoolean,
+    ValueKind.Vec2 => packVec2,
+    ValueKind.Vec3 => packVec3,
+    ValueKind.Vec4 => packVec4,
+    ValueKind.Color => packColor,
+    _ => packQuat
+  };
+}
+
+int componentsOf(ValueKind kind) {
+  return match (kind) {
+    ValueKind.Float => 1,
+    ValueKind.Boolean => 1,
+    ValueKind.Vec2 => 2,
+    ValueKind.Vec3 => 3,
+    _ => 4
+  };
+}
+
+string capitalized(string key) {
+  return key.substring(0, 1).toUpperCase() + key.substring(1);
+}
+
+// Follows `path` from `object`, all of it or all but the leaf.
+JsValue resolvePath(JsValue object, string[] path, bool resolveLeaf) {
+  int steps = path.length;
+  if (!resolveLeaf) steps = steps - 1;
+  JsValue o = object;
+  for (int i = 0; i < steps; i++) o = o[path[i]];
+  return o;
+}
+
+// The setter of the property at `path` from `object`; `pack` turns the animation values into its type.
+JsValue setterFor(JsValue object, string[] path, JsValue pack) {
+  JsValue obj = resolvePath(object, path, false);
+  string key = path[path.length - 1];
+
+  // An object with a setter function: use it (and its getter for the base values).
+  string setterName = "set" + capitalized(key);
+  if (obj[setterName].truthy()) {
+    JsValue getterFunc = obj["get" + capitalized(key)].bind(obj);
+    JsValue base = getterFunc();
+    JsValue baseValues = [base.x, base.y, base.z, base.w];
+    JsValue setterFunc = obj[setterName].bind(obj);
+    return object {
+      set: (JsValue values) => { setterFunc(pack(values)); },
+      get: () => baseValues
+    };
+  }
+
+  JsValue prop = obj[key];
+
+  // A property with a copy function (vec3, color, quat): copy into it.
+  if (typeof prop === "object" && prop.hasOwnProperty("copy").truthy()) {
+    return (JsValue values) => { prop.copy(pack(values)); };
+  }
+
+  // A member of a vec/color/quat: also assign the owner, so component setters with handlers propagate the change.
+  if (isMathType(obj.constructor) && path.length > 1) {
+    JsValue parent = object;
+    if (path.length > 2) parent = resolvePath(object, path.slice(0, -1), false);
+    string objKey = path[path.length - 2];
+    return (JsValue values) => {
+      obj[key] = pack(values);
+      parent[objKey] = obj;
+    };
+  }
+
+  // Otherwise a direct property (float, boolean).
+  return (JsValue values) => { obj[key] = pack(values); };
+}
+
+export class AnimComponentBinder extends DefaultAnimBinderHost {
+  BinderAnimComponentHost animComponent;
+  JsValue _mask;
+  JsValue layerName;
+  JsValue layerIndex;
+
+  init(BinderAnimComponentHost animComponent, JsValue graph, JsValue layerName, JsValue mask, JsValue layerIndex) {
+    super(graph);
+    this.animComponent = animComponent;
+    this._mask = mask;
+    this.layerName = layerName;
+    this.layerIndex = layerIndex;
+  }
+
+  JsValue resolve(BinderPathHost path) {
+    JsValue AnimBinder = upstreamAnimBinder();
+    JsValue encodedPath = AnimBinder.encode(path.entityPath, path.component, path.propertyPath);
+    JsValue cached = this.targetCache[encodedPath];
+    if (cached.truthy()) return cached;
+
+    JsValue propertyComponent = null;
+    JsValue targetPath = null;
+    PathRoot root = pathRootOf(path.component);
+    if (root == PathRoot.Graph) {
+      propertyComponent = this.findNode(path);
+      if (!propertyComponent.truthy()) return null;
+      targetPath = AnimBinder.encode(propertyComponent.path, "graph", path.propertyPath);
+    } else {
+      BinderNodeHost? entity = this._getEntityFromHierarchy(path.entityPath);
+      if (entity == null) return null;
+      if (root == PathRoot.Entity) {
+        targetPath = AnimBinder.encode(entity.path, "entity", path.propertyPath);
+        propertyComponent = entity as JsValue;
+      } else {
+        propertyComponent = entity.findComponent(path.component);
+        if (!propertyComponent.truthy()) return null;
+        targetPath = AnimBinder.encode(entity.path, path.component, path.propertyPath);
+      }
+    }
+
+    JsValue target = this._createAnimTargetForProperty(propertyComponent, path.propertyPath, targetPath);
+    this.targetCache[encodedPath] = target;
+    return target;
+  }
+
+  void update(float deltaTime) {
+    // Active nodes are dirty.
+    BinderNodeHost[]? activeNodes = this.activeNodes;
+    if (activeNodes != null) {
+      for (int i = 0; i < activeNodes.length; i++) activeNodes[i]._dirtifyLocal();
+    }
+  }
+
+  BinderNodeHost? _getEntityFromHierarchy(string[] entityHierarchy) {
+    BinderNodeHost currEntity = this.animComponent.entity;
+
+    // A single element path can only name the anim component's own entity: bind it whatever the authored root
+    // name, so clips keep working after the entity is renamed.
+    if (entityHierarchy.length == 1) return currEntity;
+
+    if (currEntity.name !== entityHierarchy[0] as JsValue) {
+      debugWarnOnce(`Anim Binder: entity path '${entityHierarchy.join("/")}' is not rooted at the anim component's entity '${currEntity.name}'; the curve will not be bound.`);
+      return null;
+    }
+
+    return (currEntity._parent as JsValue as BinderNodeHost).findByPath(entityHierarchy) as BinderNodeHost?;
+  }
+
+  JsValue _resolvePath(JsValue object, string[] path, bool resolveLeaf = false) {
+    return resolvePath(object, path, resolveLeaf);
+  }
+
+  JsValue _setter(JsValue object, string[] path, JsValue packFunc) {
+    return setterFor(object, path, packFunc);
+  }
+
+  JsValue _createAnimTargetForProperty(JsValue propertyComponent, string[] propertyHierarchy, JsValue targetPath) {
+    JsValue handlers = this.handlers;
+    string first = propertyHierarchy[0];
+    if (handlers.truthy() && first.startsWith("weight.")) {
+      return handlers.weight(propertyComponent, first.replace("weight.", ""));
+    } else if (handlers.truthy() && first == "material" && propertyHierarchy.length == 2) {
+      // A material property ending in Map is a material texture.
+      string materialPropertyName = propertyHierarchy[1];
+      if (materialPropertyName.endsWith("Map")) return handlers.materialTexture(propertyComponent, materialPropertyName);
+    }
+
+    JsValue property = resolvePath(propertyComponent, propertyHierarchy, true);
+    if (typeof property === "undefined") return null;
+
+    ValueKind kind = kindOf(property);
+    if (kind == ValueKind.Unsupported) return null;
+
+    // Properties of other types get an AnimTarget without setter, type or components (upstream's behaviour).
+    JsValue setter = undefined;
+    JsValue animDataType = undefined;
+    JsValue animDataComponents = undefined;
+    if (kind != ValueKind.Other) {
+      setter = setterFor(propertyComponent, propertyHierarchy, packOf(kind));
+      animDataType = if (kind == ValueKind.Quat) { "quaternion" } else { "vector" };
+      animDataComponents = componentsOf(kind);
+    }
+
+    JsValue AnimTarget = upstreamAnimTarget();
+    // Materials must be updated after their settings change.
+    if (propertyHierarchy.indexOf("material") != -1) {
+      JsValue materialSetter = setter;
+      return new AnimTarget((JsValue values) => {
+        materialSetter(values);
+        propertyComponent.material.update();
+      }, animDataType, animDataComponents, targetPath);
+    }
+    return new AnimTarget(setter, animDataType, animDataComponents, targetPath);
+  }
+
+  void rebind() {
+    this.targetCache = object {};
+    this.visitedFallbackGraphPaths = object {};
+
+    BinderNodeHost? rootBone = this.animComponent.rootBone;
+    BinderNodeHost graph = rootBone ?? this.animComponent.entity;
+    this.graph = graph as JsValue;
+
+    // Node names, to resolve animation paths quickly.
+    JsValue nodes = object {};
+    flatten(nodes, graph);
+    this.nodes = nodes;
+  }
+}
+export constructor AnimComponentBinder;
+
+void flatten(JsValue nodes, BinderNodeHost node) {
+  nodes[node.name] = node;
+  for (int i = 0; i < node.children.length; ++i) flatten(nodes, node.children[i]);
+}
+
+JsValue binderCtor = AnimComponentBinder as JsValue;
+defMethod(binderCtor, "_packFloat", packFloat);
+defMethod(binderCtor, "_packBoolean", packBoolean);
+defMethod(binderCtor, "_packVec2", packVec2);
+defMethod(binderCtor, "_packVec3", packVec3);
+defMethod(binderCtor, "_packVec4", packVec4);
+defMethod(binderCtor, "_packColor", packColor);
+defMethod(binderCtor, "_packQuat", packQuat);

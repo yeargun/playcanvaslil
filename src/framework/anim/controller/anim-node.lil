@@ -1,0 +1,390 @@
+// Port of src/framework/anim/controller/anim-node.js and anim-blend-tree.js: the nodes of a state's blend
+// tree. A leaf AnimNode holds one animation track; an AnimBlendTree weights its children from the current
+// values of its parameters. The weight algorithms of the four tree types are module functions chosen by
+// `NodeKind` (no virtual dispatch); the subclass modules only construct the trees.
+import { Array, truthy, getter, accessor } from "../../host.lil";
+import { between, clamp } from "../../../core/math/math.lil";
+import { Vec2 } from "../../../core/math/vec2.lil";
+import { AnimTrack } from "../evaluator/anim-track.lil";
+import { AnimState } from "./anim-state.lil";
+
+// What computes a node's children's weights. `Tree` is a plain AnimBlendTree, whose weights are fixed.
+export enum NodeKind: int { Leaf, Tree, Blend1D, Cartesian2D, Directional2D, Direct }
+
+export sealed class AnimNode {
+    NodeKind _kind;
+    AnimState _state;
+    AnimNode? _parent;
+    string _name;
+    Vec2? _point;           // the point of a node in a 2D blend tree; absent for a 1D point
+    float _pointLength;     // the 1D point, or the length of the 2D point
+    float _speed;
+    float _weightedSpeed;
+    float _weight;          // relative to the parent's weight
+    AnimTrack? _animTrack;
+
+    // `point` is a number or a two-element array.
+    init(AnimState state, AnimNode? parent, string name, JsValue point, float speed = 1.0) {
+        this._kind = NodeKind.Leaf;
+        this._state = state;
+        this._parent = parent;
+        this._name = name;
+        if (point instanceof Array) {
+            Vec2 vec = new Vec2(point[0] as float, point[1] as float);
+            this._point = vec;
+            this._pointLength = vec.length();
+        } else {
+            this._point = null;
+            this._pointLength = point as float;
+        }
+        this._speed = speed;
+        this._weightedSpeed = 1.0;
+        this._weight = 1.0;
+        this._animTrack = null;
+    }
+
+    // The `weight` getter; a blend tree first recalculates its children's weights.
+    float _resolvedWeight() {
+        if (this._kind != NodeKind.Leaf) {
+            updateWeights(this as JsValue as AnimBlendTree);
+        }
+        AnimNode? parent = this._parent;
+        return if (parent != null) { parent._resolvedWeight() * this._weight } else { this._weight };
+    }
+}
+export constructor AnimNode;
+
+export string nodePath(AnimNode node) {
+    AnimNode? parent = node._parent;
+    return if (parent != null) { `${nodePath(parent)}.${node._name}` } else { node._name };
+}
+
+export float nodeSpeed(AnimNode node) {
+    return node._weightedSpeed * node._speed;
+}
+
+export float absoluteSpeed(AnimNode node) {
+    return node._speed.abs();
+}
+
+getter(AnimNode as JsValue, "parent", (this AnimNode self) => self._parent);
+getter(AnimNode as JsValue, "name", (this AnimNode self) => self._name);
+getter(AnimNode as JsValue, "path", (this AnimNode self) => nodePath(self));
+getter(AnimNode as JsValue, "point", (this AnimNode self) => pointValue(self));
+getter(AnimNode as JsValue, "pointLength", (this AnimNode self) => self._pointLength);
+accessor(AnimNode as JsValue, "weight",
+    (this AnimNode self) => self._resolvedWeight(),
+    (this AnimNode self, float weight) => { self._weight = weight; });
+getter(AnimNode as JsValue, "speed", (this AnimNode self) => nodeSpeed(self));
+getter(AnimNode as JsValue, "absoluteSpeed", (this AnimNode self) => absoluteSpeed(self));
+accessor(AnimNode as JsValue, "weightedSpeed",
+    (this AnimNode self) => self._weightedSpeed,
+    (this AnimNode self, float weightedSpeed) => { self._weightedSpeed = weightedSpeed; });
+accessor(AnimNode as JsValue, "animTrack",
+    (this AnimNode self) => self._animTrack,
+    (this AnimNode self, AnimTrack? animTrack) => { self._animTrack = animTrack; });
+
+// The upstream `point`: the Vec2 of a 2D node, the number of a 1D node.
+JsValue pointValue(AnimNode node) {
+    Vec2? point = node._point;
+    return if (point != null) { point as JsValue } else { node._pointLength as JsValue };
+}
+
+// The node's track, which the caller knows is assigned (upstream reads `animTrack.duration` unguarded).
+export AnimTrack nodeTrack(AnimNode node) {
+    return node._animTrack as JsValue as AnimTrack;
+}
+
+// The 2D point of a node in a 2D blend tree.
+export Vec2 nodePoint(AnimNode node) {
+    return node._point as JsValue as Vec2;
+}
+
+export sealed class AnimBlendTree extends AnimNode {
+    string[] _parameters;
+    float[] _parameterValues;       // the values the weights were last calculated for
+    AnimNode[] _children;
+    JsValue _findParameter;         // (name) => the anim component's parameter object
+    bool _syncAnimations;
+    Map<int, Vec2> _pointCache;     // the 2D trees' per-pair terms, keyed by pointKey(i, j)
+
+    // `children` and `syncAnimations` are state graph data. `createTree` is accepted for upstream's
+    // signature; child trees are always built by the state's tree factory.
+    init(AnimState state, AnimNode? parent, string name, JsValue point, string[] parameters, JsValue children,
+         JsValue syncAnimations, JsValue createTree, JsValue findParameter) {
+        super(state, parent, name, point);
+        this._kind = NodeKind.Tree;
+        float[] values = [];
+        for (int i = 0; i < parameters.length; ++i) {
+            values.push(0.0 / 0.0);   // NaN: unequal to every value, as upstream's empty slots
+        }
+        this._parameters = parameters;
+        this._parameterValues = values;
+        this._children = [];
+        this._findParameter = findParameter;
+        this._syncAnimations = syncAnimations !== false;
+        this._pointCache = new Map<int, Vec2>();
+        for (JsValue child of children) {
+            if (truthy(child.children)) {
+                JsValue childParameters = if (truthy(child.parameter)) { [child.parameter] } else { child.parameters };
+                AnimBlendTree? tree = state._createTree(string(child.type), state, this, child.name as string, 1.0,
+                    childParameters as string[], child.children, child.syncAnimations, createTree, findParameter);
+                if (tree != null) {
+                    this._children.push(tree);
+                }
+            } else {
+                this._children.push(new AnimNode(state, this, child.name as string, child.point, child.speed as float));
+            }
+        }
+    }
+
+    // Recalculates the children's weights from the parameters (the `weight` getter does this itself).
+    void calculateWeights() {
+        updateWeights(this);
+    }
+
+    AnimNode? getChild(string name) {
+        for (AnimNode child of this._children) {
+            if (child._name == name) return child;
+        }
+        return null;
+    }
+
+    // Reads the parameters; true when none changed since the last call.
+    bool updateParameterValues() {
+        bool paramsEqual = true;
+        JsValue findParameter = this._findParameter;
+        for (int i = 0; i < this._parameterValues.length; ++i) {
+            float updatedParameter = findParameter(this._parameters[i]).value as float;
+            if (this._parameterValues[i] != updatedParameter) {
+                this._parameterValues[i] = updatedParameter;
+                paramsEqual = false;
+            }
+        }
+        return paramsEqual;
+    }
+
+    // Upstream divides by a `speedMultiplier` that nodes do not define, so this is NaN unless a user
+    // sets one on the node.
+    float getNodeWeightedDuration(int i) {
+        AnimNode child = this._children[i];
+        return nodeTrack(child)._duration / ((child as JsValue).speedMultiplier as float)
+            * child._resolvedWeight();
+    }
+
+    // Counts the leaves, descending only into children that are plain AnimBlendTrees (as upstream).
+    int getNodeCount() {
+        int count = 0;
+        for (AnimNode child of this._children) {
+            if ((child as JsValue).constructor === (AnimBlendTree as JsValue)) {
+                count += (child as JsValue as AnimBlendTree).getNodeCount();
+            } else {
+                count++;
+            }
+        }
+        return count;
+    }
+}
+export constructor AnimBlendTree;
+
+getter(AnimBlendTree as JsValue, "syncAnimations", (this AnimBlendTree self) => self._syncAnimations);
+
+// The duration of a child's track at its playback speed, weighted: the sum over the children is the
+// duration the synchronized children share.
+export float weightedDuration(AnimNode child) {
+    return nodeTrack(child)._duration / child._speed.abs() * child._resolvedWeight();
+}
+
+// Upstream keys the pair cache by the string `${i}${j}`; the same decimal concatenation as an int keeps
+// its (colliding beyond ten children) behaviour without building a string per lookup.
+export int pointKey(int i, int j) {
+    int scale = 10;
+    while (scale <= j) {
+        scale *= 10;
+    }
+    return i * scale + j;
+}
+
+// ---- Weights (chapter 6 of Rune Skovbo Johansen's thesis). Each reads the parameters first and does nothing
+// when none changed since the last call.
+
+void updateWeights(AnimBlendTree tree) {
+    NodeKind kind = tree._kind;
+    if (kind == NodeKind.Blend1D) {
+        weights1D(tree);
+    } else if (kind == NodeKind.Cartesian2D) {
+        weightsCartesian2D(tree);
+    } else if (kind == NodeKind.Directional2D) {
+        weightsDirectional2D(tree);
+    } else if (kind == NodeKind.Direct) {
+        weightsDirect(tree);
+    }
+}
+
+// One parameter: the two children whose points bracket its value share the weight.
+void weights1D(AnimBlendTree tree) {
+    if (tree.updateParameterValues()) return;
+    AnimNode[] children = tree._children;
+    float value = tree._parameterValues[0];
+    float weightedDurationSum = 0.0;
+    children[0]._weight = 0.0;
+    for (int i = 0; i < children.length; ++i) {
+        AnimNode c1 = children[i];
+        if (i != children.length - 1) {
+            AnimNode c2 = children[i + 1];
+            float p1 = c1._pointLength;
+            float p2 = c2._pointLength;
+            if (p1 == p2) {
+                c1._weight = 0.5;
+                c2._weight = 0.5;
+            } else if (between(value, p1, p2, true)) {
+                float child2Distance = (p1 - p2).abs();
+                float parameterDistance = (p1 - value).abs();
+                float weight = (child2Distance - parameterDistance) / child2Distance;
+                c1._weight = weight;
+                c2._weight = 1.0 - weight;
+            } else {
+                c2._weight = 0.0;
+            }
+        }
+        if (tree._syncAnimations) {
+            weightedDurationSum += weightedDuration(c1);
+        }
+    }
+    if (tree._syncAnimations) {
+        for (AnimNode child of children) {
+            child._weightedSpeed = nodeTrack(child)._duration / absoluteSpeed(child) / weightedDurationSum;
+        }
+    }
+}
+
+// Scratch vectors of the 2D weights.
+Vec2 p = new Vec2(0.0, 0.0);
+Vec2 pip = new Vec2(0.0, 0.0);
+
+// The vector from child i's point to child j's, computed once.
+Vec2 pointDistance(AnimBlendTree tree, int i, int j) {
+    int key = pointKey(i, j);
+    Vec2? cached = tree._pointCache.get(key);
+    if (cached != null) return cached;
+    Vec2 pipj = new Vec2(0.0, 0.0).copy(nodePoint(tree._children[j])).sub(nodePoint(tree._children[i]));
+    tree._pointCache.set(key, pipj);
+    return pipj;
+}
+
+// Two independent parameters: gradient band interpolation over the children's points.
+void weightsCartesian2D(AnimBlendTree tree) {
+    if (tree.updateParameterValues()) return;
+    AnimNode[] children = tree._children;
+    p.set(tree._parameterValues[0], tree._parameterValues[1]);
+    float weightSum = 0.0;
+    float weightedDurationSum = 0.0;
+    for (int i = 0; i < children.length; ++i) {
+        AnimNode child = children[i];
+        pip.set(p.x, p.y).sub(nodePoint(child));
+        float minj = 1.7976931348623157e308;   // Number.MAX_VALUE
+        for (int j = 0; j < children.length; ++j) {
+            if (i == j) continue;
+            Vec2 pipj = pointDistance(tree, i, j);
+            float result = clamp(1.0 - (pip.dot(pipj) / pipj.lengthSq()), 0.0, 1.0);
+            if (result < minj) minj = result;
+        }
+        child._weight = minj;
+        weightSum += minj;
+        if (tree._syncAnimations) {
+            weightedDurationSum += weightedDuration(child);
+        }
+    }
+    for (AnimNode child of children) {
+        child._weight = child._weight / weightSum;
+        if (tree._syncAnimations) {
+            child._weightedSpeed = nodeTrack(child)._duration / absoluteSpeed(child) / weightedDurationSum;
+        }
+    }
+}
+
+// Vec2.angleRad: the signed angle from lhs to rhs.
+float angleRad(Vec2 lhs, Vec2 rhs) {
+    return (lhs.x * rhs.y - lhs.y * rhs.x).atan2(lhs.x * rhs.x + lhs.y * rhs.y);
+}
+
+// The polar difference from child i's point to child j's, computed once.
+Vec2 polarDistance(AnimBlendTree tree, int i, int j) {
+    int key = pointKey(i, j);
+    Vec2? cached = tree._pointCache.get(key);
+    if (cached != null) return cached;
+    AnimNode ci = tree._children[i];
+    AnimNode cj = tree._children[j];
+    Vec2 pipj = new Vec2(
+        (cj._pointLength - ci._pointLength) / ((cj._pointLength + ci._pointLength) / 2.0),
+        angleRad(nodePoint(ci), nodePoint(cj)) * 2.0
+    );
+    tree._pointCache.set(key, pipj);
+    return pipj;
+}
+
+// Two parameters forming a direction: gradient band interpolation in polar space.
+void weightsDirectional2D(AnimBlendTree tree) {
+    if (tree.updateParameterValues()) return;
+    AnimNode[] children = tree._children;
+    p.set(tree._parameterValues[0], tree._parameterValues[1]);
+    float pLength = p.length();
+    float weightSum = 0.0;
+    float weightedDurationSum = 0.0;
+    for (int i = 0; i < children.length; ++i) {
+        AnimNode child = children[i];
+        Vec2 pi = nodePoint(child);
+        float piLength = child._pointLength;
+        float minj = 1.7976931348623157e308;   // Number.MAX_VALUE
+        for (int j = 0; j < children.length; ++j) {
+            if (i == j) continue;
+            Vec2 pipj = polarDistance(tree, i, j);
+            float pjLength = children[j]._pointLength;
+            pip.set((pLength - piLength) / ((pjLength + piLength) / 2.0), angleRad(pi, p) * 2.0);
+            float result = clamp(1.0 - (pip.dot(pipj) / pipj.lengthSq()).abs(), 0.0, 1.0);
+            if (result < minj) minj = result;
+        }
+        child._weight = minj;
+        weightSum += minj;
+        if (tree._syncAnimations) {
+            weightedDurationSum += weightedDuration(child);
+        }
+    }
+    for (AnimNode child of children) {
+        child._weight = child._weight / weightSum;
+        if (tree._syncAnimations) {
+            float weightedChildDuration = (nodeTrack(child)._duration / weightedDurationSum) * weightSum;
+            child._weightedSpeed = absoluteSpeed(child) * weightedChildDuration;
+        }
+    }
+}
+
+// One parameter per child: the weights are the parameters, normalized to sum to one.
+void weightsDirect(AnimBlendTree tree) {
+    if (tree.updateParameterValues()) return;
+    AnimNode[] children = tree._children;
+    float[] values = tree._parameterValues;
+    float weightSum = 0.0;
+    float weightedDurationSum = 0.0;
+    for (int i = 0; i < children.length; ++i) {
+        weightSum += values[i].max(0.0);
+        if (tree._syncAnimations) {
+            weightedDurationSum += weightedDuration(children[i]);
+        }
+    }
+    for (int i = 0; i < children.length; ++i) {
+        AnimNode child = children[i];
+        float weight = values[i].max(0.0);
+        if (weightSum != 0.0 && weightSum == weightSum) {
+            child._weight = weight / weightSum;
+            if (tree._syncAnimations) {
+                child._weightedSpeed = nodeTrack(child)._duration / absoluteSpeed(child) / weightedDurationSum;
+            }
+        } else {
+            child._weight = 0.0;
+            if (tree._syncAnimations) {
+                child._weightedSpeed = 0.0;
+            }
+        }
+    }
+}
