@@ -1,0 +1,58 @@
+// Port of src/scene/texture-atlas.js (playcanvas v2.24.3).
+import { defAccessor } from "../host.lil";
+import { EventHandler, emit } from "../core/event-handler.lil";
+
+export class TextureAtlas extends EventHandler {
+  JsValue _texture = null;
+  JsValue _frames = null;
+
+  init() {
+    super();
+  }
+
+  void setFrame(JsValue key, JsValue data) {
+    JsValue frame = this._frames[key];
+    if (!frame.truthy()) {
+      frame = object {
+        rect: data.rect.clone(),
+        pivot: data.pivot.clone(),
+        border: data.border.clone()
+      };
+      this._frames[key] = frame;
+    } else {
+      frame.rect.copy(data.rect);
+      frame.pivot.copy(data.pivot);
+      frame.border.copy(data.border);
+    }
+    emit(this, "set:frame", key.toString(), frame);
+  }
+
+  void removeFrame(JsValue key) {
+    JsValue frame = this._frames[key];
+    if (frame.truthy()) {
+      delete this._frames[key];
+      emit(this, "remove:frame", key.toString(), frame);
+    }
+  }
+
+  void destroy() {
+    if (this._texture.truthy()) {
+      this._texture.destroy();
+    }
+  }
+}
+export constructor TextureAtlas;
+
+JsValue taProto = (TextureAtlas as JsValue).prototype;
+defAccessor(taProto, "texture",
+  (this TextureAtlas self) => self._texture,
+  (this TextureAtlas self, JsValue value) => {
+    self._texture = value;
+    emit(self, "set:texture", value);
+  });
+defAccessor(taProto, "frames",
+  (this TextureAtlas self) => self._frames,
+  (this TextureAtlas self, JsValue value) => {
+    self._frames = value;
+    emit(self, "set:frames", value);
+  });

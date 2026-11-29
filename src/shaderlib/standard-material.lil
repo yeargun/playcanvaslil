@@ -18,7 +18,8 @@ import {
   CUBEPROJ_NONE, DETAILMODE_MUL, DITHER_NONE, FRESNEL_NONE, FRESNEL_SCHLICK, PARALLAX_OFFSET, SHADER_PICK,
   SHADER_PREPASS, SPECOCC_AO, TONEMAP_NONE, tonemapNames
 } from "../constants/scene";
-import { DebugGraphics, EnvLighting, ShaderProcessorOptions, getViewTextures } from "./upstream";
+import { ShaderProcessorOptions, getViewTextures } from "./upstream";
+import { debugGraphicsToString } from "../graphics/debug-graphics";
 import { shaderPassOf, ShaderPassInfo } from "./shader-pass";
 import { getProgramLibrary } from "./get-program-library";
 import { _matTex2D, standard } from "./standard";
@@ -554,7 +555,7 @@ export class StandardMaterial extends Material {
     if (this._mapTransforms.update(this as JsValue)) this._dirtyShader = true;
 
     if (bool(this._emissiveMap) && isBlack(this._emissive)) {
-      debugWarnOnce(`Emissive map is set but emissive color is black, making the map invisible. Set emissive color to white to make the map visible. Rendering [${DebugGraphics.toString() as string}]`, this as JsValue);
+      debugWarnOnce(`Emissive map is set but emissive color is black, making the map invisible. Set emissive color to white to make the map visible. Rendering [${debugGraphicsToString()}]`, this as JsValue);
     }
 
     (_matTex2D as JsValue).forEach((int _channels, string p) => this._updateMap(p));
@@ -1069,6 +1070,15 @@ void defineTex2D(JsValue proto, string name, string channel, bool vertexColor) {
   }
 }
 
+// `EnvLighting` (scene lane) is installed by its owner rather than imported: upstream's module would
+// load a second ShaderPass registry and program library (integrator rule on external closures).
+JsValue envLighting = null;
+
+/** Internal API: the scene lane installs its EnvLighting class here. */
+export void setEnvLighting(JsValue value) {
+  envLighting = value;
+}
+
 void setPrefilteredCubemaps(StandardMaterial self, JsValue value) {
   JsValue[] cubemaps = self._prefilteredCubemaps;
   JsValue list = if (bool(value)) { value } else { [] as JsValue };
@@ -1086,7 +1096,7 @@ void setPrefilteredCubemaps(StandardMaterial self, JsValue value) {
   if (!changed) return;
   JsValue me = self as JsValue;
   if (complete) {
-    me.envAtlas = EnvLighting.generatePrefilteredAtlas(cubemaps, object { target: me.envAtlas });
+    me.envAtlas = envLighting.generatePrefilteredAtlas(cubemaps, object { target: me.envAtlas });
   } else if (bool(me.envAtlas)) {
     me.envAtlas.destroy();
     me.envAtlas = null;

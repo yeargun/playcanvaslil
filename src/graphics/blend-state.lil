@@ -1,0 +1,270 @@
+// Port of src/platform/graphics/blend-state.js (playcanvas v2.24.3).
+// Packed 32-bit int blend state for attachment 0, with lazy Int32Array for per-attachment overrides.
+import { defAccessor, freeze } from "../host.lil";
+import { debugAssert, debugDeprecated } from "../core/debug.lil";
+import { bitPackingAll, bitPackingGet, bitPackingSet } from "../core/math/bit-packing.lil";
+import { StringIds } from "../core/string-ids.lil";
+import {
+  BLENDEQUATION_ADD, BLENDMODE_ONE, BLENDMODE_ZERO, BLENDMODE_SRC_ALPHA, BLENDMODE_ONE_MINUS_SRC_ALPHA,
+  BLENDMODE_SRC1_COLOR, BLENDMODE_ONE_MINUS_SRC1_ALPHA
+} from "../constants/graphics.lil";
+
+StringIds stringIds = new StringIds();
+
+const int opMask = 7;
+const int factorMask = 31;
+
+const int colorOpShift = 0;
+const int colorSrcFactorShift = 3;
+const int colorDstFactorShift = 8;
+const int alphaOpShift = 13;
+const int alphaSrcFactorShift = 16;
+const int alphaDstFactorShift = 21;
+const int redWriteShift = 26;
+const int greenWriteShift = 27;
+const int blueWriteShift = 28;
+const int alphaWriteShift = 29;
+const int blendShift = 30;
+
+const int allWriteMasks = 15;
+const int allWriteShift = redWriteShift;
+
+// Bit 31 flags presence of per-attachment overrides (makes attachment0 negative).
+const int overridesBit = 1 << 31;
+const int stateMask = 0x7fffffff;
+const int maxAttachments = 8;
+
+bool usesSecondarySource(int factor) {
+  return factor >= BLENDMODE_SRC1_COLOR && factor <= BLENDMODE_ONE_MINUS_SRC1_ALPHA;
+}
+
+bool stateUsesSecondarySource(int state) {
+  return usesSecondarySource(bitPackingGet(state, colorSrcFactorShift, factorMask)) ||
+    usesSecondarySource(bitPackingGet(state, colorDstFactorShift, factorMask)) ||
+    usesSecondarySource(bitPackingGet(state, alphaSrcFactorShift, factorMask)) ||
+    usesSecondarySource(bitPackingGet(state, alphaDstFactorShift, factorMask));
+}
+
+export class BlendState {
+  int attachment0 = 0;
+  Int32Array? _attachments = null;
+  int _key = 0;
+  bool _keyDirty = false;
+
+  init(
+    bool blend = false,
+    int colorOp = BLENDEQUATION_ADD,
+    int colorSrcFactor = BLENDMODE_ONE,
+    int colorDstFactor = BLENDMODE_ZERO,
+    JsValue alphaOp = undefined,
+    JsValue alphaSrcFactor = undefined,
+    JsValue alphaDstFactor = undefined,
+    bool redWrite = true,
+    bool greenWrite = true,
+    bool blueWrite = true,
+    bool alphaWrite = true
+  ) {
+    int aOp = if (alphaOp === undefined || alphaOp === null) { colorOp } else { alphaOp as int };
+    int aSrc = if (alphaSrcFactor === undefined || alphaSrcFactor === null) { colorSrcFactor } else { alphaSrcFactor as int };
+    int aDst = if (alphaDstFactor === undefined || alphaDstFactor === null) { colorDstFactor } else { alphaDstFactor as int };
+    this.setColorBlend(colorOp, colorSrcFactor, colorDstFactor);
+    this.setAlphaBlend(aOp, aSrc, aDst);
+    this.setColorWrite(redWrite, greenWrite, blueWrite, alphaWrite);
+    this.attachment0 = bitPackingSet(this.attachment0, if (blend) { 1 } else { 0 }, blendShift);
+    this._keyDirty = true;
+  }
+
+  void setColorBlend(int op, int srcFactor, int dstFactor) {
+    int a = this.attachment0;
+    a = bitPackingSet(a, op, colorOpShift, opMask);
+    a = bitPackingSet(a, srcFactor, colorSrcFactorShift, factorMask);
+    a = bitPackingSet(a, dstFactor, colorDstFactorShift, factorMask);
+    this.attachment0 = a;
+    this._keyDirty = true;
+  }
+
+  void setAlphaBlend(int op, int srcFactor, int dstFactor) {
+    int a = this.attachment0;
+    a = bitPackingSet(a, op, alphaOpShift, opMask);
+    a = bitPackingSet(a, srcFactor, alphaSrcFactorShift, factorMask);
+    a = bitPackingSet(a, dstFactor, alphaDstFactorShift, factorMask);
+    this.attachment0 = a;
+    this._keyDirty = true;
+  }
+
+  void setColorWrite(bool redWrite, bool greenWrite, bool blueWrite, bool alphaWrite) {
+    int a = this.attachment0;
+    a = bitPackingSet(a, if (redWrite) { 1 } else { 0 }, redWriteShift);
+    a = bitPackingSet(a, if (greenWrite) { 1 } else { 0 }, greenWriteShift);
+    a = bitPackingSet(a, if (blueWrite) { 1 } else { 0 }, blueWriteShift);
+    a = bitPackingSet(a, if (alphaWrite) { 1 } else { 0 }, alphaWriteShift);
+    this.attachment0 = a;
+    this._keyDirty = true;
+  }
+
+  void setAttachment(int index, BlendState? src) {
+    debugAssert(index >= 1 && index < maxAttachments,
+      "BlendState#setAttachment index " + index + " is out of range, it must be in 1 to " + (maxAttachments - 1) + " range. Attachment 0 is configured using the other functions of the class.");
+    debugAssert(src == null || !(src.attachment0 < 0),
+      "BlendState#setAttachment source must not have per-attachment overrides of its own, as only its attachment 0 state is used.");
+    debugAssert(src == null || (src.attachment0 & stateMask) != 0,
+      "BlendState#setAttachment source must not be a blend state with all properties set to zero, as this value is reserved to mean the attachment follows attachment 0.");
+
+    Int32Array? existing = this._attachments;
+    Int32Array atts = if (existing != null) { existing } else { new Int32Array(maxAttachments) };
+    if (existing == null) {
+      this._attachments = atts;
+    } else if (this.attachment0 >= 0) {
+      atts.fill(0);
+    }
+
+    atts[index] = if (src != null) { src.attachment0 & stateMask } else { 0 };
+    this._attachmentsUpdated();
+  }
+
+  void clearAttachment(int index) {
+    this.setAttachment(index, null);
+  }
+
+  BlendState getAttachment(int index, BlendState dst) {
+    debugAssert(index >= 0 && index < maxAttachments,
+      "BlendState#getAttachment index " + index + " is out of range, it must be in 0 to " + (maxAttachments - 1) + " range.");
+    int state = 0;
+    if (this.attachment0 < 0) {
+      Int32Array? atts = this._attachments;
+      if (atts != null) state = atts[index];
+    }
+    dst.attachment0 = if (state != 0) { state } else { this.attachment0 & stateMask };
+    return dst;
+  }
+
+  void _attachmentsUpdated() {
+    Int32Array? atts = this._attachments;
+    bool overrides = false;
+    if (atts != null) {
+      for (int i = 1; i < maxAttachments; i++) {
+        if (atts[i] != 0) {
+          overrides = true;
+          break;
+        }
+      }
+    }
+
+    this.attachment0 = if (overrides) { this.attachment0 | overridesBit } else { this.attachment0 & stateMask };
+
+    if (overrides) {
+      this._evalKey();
+    } else {
+      this._keyDirty = false;
+    }
+  }
+
+  void _evalKey() {
+    Int32Array? atts = this._attachments;
+    string keyStr = "" + this.attachment0;
+    if (atts != null) {
+      for (int i = 0; i < maxAttachments; i++) keyStr += "-" + atts[i];
+    }
+    this._key = overridesBit | stringIds.get(keyStr);
+    this._keyDirty = false;
+  }
+
+  int getKey() {
+    if (this.attachment0 >= 0) return this.attachment0;
+    if (this._keyDirty) this._evalKey();
+    return this._key;
+  }
+
+  bool getUsesDualSourceBlending() {
+    if (stateUsesSecondarySource(this.attachment0)) return true;
+    if (this.attachment0 < 0) {
+      Int32Array? atts = this._attachments;
+      if (atts != null) {
+        for (int i = 1; i < maxAttachments; i++) {
+          if (atts[i] != 0 && stateUsesSecondarySource(atts[i])) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  BlendState copy(BlendState rhs) {
+    this.attachment0 = rhs.attachment0;
+    if (rhs.attachment0 < 0) {
+      Int32Array? rAtts = rhs._attachments;
+      if (rAtts != null) {
+        Int32Array? existing = this._attachments;
+        Int32Array atts = if (existing != null) { existing } else { new Int32Array(maxAttachments) };
+        this._attachments = atts;
+        atts.set(rAtts);
+      }
+    }
+    this._key = rhs._key;
+    this._keyDirty = rhs._keyDirty;
+    return this;
+  }
+
+  JsValue clone() {
+    JsValue ctor = (this as JsValue).constructor;
+    JsValue c = new ctor();
+    return c.copy(this);
+  }
+
+  bool equals(BlendState rhs) {
+    return this.getKey() == rhs.getKey();
+  }
+}
+export constructor BlendState;
+
+JsValue bsProto = (BlendState as JsValue).prototype;
+defAccessor(bsProto, "blend",
+  (this BlendState self) => bitPackingAll(self.attachment0, blendShift),
+  (this BlendState self, JsValue value) => {
+    self.attachment0 = bitPackingSet(self.attachment0, if (value.truthy()) { 1 } else { 0 }, blendShift);
+    self._keyDirty = true;
+  });
+defAccessor(bsProto, "colorOp", (this BlendState self) => bitPackingGet(self.attachment0, colorOpShift, opMask));
+defAccessor(bsProto, "colorSrcFactor", (this BlendState self) => bitPackingGet(self.attachment0, colorSrcFactorShift, factorMask));
+defAccessor(bsProto, "colorDstFactor", (this BlendState self) => bitPackingGet(self.attachment0, colorDstFactorShift, factorMask));
+defAccessor(bsProto, "alphaOp", (this BlendState self) => bitPackingGet(self.attachment0, alphaOpShift, opMask));
+defAccessor(bsProto, "alphaSrcFactor", (this BlendState self) => bitPackingGet(self.attachment0, alphaSrcFactorShift, factorMask));
+defAccessor(bsProto, "alphaDstFactor", (this BlendState self) => bitPackingGet(self.attachment0, alphaDstFactorShift, factorMask));
+defAccessor(bsProto, "redWrite",
+  (this BlendState self) => bitPackingAll(self.attachment0, redWriteShift),
+  (this BlendState self, JsValue value) => {
+    self.attachment0 = bitPackingSet(self.attachment0, if (value.truthy()) { 1 } else { 0 }, redWriteShift);
+    self._keyDirty = true;
+  });
+defAccessor(bsProto, "greenWrite",
+  (this BlendState self) => bitPackingAll(self.attachment0, greenWriteShift),
+  (this BlendState self, JsValue value) => {
+    self.attachment0 = bitPackingSet(self.attachment0, if (value.truthy()) { 1 } else { 0 }, greenWriteShift);
+    self._keyDirty = true;
+  });
+defAccessor(bsProto, "blueWrite",
+  (this BlendState self) => bitPackingAll(self.attachment0, blueWriteShift),
+  (this BlendState self, JsValue value) => {
+    self.attachment0 = bitPackingSet(self.attachment0, if (value.truthy()) { 1 } else { 0 }, blueWriteShift);
+    self._keyDirty = true;
+  });
+defAccessor(bsProto, "alphaWrite",
+  (this BlendState self) => bitPackingAll(self.attachment0, alphaWriteShift),
+  (this BlendState self, JsValue value) => {
+    self.attachment0 = bitPackingSet(self.attachment0, if (value.truthy()) { 1 } else { 0 }, alphaWriteShift);
+    self._keyDirty = true;
+  });
+defAccessor(bsProto, "allWrite", (this BlendState self) => bitPackingGet(self.attachment0, allWriteShift, allWriteMasks));
+defAccessor(bsProto, "hasAttachmentOverrides", (this BlendState self) => self.attachment0 < 0);
+defAccessor(bsProto, "usesDualSourceBlending", (this BlendState self) => self.getUsesDualSourceBlending());
+defAccessor(bsProto, "key", (this BlendState self) => self.getKey());
+
+JsValue bsCtor = BlendState as JsValue;
+BlendState bsNoBlend = freeze(new BlendState() as JsValue) as BlendState;
+bsCtor.NOBLEND = bsNoBlend;
+defAccessor(bsCtor, "DEFAULT", () => {
+  debugDeprecated("BlendState.DEFAULT is deprecated. Use BlendState.NOBLEND instead.");
+  return bsNoBlend;
+});
+bsCtor.NOWRITE = freeze(new BlendState(false, BLENDEQUATION_ADD, BLENDMODE_ONE, BLENDMODE_ZERO, undefined, undefined, undefined, false, false, false, false) as JsValue);
+bsCtor.ALPHABLEND = freeze(new BlendState(true, BLENDEQUATION_ADD, BLENDMODE_SRC_ALPHA, BLENDMODE_ONE_MINUS_SRC_ALPHA) as JsValue);
+bsCtor.ADDBLEND = freeze(new BlendState(true, BLENDEQUATION_ADD, BLENDMODE_ONE, BLENDMODE_ONE) as JsValue);

@@ -13,8 +13,12 @@ upstream `core/`, which stays an external import until the integrator converts i
 
 | Slice | Files | Bytes | State |
 | --- | ---: | ---: | --- |
-| `core/preprocessor.js` | 1 | 30,000 | converted: `src/graphics/preprocessor.lil`; full upstream suite matches the baseline redirected; differential 270k cases, 0 failures; benchmark 1.2–1.7× faster |
-| everything else | 96 | 982,509 | todo |
+| `core/preprocessor.js` | 1 | 30,000 | converted: `src/graphics/preprocessor.lil`; differential 370k cases, 0 failures; benchmark 1.2–1.7× faster |
+| L0+L1 leaves (round 2): blend/depth/stencil state, blend-state-utils, device-cache, draw-commands, primitive-utils, debug-graphics, gpu-profiler, mesh-instance-storage, multi-sampled-texture-cache, render-target, scope-id, shader-definition-utils, storage-buffer, texture-utils, texture-view, version, versioned-object, vertex-format, 9 null impls, 7 webgl leaves | 36 | ~180,000 | converted: full upstream suite with the lane redirected matches the baseline |
+| shader chunks (16 default-export modules) | 16 | ~30,000 | converted: `src/graphics/shader-chunks.lil`, byte-identical (`test/lanes/graphics/shader-chunks.check.mjs`) |
+| everything else (device, textures, shaders, buffers, uniform/bind-group formats, webgl device) | 44 | 772,396 | todo |
+
+Total converted: **53 / 97 files, 240,113 / 1,012,509 B**.
 
 Per-file state: `docs/lanes/graphics.status.json`.
 
@@ -194,6 +198,27 @@ External (unconverted, not ours) imports, by use count: `core/debug` 35 (release
   the same error. The differential screens such cases with a guarded copy of upstream (iteration cap)
   because the real one would stall the run.
 
+- Round 2 (L0+L1 slice): lane build `.tmp/lanes/graphics.mjs` (whole package entry, development) 325,099 B,
+  no warnings. Upstream suite with the lane redirected: 312 files, 4,818 tests, 4,774 passed, 0 failed, 44
+  pending, **0 differences**; 94 files redirected. Shader chunks 16/16 byte-identical. Preprocessor
+  differential seeds 1 and 3 × 50,000: 0 failures. `JsValue` mentions in `src/graphics/`: 320.
+
+### Round 2 review of the slice (finished from the interrupted Antigravity round)
+
+The slice compiled only after fixes (nullable narrowing after reassignment, `float`→`int` via `.toInt()`,
+`sealed` base for `GpuProfiler`, `JsValue.isArray()`, missing imports). Three tests then differed and were
+fixed: the multisampled texture cache and the profiler's `previousFrameQueries` entries are read by name by
+still-upstream code and by tests, so they cross as host objects with upstream's method/field names (a
+dissolved LilScript class has no prototype); `MeshInstanceStorage` warns through `Debug.warnOnce` so a
+patched `Debug` sees it.
+
+Open quality debt in this slice (next rounds, before `verified`): `render-target.lil` (51 `JsValue`),
+`webgl-gpu-profiler.lil` (27), `shader-definition-utils.lil` (24), `null-leaves.lil` (18), `blend-state.lil`
+(17: `undefined`-defaulted constructor args), `vertex-format.lil` and `storage-buffer.lil` (15 each). Most are
+device/texture handles that become typed once `GraphicsDevice`/`Texture` are native; the rest
+(option bags, `undefined` defaults) get typed parameters. Upstream string state still in
+`shader-definition-utils` (`shaderKindFrom`, `precisionFrom`) is converted once at the edge into int enums.
+
 ## Requests to the integrator
 
 1. Shared constants module for `platform/graphics/constants.js` (see "Enums"); the lane converts nothing
@@ -206,6 +231,15 @@ External (unconverted, not ours) imports, by use count: `core/debug` 35 (release
    the compiler lock) or a port override in `scripts/test-upstream.mjs` would help every lane.
 4. `test-upstream`/redirect: a converted export that is a plain object rather than a class (the
    preprocessor's static-only `Preprocessor` is `{ run }` natively) works with the loader as is; keep it so.
+
+5. **(G4) Export core internals for redirection.** Core's converted internals (`Debug`, `StringIds`,
+   `RefCountedKeyCache`, ... 19 files listed as "not in the package") are not exported by the build, so
+   upstream tests and still-upstream modules use upstream copies (two `Debug`s: a stub of `Debug.warnOnce`
+   misses the build's call). The graphics barrel re-exports `Debug` meanwhile; please export core
+   internals from a core barrel (or an internal channel) and the lane drops that line.
+6. The lane barrel exports internal names (`DeviceCache`, `GpuProfiler`, `Null*`, `Webgl*`,
+   `getPrimitiveCount`, ...) because the redirect needs them in the build. They are not upstream public
+   names; the package's public export list should filter them (an internal export channel would do both).
 
 ## Compiler issues
 

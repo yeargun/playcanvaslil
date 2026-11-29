@@ -2,39 +2,42 @@
 // every class). The integrator switches each import to the owning lane's module once converted.
 // `import extern` cannot back an `extern class` yet (extras lane issue C1), so constructors are
 // dynamic values.
+//
+// Rule (integrator, round 4): an external may not reach a converted module with identity
+// (registries, caches, classes users test with `instanceof`). `scene/graphics/env-lighting.js`
+// reaches `ShaderPass` and the program library, so it is installed late instead (see
+// `setEnvLighting` in standard-material.lil).
 
-import extern { DeviceCache } from "../../upstream/engine/src/platform/graphics/device-cache.js";
-export extern JsValue DeviceCache;
-
-// Graphics & scene lanes, not merged yet (switched to native src/graphics/* and src/scene/* during Wave A merge).
+// Graphics lane, not converted yet.
 import extern { Shader } from "../../upstream/engine/src/platform/graphics/shader.js";
-import extern { ShaderDefinitionUtils } from "../../upstream/engine/src/platform/graphics/shader-definition-utils.js";
 import extern { ShaderProcessorOptions } from "../../upstream/engine/src/platform/graphics/shader-processor-options.js";
 import extern { UniformBufferFormat, UniformFormat } from "../../upstream/engine/src/platform/graphics/uniform-buffer-format.js";
 import extern { BindGroupFormat, BindTextureFormat, BindUniformBufferFormat } from "../../upstream/engine/src/platform/graphics/bind-group-format.js";
-import extern { BlendState } from "../../upstream/engine/src/platform/graphics/blend-state.js";
-import extern { DepthState } from "../../upstream/engine/src/platform/graphics/depth-state.js";
 import extern { BindGroup } from "../../upstream/engine/src/platform/graphics/bind-group.js";
 import extern { UniformBuffer } from "../../upstream/engine/src/platform/graphics/uniform-buffer.js";
 import extern { Texture } from "../../upstream/engine/src/platform/graphics/texture.js";
-import extern { DebugGraphics } from "../../upstream/engine/src/platform/graphics/debug-graphics.js";
-import extern { EnvLighting } from "../../upstream/engine/src/scene/graphics/env-lighting.js";
+// Scene lane, not converted yet (its closure holds only identity-free leaves).
 import extern { isViewTexture, getViewTextures } from "../../upstream/engine/src/scene/renderer/view-textures.js";
 
 export extern JsValue Shader;
-export extern JsValue ShaderDefinitionUtils;
 export extern JsValue ShaderProcessorOptions;
 export extern JsValue UniformBufferFormat;
 export extern JsValue UniformFormat;
 export extern JsValue BindGroupFormat;
 export extern JsValue BindTextureFormat;
 export extern JsValue BindUniformBufferFormat;
-export extern JsValue BlendState;
-export extern JsValue DepthState;
 export extern JsValue BindGroup;
 export extern JsValue UniformBuffer;
 export extern JsValue Texture;
-export extern JsValue DebugGraphics;
-export extern JsValue EnvLighting;
 export extern bool isViewTexture(string name);
 export extern JsValue getViewTextures(JsValue viewUniformFormat);
+
+// Converted by the graphics lane: the native classes, as the dynamic values the lane's code still uses.
+import { DeviceCache as NativeDeviceCache } from "../graphics/device-cache.lil";
+import { ShaderDefinitionUtils as NativeShaderDefinitionUtils } from "../graphics/shader-definition-utils.lil";
+import { BlendState as NativeBlendState } from "../graphics/blend-state.lil";
+import { DepthState as NativeDepthState } from "../graphics/depth-state.lil";
+export JsValue DeviceCache = NativeDeviceCache as JsValue;
+export JsValue ShaderDefinitionUtils = NativeShaderDefinitionUtils as JsValue;
+export JsValue BlendState = NativeBlendState as JsValue;
+export JsValue DepthState = NativeDepthState as JsValue;

@@ -174,6 +174,10 @@ Stable now:
 - `shader-generator.lil`: `definesHash(Map<string, JsValue>) -> int`, upstream's value exactly.
 - `lit-options-utils.lil`: `generateKey(options)`, `generateLightsKey(options)` (string keys; the int
   key path replaces them on the common path later).
+- `standard-material.lil`: `setEnvLighting(JsValue envLightingClass)`. The scene lane (owner of
+  `scene/graphics/env-lighting.js`) calls it once from its barrel; `StandardMaterial#prefilteredCubemaps`
+  uses it to build the atlas. Not imported from upstream because that module's closure holds `ShaderPass`
+  and the program library (two registries, integrator round-4 rule).
 - `hash.lil`: `hashCode(string?)`, `hashText(hash, text)`, `hashStep(hash, word)` (core's `hashCode`
   until the integrator converts `core/hash.js`).
 
@@ -347,6 +351,13 @@ Workarounds for C3–C5 are in the converted leaves; each goes away when the lan
   to native, or by building the package with split/preserve-modules. Until then the lane's evidence comes from
   `test/lanes/shaderlib/leaves.test.mjs`, which builds `leaves.entry.lil` (externs first) and redirects the 32
   lane files plus `core/debug.js` and `core/tracing.js`.
+  **Resolved round 7**: after merging `main` (graphics natives), `upstream.lil` takes `DeviceCache`,
+  `ShaderDefinitionUtils`, `BlendState`, `DepthState` from `src/graphics/*` and `debugGraphicsToString` replaces
+  upstream `DebugGraphics`; `env-lighting.js` is no longer an external. `npm run build:lane shaderlib` builds the
+  whole package (64 s, 0 warnings). External closures of the lane build: 8 externals (`shader`,
+  `shader-processor-options`, `uniform-buffer-format`, `bind-group-format`, `bind-group`, `uniform-buffer`,
+  `texture`, `scene/renderer/view-textures`), 69 converted copies, all identity-free leaves (constants, Debug,
+  math, chunks, platform, string-ids, texture-utils/texture-view) — no registry or cache.
 - **R6**: the barrel now exports `ProgramLibrary`, `ShaderUtils`, `createShader`, `createShaderFromCode`,
   `StandardMaterialOptions`, `Material`, `ShaderMaterial`, `LitMaterial`. `StandardMaterial` stays upstream
   (it extends the redirected `Material`).
@@ -369,7 +380,37 @@ Workarounds for C3–C5 are in the converted leaves; each goes away when the lan
   gets `undefined` for SCHLICK. The lane no longer reads it (`lit-shader.lil` has a `fresnelName(int)`); fix the
   table or drop it (it is not a public export). The other `*Names` tables the lane reads match upstream.
 
+- **R9 (blocks the merge; package harness splits the lane's internal registries)**: round 7 ran
+  `npm run build:lane shaderlib` + `node scripts/test-upstream.mjs --lane shaderlib --build <it>` (see R10 for the
+  path): 4,712 tests, 4,217 passed, 452 failed, 568 differ from upstream. Cause, from the stack: `lane-entry.mjs`
+  keeps lane internals out of the package, so `get-program-library.js`, `default-material.js`,
+  `material-uniform-buffer-layout.js`, `chunk-validation.js`, `camera-shader-params.js` and 41 more stay
+  upstream ("not in the package yet: 46"). Upstream `AppBase` / `test/device.mjs` then store the
+  `ProgramLibrary` in **upstream's** `get-program-library.js` registry, and the native `ShaderUtils.createShader`
+  reads the native one: `DeviceCache.get` → `TypeError: f is not a function` (worst files:
+  frame-pass-camera-frame 58, compose-shader-snapshot 46, clipping-planes 40, material-handler 35, shadow
+  cull-requests 64). Same split as round 4, now from the other side. The lane's own harness
+  (`test/lanes/shaderlib/leaves.test.mjs`, which exports the internals) is green: 4,818 tests, 4,782 passed,
+  0 failed, 44 pending, baseline matched. Proposed fix (integrator files): let lane and test builds export a
+  barrel's internals too (only the published package drops them), e.g. `lane-entry.mjs` writes the internals
+  into the entry when `build.mjs` runs with `--lane`/`--test`, and `test-upstream.mjs` stops treating files as
+  "not in the package" when the build exports their names. Until then, merging this lane needs option 2 of the
+  round-4 note (drop `ProgramLibrary`/`ShaderUtils`/the materials from the barrel), which loses the native
+  materials on `main`; please prefer the fix.
+- **R10 (lane build path)**: `build.mjs --lane` writes `.tmp/lanes/<lane>.mjs`, two directories deep, but the
+  compiler emits externals as `../upstream/engine/...` (relative to depth 1), so `npm run test:lane` dies with
+  `ERR_MODULE_NOT_FOUND .tmp/upstream/engine/src/platform/graphics/shader.js`. Workaround used:
+  `cp .tmp/lanes/shaderlib.mjs .tmp/shaderlib-lane.mjs` and pass `--build`. Fix: write lane builds at depth 1
+  (`.tmp/lane-<lane>.mjs`) or rebase the externals.
+- **R5/R7 closed**: the lane build compiles (R5) and the 23 R7 failures are gone after `main`'s graphics merge.
+- **Size row**: not remeasured this round. `size-groups.mjs` builds at release effort, and the row now covers
+  13 public names, not 4. Remeasure once R9 lands, so the row matches what `main` ships.
+
 ## Requests to other lanes
+
+- **scene (S1)**: when `scene/graphics/env-lighting.js` is native, call
+  `setEnvLighting(EnvLighting as JsValue)` (from `src/shaderlib/standard-material.lil`) in the scene barrel.
+  Until then `StandardMaterial#prefilteredCubemaps` with six cubemaps throws (no upstream test reaches it).
 
 - **graphics (R1)**: let the preprocessor take an include resolver (or two maps, user then engine)
   instead of one `Map`, so `LitShader` stops copying ~330 engine chunks into a fresh `Map` per generated
@@ -382,3 +423,25 @@ Workarounds for C3–C5 are in the converted leaves; each goes away when the lan
   because single-file delivery hoists foreign imports and refused them after source initializers. The test loader
   now resolves what the bundle's upstream externals import to the upstream originals (they otherwise cycle back
   into the half-evaluated bundle: TDZ on `SEMANTIC_POSITION`). Full suite green with 93 files redirected.
+- **29 Nov, round 4: not merged.** `lane/shaderlib` `9978fdc` on top of `main` (with `lane/graphics` merged)
+  builds and loads, but the full upstream suite loses 91 tests and 3 go missing (`directional-shadow-cull-requests`
+  23, `directional-shadow-bounds` 8, `clipping-planes` 4, `camera-after-passes` 3, `mesh-instance-scope-parameters`,
+  `frame-pass-camera-frame`). All fail as `ShaderPass.get(device).getByIndex(pass)` → `undefined` inside upstream
+  `ShaderUtils.getCoreDefines` (from `StandardMaterial`/`ShaderMaterial.getShaderVariant`). Cause: two copies of
+  converted modules. `src/shaderlib/upstream.lil` now imports `scene/graphics/env-lighting.js` and
+  `scene/renderer/view-textures.js` as externals; everything they import transitively loads as upstream originals
+  (in the published package too, not only in tests), and that closure holds 27 modules already converted on `main`
+  (`scene/shader-pass.js`, `shader-lib/get-program-library.js`, `chunk-utils.js`, `core/math/*`, ...), so there
+  are two `ShaderPass` registries. Rule from now on: **an external upstream import must not reach a converted
+  module that has identity** (registries, caches, classes users `instanceof`). Measure with the closure script in
+  round 4's notes (`git show main:docs/design.md`, "External closures"). Fix one of:
+  1. Drop the `EnvLighting` / `isViewTexture` / `getViewTextures` externals: take them through a callback the
+     scene lane's code installs, or ask scene (owner of both files) to convert them first.
+  2. Until then keep the code that needs them out of the barrel.
+  Then run the full suite on the whole package (`npm run build:lane shaderlib && npm run test:lane shaderlib`), not
+  only the leaves entry, and commit a green tip. Graphics' native `device-cache`, `blend-state`, `depth-state`,
+  `debug-graphics`, `shader-definition-utils` are on `main` now: switch those imports in `upstream.lil` to them.
+  **Size is also the worst row of the package**: ours +12,628 / 4,213 / 3,598 vs best original +6,720 / 2,504 / 2,206 (ratio 1.879 / 1.683 / 1.631) (measured on round 3's
+  barrel, 4 public names over core/math). Per the never-worse rule this lane fixes the loss before converting
+  more: rebuild the row with `node scripts/size-groups.mjs lane-shaderlib` and attribute the bytes (externals
+  pulled in, accessor installs, chunk tables).

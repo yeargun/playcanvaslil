@@ -1,0 +1,10 @@
+// Port of src/framework/globals.js: the application most recently made current (AppBase sets it).
+JsValue currentApplication = undefined;
+
+export JsValue getApplication() {
+    return currentApplication;
+}
+
+export void setApplication(JsValue app) {
+    currentApplication = app;
+}

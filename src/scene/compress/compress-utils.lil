@@ -1,0 +1,47 @@
+// Port of src/scene/compress/compress-utils.js (playcanvas v2.24.3).
+import { defMethod } from "../../host.lil";
+
+export void setCompressedPRS(JsValue entity, JsValue data, JsValue compressed) {
+  JsValue a = compressed.singleVecs;
+  JsValue v = data.___1;
+  JsValue b = undefined;
+  int i = 0;
+  if (!v.truthy()) {
+    b = compressed.tripleVecs;
+    i = data.___2 as int;
+  }
+  int n = if (v.truthy()) { v[0] as int } else { b[i] as int };
+  entity.setLocalPosition(a[n], a[n + 1], a[n + 2]);
+
+  n = if (v.truthy()) { v[1] as int } else { b[i + 1] as int };
+  entity.setLocalEulerAngles(a[n], a[n + 1], a[n + 2]);
+
+  n = if (v.truthy()) { v[2] as int } else { b[i + 2] as int };
+  entity.setLocalScale(a[n], a[n + 1], a[n + 2]);
+}
+
+export JsValue oneCharToKey(string s, JsValue data) {
+  int i = s.codeUnitAt(0) - (data.fieldFirstCode as int);
+  return data.fieldArray[i];
+}
+
+export JsValue multCharToKey(string s, JsValue data) {
+  int ind = 0;
+  int codeBase = data.fieldCodeBase as int;
+  int firstCode = data.fieldFirstCode as int;
+  int len = s.length;
+  for (int i = 0; i < len; i++) {
+    ind = ind * codeBase + s.codeUnitAt(i) - firstCode;
+  }
+  return data.fieldArray[ind];
+}
+
+export class CompressUtils {
+  init() {}
+}
+export constructor CompressUtils;
+
+JsValue ctor = CompressUtils as JsValue;
+defMethod(ctor, "setCompressedPRS", setCompressedPRS);
+defMethod(ctor, "oneCharToKey", oneCharToKey);
+defMethod(ctor, "multCharToKey", multCharToKey);

@@ -1,0 +1,20 @@
+// Port of src/platform/graphics/versioned-object.js (playcanvas v2.24.3).
+import { Version } from "./version.lil";
+
+int idCounter = 0;
+
+export class VersionedObject {
+  Version version;
+
+  init() {
+    idCounter++;
+    Version v = new Version();
+    v.globalId = idCounter;
+    this.version = v;
+  }
+
+  void increment() {
+    this.version.revision++;
+  }
+}
+export constructor VersionedObject;

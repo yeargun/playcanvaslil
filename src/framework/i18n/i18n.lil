@@ -1,0 +1,338 @@
+// Port of src/framework/i18n/i18n.js. Translation tables are user data and stay string-keyed (one Map of
+// messages per locale); the current language's plural rule is cached as a PluralRule. The application and
+// assets are host values.
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { Object, Array, accessor } from "../host.lil";
+import { parseInt } from "../../host.lil";
+import { DEFAULT_LOCALE } from "../../constants/i18n.lil";
+import { PluralRule, defaultLocaleFallback, findAvailableLocale, getLang, replaceLang, pluralRuleOf, pluralIndex } from "./utils.lil";
+import { I18nParser } from "./i18n-parser.lil";
+import { Asset } from "../asset/asset.lil";
+
+// the console is reached through globalThis: core/event-handler.lil owns the `console` contract
+extern JsValue globalThis;
+
+const string I18N_EVENT_CHANGE = "change";
+
+// Asset event handlers: one function each, subscribed with the I18n as scope (so `off` finds them again).
+func(this: I18n, JsValue)->void onAssetAdd = (this I18n self, JsValue asset) => self._onAssetAdd(asset);
+func(this: I18n, JsValue)->void onAssetLoad = (this I18n self, JsValue asset) => self._onAssetLoad(asset);
+func(this: I18n, JsValue)->void onAssetChange = (this I18n self, JsValue asset) => self._onAssetChange(asset);
+func(this: I18n, JsValue)->void onAssetRemove = (this I18n self, JsValue asset) => self._onAssetRemove(asset);
+func(this: I18n, JsValue)->void onAssetUnload = (this I18n self, JsValue asset) => self._onAssetUnload(asset);
+
+export class I18n extends EventHandler {
+    string _locale;
+    string _lang;
+    PluralRule _pluralRule;
+    Map<string, Map<string, JsValue>> _translations;
+    Map<string, string> _availableLangs;    // language -> first locale added for it
+    JsValue _app;
+    float[] _assets;
+    I18nParser _parser;
+
+    init(JsValue app) {
+        super();
+        this._locale = "";
+        this._lang = "";
+        this._pluralRule = PluralRule.One;
+        this._translations = new Map();
+        this._availableLangs = new Map();
+        this._app = app;
+        this._assets = [];
+        this._parser = new I18nParser();
+        setLocale(this, DEFAULT_LOCALE);
+    }
+
+    string findAvailableLocale(string desiredLocale) {
+        if (this._translations.has(desiredLocale)) {
+            return desiredLocale;
+        }
+        return this._findFallbackLocale(desiredLocale, getLang(desiredLocale));
+    }
+
+    JsValue getText(string key, string? locale = null) {
+        // default translation is the key
+        JsValue result = key;
+        string loc;
+        string? lang = null;
+        if (locale == null || locale == "") {
+            loc = this._locale;
+            lang = this._lang;
+        } else {
+            loc = locale;
+        }
+
+        Map<string, JsValue>? translations = this._translations.get(loc);
+        if (translations == null) {
+            loc = this._findFallbackLocale(loc, if (lang == null || lang == "") { getLang(loc) } else { lang });
+            translations = this._translations.get(loc);
+        }
+
+        if (translations != null && translations.has(key)) {
+            result = translations.get(key) ?? null;
+            // a plural key gives its first form
+            if (Array["isArray"](result).truthy()) {
+                result = result[0];
+            }
+            // null or undefined switch back to the key (the empty string is a translation)
+            if (result === null || result === undefined) {
+                result = key;
+            }
+        }
+        return result;
+    }
+
+    JsValue getPluralText(string key, float n, string? locale = null) {
+        // default translation is the key
+        JsValue result = key;
+        string loc;
+        string lang;
+        PluralRule rule;
+        if (locale == null || locale == "") {
+            loc = this._locale;
+            lang = this._lang;
+            rule = this._pluralRule;
+        } else {
+            loc = locale;
+            lang = getLang(loc);
+            rule = pluralRuleOf(lang);
+        }
+
+        Map<string, JsValue>? translations = this._translations.get(loc);
+        if (translations == null) {
+            loc = this._findFallbackLocale(loc, lang);
+            rule = pluralRuleOf(getLang(loc));
+            translations = this._translations.get(loc);
+        }
+
+        if (translations != null) {
+            JsValue forms = translations.get(key) ?? null;
+            if (forms.truthy()) {
+                result = forms[pluralIndex(rule, n)];
+                // null or undefined switch back to the key (the empty string is a translation)
+                if (result === null || result === undefined) {
+                    result = key;
+                }
+            }
+        }
+        return result;
+    }
+
+    void addData(JsValue data) {
+        JsValue parsed = undefined;
+        try {
+            parsed = this._parser.parse(data);
+        } catch (JsValue err) {
+            globalThis.console.error("I18n.addData: failed to parse localization data: " + errorText(err), err);
+            return;
+        }
+
+        float len = parsed.length;
+        for (int i = 0; i < len; i++) {
+            JsValue entry = parsed[i];
+            string locale = entry.info.locale as string;
+            JsValue messages = entry.messages;
+            Map<string, JsValue>? existing = this._translations.get(locale);
+            Map<string, JsValue> translations;
+            if (existing == null) {
+                translations = new Map();
+                this._translations.set(locale, translations);
+                // remember the first locale of each language as its fallback
+                string lang = getLang(locale);
+                if (!this._availableLangs.has(lang)) {
+                    this._availableLangs.set(lang, locale);
+                }
+            } else {
+                translations = existing;
+            }
+
+            JsValue keys = Object.keys(messages);
+            float count = keys.length;
+            for (int k = 0; k < count; k++) {
+                string key = keys[k] as string;
+                translations.set(key, messages[key]);
+            }
+
+            emit(this, "data:add", locale, messages);
+        }
+    }
+
+    void removeData(JsValue data) {
+        JsValue parsed = undefined;
+        try {
+            parsed = this._parser.parse(data);
+        } catch (JsValue err) {
+            globalThis.console.error("I18n.removeData: failed to parse localization data: " + errorText(err), err);
+            return;
+        }
+
+        float len = parsed.length;
+        for (int i = 0; i < len; i++) {
+            JsValue entry = parsed[i];
+            string locale = entry.info.locale as string;
+            Map<string, JsValue>? translations = this._translations.get(locale);
+            if (translations != null) {
+                JsValue messages = entry.messages;
+                JsValue keys = Object.keys(messages);
+                float count = keys.length;
+                for (int k = 0; k < count; k++) {
+                    translations.delete(keys[k] as string);
+                }
+
+                // no entries left: forget the locale
+                if (translations.size == 0) {
+                    this._translations.delete(locale);
+                    this._availableLangs.delete(getLang(locale));
+                }
+
+                emit(this, "data:remove", locale, messages);
+            }
+        }
+    }
+
+    void destroy() {
+        this._translations.clear();
+        this._availableLangs.clear();
+        this._assets = [];
+        this.off(undefined, undefined, undefined);
+    }
+
+    // The fallback for a locale and its language: its DEFAULT_LOCALE_FALLBACKS entry, then the language's,
+    // then the first locale added for the language, then DEFAULT_LOCALE (each only when it has translations).
+    string _findFallbackLocale(string locale, string lang) {
+        string? result = defaultLocaleFallback(locale);
+        if (result != null && this._translations.has(result)) {
+            return result;
+        }
+        result = defaultLocaleFallback(lang);
+        if (result != null && this._translations.has(result)) {
+            return result;
+        }
+        result = this._availableLangs.get(lang);
+        if (result != null && this._translations.has(result)) {
+            return result;
+        }
+        return DEFAULT_LOCALE;
+    }
+
+    void _onAssetAdd(JsValue asset) {
+        JsValue scope = this as JsValue;
+        asset.on("load", onAssetLoad as JsValue, scope);
+        asset.on("change", onAssetChange as JsValue, scope);
+        asset.on("remove", onAssetRemove as JsValue, scope);
+        asset.on("unload", onAssetUnload as JsValue, scope);
+        if (asset.resource.truthy()) {
+            this._onAssetLoad(asset);
+        }
+    }
+
+    void _onAssetLoad(JsValue asset) {
+        this.addData(asset.resource);
+    }
+
+    void _onAssetChange(JsValue asset) {
+        if (asset.resource.truthy()) {
+            this.addData(asset.resource);
+        }
+    }
+
+    void _onAssetRemove(JsValue asset) {
+        JsValue scope = this as JsValue;
+        asset.off("load", onAssetLoad as JsValue, scope);
+        asset.off("change", onAssetChange as JsValue, scope);
+        asset.off("remove", onAssetRemove as JsValue, scope);
+        asset.off("unload", onAssetUnload as JsValue, scope);
+        if (asset.resource.truthy()) {
+            this.removeData(asset.resource);
+        }
+        this._app.assets.once("add:" + asset.id, onAssetAdd as JsValue, scope);
+    }
+
+    void _onAssetUnload(JsValue asset) {
+        if (asset.resource.truthy()) {
+            this.removeData(asset.resource);
+        }
+    }
+}
+export constructor I18n;
+
+// `${err?.message ?? err}`
+string errorText(JsValue err) {
+    JsValue message = if (err === null || err === undefined) { undefined } else { err.message };
+    return string(if (message === null || message === undefined) { err } else { message });
+}
+
+void setLocale(I18n self, string locale) {
+    if (self._locale == locale) {
+        return;
+    }
+    // 'in' and 'id' both mean Indonesian; keep 'id' so users only need that code
+    string value = locale;
+    string lang = getLang(value);
+    if (lang == "in") {
+        lang = "id";
+        value = replaceLang(value, lang);
+        if (self._locale == value) {
+            return;
+        }
+    }
+
+    string old = self._locale;
+    self._locale = value;
+    self._lang = lang;
+    self._pluralRule = pluralRuleOf(lang);
+    emit(self, I18N_EVENT_CHANGE, value, old);
+}
+
+(I18n as JsValue).EVENT_CHANGE = I18N_EVENT_CHANGE;
+(I18n as JsValue).findAvailableLocale = (string desiredLocale, JsValue availableLocales) =>
+    findAvailableLocale(desiredLocale, availableLocales);
+
+// Sets the asset ids (or assets) holding localization data: translations load and unload with them.
+void setAssets(I18n self, JsValue value) {
+    // the set of requested ids, as an object so that ids enumerate in upstream's key order
+    JsValue index = object {};
+    float len = value.length;
+    for (int i = 0; i < len; i++) {
+        JsValue item = value[i];
+        JsValue id = if (item instanceof Asset) { item.id } else { item };
+        index[id] = true;
+    }
+
+    JsValue registry = self._app.assets;
+    JsValue scope = self as JsValue;
+    // remove assets not in value
+    int i = self._assets.length;
+    while (i > 0) {
+        i--;
+        float id = self._assets[i];
+        if (!index[id].truthy()) {
+            registry.off("add:" + id, onAssetAdd as JsValue, scope);
+            JsValue asset = registry.get(id);
+            if (asset.truthy()) {
+                self._onAssetRemove(asset);
+            }
+            self._assets.splice(i, 1);
+        }
+    }
+
+    // add assets in value that are not here yet
+    JsValue ids = Object.keys(index);
+    float count = ids.length;
+    for (int k = 0; k < count; k++) {
+        float idNum = parseInt(ids[k] as string, 10);
+        if (self._assets.indexOf(idNum) != -1) continue;
+
+        self._assets.push(idNum);
+        JsValue asset = registry.get(idNum);
+        if (!asset.truthy()) {
+            registry.once("add:" + idNum, onAssetAdd as JsValue, scope);
+        } else {
+            self._onAssetAdd(asset);
+        }
+    }
+}
+
+accessor(I18n as JsValue, "assets", (this I18n self) => self._assets, (this I18n self, JsValue value) => setAssets(self, value));
+accessor(I18n as JsValue, "locale", (this I18n self) => self._locale, (this I18n self, string value) => setLocale(self, value));

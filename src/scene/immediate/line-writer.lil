@@ -1,0 +1,99 @@
+// Port of src/scene/immediate/line-writer.js (playcanvas v2.24.3).
+import { defAccessor } from "../../host.lil";
+import { debugAssert } from "../../core/debug.lil";
+import { Color } from "../../core/math/color.lil";
+
+export class LineWriter {
+  Float32Array? _positions = null;
+  Float32Array? _colors = null;
+  int _cursor = 0;
+  int _end = 0;
+  float _r = 1.0;
+  float _g = 1.0;
+  float _b = 1.0;
+  float _a = 1.0;
+
+  init() {}
+
+  void reset(Float32Array positions, Float32Array colors, int first, int count, Color color) {
+    this._positions = positions;
+    this._colors = colors;
+    this._cursor = first;
+    this._end = first + count;
+    this.setColor(color);
+  }
+
+  void setColor(Color color) {
+    this._r = color.r;
+    this._g = color.g;
+    this._b = color.b;
+    this._a = color.a;
+  }
+
+  void segment(float x0, float y0, float z0, float x1, float y1, float z1) {
+    debugAssert((this._cursor + 2 <= this._end) as JsValue,
+      "LineWriter.segment wrote past the end of its allocation. The vertex count passed to allocateLines is too small.");
+
+    Float32Array? positions = this._positions;
+    Float32Array? colors = this._colors;
+    if (positions != null && colors != null) {
+      int cursor = this._cursor;
+      int p = cursor * 3;
+      positions[p] = x0;
+      positions[p + 1] = y0;
+      positions[p + 2] = z0;
+      positions[p + 3] = x1;
+      positions[p + 4] = y1;
+      positions[p + 5] = z1;
+
+      float r = this._r;
+      float g = this._g;
+      float b = this._b;
+      float a = this._a;
+      int c = cursor * 4;
+      colors[c] = r;
+      colors[c + 1] = g;
+      colors[c + 2] = b;
+      colors[c + 3] = a;
+      colors[c + 4] = r;
+      colors[c + 5] = g;
+      colors[c + 6] = b;
+      colors[c + 7] = a;
+
+      this._cursor = cursor + 2;
+    }
+  }
+
+  void vertex(float x, float y, float z, float r, float g, float b, float a) {
+    debugAssert((this._cursor < this._end) as JsValue,
+      "LineWriter.vertex wrote past the end of its allocation. The vertex count passed to allocateLines is too small.");
+
+    Float32Array? positions = this._positions;
+    Float32Array? colors = this._colors;
+    if (positions != null && colors != null) {
+      int cursor = this._cursor;
+      int p = cursor * 3;
+      positions[p] = x;
+      positions[p + 1] = y;
+      positions[p + 2] = z;
+
+      int c = cursor * 4;
+      colors[c] = r;
+      colors[c + 1] = g;
+      colors[c + 2] = b;
+      colors[c + 3] = a;
+
+      this._cursor = cursor + 1;
+    }
+  }
+}
+export constructor LineWriter;
+
+JsValue lwProto = (LineWriter as JsValue).prototype;
+defAccessor(lwProto, "filled", (this LineWriter self) => self._cursor == self._end);
+defAccessor(lwProto, "positions", (this LineWriter self) => self._positions);
+defAccessor(lwProto, "colors", (this LineWriter self) => self._colors);
+defAccessor(lwProto, "cursor",
+  (this LineWriter self) => self._cursor,
+  (this LineWriter self, int value) => { self._cursor = value; });
+defAccessor(lwProto, "end", (this LineWriter self) => self._end);
