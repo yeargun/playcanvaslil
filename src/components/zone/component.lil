@@ -1,0 +1,57 @@
+// Port of src/framework/components/zone/component.js (playcanvas v2.24.3).
+import { Array, defAccessor } from "../../host.lil";
+import { emit } from "../../core/event-handler.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Component } from "../component.lil";
+
+export class ZoneComponent extends Component {
+  bool _oldState = true;
+  Vec3 _size = new Vec3();
+
+  init(JsValue system, JsValue entity) {
+    super(system, entity);
+    this.on("set_enabled", (this as JsValue)._onSetEnabled, this as JsValue);
+  }
+
+  override void onEnable() {
+    this._checkState();
+  }
+
+  override void onDisable() {
+    this._checkState();
+  }
+
+  void _onSetEnabled(JsValue prop, JsValue oldVal, JsValue value) {
+    this._checkState();
+  }
+
+  void _checkState() {
+    bool state = this._enabled && this.entity.enabled.truthy();
+    if (state == this._oldState) return;
+    this._oldState = state;
+    // Upstream fires 'enable' on both state transitions (public behavior).
+    emit(this, "enable");
+    emit(this, "state", this._enabled);
+  }
+
+  void onBeforeRemove() {
+    emit(this, "remove");
+  }
+}
+export constructor ZoneComponent;
+
+JsValue zoneCtor = ZoneComponent as JsValue;
+zoneCtor.EVENT_ENABLE = "enable";
+zoneCtor.EVENT_DISABLE = "disable";
+zoneCtor.EVENT_STATE = "state";
+zoneCtor.EVENT_REMOVE = "remove";
+
+defAccessor(zoneCtor.prototype, "size",
+  (this ZoneComponent self) => self._size,
+  (this ZoneComponent self, JsValue data) => {
+    if (data instanceof Vec3) {
+      self._size.copy(data as Vec3);
+    } else if (data instanceof Array && (data["length"] as float) >= 3.0) {
+      self._size.set(data[0] as float, data[1] as float, data[2] as float);
+    }
+  });

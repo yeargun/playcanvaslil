@@ -1,0 +1,43 @@
+// Port of src/framework/components/registry.js (playcanvas v2.24.3).
+import { Error } from "../host.lil";
+import { EventHandler } from "../core/event-handler.lil";
+
+export class ComponentSystemRegistry extends EventHandler {
+  JsValue[] list = [];
+
+  init() {
+    super();
+  }
+
+  void add(JsValue system) {
+    JsValue id = system.id;
+    JsValue self = this as JsValue;
+    if (self[id].truthy()) {
+      throw new Error(`ComponentSystem name '${string(id)}' already registered or not allowed`);
+    }
+    self[id] = system;
+    this.list.push(system);
+  }
+
+  void remove(JsValue system) {
+    JsValue id = system.id;
+    JsValue self = this as JsValue;
+    if (!self[id].truthy()) {
+      throw new Error(`No ComponentSystem named '${string(id)}' registered`);
+    }
+    int index = this.list.indexOf(self[id]);
+    if (index != -1) {
+      this.list.splice(index, 1);
+    }
+    delete self[id];
+  }
+
+  void destroy() {
+    this.off(undefined, undefined, undefined);
+    JsValue[] list = this.list;
+    for (int i = 0; i < list.length; i++) {
+      list[i].destroy();
+    }
+  }
+}
+export constructor ComponentSystemRegistry;

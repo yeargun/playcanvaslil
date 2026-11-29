@@ -116,3 +116,25 @@ Each decision with the measurement behind it. Newest last.
   Exported arrays are not `const` where upstream's are mutable (`const` arrays are frozen in the output).
 - **Size with constants:** the engine build is 66,846 raw / 21,869 gzip / 17,734 brotli for 876 exports (was
   39,846 / 11,808 / 9,851 for 19).
+
+## 2026-11-29 · Round 3: lane merges, native audit, public names only
+
+- **Merged** graphics `8d9be23`, shaderlib `8eedfac`, scene `a6e044c`, components `198ce29`, next `98352c9`.
+  Extras `9bd11f9` was not merged because its tip does not build. Ledger: 137 / 1,391 files converted or
+  verified (990,534 B).
+- **Externals ordering.** Shaderlib imports five upstream graphics modules as externals. Single-file delivery
+  refuses a foreign import reached after a source initializer (compiler issue 18), so the entry imports
+  `./shaderlib/upstream.lil` first. In the test loader, those externals' own imports resolve to upstream originals:
+  redirecting them into the bundle formed an ESM cycle (TDZ on `SEMANTIC_POSITION`). They import only leaves
+  (Debug, constants, math, platform, preprocessor), so the duplicates are inert.
+- **Public names only.** `scripts/lane-entry.mjs` re-exports only names in `test/upstream-exports.json`. Barrel
+  internals (`ConeBaseGeometry`, `Markup`, `Trigger`) stay out of the package and are listed in a comment in
+  the entry. The package has 981 exports, all upstream's.
+- **Native audit** (`npm run native-audit`, legacy shader-processing excluded): jsvalue 1,575, stringCmp 101,
+  stringMatch 22, unions 0, optionals 211. Worst files: extras `net/http.lil` (76 / 11 / 22), integrator
+  `core/event-handler.lil` (44 JsValue), components `system.lil` (61 / 11).
+- **Size, same 981 names, a loss:** ours 161,907 raw / 52,882 gzip / 44,379 brotli (compiler `62a4d082`, effort
+  16, brotli objective). Best original: Vite 150,994 raw, Vite 48,603 gzip, Terser 41,204 brotli. Ratios are 1.072,
+  1.088 and 1.077. The original subset also contains the five upstream graphics files that our bundle leaves
+  external, so the real gap is wider. Next: attribute bytes per module (`npm run analyze`) and fix the largest
+  contributors (accessor/static installs, compiler issues C3/C4 in shaderlib; `publishNames` tables).

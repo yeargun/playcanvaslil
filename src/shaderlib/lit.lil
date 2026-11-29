@@ -1,0 +1,68 @@
+// Port of upstream scene/shader-lib/programs/lit.js.
+import { ShaderDefinitionUtils } from "./upstream";
+import { SHADERLANGUAGE_WGSL, SHADERTAG_MATERIAL } from "../constants/graphics";
+import { hashCode } from "../core/hash";
+import { LitShader } from "./lit-shader";
+import { generateKey as generateLitKey } from "./lit-options-utils";
+import { ShaderGenerator, definesHash } from "./shader-generator";
+import { mergeMaps } from "./maps";
+
+export class ShaderGeneratorLit extends ShaderGenerator {
+  init() {
+    super();
+  }
+
+  string generateKey(JsValue options) {
+    int defHash = definesHash(options.defines as Map<string, JsValue>);
+    JsValue glsl = options.shaderChunkGLSL;
+    JsValue wgsl = options.shaderChunkWGSL;
+    int glslHash = hashCode(if (glsl == null) { "" } else { glsl as string });
+    int wgslHash = hashCode(if (wgsl == null) { "" } else { wgsl as string });
+    string loHash = generateLitKey(options.litOptions);
+    JsValue usedUvs = options.usedUvs;
+    string uvOptions = "";
+    for (int i = 0; i < 8; i++) {
+      uvOptions += if (bool(usedUvs[i])) { "1" } else { "0" };
+    }
+    return `lit_${defHash}_${uvOptions}_${glslHash}_${wgslHash}_${loHash}`;
+  }
+
+  JsValue createShaderDefinition(JsValue device, JsValue options) {
+    bool allowWGSL = bool(options.shaderChunkWGSL);
+    LitShader litShader = new LitShader(device, options.litOptions, allowWGSL);
+
+    JsValue definitionOptions = object {
+      name: "LitShader",
+      shaderLanguage: litShader.shaderLanguage,
+      tag: if (litShader.shaderPassInfo.isForward) { SHADERTAG_MATERIAL as JsValue } else { undefined }
+    };
+
+    JsValue usedUvSets = if (bool(options.usedUvs)) { options.usedUvs } else { [true] as JsValue };
+    JsValue mapTransforms = [] as JsValue;
+    litShader.generateVertexShader(usedUvSets, usedUvSets, mapTransforms);
+
+    JsValue chunkCode = if (litShader.shaderLanguage == SHADERLANGUAGE_WGSL) { options.shaderChunkWGSL } else { options.shaderChunkGLSL };
+    litShader.generateFragmentShader("", chunkCode, "vUv0");
+
+    Map<string, JsValue> includes = mergeMaps(litShader.chunks as JsValue, litShader.includes as JsValue);
+
+    Map<string, JsValue> vDefines = litShader.vDefines;
+    Map<string, JsValue> fDefines = litShader.fDefines;
+    options.defines.forEach((JsValue value, string key) => {
+      vDefines.set(key, value);
+      fDefines.set(key, value);
+    });
+
+    definitionOptions.attributes = litShader.attributes;
+    definitionOptions.vertexCode = litShader.vshader;
+    definitionOptions.vertexIncludes = includes;
+    definitionOptions.vertexDefines = vDefines;
+    definitionOptions.fragmentCode = litShader.fshader;
+    definitionOptions.fragmentIncludes = includes;
+    definitionOptions.fragmentDefines = fDefines;
+
+    return ShaderDefinitionUtils.createDefinition(device, definitionOptions);
+  }
+}
+
+export ShaderGeneratorLit lit = new ShaderGeneratorLit();

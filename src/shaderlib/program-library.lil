@@ -1,0 +1,140 @@
+// Port of upstream scene/shader-lib/program-library.js: creates and caches the shaders of a
+// device. Two cache levels: shader definitions by generation key (the generator's options), and
+// processed shaders by generation and processing key (uniform buffer layout and the like).
+//
+// Generators are user-replaceable objects (`register(name, generator)`), so they stay dynamic:
+// `generateKey` and `createShaderDefinition` are called through JsValue. The keys are upstream's.
+
+import { Shader } from "./upstream";
+import { hashCode } from "./hash";
+import { shaderPassOf } from "./shader-pass";
+import { attachShaderKeys, warn } from "./debug";
+
+export class ProgramLibrary {
+  /** Processed shaders by `${generationKey}#${processingKey}` (or by ShaderUtils unique name). */
+  Map<string, JsValue> processedCache = new Map<string, JsValue>();
+  /** Shader definitions before processing, by generation key. */
+  Map<float, JsValue> definitionsCache = new Map<float, JsValue>();
+  Map<string, JsValue> _generators = new Map<string, JsValue>();
+  JsValue _device;
+  bool _isClearingCache;
+
+  init(JsValue device) {
+    this._device = device;
+    this._isClearingCache = false;
+    device.on("destroy:shader", (JsValue shader) => this.removeFromCache(shader));
+  }
+
+  void destroy() {
+    this.clearCache();
+  }
+
+  /** Registers a generator under `name`; the first registration of a name stays. */
+  void register(string name, JsValue shaderGenerator) {
+    if (!this._generators.has(name)) this._generators.set(name, shaderGenerator);
+  }
+
+  void unregister(string name) {
+    this._generators.delete(name);
+  }
+
+  bool isRegistered(string name) {
+    return this._generators.has(name);
+  }
+
+  /** The generated (unprocessed) shader definition for `key`, generated on a cache miss. */
+  JsValue generateShaderDefinition(JsValue shaderGenerator, string name, float key, JsValue options) {
+    JsValue def = this.definitionsCache.get(key);
+    if (!def.truthy()) {
+      def = shaderGenerator.createShaderDefinition(this._device, options);
+      if (def.name == null) {
+        JsValue pass = options.pass;
+        string defName = name;
+        if (pass.truthy()) defName = `${name}-pass:${pass}`;
+        def.name = defName;
+      }
+      this.definitionsCache.set(key, def);
+    }
+    return def;
+  }
+
+  JsValue getCachedShader(string key) {
+    return this.processedCache.get(key);
+  }
+
+  void setCachedShader(string key, JsValue shader) {
+    this.processedCache.set(key, shader);
+  }
+
+  /** The processed shader of generator `name` for these options; null without that generator. */
+  JsValue getProgram(string name, JsValue options, JsValue processingOptions, JsValue userMaterialId = undefined) {
+    JsValue shaderGenerator = this._generators.get(name);
+    if (!shaderGenerator.truthy()) {
+      warn(`ProgramLibrary#getProgram: No program library functions registered for: ${name}`);
+      return null;
+    }
+
+    // a key for the generated source, one for its processing, and the processed shader's key
+    string generationKeyString = shaderGenerator.generateKey(options) as string;
+    int generationKey = hashCode(generationKeyString);
+    string processingKeyString = processingOptions.generateKey(this._device) as string;
+    int processingKey = hashCode(processingKeyString);
+    string totalKey = `${generationKey}#${processingKey}`;
+
+    JsValue processedShader = this.getCachedShader(totalKey);
+    if (!processedShader.truthy()) {
+      JsValue generated = this.generateShaderDefinition(shaderGenerator, name, generationKey, options);
+
+      // the shader pass name, when the options have a pass
+      string passName = "";
+      JsValue shaderPassInfo = undefined;
+      JsValue pass = options.pass;
+      if (pass !== undefined) {
+        shaderPassInfo = shaderPassOf(this._device).getByIndex(pass as int) as JsValue;
+        passName = `-${shaderPassInfo.name as string}`;
+      }
+
+      // user code may modify the definition; the change applies to every material sharing it,
+      // as the cache key does not change
+      this._device.fire("shader:generate", object {
+        userMaterialId: userMaterialId,
+        shaderPassInfo: shaderPassInfo,
+        definition: generated
+      });
+
+      processedShader = new Shader(this._device, object {
+        name: `${generated.name as string}${passName}-proc`,
+        attributes: generated.attributes,
+        vshader: generated.vshader,
+        vincludes: generated.vincludes,
+        fincludes: generated.fincludes,
+        fshader: generated.fshader,
+        processingOptions: processingOptions,
+        shaderLanguage: generated.shaderLanguage,
+        useDualSourceBlending: generated.useDualSourceBlending,
+        meshUniformBufferFormat: generated.meshUniformBufferFormat,
+        meshBindGroupFormat: generated.meshBindGroupFormat
+      });
+      attachShaderKeys(processedShader, generationKeyString, processingKeyString);
+      this.setCachedShader(totalKey, processedShader);
+    }
+    return processedShader;
+  }
+
+  void clearCache() {
+    this._isClearingCache = true;
+    for (string key, JsValue shader of this.processedCache) shader.destroy();
+    this.processedCache.clear();
+    this._isClearingCache = false;
+  }
+
+  /** Removes `shader` from the cache without destroying it (the caller does). */
+  void removeFromCache(JsValue shader) {
+    // clearCache destroys every shader: no removal one by one
+    if (this._isClearingCache) return;
+    for (string key, JsValue cached of this.processedCache) {
+      if (cached === shader) this.processedCache.delete(key);
+    }
+  }
+}
+export constructor ProgramLibrary;

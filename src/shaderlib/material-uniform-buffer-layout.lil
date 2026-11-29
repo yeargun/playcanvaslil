@@ -1,0 +1,106 @@
+// Port of upstream scene/materials/material-uniform-buffer-layout.js: the uniform buffer and bind
+// group formats shared by every material with the same typed properties and textures, per device,
+// by layout key.
+
+import { BindGroupFormat, BindTextureFormat, BindUniformBufferFormat, DeviceCache, UniformBufferFormat, UniformFormat } from "./upstream";
+import { SHADERSTAGE_FRAGMENT, SHADERSTAGE_VERTEX, UNIFORM_BUFFER_DEFAULT_SLOT_NAME } from "../constants/graphics";
+import { MaterialProperty } from "./material-property";
+
+export class MaterialUniformBufferLayout {
+  /** The layout key (getMaterialLayoutKey). */
+  string key;
+  /** The format of the material uniform buffer. */
+  JsValue uniformBufferFormat;
+  /** The texture descriptors ({ name, samplerName }) in bind group slot order. */
+  JsValue textures;
+  /** The bind group: the uniform buffer, then the textures. */
+  JsValue bindGroupFormat;
+
+  init(JsValue device, string key, MaterialProperty[] properties, JsValue textures) {
+    this.key = key;
+    JsValue[] uniforms = [];
+    for (MaterialProperty property of properties) {
+      uniforms.push(new UniformFormat(property.uniformName, property.type, property.count));
+    }
+    this.uniformBufferFormat = new UniformBufferFormat(device, uniforms, object { pack: true });
+    this.textures = textures;
+
+    int stages = SHADERSTAGE_VERTEX | SHADERSTAGE_FRAGMENT;
+    JsValue[] formats = [new BindUniformBufferFormat(UNIFORM_BUFFER_DEFAULT_SLOT_NAME, stages)];
+    for (int i = 0; i < (textures.length as JsValue as int); i++) {
+      JsValue texture = textures[i];
+      formats.push(new BindTextureFormat(texture.name, stages, undefined, undefined, true, texture.samplerName));
+    }
+    this.bindGroupFormat = new BindGroupFormat(device, formats);
+  }
+
+  void destroy() {
+    this.bindGroupFormat.destroy();
+  }
+}
+export constructor MaterialUniformBufferLayout;
+
+// the layouts of one device, by key; destroyed with the device
+class MaterialLayoutCache {
+  Map<string, MaterialUniformBufferLayout> layouts = new Map<string, MaterialUniformBufferLayout>();
+
+  void destroy() {
+    for (string key, MaterialUniformBufferLayout layout of this.layouts) layout.destroy();
+    this.layouts.clear();
+  }
+}
+
+JsValue layoutCache = new DeviceCache();
+
+// the properties in layout order: by key, so declaration order does not matter (stable, as
+// upstream's sort)
+MaterialProperty[] sortProperties(MaterialProperty[] properties) {
+  MaterialProperty[] sorted = [];
+  for (MaterialProperty property of properties) {
+    int j = sorted.length - 1;
+    sorted.push(property);
+    while (j >= 0 && sorted[j].key > property.key) {
+      sorted[j + 1] = sorted[j];
+      j--;
+    }
+    sorted[j + 1] = property;
+  }
+  return sorted;
+}
+
+string layoutKey(MaterialProperty[] sorted, JsValue textures) {
+  string key = "";
+  for (int i = 0; i < sorted.length; i++) {
+    if (i > 0) key += ",";
+    key += sorted[i].key;
+  }
+  key += "|";
+  if (textures != null) {
+    for (int i = 0; i < (textures.length as JsValue as int); i++) {
+      if (i > 0) key += ",";
+      key += textures[i].name as string;
+    }
+  }
+  return key;
+}
+
+/**
+ * The key of the layout of these properties and textures: independent of the order of the
+ * properties, dependent on the order of the textures (their slots).
+ */
+export string getMaterialLayoutKey(MaterialProperty[] properties, JsValue textures = undefined) {
+  return layoutKey(sortProperties(properties), textures);
+}
+
+/** The shared layout of these properties and textures on `device`, created on first use. */
+export MaterialUniformBufferLayout getMaterialLayout(JsValue device, MaterialProperty[] properties, JsValue textures = undefined) {
+  JsValue list = if (textures === undefined) { [] as JsValue } else { textures };
+  MaterialLayoutCache cache = layoutCache.get(device, () => new MaterialLayoutCache() as JsValue) as MaterialLayoutCache;
+  MaterialProperty[] sorted = sortProperties(properties);
+  string key = layoutKey(sorted, list);
+  MaterialUniformBufferLayout? existing = cache.layouts.get(key);
+  if (existing != null) return existing;
+  MaterialUniformBufferLayout layout = new MaterialUniformBufferLayout(device, key, sorted, list);
+  cache.layouts.set(key, layout);
+  return layout;
+}

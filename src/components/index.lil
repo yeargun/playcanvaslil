@@ -1,2 +1,48 @@
 // Lane barrel of `components`: every public name this lane exports. scripts/lane-entry.mjs re-exports them from the
 // package entry. Add `import { ... } from "./..."; export { ... }; export constructor X;` here, nowhere else.
+
+// --- Slice A: base, registry, small components, physics results, wired leaves ---
+import { Component } from "./component.lil";
+import { ComponentSystem } from "./system.lil";
+import { ComponentSystemRegistry } from "./registry.lil";
+import { ZoneComponent } from "./zone/component.lil";
+import { ZoneComponentSystem } from "./zone/system.lil";
+import { AudioListenerComponent } from "./audio-listener/component.lil";
+import { AudioListenerComponentSystem } from "./audio-listener/system.lil";
+import { LayoutChildComponent } from "./layout-child/component.lil";
+import { LayoutChildComponentSystem } from "./layout-child/system.lil";
+import { Trigger } from "./collision/trigger.lil";
+import { ContactPoint } from "./rigid-body/contact-point.lil";
+import { ContactResult } from "./rigid-body/contact-result.lil";
+import { RaycastResult } from "./rigid-body/raycast-result.lil";
+import { SingleContactResult } from "./rigid-body/single-contact-result.lil";
+import { LayoutCalculator } from "./layout-group/layout-calculator.lil";
+import { Markup } from "./element/markup.lil";
+import { SpriteAnimationClip } from "./sprite/sprite-animation-clip.lil";
+
+export {
+  Component, ComponentSystem, ComponentSystemRegistry,
+  ZoneComponent, ZoneComponentSystem,
+  AudioListenerComponent, AudioListenerComponentSystem,
+  LayoutChildComponent, LayoutChildComponentSystem,
+  Trigger, ContactPoint, ContactResult, RaycastResult, SingleContactResult,
+  LayoutCalculator, Markup, SpriteAnimationClip
+};
+
+export constructor Component;
+export constructor ComponentSystem;
+export constructor ComponentSystemRegistry;
+export constructor ZoneComponent;
+export constructor ZoneComponentSystem;
+export constructor AudioListenerComponent;
+export constructor AudioListenerComponentSystem;
+export constructor LayoutChildComponent;
+export constructor LayoutChildComponentSystem;
+export constructor Trigger;
+export constructor ContactPoint;
+export constructor ContactResult;
+export constructor RaycastResult;
+export constructor SingleContactResult;
+export constructor LayoutCalculator;
+export constructor Markup;
+export constructor SpriteAnimationClip;

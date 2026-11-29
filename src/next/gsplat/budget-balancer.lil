@@ -1,0 +1,223 @@
+// Splat-budget cut through the LOD trees of the octree instances (upstream
+// scene/gsplat-unified/gsplat-budget-balancer.js).
+//
+// A node at world distance d asks for the LOD band 1 + log_m(d / (s * b)); the
+// balancer picks the one scene-wide scale s. Every node's switch point lies on
+// the ln s axis, so refinements are taken from a min-heap keyed by switch point
+// while they fit the budget. The heap is three parallel typed arrays (key,
+// instance index, node); the octrees are read through their flat per-node
+// arrays only.
+
+// Floor on the squared node distance before its log, so a camera inside a node
+// stays finite.
+const float MIN_DISTANCE_SQ = 1e-12;
+const float INFINITY = 1.0 / 0.0;
+const int INITIAL_HEAP = 256;
+
+// The parts of upstream's GSplatPlacement, GSplatOctree and
+// GSplatOctreeInstance the cut reads and writes. They stay upstream's classes
+// until this lane converts them.
+extern class LodPlacement {
+  float lodBaseDistance;
+  float lodMultiplier;
+}
+
+extern class LodOctree {
+  Int32Array parentIndex;
+  Int32Array childStart;
+  Int32Array childCount;
+  Int16Array nodeLevel;
+  Float64Array nodeSplats;
+  Float64Array childrenSplats;
+}
+
+extern class LodOctreeInstance {
+  LodPlacement placement;
+  LodOctree octree;
+  int rangeMin;
+  int rangeMax;
+  int treeStamp;
+  Uint32Array treeRefined;
+  Float64Array treePosition;
+  float treeStep;
+  float treeOffset;
+  float treeCutStop;
+  void beginTreeCut(float step, float offset);
+  float measureTreeNode(int n);
+}
+
+Float64Array growFloat64(Float64Array array) {
+  Float64Array larger = new Float64Array(array.length * 2);
+  larger.set(array);
+  return larger;
+}
+
+Int32Array growInt32(Int32Array array) {
+  Int32Array larger = new Int32Array(array.length * 2);
+  larger.set(array);
+  return larger;
+}
+
+// The working state of the cut, private to this module so the compiler may
+// mangle or dissolve it: the instances of the current balance(), indexed by
+// the heap's instance index, and the min-heap of pending refinements (switch
+// point, instance index, node) as three parallel typed arrays.
+class CutState {
+  LodOctreeInstance[] instances = [];
+  Float64Array heapKey = new Float64Array(INITIAL_HEAP);
+  Int32Array heapInst = new Int32Array(INITIAL_HEAP);
+  Int32Array heapNode = new Int32Array(INITIAL_HEAP);
+  int heapSize = 0;
+
+  void push(float key, int index, int node) {
+    if (this.heapSize == this.heapKey.length) {
+      this.heapKey = growFloat64(this.heapKey);
+      this.heapInst = growInt32(this.heapInst);
+      this.heapNode = growInt32(this.heapNode);
+    }
+
+    Float64Array keys = this.heapKey;
+    Int32Array instIndices = this.heapInst;
+    Int32Array nodes = this.heapNode;
+    int i = this.heapSize;
+    this.heapSize = i + 1;
+    while (i > 0) {
+      int parent = (i - 1) >> 1;
+      if (keys[parent] <= key) break;
+      keys[i] = keys[parent];
+      instIndices[i] = instIndices[parent];
+      nodes[i] = nodes[parent];
+      i = parent;
+    }
+    keys[i] = key;
+    instIndices[i] = index;
+    nodes[i] = node;
+  }
+
+  // Removes the entry with the smallest switch point.
+  void pop() {
+    int size = this.heapSize - 1;
+    this.heapSize = size;
+    if (size == 0) return;
+
+    Float64Array keys = this.heapKey;
+    Int32Array instIndices = this.heapInst;
+    Int32Array nodes = this.heapNode;
+    float key = keys[size];
+    int index = instIndices[size];
+    int node = nodes[size];
+    int i = 0;
+    while (true) {
+      int child = 2 * i + 1;
+      if (child >= size) break;
+      if (child + 1 < size && keys[child + 1] < keys[child]) child++;
+      if (keys[child] >= key) break;
+      keys[i] = keys[child];
+      instIndices[i] = instIndices[child];
+      nodes[i] = nodes[child];
+      i = child;
+    }
+    keys[i] = key;
+    instIndices[i] = index;
+    nodes[i] = node;
+  }
+}
+
+// Measures a node the cut reached and records its position on the axis: the
+// log of the distance is half the log of the squared distance.
+void visitNode(LodOctreeInstance inst, int n) {
+  float dSq = inst.measureTreeNode(n);
+  inst.treePosition[n] = 0.5 * (if (dSq > MIN_DISTANCE_SQ) { dSq } else { MIN_DISTANCE_SQ }).log() + inst.treeOffset;
+}
+
+// Queues a node's refinement, or refines it now when it is coarser than the
+// LOD range allows; returns the splat change of refinements made now.
+float scheduleNode(CutState state, int index, LodOctreeInstance inst, int n) {
+  LodOctree octree = inst.octree;
+  // the node's level relative to the range: the band it is refined leaving
+  int band = octree.nodeLevel[n] - inst.rangeMin;
+  float delta = 0.0;
+  if (octree.childCount[n] != 0 && band > 0) {
+    if (band > inst.rangeMax - inst.rangeMin) {
+      delta = octree.childrenSplats[n] - octree.nodeSplats[n] + refineNode(state, index, inst, n);
+    } else {
+      state.push(inst.treePosition[n] - band * inst.treeStep, index, n);
+    }
+  }
+  return delta;
+}
+
+// Refines a node: reaches its children and queues their refinements.
+float refineNode(CutState state, int index, LodOctreeInstance inst, int n) {
+  inst.treeRefined[n] = inst.treeStamp;
+  Int32Array childStart = inst.octree.childStart;
+  Int32Array childCount = inst.octree.childCount;
+  float delta = 0.0;
+  int end = childStart[n] + childCount[n];
+  for (int c = childStart[n]; c < end; c++) {
+    visitNode(inst, c);
+    delta += scheduleNode(state, index, inst, c);
+  }
+  return delta;
+}
+
+class GSplatBudgetBalancer {
+  CutState state = new CutState();
+
+  // Chooses the cut through every instance's tree. A node coarser than the
+  // instance's LOD range is always refined, one at or finer than its finest
+  // level never is. In limit mode the scale never passes 1 (ln s = 0).
+  void balance(Map<JsValue, LodOctreeInstance> octreeInstances, float budget, bool limit) {
+    CutState state = this.state;
+    LodOctreeInstance[] instances = state.instances;
+    state.heapSize = 0;
+
+    float total = 0.0;
+    for (JsValue placement, LodOctreeInstance inst of octreeInstances) {
+      int index = instances.length;
+      instances.push(inst);
+
+      // a node sits at ln(d / b) + (1 - rangeMin) ln m on the axis, so its
+      // switch point leaving band rangeMin + k lies k steps of ln m below it
+      float step = inst.placement.lodMultiplier.log();
+      float offset = -inst.placement.lodBaseDistance.log() - (inst.rangeMin - 1) * step;
+      inst.beginTreeCut(step, offset);
+
+      // the top level nodes are stored first
+      LodOctree octree = inst.octree;
+      Int32Array parentIndex = octree.parentIndex;
+      Float64Array nodeSplats = octree.nodeSplats;
+      for (int n = 0; n < parentIndex.length && parentIndex[n] < 0; n++) {
+        visitNode(inst, n);
+        total += nodeSplats[n] + scheduleNode(state, index, inst, n);
+      }
+    }
+
+    // take refinements in the order the scale reaches their switch points,
+    // while they fit
+    float stop = INFINITY;
+    while (state.heapSize > 0) {
+      float key = state.heapKey[0];
+      if (limit && key >= 0.0) break;
+
+      int index = state.heapInst[0];
+      int n = state.heapNode[0];
+      LodOctreeInstance inst = instances[index];
+      float delta = inst.octree.childrenSplats[n] - inst.octree.nodeSplats[n];
+      if (total + delta > budget) {
+        stop = key;
+        break;
+      }
+
+      state.pop();
+      total += delta + refineNode(state, index, inst, n);
+    }
+    if (limit && stop > 0.0) stop = 0.0;
+
+    for (int i = 0; i < instances.length; i++) instances[i].treeCutStop = stop;
+    instances.length = 0;
+  }
+}
+
+export { GSplatBudgetBalancer };
+export constructor GSplatBudgetBalancer;
