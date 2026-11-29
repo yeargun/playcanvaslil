@@ -1,0 +1,853 @@
+// The public CollisionComponentSystem (upstream framework/components/collision/system.js).
+//
+// Upstream's per-type implementation table becomes a `match` on `CollisionType`: the primitive types differ only in
+// the shape descriptor, mesh adds the mesh source build and the asset-driven rebuild, compound adopts its
+// descendants. Descriptors handed to the physics world carry the ABI type strings, built at that single call.
+// A compound child's last synced path (nodes and their local pose) is a flat `Float64Array` per child, and the
+// hierarchy walks upstream ran through GraphNode#forEach callbacks are direct recursions in the same order.
+
+import { TypeError, defAccessor, globalThis } from "../../host.lil";
+import { Debug } from "../../core/debug.lil";
+import { Mat4 } from "../../core/math/mat4.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { GraphNode } from "../../scene/graph-node.lil";
+import { SEMANTIC_POSITION } from "../../constants/graphics.lil";
+import { BodyType } from "../../constants/components/rigid-body.lil";
+import { CollisionType, parseCollisionType } from "../enums.lil";
+import { ComponentSystem, baseInitComponentData } from "../system.lil";
+import { loadUpstream } from "../upstream.lil";
+import {
+  RigidBodyComponent, getAngularVelocity, getLinearVelocity, setAngularVelocity, setLinearVelocity
+} from "../rigid-body/component.lil";
+import { AppHost, PhysicsShape, PhysicsWorldHost, RigidBodyComponentSystem } from "../rigid-body/system.lil";
+import {
+  CollisionComponent, EntityHost, activateRigidBody, entityNode, matrixScaleSign, nodeEntity, removeTrigger,
+  setAngularOffset, setAxis, setConvexHull, setHalfExtents, setHeight, setLinearOffset, setMeshAsset, setModel,
+  setRadius, setRender, storeType, typeValue
+} from "./component.lil";
+import { Trigger } from "./trigger.lil";
+
+export enum MeshSourceKind: int { Model = 0, Render = 1 }
+
+export extern class AssetHost {
+  JsValue id;
+  JsValue resource;
+  JsValue data;
+  bool loaded;
+  void on(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+  void ready(JsValue callback, JsValue scope);
+}
+
+export extern class AssetRegistryHost {
+  AssetHost? get(JsValue id);
+  void load(AssetHost asset);
+  void once(string name, JsValue callback, JsValue scope);
+}
+
+extern class VertexElementHost {
+  string name;
+  int offset;
+  float stride;
+}
+
+extern class VertexFormatHost { VertexElementHost[] elements; }
+
+extern class VertexBufferHost { VertexFormatHost getFormat(); }
+
+extern class MeshPrimitiveHost {
+  int base;
+  int count;
+}
+
+extern class MeshHost {
+  int id;
+  MeshPrimitiveHost[] primitive;
+  VertexBufferHost vertexBuffer;
+  void getPositions(float[] positions);
+  void getIndices(int[] indices);
+}
+
+extern class MeshInstanceHost {
+  MeshHost mesh;
+  GraphNode node;
+}
+
+export extern class ModelHost { MeshInstanceHost[] meshInstances; }
+
+export extern class RenderHost { MeshHost[] meshes; }
+
+Mat4 mat4 = new Mat4();
+Mat4 sourceMat4 = new Mat4();
+Vec3 p1 = new Vec3();
+Vec3 p2 = new Vec3();
+Vec3 p3 = new Vec3();
+Quat quat = new Quat();
+Quat quat2 = new Quat();
+Vec3 worldScale = new Vec3();
+Vec3 rootScale = new Vec3();
+Vec3 linearVelocity = new Vec3();
+Vec3 angularVelocity = new Vec3();
+
+// The scale of a rotated entity is extracted from its world matrix with some float noise, so a mesh shape is only
+// rebuilt when the entity world scale moves by more than this relative amount
+const float SCALE_CHANGE_TOLERANCE = 1e-5;
+
+// The local pose of a node on a compound child's path: position (3), rotation (4), scale (3)
+const int POSE_FLOATS = 10;
+
+// `system.changeType`, `recreatePhysicalShapes` and `doRecreatePhysicalShape` are public and patched per instance
+// by users and tests, so internal calls dispatch through the system instance.
+export void dispatchChangeType(CollisionComponent component, JsValue previousType, JsValue newType) {
+  component.system.changeType(component, previousType, newType);
+}
+
+export void dispatchRecreate(CollisionComponent component) {
+  component.system.recreatePhysicalShapes(component);
+}
+
+export void dispatchDoRecreate(CollisionComponent component) {
+  component.system.doRecreatePhysicalShape(component);
+}
+
+JsValue _bufferUtils = null;
+JsValue bufferUtils() {
+  if (_bufferUtils === null) _bufferUtils = loadUpstream("./platform/graphics/buffer-utils.js", "BufferUtils");
+  return _bufferUtils;
+}
+
+// Upstream fails here reading the operation off a missing implementation
+void invalidType(JsValue type, string operation) {
+  (Debug as JsValue).assert(false, `getImpl: Invalid collision system type: ${type}`);
+  throw new TypeError(`Cannot read properties of undefined (reading '${operation}')`);
+}
+
+Vec3 getSignedScale(Mat4 matrix, Vec3 scale) {
+  matrix.getScale(scale);
+  if (matrixScaleSign(matrix) < 0.0) {
+    scale.x = -scale.x;
+  }
+  return scale;
+}
+
+int scaleSignBits(Vec3 scale) {
+  return (if (scale.x < 0.0) { 1 } else { 0 }) | (if (scale.y < 0.0) { 2 } else { 0 }) | (if (scale.z < 0.0) { 4 } else { 0 });
+}
+
+int[] getScaleSigns(GraphNode node) {
+  int[] signs = [];
+  GraphNode? n = node;
+  while (n != null) {
+    signs.push(scaleSignBits(n.getLocalScale()));
+    n = n._parent;
+  }
+  return signs;
+}
+
+bool scaleSignsChanged(GraphNode node, int[] signs) {
+  int i = 0;
+  GraphNode? n = node;
+  while (n != null) {
+    int built = if (i < signs.length) { signs[i] } else { 0 };
+    if (built != scaleSignBits(n.getLocalScale())) return true;
+    n = n._parent;
+    i++;
+  }
+  for (; i < signs.length; i++) {
+    if (signs[i] != 0) return true;
+  }
+  return false;
+}
+
+// Whether an entity world scale differs from the scale a mesh shape was built with by more than float noise
+bool scaleChanged(Vec3 scale, Vec3 built) {
+  return (scale.x - built.x).abs() > SCALE_CHANGE_TOLERANCE * (1.0).max(built.x.abs()) ||
+    (scale.y - built.y).abs() > SCALE_CHANGE_TOLERANCE * (1.0).max(built.y.abs()) ||
+    (scale.z - built.z).abs() > SCALE_CHANGE_TOLERANCE * (1.0).max(built.z.abs());
+}
+
+// The path from a compound child up to (not including) its compound root, as last synced to the backend
+export class CompoundSync {
+  GraphNode[] nodes = [];
+  Float64Array poses = new Float64Array(POSE_FLOATS * 4);
+  Vec3 position = new Vec3();
+  Quat rotation = new Quat();
+}
+
+bool poseUnchanged(Float64Array poses, int offset, GraphNode node) {
+  Vec3 p = node.getLocalPosition();
+  Quat r = node.getLocalRotation();
+  Vec3 s = node.getLocalScale();
+  return poses[offset] == p.x && poses[offset + 1] == p.y && poses[offset + 2] == p.z &&
+    poses[offset + 3] == r.x && poses[offset + 4] == r.y && poses[offset + 5] == r.z && poses[offset + 6] == r.w &&
+    poses[offset + 7] == s.x && poses[offset + 8] == s.y && poses[offset + 9] == s.z;
+}
+
+bool compoundPathUnchanged(CompoundSync sync, GraphNode entity, GraphNode root) {
+  GraphNode[] nodes = sync.nodes;
+  int i = 0;
+  GraphNode? node = entity;
+  while (node != null && node !== root) {
+    if (i >= nodes.length || nodes[i] !== node || !poseUnchanged(sync.poses, i * POSE_FLOATS, node)) return false;
+    node = node._parent;
+    i++;
+  }
+  return i == nodes.length;
+}
+
+void captureCompoundPath(CompoundSync sync, GraphNode entity, GraphNode root) {
+  int depth = 0;
+  GraphNode? node = entity;
+  while (node != null && node !== root) {
+    depth++;
+    node = node._parent;
+  }
+  if (depth * POSE_FLOATS > sync.poses.length) {
+    sync.poses = new Float64Array(depth * 2 * POSE_FLOATS);
+  }
+
+  GraphNode[] nodes = sync.nodes;
+  Float64Array poses = sync.poses;
+  int i = 0;
+  node = entity;
+  while (node != null && node !== root) {
+    if (i < nodes.length) nodes[i] = node; else nodes.push(node);
+    Vec3 p = node.getLocalPosition();
+    Quat r = node.getLocalRotation();
+    Vec3 s = node.getLocalScale();
+    int o = i * POSE_FLOATS;
+    poses[o] = p.x;
+    poses[o + 1] = p.y;
+    poses[o + 2] = p.z;
+    poses[o + 3] = r.x;
+    poses[o + 4] = r.y;
+    poses[o + 5] = r.z;
+    poses[o + 6] = r.w;
+    poses[o + 7] = s.x;
+    poses[o + 8] = s.y;
+    poses[o + 9] = s.z;
+    node = node._parent;
+    i++;
+  }
+  while (nodes.length > i) nodes.pop();
+}
+
+void destroyShape(CollisionComponentSystem system, CollisionComponent component) {
+  PhysicsShape? shape = component._shape;
+  if (shape != null) {
+    system.world().destroyShape(shape);
+    component._shape = null;
+  }
+  component._builtWorldScale = null;
+  component._builtScaleSigns = null;
+}
+
+void beforeRemove(CollisionComponentSystem system, CollisionComponent component) {
+  system._unwatchMeshScale(component);
+  if (component._shape != null) {
+    CollisionComponent? compoundParent = component._compoundParent;
+    if (compoundParent != null && !compoundParent.host()._destroying) {
+      system._removeCompoundChild(compoundParent, component._shape);
+      activateRigidBody(compoundParent);
+    }
+    component._compoundParent = null;
+    destroyShape(system, component);
+  }
+}
+
+// Re-creates the entity's rigid body after its shape changed. A dynamic body keeps its velocities across the swap,
+// so a shape rebuilt mid-flight (a rescaled convex hull, say) does not stop the body.
+void recreateBody(EntityHost entity, RigidBodyComponent rigidbody) {
+  bool dynamic = rigidbody._type == BodyType.Dynamic && rigidbody._body != null;
+  if (dynamic) {
+    linearVelocity.copy(getLinearVelocity(rigidbody));
+    angularVelocity.copy(getAngularVelocity(rigidbody));
+  }
+
+  rigidbody.disableSimulation();
+  rigidbody.createBody();
+
+  if (entity.enabled && rigidbody._enabled) {
+    rigidbody.enableSimulation();
+    if (dynamic) {
+      setLinearVelocity(rigidbody, linearVelocity);
+      setAngularVelocity(rigidbody, angularVelocity);
+    }
+  }
+}
+
+void recreateTrigger(CollisionComponentSystem system, EntityHost entity, CollisionComponent component) {
+  Trigger? trigger = entity.trigger;
+  if (trigger == null) {
+    entity.trigger = new Trigger(system.app, component as JsValue);
+  } else {
+    trigger.initialize();
+  }
+}
+
+// The nearest ancestor compound of a component without its own body
+CollisionComponent? findCompoundAncestor(GraphNode node) {
+  GraphNode? parent = node._parent;
+  while (parent != null) {
+    CollisionComponent? collision = nodeEntity(parent).collision;
+    if (collision != null && collision._type == CollisionType.Compound) return collision;
+    parent = parent._parent;
+  }
+  return null;
+}
+
+// A compound adopts every descendant collision without its own body (pre-order, as GraphNode#forEach)
+void adoptCompoundDescendants(GraphNode node, CollisionComponent compound) {
+  EntityHost entity = nodeEntity(node);
+  CollisionComponent? collision = entity.collision;
+  if (collision != null && entity.rigidbody == null) {
+    collision._compoundParent = compound;
+    if (node !== entityNode(compound.entity)) {
+      dispatchRecreate(collision);
+    }
+  }
+  GraphNode[] children = node._children;
+  int count = children.length;
+  for (int i = 0; i < count; i++) {
+    adoptCompoundDescendants(children[i], compound);
+  }
+}
+
+JsValue shapeDescriptor(CollisionComponent c) {
+  // mesh and unrecognised types never get here
+  return match (c._type) {
+    CollisionType.Box => object { type: "box", halfExtents: c._halfExtents },
+    CollisionType.Sphere => object { type: "sphere", radius: c._radius },
+    CollisionType.Capsule => object { type: "capsule", axis: c._axis, radius: c._radius, height: c._height },
+    CollisionType.Cylinder => object { type: "cylinder", axis: c._axis, radius: c._radius, height: c._height },
+    CollisionType.Cone => object { type: "cone", axis: c._axis, radius: c._radius, height: c._height },
+    _ => object { type: "compound" }
+  };
+}
+
+PhysicsShape? createPhysicalShape(CollisionComponentSystem system, CollisionComponent component) {
+  if (component._type == CollisionType.Mesh) return createMeshShape(system, component);
+  PhysicsWorldHost? world = system.installedWorld();
+  if (world == null) return null;
+  return world.createShape(shapeDescriptor(component));
+}
+
+// Re-creates the component's shape and the body or trigger it lives in
+void recreateShapes(CollisionComponentSystem system, CollisionComponent component) {
+  PhysicsWorldHost? world = system.installedWorld();
+  if (world == null) return;
+
+  EntityHost entity = component.host();
+  GraphNode node = entityNode(component.entity);
+  removeTrigger(entity);
+
+  if (component._shape != null) {
+    CollisionComponent? previousParent = component._compoundParent;
+    if (previousParent != null) {
+      if (component !== previousParent) {
+        system._removeCompoundChild(previousParent, component._shape);
+      }
+      activateRigidBody(previousParent);
+    }
+    destroyShape(system, component);
+  }
+
+  component._shape = createPhysicalShape(system, component);
+
+  bool firstCompoundChild = component._compoundParent == null;
+
+  if (component._type == CollisionType.Compound) {
+    if (component._compoundParent == null || component === component._compoundParent) {
+      component._compoundParent = component;
+      adoptCompoundDescendants(node, component);
+    }
+  } else if (entity.rigidbody == null) {
+    component._compoundParent = findCompoundAncestor(node);
+  }
+
+  CollisionComponent? compoundParent = component._compoundParent;
+  if (compoundParent != null && component !== compoundParent) {
+    if (firstCompoundChild && world.getCompoundChildCount(compoundParent._shape) == 0) {
+      dispatchRecreate(compoundParent);
+    } else {
+      system.updateCompoundChildTransform(node, true);
+      activateRigidBody(compoundParent);
+    }
+  }
+
+  RigidBodyComponent? rigidbody = entity.rigidbody;
+  if (rigidbody != null) {
+    recreateBody(entity, rigidbody);
+  } else if (component._compoundParent == null) {
+    recreateTrigger(system, entity, component);
+  }
+}
+
+// A PhysicsMeshSource: one mesh at the entity world scale. Vertex and index data are lazy accessors, extracted only
+// when the backend builds triangle data, so sources whose geometry the backend has cached (by mesh id) never touch
+// the vertex buffer.
+class MeshSource {
+  int id;
+  int base;
+  int count;
+  bool convexHull;
+  bool checkDuplicates;
+  Vec3 scale;
+  Vec3 position = new Vec3();
+  Quat rotation = new Quat();
+  MeshHost _mesh;
+  bool _extracted = false;
+  JsValue _positions = null;
+  float _stride = 0.0;
+  int[]? _indices = null;
+
+  init(MeshHost mesh, Vec3 scale, bool convexHull, bool checkDuplicates) {
+    MeshPrimitiveHost primitive = mesh.primitive[0];
+    this.id = mesh.id;
+    this.base = primitive.base;
+    this.count = primitive.count;
+    this.convexHull = convexHull;
+    this.checkDuplicates = checkDuplicates;
+    this.scale = new Vec3(scale.x, scale.y, scale.z);
+    this._mesh = mesh;
+  }
+
+  void extract() {
+    if (this._extracted) return;
+    this._extracted = true;
+    MeshHost mesh = this._mesh;
+    if (this.convexHull) {
+      // hulls consume every position, tightly packed
+      float[] positions = [];
+      mesh.getPositions(positions);
+      this._positions = positions;
+      this._stride = 3.0;
+    } else {
+      VertexBufferHost vb = mesh.vertexBuffer;
+      VertexElementHost[] elements = vb.getFormat().elements;
+      for (int i = 0; i < elements.length; i++) {
+        VertexElementHost element = elements[i];
+        if (element.name == SEMANTIC_POSITION) {
+          this._positions = bufferUtils().createStorageView(vb, globalThis.Float32Array, element.offset);
+          this._stride = element.stride / 4.0;
+          break;
+        }
+      }
+      int[] indices = [];
+      mesh.getIndices(indices);
+      this._indices = indices;
+    }
+  }
+}
+
+JsValue meshSourceProto = (MeshSource as JsValue).prototype;
+defAccessor(meshSourceProto, "positions", (this MeshSource self) => {
+  self.extract();
+  return self._positions;
+});
+defAccessor(meshSourceProto, "stride", (this MeshSource self) => {
+  self.extract();
+  return self._stride;
+});
+defAccessor(meshSourceProto, "indices", (this MeshSource self) => {
+  self.extract();
+  return self._indices;
+});
+
+// A model node places its mesh in model space: the node pose and scale apply to the source and the entity scale
+// multiplies both, which is what scaling a compound of node shapes resolves to.
+MeshSource createMeshSource(MeshHost mesh, GraphNode? node, Vec3 entityScale, bool convexHull, bool checkDuplicates) {
+  MeshSource source = new MeshSource(mesh, entityScale, convexHull, checkDuplicates);
+  if (node != null) {
+    // the node pose in the frame of the entity's shape, which carries the entity scale
+    sourceMat4.setScale(entityScale.x, entityScale.y, entityScale.z);
+    sourceMat4.mul(node.getWorldTransform());
+    sourceMat4.getTranslation(source.position);
+    source.rotation.setFromMat4(sourceMat4);
+    getSignedScale(sourceMat4, source.scale);
+  }
+  return source;
+}
+
+PhysicsShape? createMeshShape(CollisionComponentSystem system, CollisionComponent component) {
+  PhysicsWorldHost? world = system.installedWorld();
+  if (world == null) return null;
+  RenderHost? render = component._render;
+  ModelHost? model = component._model;
+  if (render == null && model == null) return null;
+
+  GraphNode node = entityNode(component.entity);
+  Vec3 scale = getSignedScale(node.getWorldTransform(), new Vec3());
+  MeshSource[] sources = [];
+  if (render != null) {
+    MeshHost[] meshes = render.meshes;
+    for (int i = 0; i < meshes.length; i++) {
+      sources.push(createMeshSource(meshes[i], null, scale, component._convexHull, component._checkVertexDuplicates));
+    }
+  } else if (model != null) {
+    MeshInstanceHost[] meshInstances = model.meshInstances;
+    for (int i = 0; i < meshInstances.length; i++) {
+      MeshInstanceHost meshInstance = meshInstances[i];
+      sources.push(createMeshSource(meshInstance.mesh, meshInstance.node, scale, false, component._checkVertexDuplicates));
+    }
+  }
+
+  // record the scale the shape is built with and watch for changes to it (see _updateMeshScales)
+  component._builtWorldScale = scale;
+  component._builtScaleSigns = getScaleSigns(node);
+  if (world.supportsMeshScaling) {
+    system._watchMeshScale(component);
+  }
+
+  return world.createShape(object { type: "mesh", sources: sources });
+}
+
+// Rebuilds the mesh shape from the current model or render, skipping any asset loading
+void doRecreateMeshShape(CollisionComponentSystem system, CollisionComponent component) {
+  if (component._model != null || component._render != null) {
+    recreateShapes(system, component);
+  } else {
+    beforeRemove(system, component);
+    system.onRemove(component.entity);
+  }
+}
+
+// One pending load of a mesh component's model or render asset
+class MeshAssetLoad {
+  CollisionComponentSystem system;
+  CollisionComponent component;
+  MeshSourceKind kind;
+  JsValue previous;
+  AssetHost? asset = null;
+
+  init(CollisionComponentSystem system, CollisionComponent component, MeshSourceKind kind) {
+    this.system = system;
+    this.component = component;
+    this.kind = kind;
+    this.previous = if (kind == MeshSourceKind.Model) { component._model as JsValue } else { component._render as JsValue };
+  }
+
+  JsValue current() {
+    if (this.kind == MeshSourceKind.Model) return this.component._model as JsValue;
+    return this.component._render as JsValue;
+  }
+
+  void start(AssetHost asset) {
+    this.asset = asset;
+    JsValue self = this as JsValue;
+    asset.ready(self.onReady, self);
+    this.system.assets().load(asset);
+  }
+
+  void onReady(AssetHost asset) {
+    JsValue containerId = asset.data.containerAsset;
+    if (containerId.truthy()) {
+      AssetRegistryHost assets = this.system.assets();
+      AssetHost container = assets.get(containerId) as JsValue as AssetHost;
+      if (container.loaded) {
+        this.finish();
+      } else {
+        JsValue self = this as JsValue;
+        container.ready(self.onContainerReady, self);
+        assets.load(container);
+      }
+    } else {
+      this.finish();
+    }
+  }
+
+  void onContainerReady(AssetHost container) {
+    this.finish();
+  }
+
+  void finish() {
+    CollisionComponent component = this.component;
+    // the component was removed, or its model or render changed, while the asset was loading
+    if (component.host().collision !== component) return;
+    if (this.current() !== this.previous) return;
+
+    // the private field: the public setter would rebuild a second time
+    JsValue resource = (this.asset as JsValue as AssetHost).resource;
+    if (this.kind == MeshSourceKind.Model) component._model = resource as ModelHost?;
+    else component._render = resource as RenderHost?;
+    doRecreateMeshShape(this.system, component);
+  }
+}
+
+void loadMeshAsset(CollisionComponentSystem system, CollisionComponent component, JsValue id, MeshSourceKind kind) {
+  AssetRegistryHost assets = system.assets();
+  MeshAssetLoad load = new MeshAssetLoad(system, component, kind);
+  AssetHost? asset = assets.get(id);
+  if (asset != null) {
+    load.start(asset);
+  } else {
+    JsValue loader = load as JsValue;
+    assets.once(`add:${id}`, loader.start, loader);
+  }
+}
+
+void recreateMeshShapes(CollisionComponentSystem system, CollisionComponent component) {
+  JsValue renderAsset = component._renderAsset;
+  if ((renderAsset.truthy() || component._asset.truthy()) && component._enabled && component.host().enabled) {
+    if (renderAsset.truthy()) {
+      loadMeshAsset(system, component, renderAsset, MeshSourceKind.Render);
+    } else {
+      loadMeshAsset(system, component, component._asset, MeshSourceKind.Model);
+    }
+    return;
+  }
+  doRecreateMeshShape(system, component);
+}
+
+bool isDefined(JsValue data, string name) {
+  return data[name] !== undefined;
+}
+
+// The transform of `node` relative to the compound root's frame (which carries the root's signed world scale)
+void calculateNodeRelativeTransform(GraphNode node, GraphNode relative) {
+  if (node === relative) {
+    Vec3 scale = getSignedScale(node.getWorldTransform(), rootScale);
+    mat4.setScale(scale.x, scale.y, scale.z);
+  } else {
+    calculateNodeRelativeTransform(node._parent as JsValue as GraphNode, relative);
+    mat4.mul(node.getLocalTransform());
+  }
+}
+
+// The shape pose of `node` in the frame of `relative`, offsets applied
+void getNodeTransform(GraphNode node, GraphNode relative, Vec3 position, Quat rotation) {
+  calculateNodeRelativeTransform(node, relative);
+  Vec3 pos = p1;
+  Quat rot = quat;
+  mat4.getTranslation(pos);
+  rot.setFromMat4(mat4);
+
+  CollisionComponent? component = nodeEntity(node).collision;
+  if (component != null && component._hasOffset) {
+    Vec3 newOrigin = p2;
+    rot.transformVector(component._linearOffset, newOrigin);
+    newOrigin.add(pos);
+    rot.mul(component._angularOffset);
+    position.copy(newOrigin);
+    rotation.copy(rot);
+  } else {
+    position.copy(pos);
+    rotation.copy(rot);
+  }
+}
+
+export class CollisionComponentSystem extends ComponentSystem {
+  CollisionComponent[] _meshComponents = [];
+
+  init(JsValue app) {
+    super(app);
+    this.id = "collision";
+    this.ComponentType = CollisionComponent as JsValue;
+
+    JsValue self = this as JsValue;
+    this.on("beforeremove", self.onBeforeRemove, self);
+    this.on("remove", self.onRemove, self);
+  }
+
+  AppHost host() {
+    return this.app as AppHost;
+  }
+
+  AssetRegistryHost assets() {
+    return this.host().assets;
+  }
+
+  RigidBodyComponentSystem? rigidBodySystem() {
+    return this.host().systems.rigidbody;
+  }
+
+  PhysicsWorldHost? installedWorld() {
+    RigidBodyComponentSystem? rigidbody = this.rigidBodySystem();
+    if (rigidbody == null) return null;
+    return rigidbody._world;
+  }
+
+  // The installed world, where upstream relies on one being present
+  PhysicsWorldHost world() {
+    return this.installedWorld() as JsValue as PhysicsWorldHost;
+  }
+
+  override void initializeComponentData(JsValue component, JsValue data = undefined, JsValue properties = undefined) {
+    CollisionComponent c = component as CollisionComponent;
+
+    // a falsy type keeps the current one; stored directly, so no changeType fires before initialization
+    if (data.type.truthy()) {
+      storeType(c, data.type);
+    }
+
+    // asset takes priority over model and render, which all set the mesh
+    bool assetGiven = data.asset !== undefined;
+    bool modelGiven = !assetGiven && data.model !== undefined;
+
+    // the public setters, in upstream's `_properties` order; side effects wait for `_initialized`
+    if (isDefined(data, "halfExtents")) setHalfExtents(c, data.halfExtents);
+    if (isDefined(data, "radius")) setRadius(c, data.radius as float);
+    if (isDefined(data, "axis")) setAxis(c, data.axis as int);
+    if (isDefined(data, "height")) setHeight(c, data.height as float);
+    if (isDefined(data, "convexHull")) setConvexHull(c, data.convexHull as bool);
+    if (!assetGiven && isDefined(data, "model")) setModel(c, data.model as ModelHost?);
+    if (!modelGiven && isDefined(data, "asset")) setMeshAsset(c, MeshSourceKind.Model, data.asset);
+    if (!assetGiven && isDefined(data, "render")) setRender(c, data.render as RenderHost?);
+    if (isDefined(data, "renderAsset")) setMeshAsset(c, MeshSourceKind.Render, data.renderAsset);
+    if (isDefined(data, "linearOffset")) setLinearOffset(c, data.linearOffset);
+    if (isDefined(data, "angularOffset")) setAngularOffset(c, data.angularOffset);
+    if (isDefined(data, "checkVertexDuplicates")) c._checkVertexDuplicates = data.checkVertexDuplicates as bool;
+
+    if (c._type == CollisionType.Unknown) invalidType(c._otherType, "beforeInitialize");
+    c._shape = null;
+    baseInitComponentData(this, component, data);
+    dispatchRecreate(c);
+    c._initialized = true;
+  }
+
+  override JsValue cloneComponent(JsValue entity, JsValue clone) {
+    CollisionComponent c = entity.collision as CollisionComponent;
+    JsValue data = object {
+      enabled: c._enabled,
+      type: typeValue(c),
+      halfExtents: c._halfExtents,
+      radius: c._radius,
+      axis: c._axis,
+      height: c._height,
+      convexHull: c._convexHull,
+      model: c._model,
+      asset: c._asset,
+      render: c._render,
+      renderAsset: c._renderAsset,
+      linearOffset: c._linearOffset,
+      angularOffset: c._angularOffset,
+      checkVertexDuplicates: c._checkVertexDuplicates
+    };
+    return this.addComponent(clone, data);
+  }
+
+  void onBeforeRemove(JsValue entity, CollisionComponent component) {
+    beforeRemove(this, component);
+    component.onBeforeRemove();
+
+    // discard collisions stored for this entity, so a later entity reusing its GUID (reloading the same scene, say)
+    // does not inherit stale tracking
+    RigidBodyComponentSystem? rigidbody = this.rigidBodySystem();
+    if (rigidbody != null) {
+      rigidbody.clearEntityCollisions(entity as EntityHost);
+    }
+  }
+
+  void onRemove(JsValue entity) {
+    EntityHost host = entity as EntityHost;
+    // gate on the backend body: the public getter surfaces the native body, which some backends keep null
+    RigidBodyComponent? rigidbody = host.rigidbody;
+    if (rigidbody != null && rigidbody._body != null) {
+      rigidbody.disableSimulation();
+    }
+    removeTrigger(host);
+  }
+
+  bool updateCompoundChildTransform(GraphNode entity, bool forceUpdate) {
+    CollisionComponent component = nodeEntity(entity).collision as JsValue as CollisionComponent;
+    CollisionComponent parentComponent = component._compoundParent as JsValue as CollisionComponent;
+    if (parentComponent === component) return false;
+    if (!nodeEntity(entity).enabled || !component._enabled) return false;
+
+    GraphNode root = entityNode(parentComponent.entity);
+    CompoundSync? previous = component._compoundSync;
+    if (!forceUpdate && previous != null && compoundPathUnchanged(previous, entity, root)) {
+      return false;
+    }
+
+    CompoundSync sync = previous ?? new CompoundSync();
+    component._compoundSync = sync;
+    captureCompoundPath(sync, entity, root);
+
+    getNodeTransform(entity, root, p3, quat2);
+    if (!forceUpdate && sync.position.equals(p3) && sync.rotation.equals(quat2)) {
+      return false;
+    }
+    sync.position.copy(p3);
+    sync.rotation.copy(quat2);
+    this.world().updateCompoundChild(parentComponent._shape, component._shape, p3, quat2);
+    return true;
+  }
+
+  bool isCompoundChildInPlace(CollisionComponent component) {
+    CollisionComponent? parentComponent = component._compoundParent;
+    CompoundSync? sync = component._compoundSync;
+    if (parentComponent == null || parentComponent === component || sync == null) {
+      return false;
+    }
+    return compoundPathUnchanged(sync, entityNode(component.entity), entityNode(parentComponent.entity));
+  }
+
+  void _removeCompoundChild(CollisionComponent collision, PhysicsShape? shape) {
+    this.world().removeCompoundChild(collision._shape, shape);
+  }
+
+  void _watchMeshScale(CollisionComponent component) {
+    if (!this._meshComponents.includes(component)) {
+      this._meshComponents.push(component);
+    }
+  }
+
+  void _unwatchMeshScale(CollisionComponent component) {
+    int index = this._meshComponents.indexOf(component);
+    if (index != -1) {
+      this._meshComponents.splice(index, 1);
+    }
+  }
+
+  void _updateMeshScales() {
+    CollisionComponent[] components = this._meshComponents;
+    // backwards, so components watched by a nested rebuild (appended) wait for the next step and a removal never
+    // skips an entry
+    for (int i = components.length - 1; i >= 0; i--) {
+      CollisionComponent component = components[i];
+      Vec3? built = component._builtWorldScale;
+      if (built != null && component._shape != null && component._enabled && component.host().enabled) {
+        GraphNode node = entityNode(component.entity);
+        Vec3 scale = getSignedScale(node.getWorldTransform(), worldScale);
+        if (scaleChanged(scale, built) || scaleSignsChanged(node, component._builtScaleSigns as JsValue as int[])) {
+          doRecreateMeshShape(this, component);
+        }
+      }
+    }
+  }
+
+  // Destroys the previous collision type and creates the new one
+  void changeType(CollisionComponent component, JsValue previousType, JsValue newType) {
+    beforeRemove(this, component);
+    this.onRemove(component.entity);
+    if (typeof newType !== "string" || parseCollisionType(newType as string) == CollisionType.Unknown) {
+      invalidType(newType, "beforeInitialize");
+    }
+    component._shape = null;
+    dispatchRecreate(component);
+    component._initialized = true;
+  }
+
+  // Recreates the rigid body or trigger of the component
+  void recreatePhysicalShapes(CollisionComponent component) {
+    CollisionType type = component._type;
+    if (type == CollisionType.Unknown) invalidType(component._otherType, "recreatePhysicalShapes");
+    if (type == CollisionType.Mesh) {
+      recreateMeshShapes(this, component);
+    } else {
+      recreateShapes(this, component);
+    }
+  }
+
+  void doRecreatePhysicalShape(CollisionComponent component) {
+    (Debug as JsValue).assert(component._type == CollisionType.Mesh,
+      "CollisionComponentSystem#doRecreatePhysicalShape: called for a non-mesh collision component.");
+    doRecreateMeshShape(this, component);
+  }
+}
+export constructor CollisionComponentSystem;
+
+defAccessor((CollisionComponentSystem as JsValue).prototype, "physicsWorld",
+  (this CollisionComponentSystem self) => self.installedWorld());
