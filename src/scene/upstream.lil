@@ -26,6 +26,21 @@ export extern JsValue FramePassDepthGrab;
 export extern JsValue RenderPassShaderQuad;
 export extern JsValue ShaderUtils;
 
+// mesh-instance.lil: the mesh instance's GPU resources stay graphics' (BindGroup, UniformBuffer are not converted);
+// the default material is the one app-base registers (shaderlib's native default-material.lil once merged)
+import extern { BindGroup } from "../../upstream/engine/src/platform/graphics/bind-group.js";
+import extern { UniformBuffer } from "../../upstream/engine/src/platform/graphics/uniform-buffer.js";
+import extern { getDefaultMaterial } from "../../upstream/engine/src/scene/materials/default-material.js";
+
+export extern JsValue BindGroup;
+export extern JsValue UniformBuffer;
+export extern JsValue getDefaultMaterial;
+
+// light-slot-uniforms.lil: the view uniform buffer entries stay graphics' (uniform-buffer-format.js not converted)
+import extern { UniformFormat } from "../../upstream/engine/src/platform/graphics/uniform-buffer-format.js";
+
+export extern JsValue UniformFormat;
+
 // Converted on main (round 4 integration): the native classes, as the dynamic values the lane's code still uses.
 import { Debug } from "../core/debug.lil";
 import { DeviceCache as NativeDeviceCache } from "../graphics/device-cache.lil";

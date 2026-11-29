@@ -1,0 +1,530 @@
+// Port of src/scene/layer.js (playcanvas v2.24.3).
+//
+// A layer owns the mesh instances, lights and cameras it renders. The fields other upstream code reads keep their
+// names: the renderers use `_lights`, `_lightsSet`, `_shaderVersion`, `_visibleInstances`, `_clearDepthBuffer`,
+// `_dirtyComposition` and the profiler counters. Mesh instances, materials and the light and camera components
+// are still upstream classes, read through the extern views below. The two mesh instance caches are rebuilt from
+// their sets on the first read after a removal; adding appends to them while they are clean.
+import { Object, globalThis, defAccessor } from "../host.lil";
+import { debugWarn } from "../core/debug.lil";
+import { hash32Fnv1a } from "../core/hash.lil";
+import { Vec3 } from "../core/math/vec3.lil";
+import { BoundingBox } from "../core/shape/bounding-box.lil";
+import { LightType, SortMode } from "../constants/scene.lil";
+import { Camera } from "./camera.lil";
+import { GraphNode } from "./graph-node.lil";
+import { Light } from "./light.lil";
+import { LightList, LightListLight } from "./lighting/light-list.lil";
+import { MeshInstanceSorter } from "./renderer/mesh-instance-sorter.lil";
+
+// The fields of a MeshInstance a layer reads and writes.
+extern class LayerMeshInstance {
+  LayerMaterial? material;
+  bool castShadows;
+  float drawOrder;
+  float _drawBucket;
+  float _sortKeyDynamic;
+  JsValue calculateSortDistance;
+  BoundingBox aabb;
+}
+
+// The members of a Material that shader versioning uses.
+extern class LayerMaterial {
+  int _shaderVersion;
+  JsValue getShaderVariant;
+  void clearVariants();
+}
+
+// The members of a LightComponent a layer reads.
+export extern class LayerLightComponent {
+  Light light;
+}
+
+// The members of a CameraComponent a layer and the composition read.
+export extern class LayerCameraComponent {
+  Camera camera;
+  int[] layers;
+  int disablePostEffectsLayer;
+  JsValue renderTarget;
+  bool postEffectsEnabled;
+}
+
+// A WeakMap from a camera to the instances culled for it.
+extern class CulledInstancesMap {
+  CulledInstances? get(JsValue camera);
+  void set(JsValue camera, CulledInstances instances);
+}
+
+int layerCounter = 0;
+
+// Scratch shared by every layer: the light ids or keys being hashed, and the materials of the mesh instances
+// being added (cleared first, so an addition that threw leaves nothing behind).
+int[] lightKeys = [];
+LayerMaterial[] addedMaterials = [];
+
+float sortManual(LayerMeshInstance a, LayerMeshInstance b) {
+  return a.drawOrder - b.drawOrder;
+}
+
+float sortBackToFront(LayerMeshInstance a, LayerMeshInstance b) {
+  return b._sortKeyDynamic - a._sortKeyDynamic;
+}
+
+float sortFrontToBack(LayerMeshInstance a, LayerMeshInstance b) {
+  return a._sortKeyDynamic - b._sortKeyDynamic;
+}
+
+export class CulledInstances {
+  LayerMeshInstance[] opaque = [];
+  LayerMeshInstance[] transparent = [];
+
+  init() {}
+}
+export constructor CulledInstances;
+
+export class Layer {
+  int id;
+  string? name;
+
+  bool _enabled;
+  int _refCounter;
+
+  SortMode opaqueSortMode;
+  SortMode transparentSortMode;
+  JsValue customSortCallback = null;
+  JsValue customCalculateSortValues = null;
+
+  bool _clearColorBuffer;
+  bool _clearDepthBuffer;
+  bool _clearStencilBuffer;
+
+  JsValue onEnable;
+  JsValue onDisable;
+
+  LayerMeshInstance[] _meshInstances = [];
+  bool _meshInstancesDirty = false;
+  Set<LayerMeshInstance> meshInstancesSet = new Set();
+  LayerMeshInstance[] _shadowCasters = [];
+  Set<LayerMeshInstance> shadowCastersSet = new Set();
+  CulledInstancesMap _visibleInstances = new globalThis.WeakMap() as CulledInstancesMap;
+
+  Light[] _lights = [];
+  Set<Light> _lightsSet = new Set();
+  Set<Light> _clusteredLightsSet = new Set();
+  LightList _lightList = new LightList();
+  bool _lightListDirty = true;
+  float _lightIdHash = 0.0;
+  bool _lightIdHashDirty = false;
+  bool requiresLightCube = false;
+
+  LayerCameraComponent[] cameras = [];
+  Set<Camera> camerasSet = new Set();
+
+  JsValue[] gsplatPlacements = [];
+  Set<JsValue> gsplatPlacementsSet = new Set();
+  JsValue[] gsplatShadowCasters = [];
+  Set<JsValue> gsplatShadowCastersSet = new Set();
+  bool gsplatPlacementsDirty = true;
+
+  bool _dirtyComposition = false;
+  int _shaderVersion = -1;
+
+  float _renderTime = 0.0;
+  int _forwardDrawCalls = 0;
+  int _shadowDrawCalls = 0;
+
+  init(JsValue options = object {}) {
+    int id = layerCounter;
+    if (options.id !== undefined) {
+      id = options.id as int;
+      if (id + 1 > layerCounter) layerCounter = id + 1;
+    } else {
+      layerCounter++;
+    }
+    bool enabled = isNullish(options.enabled) || options.enabled as bool;
+    this.id = id;
+    this.name = options.name as string?;
+    this._enabled = enabled;
+    this._refCounter = if (enabled) { 1 } else { 0 };
+    this.opaqueSortMode = sortModeOption(options.opaqueSortMode, SortMode.Materialmesh);
+    this.transparentSortMode = sortModeOption(options.transparentSortMode, SortMode.Back2front);
+    this._clearColorBuffer = options.clearColorBuffer.truthy();
+    this._clearDepthBuffer = options.clearDepthBuffer.truthy();
+    this._clearStencilBuffer = options.clearStencilBuffer.truthy();
+    this.onEnable = options.onEnable;
+    this.onDisable = options.onDisable;
+    if (this._enabled && this.onEnable.truthy()) this.onEnable.call(this);
+  }
+
+  void incrementCounter() {
+    if (this._refCounter == 0) {
+      this._enabled = true;
+      if (this.onEnable.truthy()) this.onEnable.call(this);
+    }
+    this._refCounter++;
+  }
+
+  void decrementCounter() {
+    if (this._refCounter == 1) {
+      this._enabled = false;
+      if (this.onDisable.truthy()) this.onDisable.call(this);
+    } else if (this._refCounter == 0) {
+      debugWarn("Trying to decrement layer counter below 0");
+      return;
+    }
+    this._refCounter--;
+  }
+
+  void addGSplatPlacement(JsValue placement) {
+    if (!this.gsplatPlacementsSet.has(placement)) {
+      this.gsplatPlacements.push(placement);
+      this.gsplatPlacementsSet.add(placement);
+      this.gsplatPlacementsDirty = true;
+    }
+  }
+
+  void removeGSplatPlacement(JsValue placement) {
+    int index = this.gsplatPlacements.indexOf(placement);
+    if (index >= 0) {
+      this.gsplatPlacements.splice(index, 1);
+      this.gsplatPlacementsSet.delete(placement);
+      this.gsplatPlacementsDirty = true;
+    }
+  }
+
+  void addGSplatShadowCaster(JsValue placement) {
+    if (!this.gsplatShadowCastersSet.has(placement)) {
+      this.gsplatShadowCasters.push(placement);
+      this.gsplatShadowCastersSet.add(placement);
+      this.gsplatPlacementsDirty = true;
+    }
+  }
+
+  void removeGSplatShadowCaster(JsValue placement) {
+    int index = this.gsplatShadowCasters.indexOf(placement);
+    if (index >= 0) {
+      this.gsplatShadowCasters.splice(index, 1);
+      this.gsplatShadowCastersSet.delete(placement);
+      this.gsplatPlacementsDirty = true;
+    }
+  }
+
+  void addMeshInstances(LayerMeshInstance[] meshInstances, bool skipShadowCasters = false) {
+    // a removal dirtied the caches: update only the set, the next read rebuilds both arrays
+    bool append = !this._meshInstancesDirty;
+    Set<LayerMeshInstance> set = this.meshInstancesSet;
+    int shaderVersion = this._shaderVersion;
+    addedMaterials.length = 0;
+    for (int i = 0; i < meshInstances.length; i++) {
+      LayerMeshInstance mi = meshInstances[i];
+      if (!set.has(mi)) {
+        if (append) this._meshInstances.push(mi);
+        set.add(mi);
+        // a mesh instance without a material renders with the default one
+        LayerMaterial? mat = mi.material;
+        if (shaderVersion >= 0 && mat != null) addedMaterials.push(mat);
+      }
+    }
+
+    if (!skipShadowCasters) this.addShadowCasters(meshInstances);
+
+    // clear the shader variants the materials built for an older scene shader version
+    for (int i = 0; i < addedMaterials.length; i++) {
+      LayerMaterial mat = addedMaterials[i];
+      if (mat._shaderVersion != shaderVersion) {
+        // materials that don't override getShaderVariant have no variants
+        if (mat.getShaderVariant !== baseShaderVariant(mat)) mat.clearVariants();
+        mat._shaderVersion = shaderVersion;
+      }
+    }
+    addedMaterials.length = 0;
+  }
+
+  void removeMeshInstances(LayerMeshInstance[] meshInstances, bool skipShadowCasters = false) {
+    Set<LayerMeshInstance> set = this.meshInstancesSet;
+    for (int i = 0; i < meshInstances.length; i++) {
+      if (set.delete(meshInstances[i])) this._meshInstancesDirty = true;
+    }
+    if (!skipShadowCasters) this.removeShadowCasters(meshInstances);
+    // the input can alias either cache, so both sets are updated before the arrays are cleared
+    if (this._meshInstancesDirty) clearMeshInstanceCaches(this);
+  }
+
+  void addShadowCasters(LayerMeshInstance[] meshInstances) {
+    bool append = !this._meshInstancesDirty;
+    Set<LayerMeshInstance> set = this.shadowCastersSet;
+    for (int i = 0; i < meshInstances.length; i++) {
+      LayerMeshInstance mi = meshInstances[i];
+      if (mi.castShadows && !set.has(mi)) {
+        set.add(mi);
+        if (append) this._shadowCasters.push(mi);
+      }
+    }
+  }
+
+  void removeShadowCasters(LayerMeshInstance[] meshInstances) {
+    Set<LayerMeshInstance> set = this.shadowCastersSet;
+    for (int i = 0; i < meshInstances.length; i++) {
+      if (set.delete(meshInstances[i])) this._meshInstancesDirty = true;
+    }
+    if (this._meshInstancesDirty) clearMeshInstanceCaches(this);
+  }
+
+  void clearMeshInstances(bool skipShadowCasters = false) {
+    this._meshInstances.length = 0;
+    this.meshInstancesSet.clear();
+    if (!skipShadowCasters) {
+      this._shadowCasters.length = 0;
+      this.shadowCastersSet.clear();
+      this._meshInstancesDirty = false;
+    }
+  }
+
+  void markLightsDirty() {
+    this._lightIdHashDirty = true;
+    this._lightListDirty = true;
+  }
+
+  bool hasLight(Light light) {
+    return this._lightsSet.has(light);
+  }
+
+  void addLight(LayerLightComponent component) {
+    Light light = component.light;
+    if (!this._lightsSet.has(light)) {
+      this._lightsSet.add(light);
+      this._lights.push(light);
+      this.markLightsDirty();
+    }
+    if (light._type != LightType.Directional) this._clusteredLightsSet.add(light);
+  }
+
+  void removeLight(LayerLightComponent component) {
+    Light light = component.light;
+    if (this._lightsSet.has(light)) {
+      this._lightsSet.delete(light);
+      this._lights.splice(this._lights.indexOf(light), 1);
+      this.markLightsDirty();
+    }
+    if (light._type != LightType.Directional) this._clusteredLightsSet.delete(light);
+  }
+
+  void clearLights() {
+    for (Light light of this._lightsSet) light.removeLayer(this as JsValue);
+    this._lightsSet.clear();
+    this._clusteredLightsSet.clear();
+    this._lights.length = 0;
+    this.markLightsDirty();
+  }
+
+  LightList getLightList(bool? clustered = null) {
+    LightList list = this._lightList;
+    bool mode = clustered ?? list.clustered;
+    if (this._lightListDirty || list.clustered != mode) {
+      this._lightListDirty = false;
+      list.update(this._lights as JsValue as LightListLight[], mode);
+    }
+    return list;
+  }
+
+  float evaluateLightHash(bool localLights, bool directionalLights, bool useIds) {
+    Light[] lights = this._lights;
+    for (int i = 0; i < lights.length; i++) {
+      Light light = lights[i];
+      bool isLocal = light._type != LightType.Directional;
+      if ((localLights && isLocal) || (directionalLights && !isLocal)) {
+        lightKeys.push(if (useIds) { light.id } else { light.key });
+      }
+    }
+    if (lightKeys.length == 0) return 0.0;
+    // the default sort orders the keys as strings, which keeps the hash of a set of lights stable
+    (lightKeys as JsValue).sort();
+    float hash = hash32Fnv1a(lightKeys as JsValue);
+    lightKeys.length = 0;
+    return hash;
+  }
+
+  // Clustered lighting only: a hash of the ids of the local lights, to find layers with the same set of lights.
+  float getLightIdHash() {
+    if (this._lightIdHashDirty) {
+      this._lightIdHashDirty = false;
+      this._lightIdHash = this.evaluateLightHash(true, false, true);
+    }
+    return this._lightIdHash;
+  }
+
+  void addCamera(LayerCameraComponent component) {
+    if (!this.camerasSet.has(component.camera)) {
+      this.camerasSet.add(component.camera);
+      this.cameras.push(component);
+      this._dirtyComposition = true;
+    }
+  }
+
+  void removeCamera(LayerCameraComponent component) {
+    if (this.camerasSet.has(component.camera)) {
+      this.camerasSet.delete(component.camera);
+      this.cameras.splice(this.cameras.indexOf(component), 1);
+      this._dirtyComposition = true;
+    }
+  }
+
+  void clearCameras() {
+    this.cameras.length = 0;
+    this.camerasSet.clear();
+    this._dirtyComposition = true;
+  }
+
+  // The camera is a key only (the tests use plain objects), so it stays a JavaScript value.
+  CulledInstances getCulledInstances(JsValue camera) {
+    CulledInstances? found = this._visibleInstances.get(camera);
+    if (found != null) return found;
+    CulledInstances instances = new CulledInstances();
+    this._visibleInstances.set(camera, instances);
+    return instances;
+  }
+
+  void sortVisible(JsValue camera, bool transparent, MeshInstanceSorter sorter) {
+    SortMode mode = if (transparent) { this.transparentSortMode } else { this.opaqueSortMode };
+    if (mode == SortMode.None) return;
+    CulledInstances culled = this.getCulledInstances(camera);
+    LayerMeshInstance[] instances = if (transparent) { culled.transparent } else { culled.opaque };
+    if (mode == SortMode.Materialmesh) {
+      sorter.sortMaterialMesh(instances as JsValue as JsValue[]);
+    } else if (mode == SortMode.Manual) {
+      sortWith(instances, sortManual);
+    } else {
+      GraphNode cameraNode = camera.node as GraphNode;
+      if (mode == SortMode.Custom) customSort(this, instances, cameraNode);
+      else sortByDistance(instances, cameraNode, if (mode == SortMode.Back2front) { sortBackToFront } else { sortFrontToBack });
+    }
+  }
+}
+export constructor Layer;
+
+bool isNullish(JsValue v) {
+  return v === undefined || v === null;
+}
+
+SortMode sortModeOption(JsValue value, SortMode fallback) {
+  if (isNullish(value)) return fallback;
+  return SortMode.from(value as int) ?? fallback;
+}
+
+// Material.prototype.getShaderVariant, found at the root of the material's class chain (Material stays upstream).
+JsValue baseShaderVariant(LayerMaterial mat) {
+  JsValue proto = Object.getPrototypeOf(mat);
+  while (proto !== null) {
+    JsValue parent = Object.getPrototypeOf(proto);
+    if (parent === Object.prototype || parent === null) return proto.getShaderVariant;
+    proto = parent;
+  }
+  return undefined;
+}
+
+void updateMeshInstanceCaches(Layer layer) {
+  LayerMeshInstance[] meshInstances = layer._meshInstances;
+  int index = 0;
+  for (LayerMeshInstance mi of layer.meshInstancesSet) meshInstances[index++] = mi;
+  meshInstances.length = index;
+  LayerMeshInstance[] shadowCasters = layer._shadowCasters;
+  index = 0;
+  for (LayerMeshInstance mi of layer.shadowCastersSet) shadowCasters[index++] = mi;
+  shadowCasters.length = index;
+  layer._meshInstancesDirty = false;
+}
+
+// Releases the removed instances even when the layer is never rendered or read again.
+void clearMeshInstanceCaches(Layer layer) {
+  layer._meshInstances.length = 0;
+  layer._shadowCasters.length = 0;
+}
+
+void customSort(Layer layer, LayerMeshInstance[] instances, GraphNode cameraNode) {
+  Vec3 sortPos = cameraNode.getPosition();
+  JsValue sortDir = (cameraNode as JsValue).forward;
+  if (layer.customCalculateSortValues.truthy()) {
+    layer.customCalculateSortValues.call(layer, instances, instances.length, sortPos, sortDir);
+  }
+  if (layer.customSortCallback.truthy()) sortWith(instances, layer.customSortCallback);
+}
+
+void sortWith(LayerMeshInstance[] instances, JsValue compare) {
+  (instances as JsValue).sort(compare);
+}
+
+void sortByDistance(LayerMeshInstance[] instances, GraphNode cameraNode, JsValue compare) {
+  Vec3 sortPos = cameraNode.getPosition();
+  Vec3 sortDir = (cameraNode as JsValue).forward as Vec3;
+  calculateSortDistances(instances, sortPos, sortDir);
+  sortWith(instances, compare);
+}
+
+// The distance of each draw call from the camera along its forward vector, offset by its draw bucket.
+void calculateSortDistances(LayerMeshInstance[] drawCalls, Vec3 camPos, Vec3 camFwd) {
+  float px = camPos.x;
+  float py = camPos.y;
+  float pz = camPos.z;
+  float fx = camFwd.x;
+  float fy = camFwd.y;
+  float fz = camFwd.z;
+  for (int i = 0; i < drawCalls.length; i++) {
+    LayerMeshInstance drawCall = drawCalls[i];
+    float zDist = 0.0;
+    if (drawCall.calculateSortDistance.truthy()) {
+      zDist = (drawCall as JsValue).calculateSortDistance(drawCall, camPos, camFwd) as float;
+    } else {
+      Vec3 meshPos = drawCall.aabb.center;
+      zDist = (meshPos.x - px) * fx + (meshPos.y - py) * fy + (meshPos.z - pz) * fz;
+    }
+    // the bucket is scaled well above any distance (1 billion)
+    float bucket = drawCall._drawBucket * 1e9;
+    drawCall._sortKeyDynamic = bucket + zDist;
+  }
+}
+
+JsValue proto = (Layer as JsValue).prototype;
+defAccessor(proto, "meshInstances", (this Layer self) => {
+  if (self._meshInstancesDirty) updateMeshInstanceCaches(self);
+  return self._meshInstances;
+});
+defAccessor(proto, "shadowCasters", (this Layer self) => {
+  if (self._meshInstancesDirty) updateMeshInstanceCaches(self);
+  return self._shadowCasters;
+});
+defAccessor(proto, "enabled",
+  (this Layer self) => self._enabled,
+  (this Layer self, bool value) => {
+    if (value != self._enabled) {
+      self._dirtyComposition = true;
+      self.gsplatPlacementsDirty = true;
+      self._enabled = value;
+      if (value) {
+        self.incrementCounter();
+        if (self.onEnable.truthy()) self.onEnable.call(self);
+      } else {
+        self.decrementCounter();
+        if (self.onDisable.truthy()) self.onDisable.call(self);
+      }
+    }
+  });
+defAccessor(proto, "clearColorBuffer",
+  (this Layer self) => self._clearColorBuffer,
+  (this Layer self, bool value) => {
+    self._clearColorBuffer = value;
+    self._dirtyComposition = true;
+  });
+defAccessor(proto, "clearDepthBuffer",
+  (this Layer self) => self._clearDepthBuffer,
+  (this Layer self, bool value) => {
+    self._clearDepthBuffer = value;
+    self._dirtyComposition = true;
+  });
+defAccessor(proto, "clearStencilBuffer",
+  (this Layer self) => self._clearStencilBuffer,
+  (this Layer self, bool value) => {
+    self._clearStencilBuffer = value;
+    self._dirtyComposition = true;
+  });
+defAccessor(proto, "hasClusteredLights", (this Layer self) => self._clusteredLightsSet.size > 0);
+defAccessor(proto, "clusteredLightsSet", (this Layer self) => self._clusteredLightsSet);

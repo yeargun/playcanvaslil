@@ -1,0 +1,120 @@
+// Port of src/scene/renderer/world-clusters-allocator.js (playcanvas v2.24.3).
+//
+// Hands out the WorldClusters of a frame: one per distinct set of clustered lights among the requested render
+// steps, reusing last frame's clusters. Steps and layers are the renderer's objects (or the tests' plain ones),
+// read as JavaScript values. `_clusters` maps a layer's light id hash to the index of its cluster, in the order
+// the clusters were allocated this frame; `_clusterSteps[i]` is the step that allocated `_allocated[i]`.
+import { defAccessor } from "../../host.lil";
+import { Light } from "../light.lil";
+import { LightingParams } from "../lighting/lighting-params.lil";
+import { WorldClusters } from "../lighting/world-clusters.lil";
+
+Light[] noLights = [];
+
+export class WorldClustersAllocator {
+  WorldClusters? _empty = null;
+  WorldClusters[] _allocated = [];
+  Map<float, int> _clusters = new Map<float, int>();
+  JsValue[] _clusterSteps = [];
+  WorldClusters[] _recycled = [];
+  JsValue[] _requestedSteps = [];
+  JsValue device;
+
+  init(JsValue graphicsDevice) {
+    this.device = graphicsDevice;
+  }
+
+  void destroy() {
+    WorldClusters? empty = this._empty;
+    if (empty != null) {
+      empty.destroy();
+      this._empty = null;
+    }
+
+    // all other clusters, including any left in the recycle pool
+    WorldClusters[] allocated = this._allocated;
+    for (int i = 0; i < allocated.length; i++) allocated[i].destroy();
+    allocated.length = 0;
+    WorldClusters[] recycled = this._recycled;
+    for (int i = 0; i < recycled.length; i++) recycled[i].destroy();
+    recycled.length = 0;
+    this._clusters.clear();
+    this._clusterSteps.length = 0;
+    this._requestedSteps.length = 0;
+  }
+
+  // the clusters without lights, updated once
+  WorldClusters createEmpty() {
+    WorldClusters? existing = this._empty;
+    if (existing != null) return existing;
+
+    WorldClusters empty = new WorldClusters(this.device);
+    empty.name = "ClusterEmpty";
+    empty.update(noLights as JsValue, null);
+    this._empty = empty;
+    return empty;
+  }
+
+  void reset() {
+    this._requestedSteps.length = 0;
+  }
+
+  void request(JsValue step) {
+    this._requestedSteps.push(step);
+  }
+
+  void upload(LightingParams? lighting) {
+    // the clusters of last frame become available for reuse
+    WorldClusters[] allocated = this._allocated;
+    WorldClusters[] recycled = this._recycled;
+    for (int i = 0; i < allocated.length; i++) recycled.push(allocated[i]);
+    allocated.length = 0;
+    this._clusters.clear();
+    JsValue[] clusterSteps = this._clusterSteps;
+    clusterSteps.length = 0;
+
+    // a cluster for each requested step, shared by the layers with the same clustered lights
+    JsValue[] steps = this._requestedSteps;
+    for (int i = 0; i < steps.length; i++) {
+      JsValue step = steps[i];
+      step.lightClusters = null;
+
+      JsValue layer = step.layer;
+      if (!layer.hasClusteredLights.truthy() || layer.meshInstances.length == 0.0) continue;
+
+      // the cluster of the first step with these lights (a step requested twice has just dropped its own)
+      float hash = layer.getLightIdHash() as float;
+      int? existing = this._clusters.get(hash);
+      WorldClusters? clusters = null;
+      if (existing != null && clusterSteps[existing] !== step) clusters = allocated[existing];
+
+      if (clusters == null) {
+        // reuse a cluster of a previous frame, or create one
+        WorldClusters created = if (recycled.length > 0) { recycled.pop() } else { new WorldClusters(this.device) };
+        created.name = "Cluster-" + allocated.length;
+        clusters = created;
+
+        // a repeated hash keeps its place in the map and points at the new cluster
+        allocated.push(created);
+        clusterSteps.push(step);
+        this._clusters.set(hash, allocated.length - 1);
+      }
+
+      step.lightClusters = clusters as JsValue;
+    }
+
+    // the clusters not reused this frame
+    for (int i = 0; i < recycled.length; i++) recycled[i].destroy();
+    recycled.length = 0;
+
+    // update the distinct clusters
+    for (float hash, int index of this._clusters) {
+      allocated[index].update(clusterSteps[index].layer.clusteredLightsSet, lighting);
+    }
+  }
+}
+export constructor WorldClustersAllocator;
+
+JsValue proto = (WorldClustersAllocator as JsValue).prototype;
+defAccessor(proto, "count", (this WorldClustersAllocator self) => self._allocated.length);
+defAccessor(proto, "empty", (this WorldClustersAllocator self) => self.createEmpty());

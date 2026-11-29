@@ -1,0 +1,55 @@
+// Port of src/scene/graphics/light-cube.js (playcanvas v2.24.3).
+// The ambient color plus the directional lights, projected onto the six axis directions (the light cube the
+// unlit-by-local-lights shaders sample).
+import { LightType } from "../../constants/scene.lil";
+import { Color } from "../../core/math/color.lil";
+import { Light } from "../light.lil";
+
+// the cube face directions -x, +x, -y, +y, -z, +z, three floats each
+const float[] faceDirections = [
+  -1.0, 0.0, 0.0,
+  1.0, 0.0, 0.0,
+  0.0, -1.0, 0.0,
+  0.0, 1.0, 0.0,
+  0.0, 0.0, -1.0,
+  0.0, 0.0, 1.0
+];
+
+export class LightCube {
+  Float32Array colors = new Float32Array(6 * 3);
+
+  init() {}
+
+  void update(Color ambientLight, Light[] lights) {
+    Float32Array colors = this.colors;
+
+    // ambient contribution
+    float r = ambientLight.r;
+    float g = ambientLight.g;
+    float b = ambientLight.b;
+    for (int j = 0; j < 6; j++) {
+      colors[j * 3] = r;
+      colors[j * 3 + 1] = g;
+      colors[j * 3 + 2] = b;
+    }
+
+    // directional contribution
+    for (int j = 0; j < lights.length; j++) {
+      Light light = lights[j];
+      if (light._type != LightType.Directional) continue;
+      float dx = light._direction.x;
+      float dy = light._direction.y;
+      float dz = light._direction.z;
+      Color lightColor = light._color;
+      for (int c = 0; c < 6; c++) {
+        // the full dot product, as upstream's `Vec3.dot` (the zero terms matter for -0 and NaN)
+        float dot = faceDirections[c * 3] * dx + faceDirections[c * 3 + 1] * dy + faceDirections[c * 3 + 2] * dz;
+        float weight = dot.max(0.0) * light._intensity;
+        colors[c * 3] += lightColor.r * weight;
+        colors[c * 3 + 1] += lightColor.g * weight;
+        colors[c * 3 + 2] += lightColor.b * weight;
+      }
+    }
+  }
+}
+export constructor LightCube;

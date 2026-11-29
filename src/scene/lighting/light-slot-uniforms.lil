@@ -1,0 +1,471 @@
+// Port of src/scene/lighting/light-slot-uniforms.js (playcanvas v2.24.3).
+//
+// The uniforms of light slot N (`light<N>_*`) of the non-clustered forward shaders: the scope ids, the uniform
+// buffer formats a light declares, and the per-frame values. The scope ids are the device's (JavaScript values).
+// `dispatch` calls `_dispatchDirectional` through the prototype, which the tests stub.
+import {
+  UNIFORMTYPE_FLOAT, UNIFORMTYPE_INT, UNIFORMTYPE_MAT4, UNIFORMTYPE_VEC2, UNIFORMTYPE_VEC3, UNIFORMTYPE_VEC4
+} from "../../constants/graphics.lil";
+import { LightShape, LightType, MASK_BAKE, Projection } from "../../constants/scene.lil";
+import { debugErrorOnce } from "../../core/debug.lil";
+import { Mat4 } from "../../core/math/mat4.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { Camera } from "../camera.lil";
+import { GraphNode } from "../graph-node.lil";
+import { Light, LightRenderData } from "../light.lil";
+import { LightCamera } from "../renderer/light-camera.lil";
+import { UniformFormat } from "../upstream.lil";
+
+const float DEG_TO_RAD = 3.141592653589793 / 180.0;
+
+// the local axes an area light's half extents are measured along
+Vec3 ltcWidthAxis = new Vec3(-0.5, 0.0, 0.0);
+Vec3 ltcHeightAxis = new Vec3(0.0, 0.0, 0.5);
+Vec3 ltcVec = new Vec3();
+
+// the cascade distances of a directional shadow with shadow bounds, which covers the bounds at any distance
+Float32Array boundsCascadeDistances = new Float32Array(4);
+boundsCascadeDistances.fill(1e30);
+
+// a light's `castShadows` getter
+bool lightCastShadows(Light light) {
+  return light._castShadows && light._mask != MASK_BAKE && light._mask != 0;
+}
+
+// a light's `shadowCascadeCount` getter
+int cascadeCount(Light light) {
+  if (light._shadowBounds != null) return 1;
+  Vec4[]? cascades = light.cascades;
+  return if (cascades != null) { cascades.length } else { 0 };
+}
+
+GraphNode nodeOf(GraphNode? node) {
+  return node as JsValue as GraphNode;
+}
+
+// a camera's `farClip` getter
+float cameraFarClip(Camera camera) {
+  return if (camera._xrViews != null) { camera._xrFarClip } else { camera._farClip };
+}
+
+// the width of the render target of a light's shadow camera
+float shadowTargetWidth(LightRenderData renderData) {
+  return renderData.shadowCamera._renderTarget.width as float;
+}
+
+export class LightSlotUniforms {
+  int slot;
+  // cascade matrices are an array uniform, which the scope names by its first element
+  string _paletteName;
+
+  JsValue color;
+  JsValue direction;
+  JsValue position;
+  JsValue radius;
+  JsValue innerConeAngle;
+  JsValue outerConeAngle;
+  JsValue halfWidth;
+  JsValue halfHeight;
+  JsValue shadowMap;
+  JsValue shadowMatrix;
+  JsValue shadowParams;
+  JsValue shadowIntensity;
+  JsValue shadowSearchArea;
+  JsValue cameraParams;
+  JsValue softShadowParams;
+  JsValue shadowMatrixPalette;
+  JsValue shadowCascadeDistances;
+  JsValue shadowCascadeCount;
+  JsValue shadowCascadeBlend;
+  JsValue shadowCascadeParams;
+  JsValue cookie;
+  JsValue cookieIntensity;
+  JsValue cookieMatrix;
+  JsValue cookieOffset;
+
+  // the vector values, as the arrays the scope takes
+  Float32Array _direction = new Float32Array(3);
+  Float32Array _position = new Float32Array(3);
+  Float32Array _halfWidth = new Float32Array(3);
+  Float32Array _halfHeight = new Float32Array(3);
+
+  init(JsValue device, int slot) {
+    JsValue scope = device.scope;
+    string prefix = "light" + slot + "_";
+    this.slot = slot;
+    string paletteName = prefix + "shadowMatrixPalette";
+    this._paletteName = paletteName;
+
+    this.color = scope.resolve(prefix + "color");
+    this.direction = scope.resolve(prefix + "direction");
+    this.position = scope.resolve(prefix + "position");
+    this.radius = scope.resolve(prefix + "radius");
+    this.innerConeAngle = scope.resolve(prefix + "innerConeAngle");
+    this.outerConeAngle = scope.resolve(prefix + "outerConeAngle");
+    this.halfWidth = scope.resolve(prefix + "halfWidth");
+    this.halfHeight = scope.resolve(prefix + "halfHeight");
+    this.shadowMap = scope.resolve(prefix + "shadowMap");
+    this.shadowMatrix = scope.resolve(prefix + "shadowMatrix");
+    this.shadowParams = scope.resolve(prefix + "shadowParams");
+    this.shadowIntensity = scope.resolve(prefix + "shadowIntensity");
+    this.shadowSearchArea = scope.resolve(prefix + "shadowSearchArea");
+    this.cameraParams = scope.resolve(prefix + "cameraParams");
+    this.softShadowParams = scope.resolve(prefix + "softShadowParams");
+    this.shadowMatrixPalette = scope.resolve(paletteName + "[0]");
+    this.shadowCascadeDistances = scope.resolve(prefix + "shadowCascadeDistances");
+    this.shadowCascadeCount = scope.resolve(prefix + "shadowCascadeCount");
+    this.shadowCascadeBlend = scope.resolve(prefix + "shadowCascadeBlend");
+    this.shadowCascadeParams = scope.resolve(prefix + "shadowCascadeParams");
+    this.cookie = scope.resolve(prefix + "cookie");
+    this.cookieIntensity = scope.resolve(prefix + "cookieIntensity");
+    this.cookieMatrix = scope.resolve(prefix + "cookieMatrix");
+    this.cookieOffset = scope.resolve(prefix + "cookieOffset");
+  }
+
+  // Appends the uniform buffer entries the light's slot declares.
+  void appendFormats(JsValue uniforms, Light light) {
+    LightType type = light._type;
+    addFormat(uniforms, this.color, UNIFORMTYPE_VEC3);
+
+    if (type == LightType.Directional) {
+      addFormat(uniforms, this.direction, UNIFORMTYPE_VEC3);
+    } else {
+      addFormat(uniforms, this.position, UNIFORMTYPE_VEC3);
+      addFormat(uniforms, this.radius, UNIFORMTYPE_FLOAT);
+      if (type == LightType.Spot) {
+        addFormat(uniforms, this.direction, UNIFORMTYPE_VEC3);
+        addFormat(uniforms, this.innerConeAngle, UNIFORMTYPE_FLOAT);
+        addFormat(uniforms, this.outerConeAngle, UNIFORMTYPE_FLOAT);
+      }
+    }
+
+    // area lights
+    if (light._shape != LightShape.Punctual) {
+      if (type == LightType.Directional) {
+        addFormat(uniforms, this.position, UNIFORMTYPE_VEC3);
+      }
+      addFormat(uniforms, this.halfWidth, UNIFORMTYPE_VEC3);
+      addFormat(uniforms, this.halfHeight, UNIFORMTYPE_VEC3);
+    }
+
+    // shadows; omni shadows do not use the shadow matrix
+    bool castShadows = lightCastShadows(light);
+    if (castShadows) {
+      if (type != LightType.Omni) {
+        addFormat(uniforms, this.shadowMatrix, UNIFORMTYPE_MAT4);
+      }
+      addFormat(uniforms, this.shadowIntensity, UNIFORMTYPE_FLOAT);
+      addFormat(uniforms, this.shadowParams, UNIFORMTYPE_VEC4);
+
+      if (light._isPcss) {
+        addFormat(uniforms, this.shadowSearchArea, UNIFORMTYPE_FLOAT);
+        addFormat(uniforms, this.cameraParams, UNIFORMTYPE_VEC4);
+        if (type == LightType.Directional) {
+          addFormat(uniforms, this.softShadowParams, UNIFORMTYPE_VEC4);
+          addFormat(uniforms, this.shadowCascadeParams, UNIFORMTYPE_MAT4);
+        }
+      }
+
+      // cascades, declared for every directional caster whatever its cascade count
+      if (type == LightType.Directional) {
+        uniforms.push(new UniformFormat(this._paletteName, UNIFORMTYPE_MAT4, 4));
+        addFormat(uniforms, this.shadowCascadeDistances, UNIFORMTYPE_VEC4);
+        addFormat(uniforms, this.shadowCascadeCount, UNIFORMTYPE_INT);
+        addFormat(uniforms, this.shadowCascadeBlend, UNIFORMTYPE_FLOAT);
+      }
+    }
+
+    // cookies: an omni light's cube cookie reads the shadow matrix for its orientation, and a spot light without
+    // shadows still needs the matrix to project its cookie
+    if (light._cookie.truthy()) {
+      if (type == LightType.Omni) {
+        addFormat(uniforms, this.cookieIntensity, UNIFORMTYPE_FLOAT);
+        addFormat(uniforms, this.shadowMatrix, UNIFORMTYPE_MAT4);
+      } else if (type == LightType.Spot) {
+        addFormat(uniforms, this.cookieIntensity, UNIFORMTYPE_FLOAT);
+        if (!castShadows) {
+          addFormat(uniforms, this.shadowMatrix, UNIFORMTYPE_MAT4);
+        }
+        if (light._cookieTransform != null) {
+          addFormat(uniforms, this.cookieMatrix, UNIFORMTYPE_VEC4);
+          addFormat(uniforms, this.cookieOffset, UNIFORMTYPE_VEC2);
+        }
+      }
+    }
+  }
+
+  void dispatch(Light light, Camera camera) {
+    LightType type = light._type;
+    if (type == LightType.Directional) {
+      (this as JsValue)._dispatchDirectional(light as JsValue, camera as JsValue);
+    } else if (type == LightType.Omni) {
+      this._dispatchOmni(light);
+    } else if (type == LightType.Spot) {
+      this._dispatchSpot(light);
+    }
+  }
+
+  void _dispatchDirectional(Light directional, Camera camera) {
+    Mat4 wtm = nodeOf(directional._node).getWorldTransform();
+
+    this.color.setValue(directional._colorLinear);
+
+    // directional lights shine down the negative Y axis
+    Vec3 dir = directional._direction;
+    wtm.getY(dir).mulScalar(-1.0);
+    dir.normalize(null);
+    this._setDirection(dir);
+
+    if (directional._shape != LightShape.Punctual) {
+      // directional area light specular is approximated by putting the area light at the far clip
+      this._setLtcDirectional(wtm, dir, nodeOf(camera._node).getPosition(), cameraFarClip(camera));
+    }
+
+    if (!lightCastShadows(directional)) return;
+
+    // orthographic projection does not support cascades
+    int cascades = cascadeCount(directional);
+    if (camera._projection == Projection.Orthographic && cascades != 1) {
+      debugErrorOnce("Camera [" + nodeOf(camera._node).name +
+        "] with orthographic projection cannot use cascaded shadows, expect incorrect rendering.");
+    }
+
+    // a shadow with shadow bounds renders once for all cameras, without a camera
+    bool hasBounds = directional._shadowBounds != null;
+    Camera? renderDataCamera = if (hasBounds) { null } else { camera };
+    LightRenderData renderData = directional.getRenderData(renderDataCamera, 0);
+    JsValue biases = directional._getUniformBiasValues(renderData);
+
+    this.shadowMap.setValue((renderData as JsValue).shadowBuffer);
+    this.shadowMatrix.setValue(renderData.shadowMatrix.data);
+
+    this.shadowMatrixPalette.setValue(directional._shadowMatrixPalette);
+    this.shadowCascadeDistances.setValue(
+      if (hasBounds) { boundsCascadeDistances as JsValue } else { directional._shadowCascadeDistances as JsValue });
+    this.shadowCascadeCount.setValue(cascades);
+    this.shadowCascadeBlend.setValue(1.0 - directional._cascadeBlend);
+    this.shadowIntensity.setValue(directional._shadowIntensity);
+
+    // PCSS-only uniforms (PCF and VSM shaders neither declare nor read them)
+    if (directional._isPcss) {
+      this.softShadowParams.setValue(directional._softShadowParams);
+
+      if (renderData.shadowCamera._renderTarget.truthy()) {
+        this.shadowSearchArea.setValue(
+          directional._penumbraSize / shadowTargetWidth(renderData) * renderData.projectionCompensation);
+      }
+
+      // the ortho radius (world half-extent of the shadow camera), for world-space PCSS
+      float[] cameraParams = directional._shadowCameraParams;
+      cameraParams.length = 4;
+      cameraParams[0] = renderData.projectionCompensation;
+      cameraParams[1] = renderData.shadowCamera._farClip;
+      cameraParams[2] = renderData.shadowCamera._nearClip;
+      cameraParams[3] = 1.0;
+      this.cameraParams.setValue(cameraParams);
+
+      // cached cascades use the radius and depth range that rendered their shadow map, even while another
+      // cascade is fitted to moving casters; each matrix column is one cascade's camera parameters
+      Float32Array cascadeParams = directional._shadowCascadeParams ?? new Float32Array(16);
+      directional._shadowCascadeParams = cascadeParams;
+      for (int c = 0; c < 4; c++) {
+        LightRenderData cascadeData = renderData;
+        if (c < cascadeCount(directional)) {
+          LightRenderData own = directional.getRenderData(renderDataCamera, c);
+          if (own.projectionCompensation > 0.0) cascadeData = own;
+        }
+        Camera shadowCamera = cascadeData.shadowCamera;
+        int offset = c * 4;
+        cascadeParams[offset] = cascadeData.projectionCompensation;
+        cascadeParams[offset + 1] = shadowCamera._farClip;
+        cascadeParams[offset + 2] = shadowCamera._nearClip;
+        cascadeParams[offset + 3] = 1.0;
+      }
+      this.shadowCascadeParams.setValue(cascadeParams);
+    }
+
+    float[] params = directional._shadowRenderParams;
+    params.length = 4;
+    // square shadow maps (non-square ones, for 2 cascades, would need another resolution)
+    params[0] = float(directional._shadowResolution);
+    params[1] = biases.normalBias as float;
+    params[2] = biases.bias as float;
+    params[3] = 0.0;
+    this.shadowParams.setValue(params);
+  }
+
+  void _dispatchOmni(Light omni) {
+    Mat4 wtm = nodeOf(omni._node).getWorldTransform();
+
+    this.radius.setValue(omni.attenuationEnd);
+    this.color.setValue(omni._colorLinear);
+    wtm.getTranslation(omni._position);
+    this._setPosition(omni._position);
+
+    if (omni._shape != LightShape.Punctual) {
+      this._setLtcExtents(wtm, 1.0);
+    }
+
+    if (lightCastShadows(omni)) {
+      LightRenderData renderData = omni.getRenderData(null, 0);
+      this.shadowMap.setValue((renderData as JsValue).shadowBuffer);
+
+      JsValue biases = omni._getUniformBiasValues(renderData);
+      float[] params = omni._shadowRenderParams;
+      params.length = 4;
+      params[0] = float(omni._shadowResolution);
+      params[1] = biases.normalBias as float;
+      params[2] = biases.bias as float;
+      params[3] = 1.0 / omni.attenuationEnd;
+      this.shadowParams.setValue(params);
+      this.shadowIntensity.setValue(omni._shadowIntensity);
+
+      float pixelsPerMeter = omni._penumbraSize / shadowTargetWidth(renderData);
+      this.shadowSearchArea.setValue(pixelsPerMeter);
+
+      float[] cameraParams = omni._shadowCameraParams;
+      cameraParams.length = 4;
+      cameraParams[0] = 0.0; // unused
+      cameraParams[1] = renderData.shadowCamera._farClip;
+      cameraParams[2] = renderData.shadowCamera._nearClip;
+      cameraParams[3] = 0.0;
+      this.cameraParams.setValue(cameraParams);
+    }
+
+    if (omni._cookie.truthy()) {
+      this.cookie.setValue(omni._cookie);
+      this.shadowMatrix.setValue(wtm.data);
+      this.cookieIntensity.setValue(omni.cookieIntensity);
+    }
+  }
+
+  void _dispatchSpot(Light spot) {
+    Mat4 wtm = nodeOf(spot._node).getWorldTransform();
+
+    this.innerConeAngle.setValue(spot._innerConeAngleCos);
+    this.outerConeAngle.setValue(spot._outerConeAngleCos);
+    this.radius.setValue(spot.attenuationEnd);
+    this.color.setValue(spot._colorLinear);
+    wtm.getTranslation(spot._position);
+    this._setPosition(spot._position);
+
+    if (spot._shape != LightShape.Punctual) {
+      this._setLtcExtents(wtm, 1.0);
+    }
+
+    // spots shine down the negative Y axis
+    Vec3 dir = spot._direction;
+    wtm.getY(dir).mulScalar(-1.0);
+    dir.normalize(null);
+    this._setDirection(dir);
+
+    bool castShadows = lightCastShadows(spot);
+    if (castShadows) {
+      LightRenderData renderData = spot.getRenderData(null, 0);
+      this.shadowMap.setValue((renderData as JsValue).shadowBuffer);
+      this.shadowMatrix.setValue(renderData.shadowMatrix.data);
+
+      JsValue biases = spot._getUniformBiasValues(renderData);
+      float[] params = spot._shadowRenderParams;
+      params.length = 4;
+      params[0] = float(spot._shadowResolution);
+      params[1] = biases.normalBias as float;
+      params[2] = biases.bias as float;
+      params[3] = 1.0 / spot.attenuationEnd;
+      this.shadowParams.setValue(params);
+      this.shadowIntensity.setValue(spot._shadowIntensity);
+
+      float pixelsPerMeter = spot._penumbraSize / shadowTargetWidth(renderData);
+      float fov = renderData.shadowCamera._fov * DEG_TO_RAD;
+      float fovRatio = 1.0 / (fov / 2.0).tan();
+      this.shadowSearchArea.setValue(pixelsPerMeter * fovRatio);
+
+      float[] cameraParams = spot._shadowCameraParams;
+      cameraParams.length = 4;
+      cameraParams[0] = 0.0; // unused
+      cameraParams[1] = renderData.shadowCamera._farClip;
+      cameraParams[2] = renderData.shadowCamera._nearClip;
+      cameraParams[3] = 0.0;
+      this.cameraParams.setValue(cameraParams);
+    }
+
+    if (spot._cookie.truthy()) {
+      // without a shadow, the cookie needs the light's projection matrix
+      if (!castShadows) {
+        Mat4 cookieMatrix = (LightCamera as JsValue).evalSpotCookieMatrix(spot as JsValue) as Mat4;
+        this.shadowMatrix.setValue(cookieMatrix.data);
+      }
+
+      this.cookie.setValue(spot._cookie);
+      this.cookieIntensity.setValue(spot.cookieIntensity);
+      Vec4? transform = spot._cookieTransform;
+      if (transform != null) {
+        Float32Array transformUniform = spot._cookieTransformUniform;
+        transformUniform[0] = transform.x;
+        transformUniform[1] = transform.y;
+        transformUniform[2] = transform.z;
+        transformUniform[3] = transform.w;
+        this.cookieMatrix.setValue(transformUniform);
+
+        // the light keeps an offset whenever it has a transform
+        Vec2? offset = spot._cookieOffset;
+        if (offset != null) {
+          Float32Array offsetUniform = spot._cookieOffsetUniform;
+          offsetUniform[0] = offset.x;
+          offsetUniform[1] = offset.y;
+          this.cookieOffset.setValue(offsetUniform);
+        }
+      }
+    }
+  }
+
+  void _setDirection(Vec3 direction) {
+    Float32Array value = this._direction;
+    value[0] = direction.x;
+    value[1] = direction.y;
+    value[2] = direction.z;
+    this.direction.setValue(value);
+  }
+
+  void _setPosition(Vec3 position) {
+    Float32Array value = this._position;
+    value[0] = position.x;
+    value[1] = position.y;
+    value[2] = position.z;
+    this.position.setValue(value);
+  }
+
+  void _setLtcDirectional(Mat4 wtm, Vec3 dir, Vec3 campos, float far) {
+    Float32Array position = this._position;
+    position[0] = campos.x - dir.x * far;
+    position[1] = campos.y - dir.y * far;
+    position[2] = campos.z - dir.z * far;
+    this.position.setValue(position);
+
+    this._setLtcExtents(wtm, far);
+  }
+
+  void _setLtcExtents(Mat4 wtm, float scale) {
+    Vec3 hWidth = wtm.transformVector(ltcWidthAxis, ltcVec);
+    Float32Array halfWidth = this._halfWidth;
+    halfWidth[0] = hWidth.x * scale;
+    halfWidth[1] = hWidth.y * scale;
+    halfWidth[2] = hWidth.z * scale;
+    this.halfWidth.setValue(halfWidth);
+
+    Vec3 hHeight = wtm.transformVector(ltcHeightAxis, ltcVec);
+    Float32Array halfHeight = this._halfHeight;
+    halfHeight[0] = hHeight.x * scale;
+    halfHeight[1] = hHeight.y * scale;
+    halfHeight[2] = hHeight.z * scale;
+    this.halfHeight.setValue(halfHeight);
+  }
+}
+export constructor LightSlotUniforms;
+
+// a uniform buffer entry of the scope id's uniform
+void addFormat(JsValue uniforms, JsValue scopeId, int uniformType) {
+  uniforms.push(new UniformFormat(scopeId.name, uniformType));
+}

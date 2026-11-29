@@ -431,7 +431,8 @@ Found in round 7 (size row; `node scripts/lanes/scene/attribute.mjs` maps output
 5. (round 5, for lane `shaderlib`) Export `CameraFlags` from `src/shaderlib/camera-shader-params.lil` so
    `Camera._updateClipPlanes` calls `setFlag(CameraFlags.ClipPlanes, ...)` natively instead of the JS accessor.
 6. (round 5) Make the native `debugAssert` go through the public `Debug.assert` (or put `core/debug.js` in the
-   package) so upstream tests that stub `Debug.assert` see lane asserts; scene imports upstream `Debug` until then.
+   package) so upstream tests that stub `Debug.assert` see lane asserts. **Done (round 8)**: `UpstreamDebug` is
+   the native `Debug`, and the lane test entry now starts from `src/playcanvaslil-internal.lil`, which exports it.
 7. (round 6) `scripts/test-upstream.mjs` could refuse (or warn on) an extern whose upstream closure contains a
    redirected file: it silently creates a second `GraphNode`/`Camera`/... world (see round 6 above).
 8. (round 6) The effort-16 package build exhausts `[policy.resources] logical_work = 2000000000` at the baseline
@@ -442,7 +443,7 @@ Found in round 7 (size row; `node scripts/lanes/scene/attribute.mjs` maps output
    `./shaderlib/upstream.lil` first, and the scene group needs `import "./scene/upstream.lil";` before it ("a foreign
    module must evaluate after a source initializer"). The package entry will need the same line once it exports
    Camera/Light/Mesh (`scripts/lane-entry.mjs` now generates those 34 names). `scripts/lanes/scene/size-row.mjs`
-   builds the row lane-side with that import.
+   builds the row lane-side with that import. **Done on main (round 4)**: the entry imports `src/externs.lil` first.
 10. (round 7) **The original side of a lane row bundles what our side leaves external.** Our scene build imports
    20 upstream modules (graphics Texture, VertexBuffer, RenderTarget, ...) as externals; `build-original.mjs
    --subset-names` bundles them into the original, so the 34-name row reads 0.614 / 0.661 / 0.641 when it really is
