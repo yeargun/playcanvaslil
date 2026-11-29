@@ -1,0 +1,106 @@
+// Port of src/framework/xr/xr-plane.js (playcanvas v2.24.3).
+// A detected real-world plane. Orientation, polygon and label stay live reads of the XRPlane (upstream reads them
+// through on every access, and they change under it); position and rotation are copied from the frame's pose.
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { defAccessor } from "../../host.lil";
+
+// The WebXR edge: the parts of XRPlane, XRFrame and XRPose an XrPlane reads.
+export extern class XrPlaneSource {
+  JsValue planeSpace;
+  JsValue polygon;
+  JsValue orientation;
+  JsValue semanticLabel;
+  float lastChangedTime;
+}
+
+extern class XrPlanePoint {
+  float x;
+  float y;
+  float z;
+  float w;
+}
+
+extern class XrPlaneTransform {
+  XrPlanePoint position;
+  XrPlanePoint orientation;
+}
+
+extern class XrPlanePose {
+  XrPlaneTransform transform;
+}
+
+// `detectedPlanes` is read by XrPlaneDetection, which passes the same frame on.
+export extern class XrPlaneFrame {
+  JsValue detectedPlanes;
+  XrPlanePose? getPose(JsValue space, JsValue baseSpace);
+}
+
+// The upstream XrManager, and the plane detection that owns a plane: a plane reads the session's reference space
+// through `planeDetection._manager`, as upstream (tests construct planes with a bare `{ _manager }` record).
+extern class XrPlaneManager {
+  JsValue _referenceSpace;
+}
+
+export extern class XrPlaneOwner {
+  XrPlaneManager _manager;
+}
+
+int ids = 0;
+
+export class XrPlane extends EventHandler {
+  int _id;
+  XrPlaneOwner _planeDetection;
+  XrPlaneSource _xrPlane;
+  float _lastChangedTime;
+  bool _destroyed = false;
+  Vec3 _position = new Vec3();
+  Quat _rotation = new Quat();
+
+  init(XrPlaneOwner planeDetection, XrPlaneSource xrPlane) {
+    super();
+    ids++;
+    this._id = ids;
+    this._planeDetection = planeDetection;
+    this._xrPlane = xrPlane;
+    this._lastChangedTime = xrPlane.lastChangedTime;
+  }
+
+  void destroy() {
+    if (this._destroyed) return;
+    // the XRPlane is kept, so the attributes of the plane stay readable once it is removed
+    this._destroyed = true;
+    emit(this, "remove");
+  }
+
+  void update(XrPlaneFrame frame) {
+    XrPlanePose? pose = frame.getPose(this._xrPlane.planeSpace, this._planeDetection._manager._referenceSpace);
+    if (pose != null) {
+      XrPlanePoint p = pose.transform.position;
+      XrPlanePoint q = pose.transform.orientation;
+      this._position.set(p.x, p.y, p.z);
+      this._rotation.set(q.x, q.y, q.z, q.w);
+    }
+
+    float changed = this._xrPlane.lastChangedTime;
+    if (this._lastChangedTime != changed) {
+      this._lastChangedTime = changed;
+      emit(this, "change");
+    }
+  }
+
+  Vec3 getPosition() { return this._position; }
+
+  Quat getRotation() { return this._rotation; }
+}
+export constructor XrPlane;
+
+(XrPlane as JsValue).EVENT_REMOVE = "remove";
+(XrPlane as JsValue).EVENT_CHANGE = "change";
+
+JsValue planeProto = (XrPlane as JsValue).prototype;
+defAccessor(planeProto, "id", (this XrPlane self) => self._id);
+defAccessor(planeProto, "orientation", (this XrPlane self) => self._xrPlane.orientation);
+defAccessor(planeProto, "points", (this XrPlane self) => self._xrPlane.polygon);
+defAccessor(planeProto, "label", (this XrPlane self) => self._xrPlane.semanticLabel || "");

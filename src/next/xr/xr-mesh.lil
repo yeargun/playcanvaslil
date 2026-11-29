@@ -1,0 +1,101 @@
+// Port of src/framework/xr/xr-mesh.js (playcanvas v2.24.3).
+// A detected real-world mesh. Label, vertices and indices stay live reads of the XRMesh, as upstream; position and
+// rotation are copied from the frame's pose.
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { defAccessor } from "../../host.lil";
+
+// The WebXR edge: the parts of XRMesh, XRFrame and XRPose an XrMesh reads.
+export extern class XrMeshSource {
+  JsValue meshSpace;
+  JsValue vertices;
+  JsValue indices;
+  JsValue semanticLabel;
+  float lastChangedTime;
+}
+
+extern class XrMeshPoint {
+  float x;
+  float y;
+  float z;
+  float w;
+}
+
+extern class XrMeshTransform {
+  XrMeshPoint position;
+  XrMeshPoint orientation;
+}
+
+extern class XrMeshPose {
+  XrMeshTransform transform;
+}
+
+// `detectedMeshes` is read by XrMeshDetection, which passes the same frame on.
+export extern class XrMeshFrame {
+  JsValue detectedMeshes;
+  XrMeshPose? getPose(JsValue space, JsValue baseSpace);
+}
+
+// The upstream XrManager, and the mesh detection that owns a mesh: a mesh reads the session's reference space
+// through `meshDetection._manager`, as upstream (tests construct meshes with a bare `{ _manager }` record).
+extern class XrMeshManager {
+  JsValue _referenceSpace;
+}
+
+export extern class XrMeshOwner {
+  XrMeshManager _manager;
+}
+
+export class XrMesh extends EventHandler {
+  XrMeshOwner _meshDetection;
+  XrMeshSource _xrMesh;
+  float _lastChanged;
+  bool _destroyed = false;
+  Vec3 _position = new Vec3();
+  Quat _rotation = new Quat();
+
+  init(XrMeshOwner meshDetection, XrMeshSource xrMesh) {
+    super();
+    this._meshDetection = meshDetection;
+    this._xrMesh = xrMesh;
+    this._lastChanged = xrMesh.lastChangedTime;
+  }
+
+  void destroy() {
+    if (this._destroyed) return;
+    // the XRMesh is kept, so the attributes of the mesh stay readable once it is removed
+    this._destroyed = true;
+    emit(this, "remove");
+  }
+
+  void update(XrMeshFrame frame) {
+    XrMeshPose? pose = frame.getPose(this._xrMesh.meshSpace, this._meshDetection._manager._referenceSpace);
+    if (pose != null) {
+      XrMeshPoint p = pose.transform.position;
+      XrMeshPoint q = pose.transform.orientation;
+      this._position.set(p.x, p.y, p.z);
+      this._rotation.set(q.x, q.y, q.z, q.w);
+    }
+
+    float changed = this._xrMesh.lastChangedTime;
+    if (this._lastChanged != changed) {
+      this._lastChanged = changed;
+      emit(this, "change");
+    }
+  }
+
+  Vec3 getPosition() { return this._position; }
+
+  Quat getRotation() { return this._rotation; }
+}
+export constructor XrMesh;
+
+(XrMesh as JsValue).EVENT_REMOVE = "remove";
+(XrMesh as JsValue).EVENT_CHANGE = "change";
+
+JsValue meshProto = (XrMesh as JsValue).prototype;
+defAccessor(meshProto, "xrMesh", (this XrMesh self) => self._xrMesh);
+defAccessor(meshProto, "label", (this XrMesh self) => self._xrMesh.semanticLabel || "");
+defAccessor(meshProto, "vertices", (this XrMesh self) => self._xrMesh.vertices);
+defAccessor(meshProto, "indices", (this XrMesh self) => self._xrMesh.indices);

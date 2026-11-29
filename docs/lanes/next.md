@@ -20,10 +20,41 @@ Public symbols from this scope (`src/index.js`):
 | --- | --- | --- | --- | --- |
 | WebGPU | 30 | 0 | 0 | design below |
 | gsplat (scene, unified, framework, component) | 53 | 3 | 0 | both sort workers and the budget balancer converted (bit-exact, below) |
-| XR | 21 | 0 | 0 | design below |
+| XR | 20 | 17 | 0 | every file but `xr-manager`, `xr-view(s)`, `webgpu-xr-bridge` (round 5, below) |
 
-Main has no lane scaffolding yet (no `src/next/index.lil`, no shared constant enums, no lane config), so nothing
-is wired into exports. The kernel below is a leaf with no cross-lane imports.
+Main has the lane scaffolding since round 5 (upstream v2.24.3; no diff in this lane's scope from v2.24.2). Public
+names go through `src/next/index.lil`; builds are `node scripts/build.mjs --lane next` and tests
+`node scripts/test-upstream.mjs --lane next`. `framework/xr/constants.js` is the integrator's
+(`src/constants/xr.lil`) and is no longer in this lane's ledger (103 files, 1,408,932 bytes).
+
+**Lane build path.** Build with `--out test-output/lane-next.mjs` and test with `--build test-output/lane-next.mjs`.
+The default `.tmp/lanes/next.mjs` sits two directories deep, so its `../upstream/...` externals resolve to
+`.tmp/upstream` (missing). A `.tmp/upstream` symlink does not help: Node realpaths the external, the redirect
+loader's external closure misses it, and the run dies on a TDZ cycle (`SEMANTIC_POSITION`) before any test
+(request 8).
+
+    LILSCRIPT_COMPILER=~/eddocu-work/playcanvaslil/lilc node scripts/build.mjs --lane next --out test-output/lane-next.mjs
+    node scripts/test-upstream.mjs --lane next --build test-output/lane-next.mjs
+
+### XR, converted in round 5 (`src/next/xr/`)
+
+17 native classes: `XrJoint`, `XrFinger`, `XrHand` (internal), `XrInputSource`, `XrInput` (group A);
+`XrHitTestSource`, `XrHitTest`, `XrAnchor`, `XrAnchors`, `XrDomOverlay`, `XrLightEstimation` (group B);
+`XrPlane`, `XrPlaneDetection`, `XrMesh` (internal), `XrMeshDetection`, `XrTrackedImage`, `XrImageTracking`
+(group C). The WebXR objects are `extern class` declarations with typed fields (poses, transforms, points), so
+the per-frame code reads floats, not `JsValue`; `JsValue` stays for spaces, the polygon/orientation/label
+pass-throughs, user callbacks and the session. Public getters are installed with `defAccessor` on the prototype,
+statics (`EVENT_*`) as upstream.
+
+- Upstream: full suite with the lane redirected **4774/4818, same pass list as upstream** (71 files
+  redirected; `xr-hand.js` and `xr-mesh.js` stay upstream in the redirect, internal names not in the package).
+- Differential: group B (`test/lanes/next/xr-b.differential.mjs`): anchors 57, light estimation 22, DOM overlay
+  7, hit test 44 log entries identical. Group C (`xr-c.differential.mjs`): public surface 55, planes 53, meshes
+  32, images 24 entries equal. Group A has only a scratch hand differential (40 frames); a committed one is the
+  next step before `verified`.
+- Native audit (lane totals): jsvalue 341, stringCmp 3, stringMatch 0, unions 0, optionals 90. Worst files:
+  `xr-anchors` 52, `xr-input-source` 31, `xr-input` 31, `xr-hit-test` 25, `xr-image-tracking` 22 (+2 string
+  comparisons: the `"tracked"`/`"emulated"` WebXR tracking state, read once per image per frame).
 
 ### Splat sort kernel (`src/next/gsplat/splat-sorter.lil`)
 
@@ -473,6 +504,16 @@ Nothing is wired yet. Planned, so other lanes can design against it:
    mocha held the port, mocha wrote no report and the lane runner read the previous run's stale report. The
    lane runner now deletes each report first, waits for the port to be free, and fails without a report;
    `scripts/test-upstream.mjs` should do the same.
+6. **`XrHand` name clash.** `src/constants/xr.lil` exports an enum named `XrHand`; upstream's public
+   `XrHand` is the class (`framework/xr/xr-hand.js`). Rename the enum (e.g. `XrHandedness`) so the lane can
+   export the class.
+7. **Internal names for the redirect.** `GSplatBudgetBalancer`, `XrMesh` (and soon `XrHand`) are internal; the
+   lane exports them from its barrel, `lane-entry.mjs` drops them from the package, so the redirect serves the
+   upstream originals for them. That is fine for tests; just noting the converted modules are dead in the
+   package until a converted caller imports them natively.
+8. **Lane build output depth.** `node scripts/build.mjs --lane <l>` writes `.tmp/lanes/<l>.mjs`, whose
+   `../upstream/engine/...` externals do not resolve (they point at `.tmp/upstream`). Write lane builds one
+   directory below the root (e.g. `test-output/lanes-<l>.mjs`) or rewrite the external paths on copy.
 
 ## Compiler issues
 
