@@ -1,0 +1,28 @@
+// Port of src/framework/components/rigid-body/contact-point.js (playcanvas v2.24.3).
+import { Vec3 } from "../../core/math/vec3.lil";
+
+export class ContactPoint {
+  Vec3 localPoint;
+  Vec3 localPointOther;
+  Vec3 point;
+  Vec3 pointOther;
+  Vec3 normal;
+  float impulse;
+
+  init(
+    JsValue localPoint = undefined,
+    JsValue localPointOther = undefined,
+    JsValue point = undefined,
+    JsValue pointOther = undefined,
+    JsValue normal = undefined,
+    float impulse = 0.0
+  ) {
+    this.localPoint = if (localPoint !== undefined) { localPoint as Vec3 } else { new Vec3() };
+    this.localPointOther = if (localPointOther !== undefined) { localPointOther as Vec3 } else { new Vec3() };
+    this.point = if (point !== undefined) { point as Vec3 } else { new Vec3() };
+    this.pointOther = if (pointOther !== undefined) { pointOther as Vec3 } else { new Vec3() };
+    this.normal = if (normal !== undefined) { normal as Vec3 } else { new Vec3() };
+    this.impulse = impulse;
+  }
+}
+export constructor ContactPoint;

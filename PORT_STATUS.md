@@ -11,22 +11,22 @@ Statuses: `todo` (upstream JS), `converted` (LilScript, upstream tests redirecte
 
 | Phase | verified (files / bytes) | converted | todo | total |
 | --- | ---: | ---: | ---: | ---: |
-| 1 | 7 / 21,783 | 108 / 749,559 | 1069 / 7,285,401 | 1184 / 8,056,743 |
+| 1 | 7 / 21,783 | 125 / 918,829 | 1052 / 7,116,131 | 1184 / 8,056,743 |
 | 2 | 0 / 0 | 0 / 0 | 30 / 382,338 | 30 / 382,338 |
-| 3 | 0 / 0 | 4 / 40,170 | 173 / 1,218,443 | 177 / 1,258,613 |
-| total | 7 / 21,783 | 112 / 789,729 | 1272 / 8,886,182 | 1391 / 9,697,694 |
+| 3 | 0 / 0 | 5 / 49,922 | 172 / 1,208,691 | 177 / 1,258,613 |
+| total | 7 / 21,783 | 130 / 968,751 | 1254 / 8,707,160 | 1391 / 9,697,694 |
 
 Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<lane>.status.json` on `main`):
 
 | Lane | verified | converted | todo | total |
 | --- | ---: | ---: | ---: | ---: |
-| graphics | 0 / 0 | 0 / 0 | 96 / 945,956 | 96 / 945,956 |
+| graphics | 0 / 0 | 1 / 30,000 | 95 / 915,956 | 96 / 945,956 |
 | shaderlib | 7 / 21,783 | 1 / 10,402 | 556 / 1,311,385 | 564 / 1,343,570 |
-| scene | 0 / 0 | 13 / 65,643 | 90 / 1,163,850 | 103 / 1,229,493 |
-| components | 0 / 0 | 2 / 42,184 | 60 / 1,208,102 | 62 / 1,250,286 |
+| scene | 0 / 0 | 14 / 129,038 | 89 / 1,100,455 | 103 / 1,229,493 |
+| components | 0 / 0 | 17 / 118,059 | 45 / 1,132,227 | 62 / 1,250,286 |
 | framework | 0 / 0 | 11 / 42,705 | 152 / 1,185,788 | 163 / 1,228,493 |
 | extras | 0 / 0 | 3 / 44,423 | 217 / 1,671,100 | 220 / 1,715,523 |
-| next | 0 / 0 | 2 / 33,841 | 100 / 1,374,726 | 102 / 1,408,567 |
+| next | 0 / 0 | 3 / 43,593 | 99 / 1,364,974 | 102 / 1,408,567 |
 | integrator | 0 / 0 | 80 / 550,531 | 1 / 25,275 | 81 / 575,806 |
 
 | Upstream file | Phase | Source bytes | Status | Evidence | Lane |
@@ -63,7 +63,7 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/core/object-pool.js` | 1 | 1,864 | converted | internal; core upstream suite 829/829 | integrator |
 | `src/core/path.js` | 1 | 6,887 | converted | upstream suite; diff shapes-core | integrator |
 | `src/core/platform.js` | 1 | 4,273 | converted | upstream suite (redirected) | integrator |
-| `src/core/preprocessor.js` | 1 | 30,000 | todo |  | graphics |
+| `src/core/preprocessor.js` | 1 | 30,000 | converted | upstream suite with this file redirected: 4,815 tests, 0 differences from test/upstream-baseline.json; test/lanes/graphics/preprocessor.differential.mjs: seeds 1 (20k), 3 (50k), 7 (200k), 0 failures; benchmarks/lanes/graphics/preprocessor.bench.mjs: 1.20-1.73x faster | graphics |
 | `src/core/read-stream.js` | 1 | 3,834 | converted | internal; core upstream suite 829/829 | integrator |
 | `src/core/ref-counted-cache.js` | 1 | 1,660 | converted | internal; core upstream suite 829/829 | integrator |
 | `src/core/ref-counted-key-cache.js` | 1 | 2,855 | converted | internal; core upstream suite 829/829 | integrator |
@@ -340,8 +340,8 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/components/anim/system.js` | 1 | 8,179 | todo |  | components |
 | `src/framework/components/animation/component.js` | 1 | 24,725 | todo |  | components |
 | `src/framework/components/animation/system.js` | 1 | 4,254 | todo |  | components |
-| `src/framework/components/audio-listener/component.js` | 1 | 1,641 | todo |  | components |
-| `src/framework/components/audio-listener/system.js` | 1 | 1,653 | todo |  | components |
+| `src/framework/components/audio-listener/component.js` | 1 | 1,641 | converted | Slice A native LilScript port; wired in src/components/index.lil | components |
+| `src/framework/components/audio-listener/system.js` | 1 | 1,653 | converted | Slice A native LilScript port; wired in src/components/index.lil | components |
 | `src/framework/components/button/component.js` | 1 | 35,604 | todo |  | components |
 | `src/framework/components/button/constants.js` | 1 | 334 | converted | upstream suite (redirected) | integrator |
 | `src/framework/components/button/system.js` | 1 | 3,234 | todo |  | components |
@@ -350,13 +350,13 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/components/camera/system.js` | 1 | 6,085 | todo |  | components |
 | `src/framework/components/collision/component.js` | 1 | 27,145 | todo |  | components |
 | `src/framework/components/collision/system.js` | 1 | 34,130 | todo |  | components |
-| `src/framework/components/collision/trigger.js` | 1 | 2,696 | todo |  | components |
-| `src/framework/components/component.js` | 1 | 6,885 | todo |  | components |
+| `src/framework/components/collision/trigger.js` | 1 | 2,696 | converted | Slice A native LilScript port; wired in src/components/index.lil | components |
+| `src/framework/components/component.js` | 1 | 6,885 | converted | Slice A native LilScript port; wired in src/components/index.lil | components |
 | `src/framework/components/element/component.js` | 1 | 92,556 | todo |  | components |
 | `src/framework/components/element/constants.js` | 1 | 905 | converted | upstream suite (redirected) | integrator |
 | `src/framework/components/element/element-drag-helper.js` | 1 | 10,155 | todo |  | components |
 | `src/framework/components/element/image-element.js` | 1 | 47,172 | todo |  | components |
-| `src/framework/components/element/markup.js` | 1 | 15,018 | converted | upstream: full suite (311 files, 4815 tests: 4771 passed, 44 pending) matches baseline with markup.js redirected (scripts/lanes/components/test-lane.mjs); differential: test/lanes/components/markup.differential.mjs, 200000 seeded cases identical (symbols, style JSON with key order, style sharing, input identity, warnings); bench: benchmarks/lanes/components/markup.bench.mjs, ratios 0.125-0.384; not yet exported from src/components/index.lil (scaffolding not on main) | components |
+| `src/framework/components/element/markup.js` | 1 | 15,018 | converted | upstream: full suite (311 files, 4815 tests: 4771 passed, 44 pending) matches baseline with markup.js redirected (scripts/lanes/components/test-lane.mjs); differential: test/lanes/components/markup.differential.mjs, 200000 seeded cases identical (symbols, style JSON with key order, style sharing, input identity, warnings); bench: benchmarks/lanes/components/markup.bench.mjs, ratios 0.125-0.384; wired in src/components/index.lil on main core/constants | components |
 | `src/framework/components/element/system.js` | 1 | 29,670 | todo |  | components |
 | `src/framework/components/element/text-element.js` | 1 | 89,045 | todo |  | components |
 | `src/framework/components/gsplat/component.js` | 3 | 34,675 | todo |  | next |
@@ -365,11 +365,11 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/components/joint/component.js` | 1 | 44,235 | todo |  | components |
 | `src/framework/components/joint/constants.js` | 1 | 1,506 | converted | upstream suite (redirected) | integrator |
 | `src/framework/components/joint/system.js` | 1 | 4,234 | todo |  | components |
-| `src/framework/components/layout-child/component.js` | 1 | 5,361 | todo |  | components |
-| `src/framework/components/layout-child/system.js` | 1 | 2,265 | todo |  | components |
+| `src/framework/components/layout-child/component.js` | 1 | 5,361 | converted | Slice A native LilScript port; wired in src/components/index.lil | components |
+| `src/framework/components/layout-child/system.js` | 1 | 2,265 | converted | Slice A native LilScript port; wired in src/components/index.lil | components |
 | `src/framework/components/layout-group/component.js` | 1 | 14,666 | todo |  | components |
 | `src/framework/components/layout-group/constants.js` | 1 | 492 | converted | upstream suite (redirected) | integrator |
-| `src/framework/components/layout-group/layout-calculator.js` | 1 | 27,166 | converted | upstream: test/framework (109 files, 1742 tests) match baseline with layout-calculator.js redirected (scripts/lanes/components/test-lane.mjs); differential: test/lanes/components/layout-calculator.differential.mjs, 20000 seeded cases, 444636 writes + 2243 throws identical (Object.is); not yet exported from src/components/index.lil (scaffolding not on main) | components |
+| `src/framework/components/layout-group/layout-calculator.js` | 1 | 27,166 | converted | upstream: test/framework (109 files, 1742 tests) match baseline with layout-calculator.js redirected (scripts/lanes/components/test-lane.mjs); differential: test/lanes/components/layout-calculator.differential.mjs, 20000 seeded cases, 444636 writes + 2243 throws identical (Object.is); wired in src/components/index.lil on main core/constants | components |
 | `src/framework/components/layout-group/system.js` | 1 | 5,477 | todo |  | components |
 | `src/framework/components/light/component.js` | 1 | 45,427 | todo |  | components |
 | `src/framework/components/light/system.js` | 1 | 3,904 | todo |  | components |
@@ -377,15 +377,15 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/components/model/system.js` | 1 | 5,862 | todo |  | components |
 | `src/framework/components/particle-system/component.js` | 1 | 61,834 | todo |  | components |
 | `src/framework/components/particle-system/system.js` | 1 | 12,155 | todo |  | components |
-| `src/framework/components/registry.js` | 1 | 11,047 | todo |  | components |
+| `src/framework/components/registry.js` | 1 | 11,047 | converted | Slice A native LilScript port; wired in src/components/index.lil | components |
 | `src/framework/components/render/component.js` | 1 | 42,299 | todo |  | components |
 | `src/framework/components/render/system.js` | 1 | 4,547 | todo |  | components |
 | `src/framework/components/rigid-body/component.js` | 1 | 42,743 | todo |  | components |
 | `src/framework/components/rigid-body/constants.js` | 1 | 1,325 | converted | upstream suite (redirected) | integrator |
-| `src/framework/components/rigid-body/contact-point.js` | 1 | 4,317 | todo |  | components |
-| `src/framework/components/rigid-body/contact-result.js` | 1 | 2,110 | todo |  | components |
-| `src/framework/components/rigid-body/raycast-result.js` | 1 | 1,932 | todo |  | components |
-| `src/framework/components/rigid-body/single-contact-result.js` | 1 | 3,446 | todo |  | components |
+| `src/framework/components/rigid-body/contact-point.js` | 1 | 4,317 | converted | Slice A native LilScript port; wired in src/components/index.lil | components |
+| `src/framework/components/rigid-body/contact-result.js` | 1 | 2,110 | converted | Slice A native LilScript port; wired in src/components/index.lil | components |
+| `src/framework/components/rigid-body/raycast-result.js` | 1 | 1,932 | converted | Slice A native LilScript port; wired in src/components/index.lil | components |
+| `src/framework/components/rigid-body/single-contact-result.js` | 1 | 3,446 | converted | Slice A native LilScript port; wired in src/components/index.lil | components |
 | `src/framework/components/rigid-body/system.js` | 1 | 44,203 | todo |  | components |
 | `src/framework/components/screen/component.js` | 1 | 11,795 | todo |  | components |
 | `src/framework/components/screen/constants.js` | 1 | 386 | converted | upstream suite (redirected) | integrator |
@@ -402,11 +402,11 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/components/sound/system.js` | 1 | 5,425 | todo |  | components |
 | `src/framework/components/sprite/component.js` | 1 | 33,287 | todo |  | components |
 | `src/framework/components/sprite/constants.js` | 1 | 297 | converted | upstream suite (redirected) | integrator |
-| `src/framework/components/sprite/sprite-animation-clip.js` | 1 | 15,576 | todo |  | components |
+| `src/framework/components/sprite/sprite-animation-clip.js` | 1 | 15,576 | converted | upstream: full suite (311 files, 4815 tests: 4771 passed, 44 pending) matches baseline with core/event-handler.js, core/event-handle.js and sprite-animation-clip.js redirected (scripts/lanes/components/test-lane.mjs, build test/lanes/components/entries/sprite-clip.lil); differential: test/lanes/components/sprite-animation-clip.differential.mjs, 30000 seeded cases / 1034831 ops identical (state via Object.is, listener counts, component call and event traces); bench: benchmarks/lanes/components/sprite-animation-clip.bench.mjs, ratios 0.77-0.81 (process-isolated); size loss: 1656 vs 1424 B brotli (compiler issue L3: accessor ABI); verified pending: sprite rendering/UX check with the sprite component; wired in src/components/index.lil on main core/constants | components |
 | `src/framework/components/sprite/system.js` | 1 | 9,319 | todo |  | components |
-| `src/framework/components/system.js` | 1 | 12,047 | todo |  | components |
-| `src/framework/components/zone/component.js` | 1 | 3,487 | todo |  | components |
-| `src/framework/components/zone/system.js` | 1 | 1,412 | todo |  | components |
+| `src/framework/components/system.js` | 1 | 12,047 | converted | Slice A native LilScript port; wired in src/components/index.lil | components |
+| `src/framework/components/zone/component.js` | 1 | 3,487 | converted | Slice A native LilScript port; wired in src/components/index.lil | components |
+| `src/framework/components/zone/system.js` | 1 | 1,412 | converted | Slice A native LilScript port; wired in src/components/index.lil | components |
 | `src/framework/constants.js` | 1 | 817 | converted | upstream suite (redirected) | integrator |
 | `src/framework/entity.js` | 1 | 33,062 | todo |  | framework |
 | `src/framework/font/canvas-font.js` | 1 | 17,167 | todo |  | framework |
@@ -722,20 +722,20 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/scene/constants.js` | 1 | 35,232 | converted | upstream suite; diff shapes-core (scene tables) | integrator |
 | `src/scene/fog-params.js` | 1 | 1,213 | todo |  | scene |
 | `src/scene/frame-graph.js` | 1 | 10,854 | todo |  | scene |
-| `src/scene/geometry/box-geometry.js` | 1 | 6,401 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
-| `src/scene/geometry/capsule-geometry.js` | 1 | 2,733 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
-| `src/scene/geometry/circle-geometry.js` | 1 | 4,699 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
-| `src/scene/geometry/cone-base-geometry.js` | 1 | 11,278 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
-| `src/scene/geometry/cone-geometry.js` | 1 | 2,708 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
-| `src/scene/geometry/cylinder-geometry.js` | 1 | 2,733 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
-| `src/scene/geometry/dome-geometry.js` | 1 | 3,111 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
-| `src/scene/geometry/geometry-utils.js` | 1 | 6,726 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
-| `src/scene/geometry/geometry.js` | 1 | 2,135 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
-| `src/scene/geometry/plane-geometry.js` | 1 | 3,811 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
-| `src/scene/geometry/rounded-box-geometry.js` | 1 | 10,214 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
-| `src/scene/geometry/sphere-geometry.js` | 1 | 4,640 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
-| `src/scene/geometry/torus-geometry.js` | 1 | 4,454 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements); rendering check pending | scene |
-| `src/scene/graph-node.js` | 1 | 63,395 | todo |  | scene |
+| `src/scene/geometry/box-geometry.js` | 1 | 6,401 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements) (re-run round 3 with core and graph-node redirected too: same); rendering check pending | scene |
+| `src/scene/geometry/capsule-geometry.js` | 1 | 2,733 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements) (re-run round 3 with core and graph-node redirected too: same); rendering check pending | scene |
+| `src/scene/geometry/circle-geometry.js` | 1 | 4,699 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements) (re-run round 3 with core and graph-node redirected too: same); rendering check pending | scene |
+| `src/scene/geometry/cone-base-geometry.js` | 1 | 11,278 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements) (re-run round 3 with core and graph-node redirected too: same); rendering check pending | scene |
+| `src/scene/geometry/cone-geometry.js` | 1 | 2,708 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements) (re-run round 3 with core and graph-node redirected too: same); rendering check pending | scene |
+| `src/scene/geometry/cylinder-geometry.js` | 1 | 2,733 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements) (re-run round 3 with core and graph-node redirected too: same); rendering check pending | scene |
+| `src/scene/geometry/dome-geometry.js` | 1 | 3,111 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements) (re-run round 3 with core and graph-node redirected too: same); rendering check pending | scene |
+| `src/scene/geometry/geometry-utils.js` | 1 | 6,726 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements) (re-run round 3 with core and graph-node redirected too: same); rendering check pending | scene |
+| `src/scene/geometry/geometry.js` | 1 | 2,135 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements) (re-run round 3 with core and graph-node redirected too: same); rendering check pending | scene |
+| `src/scene/geometry/plane-geometry.js` | 1 | 3,811 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements) (re-run round 3 with core and graph-node redirected too: same); rendering check pending | scene |
+| `src/scene/geometry/rounded-box-geometry.js` | 1 | 10,214 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements) (re-run round 3 with core and graph-node redirected too: same); rendering check pending | scene |
+| `src/scene/geometry/sphere-geometry.js` | 1 | 4,640 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements) (re-run round 3 with core and graph-node redirected too: same); rendering check pending | scene |
+| `src/scene/geometry/torus-geometry.js` | 1 | 4,454 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements) (re-run round 3 with core and graph-node redirected too: same); rendering check pending | scene |
+| `src/scene/graph-node.js` | 1 | 63,395 | converted | full upstream suite with core (17 files), geometry/* and graph-node redirected to src/scene/lane.lil: 4771 passed, 44 pending, 0 mismatches vs baseline; bit-exact differential test/lanes/scene/graph-node.differential.mjs (300 seeded programs, 36,000 steps, 8,216,285 floats, events and exceptions equal); rendering check pending | scene |
 | `src/scene/graphics/env-lighting.js` | 1 | 10,850 | todo |  | scene |
 | `src/scene/graphics/fisheye-projection.js` | 1 | 3,896 | todo |  | scene |
 | `src/scene/graphics/frame-pass-color-grab.js` | 1 | 5,882 | todo |  | scene |
@@ -756,7 +756,7 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/scene/gsplat-unified/constants.js` | 3 | 365 | converted | upstream suite (redirected) | integrator |
 | `src/scene/gsplat-unified/gsplat-alloc-id.js` | 3 | 366 | todo |  | next |
 | `src/scene/gsplat-unified/gsplat-asset-loader-base.js` | 3 | 1,903 | todo |  | next |
-| `src/scene/gsplat-unified/gsplat-budget-balancer.js` | 3 | 9,752 | todo |  | next |
+| `src/scene/gsplat-unified/gsplat-budget-balancer.js` | 3 | 9,752 | converted | native src/next/gsplat/budget-balancer.lil (octree instances read through extern class declarations until converted); upstream: 27 gsplat test files, 308/308 pass with this file redirected (with both sort workers), same pass list as upstream (scripts/lanes/next/test-upstream-lane.mjs); differential test/lanes/next/budget-balancer.differential.mjs: 1,596 cuts identical (positions bit-exact, stamps, stop) over 60 random scenes, both modes; size effort 16: 1,976/987/870 B vs upstream esbuild 2,027/949/874; benchmarks/lanes/next/budget-balancer.bench.mjs: unresolved (0.59-1.34x on a saturated machine), re-measure | next |
 | `src/scene/gsplat-unified/gsplat-director.js` | 3 | 19,671 | todo |  | next |
 | `src/scene/gsplat-unified/gsplat-frustum-culler.js` | 3 | 9,016 | todo |  | next |
 | `src/scene/gsplat-unified/gsplat-hybrid-renderer-scratch.js` | 3 | 2,847 | todo |  | next |

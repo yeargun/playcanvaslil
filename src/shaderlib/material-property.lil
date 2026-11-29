@@ -1,0 +1,55 @@
+// Port of upstream scene/materials/material-property.js: the descriptor of a typed material
+// property stored in the material uniform buffer, and the conversions of its public value.
+//
+// `convert` is the conversion function itself while StandardMaterial (upstream) builds the
+// descriptors with its own closures; it becomes a `Convert` enum matched in the uniform writer
+// when StandardMaterial and Material are converted (lane doc, "Materials").
+
+import { Color } from "../core/math/color";
+
+Color tempColor = new Color(0.0, 0.0, 0.0, 1.0);
+
+export class MaterialProperty {
+  /** The public property name, for example 'diffuse'. */
+  string name;
+  /** The material field holding the public value, for example '_diffuse'. */
+  string backingName;
+  /** The uniform in the material uniform buffer, for example 'material_diffuse'. */
+  string uniformName;
+  /** One of the UNIFORMTYPE_* types. */
+  int type;
+  /** The uniform's array size; 0 when it is not an array. */
+  int count;
+  /** `(value, storage: Float32Array, offset, material) => void`, writing the uniform data. */
+  JsValue convert;
+  /** `uniformName:type:count`; orders and identifies layouts. */
+  string key;
+
+  init(string name, string uniformName, int type, JsValue convert, int count = 0) {
+    this.name = name;
+    this.backingName = `_${name}`;
+    this.uniformName = uniformName;
+    this.type = type;
+    this.count = count;
+    this.convert = convert;
+    this.key = `${uniformName}:${type}:${count}`;
+  }
+}
+export constructor MaterialProperty;
+
+/** Writes the linear RGB of an sRGB color. */
+export void convertColorToLinear(Color color, Float32Array storage, int offset) {
+  tempColor.linear(color);
+  storage[offset] = tempColor.r;
+  storage[offset + 1] = tempColor.g;
+  storage[offset + 2] = tempColor.b;
+}
+
+export void convertFloat(float value, Float32Array storage, int offset) {
+  storage[offset] = value;
+}
+
+/** Writes 1 for true, 0 for false. */
+export void convertBoolean(bool value, Float32Array storage, int offset) {
+  storage[offset] = if (value) { 1.0 } else { 0.0 };
+}

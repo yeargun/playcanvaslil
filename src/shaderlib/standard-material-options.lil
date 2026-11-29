@@ -1,0 +1,68 @@
+// Port of upstream scene/materials/standard-material-options.js: the options StandardMaterial
+// generates its shader from (textures, tints, encodings), plus the lit shader options.
+//
+// Public data: user `onUpdateShader` callbacks read and write it, so the fields keep upstream's
+// names, order and defaults. The old flat lit options (`options.fog`, `options.refraction`) stay as
+// deprecated accessors forwarding to `litOptions`, as upstream.
+
+import { Object } from "../host";
+import { LitShaderOptions } from "./lit-shader-options";
+import { deprecated } from "./debug";
+
+export class StandardMaterialOptions {
+  /** The defines the shader is generated with. */
+  Map<string, string> defines = new Map<string, string>();
+  bool useDualSourceBlending = false;
+  /** Whether UV1 (the second texture coordinate set) is passed to the fragment shader as vUv1. */
+  bool forceUv1 = false;
+  /** Whether StandardMaterial#metalness scales the metalness map. */
+  bool metalnessTint = false;
+  /** Whether StandardMaterial#gloss scales the gloss map. */
+  bool glossTint = false;
+  /** Texture encoding names. */
+  string emissiveEncoding = "linear";
+  string lightMapEncoding = "linear";
+  /** Whether the lightmap comes from the mesh instance's own texture slot (Lightmapper). */
+  bool useInstanceLightMap = false;
+  bool vertexColorGamma = false;
+  /** Whether the normal map holds X in RGB and Y in alpha, Z reconstructed. */
+  bool packedNormal = false;
+  bool normalDetailPackedNormal = false;
+  bool clearCoatPackedNormal = false;
+  /** Whether the gloss channels are inverted. */
+  bool glossInvert = false;
+  bool sheenGlossInvert = false;
+  bool clearCoatGlossInvert = false;
+  /** Whether AO variables are declared even without AO, so the lit shader can apply SSAO. */
+  bool useAO = false;
+  LitShaderOptions litOptions = new LitShaderOptions();
+}
+export constructor StandardMaterialOptions;
+
+// `options.<name>` forwarding to `options.litOptions.<target>` (non-enumerable, as upstream)
+void defineDeprecatedOption(JsValue proto, string name, string target) {
+  Object.defineProperty(proto, name, object {
+    get: (this StandardMaterialOptions self) => {
+      deprecated(`Getting StandardMaterialOptions#${name} is deprecated. Use StandardMaterialOptions#litOptions.${target} instead.`);
+      return (self.litOptions as JsValue)[target];
+    },
+    set: (this StandardMaterialOptions self, JsValue value) => {
+      deprecated(`Setting StandardMaterialOptions#${name} is deprecated. Use StandardMaterialOptions#litOptions.${target} instead.`);
+      (self.litOptions as JsValue)[target] = value;
+    }
+  });
+}
+
+void installMembers() {
+  JsValue proto = (StandardMaterialOptions as JsValue).prototype;
+  // program-library reads `options.pass` (a class getter upstream; lane doc, C4)
+  Object.defineProperty(proto, "pass",
+    object { get: (this StandardMaterialOptions self) => self.litOptions.pass, configurable: true });
+  defineDeprecatedOption(proto, "refraction", "useRefraction");
+  JsValue names = Object.getOwnPropertyNames(new LitShaderOptions());
+  for (int i = 0; i < (names.length as JsValue as int); i++) {
+    string name = names[i] as string;
+    if (name != "pass") defineDeprecatedOption(proto, name, name);
+  }
+}
+installMembers();

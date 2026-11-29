@@ -8,9 +8,32 @@ Upstream test baseline for the lane (`test/upstream-baseline.json`, files under 
 components), so "every test touching a file" means the **full suite** (311 files, 4,771 passed, 44 pending) with the lane
 redirected; the 51 scene files are the fast loop.
 
-Status: round 2 (2026-11-28): `main` still has no lane scaffolding, so converted files are built and tested through
-lane-local tooling and not wired into the package entry. Converted: `geometry/*` (13 / 104 files, 65,643 /
-1,264,725 B), built from `src/scene/geometry/index.lil`.
+Status: round 3 (2026-11-28): `main` (local `d82d8e6`) has native core math, `EventHandler` and `Tags` but still no
+lane scaffolding, so the lane builds through its own entry `src/scene/lane.lil` (the integrator's core surface plus
+the lane's modules, one copy of every class) and nothing is wired into the package entry. Converted: `geometry/*`
+and `graph-node` (14 / 104 files, 129,038 / 1,264,725 B). Geometry now uses the shared `src/host.lil` `Math` and
+float methods (`x.sqrt()`, `x.sin()`); the lane's own `math-host.lil` is gone (two extern contracts for one global
+are a compile error).
+
+GraphNode (round 3, 2026-11-28):
+- native on the integrator's `Vec3`/`Quat`/`Mat3`/`Mat4`/`EventHandler`/`Tags`; every pinned field keeps its
+  upstream name; accessors (`right`, `up`, `forward`, `normalMatrix`, `enabled`, `parent`, `path`, `root`,
+  `children`, `graphDepth`, `worldScaleSign`) are `Object.defineProperty` on the prototype (compiler issue 1).
+- dynamic calls only at upstream override points: `_sync` (ElementComponent replaces it per instance, called from
+  `getWorldTransform`/`syncHierarchy`), `setPosition` (replaced per instance; called by `translate`,
+  `addChildAndSaveTransform`), `_notifyHierarchyStateChanged`/`_onHierarchyStateChanged` (Entity), child
+  `destroy`, `_cloneInternal`. Everything else compiles to static module functions (checked in the output).
+- `find`/`findOne`/`findByTag`/`findByName`/`findByPath` walk the tree with module functions (no closure, no
+  `forEach` per node); a function-valued attribute is still called unbound, as upstream (so `find('getName', x)`
+  throws the same TypeError).
+- upstream tests: full suite, 31 files redirected (17 core, 13 geometry, graph-node), 4,771 passed / 44 pending /
+  0 mismatches.
+- differential: `test/lanes/scene/graph-node.differential.mjs`, 300 seeded programs × 120 steps over all 24
+  mutating operations (hierarchy edits, local/world setters, translate/rotate/lookAt, scale compensation, enable
+  toggles, clone/copy, destroy), each step reading every getter: 8,216,285 floats `Object.is`-equal, event logs
+  equal, 2,233 exceptions equal by message (upstream's scale-compensation chain without a scaled ancestor throws
+  in `mul2`; the port keeps that). `find` family equal.
+- size and speed: see "Round 3 measurements" below.
 
 Geometry slice measurements (round 2, 2026-11-28, compiler via `lilc`; machine load average ~28, so timings are
 indicative only):
@@ -33,7 +56,14 @@ indicative only):
 
 Lane tooling (until the integrator's `--lane` option and `config/lanes/scene.toml` land):
 - build: `~/eddocu-work/playcanvaslil/lilc --config scripts/lanes/scene/lane.toml --target js-module
-  src/scene/geometry/index.lil -o .tmp/lane-scene/geometry.mjs` (effort 4, iteration only);
+  src/scene/lane.lil -o .tmp/lane-scene/lane.mjs` (effort 4, iteration only); measured builds use the integrator's
+  `lilscript.toml` settings without `[delivery]` (effort 16, mangling, pooled strings);
+- upstream tests with core redirected too: `node scripts/lanes/scene/test.mjs --build .tmp/lane-scene/lane.mjs
+  --files <17 converted core files from PORT_STATUS.md>,<lane files>`;
+- size: `node scripts/lanes/scene/size.mjs test/lanes/scene/upstream-lane.mjs <lane build> --bundle-core`
+  (upstream modules with the same public names, core bundled);
+- GraphNode: `node test/lanes/scene/graph-node.differential.mjs <build> [programs] [steps]`,
+  `node benchmarks/lanes/scene/graph-node.bench.mjs <build> [--procs N] [--rounds N]` (alternating processes);
 - upstream tests: `node scripts/lanes/scene/test.mjs --build <module> [--files a.js,b.js] [filters]` redirects the
   status file's converted files (or `--files`) through `test/redirect-loader.mjs` and exits 0 only when every
   selected test has its `test/upstream-baseline.json` outcome;
@@ -265,6 +295,20 @@ Found in round 2 (geometry slice):
    (`extern JsValue TypeError;`) before `new`/`throw`; a constructor is re-exported with `export constructor C;`
    in both the defining module and the entry (a plain `export { C }` publishes only the type).
 
+Found in round 3 (GraphNode):
+
+10. **A call on an `extern JsValue` global named like a builtin type fails.** `import { Array } from "../host.lil";
+    ... Array.isArray(path)` → "function expects 0 to 0 arguments, found 1" (it resolves `Array` to the builtin array
+    type, not the host value). Workaround: `path instanceof Array`, which differs from upstream's `Array.isArray`
+    only for cross-realm arrays.
+11. **Narrowing outlives reassignment.** `GraphNode? node = self._parent; if (node == null) return ""; ...
+    while (node != null && node._parent != null) { ...; node = node._parent; }` → "operator `!=` cannot be applied
+    to `GraphNode` and `null`": the early-return narrowing is kept for the whole function although the loop assigns
+    a `GraphNode?`. Workaround: a second variable (`nodePath` in graph-node.lil).
+12. Not a bug, noted for agents: `x as T` on a `T?` is refused (no non-null assertion); restructure so the
+    narrowed variable is non-null, or keep the value as `JsValue` when upstream relies on reading through
+    `undefined` (graph-node's `parentWorldScale`).
+
 ## 7. Requests to the integrator
 
 1. Lane scaffolding (brief, integrator job 1): `src/scene/index.lil`, `docs/lanes/scene.status.json` folded into
@@ -277,6 +321,10 @@ Found in round 2 (geometry slice):
    documented way (extern module declarations) all lanes use.
 4. A per-test filter for `scripts/test-upstream.mjs` output: the lane needs "same pass list as baseline for these
    files" as a single exit code.
+5. When `src/scene/index.lil` exists: export `GraphNode` (`export constructor GraphNode;`) and the geometry classes
+   from it, add `publishNames((GraphNode as JsValue).prototype)` to the entry (accessor names), and the lane drops
+   `src/scene/lane.lil`. Until then the lane entry repeats the entry's core export list; tell the lane when that
+   list changes.
 
 ## Upstream moves
 

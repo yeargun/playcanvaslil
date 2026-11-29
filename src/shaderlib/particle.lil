@@ -1,0 +1,103 @@
+// Port of upstream scene/shader-lib/programs/particle.js.
+import { ShaderDefinitionUtils } from "./upstream";
+import {
+  SEMANTIC_ATTR1, SEMANTIC_ATTR2, SEMANTIC_ATTR3, SEMANTIC_ATTR4,
+  SEMANTIC_POSITION, SEMANTIC_TEXCOORD0,
+  SHADERLANGUAGE_GLSL, SHADERLANGUAGE_WGSL
+} from "../constants/graphics";
+import { blendNames } from "../constants/scene";
+import { ShaderGenerator, definesHash } from "./shader-generator";
+import { chunksOf } from "./shader-chunks";
+import { copyMap } from "./maps";
+
+string[] normalTypeNames = ["NONE", "VERTEX", "MAP"];
+
+export class ShaderGeneratorParticle extends ShaderGenerator {
+  init() {
+    super();
+  }
+
+  string generateKey(JsValue options) {
+    int defHash = definesHash(options.defines as Map<string, JsValue>);
+    string key = `particle_${defHash}_`;
+    for (string prop in options) {
+      if (bool(options.hasOwnProperty(prop))) {
+        key += `${options[prop]}`;
+      }
+    }
+    return key;
+  }
+
+  Map<string, JsValue> createVertexDefines(JsValue options, JsValue attributes) {
+    Map<string, JsValue> vDefines = copyMap(options.defines);
+
+    if (bool(options.mesh)) vDefines.set("USE_MESH", "");
+    if (bool(options.meshUv)) vDefines.set("USE_MESH_UV", "");
+    if (bool(options.localSpace)) vDefines.set("LOCAL_SPACE", "");
+    if (bool(options.screenSpace)) vDefines.set("SCREEN_SPACE", "");
+    if (bool(options.animTex)) vDefines.set("ANIMTEX", "");
+    if ((options.soft as float) > 0.0) vDefines.set("SOFT", "");
+    if ((options.stretch as float) > 0.0) vDefines.set("STRETCH", "");
+    if (bool(options.customFace)) vDefines.set("CUSTOM_FACE", "");
+    if (bool(options.animTexLoop)) vDefines.set("ANIMTEX_LOOP", "");
+    if (bool(options.wrap)) vDefines.set("WRAP", "");
+    if (bool(options.alignToMotion)) vDefines.set("ALIGN_TO_MOTION", "");
+
+    vDefines.set("NORMAL", normalTypeNames[options.normal as int]);
+
+    attributes.particle_vertexData = SEMANTIC_POSITION;
+    if (bool(options.mesh) && bool(options.meshUv)) {
+      attributes.particle_uv = SEMANTIC_TEXCOORD0;
+    }
+
+    if (bool(options.useCpu)) {
+      attributes.particle_vertexData2 = SEMANTIC_ATTR1;
+      attributes.particle_vertexData3 = SEMANTIC_ATTR2;
+      attributes.particle_vertexData4 = SEMANTIC_ATTR3;
+      attributes.particle_vertexData5 = SEMANTIC_ATTR4;
+    }
+
+    return vDefines;
+  }
+
+  Map<string, JsValue> createFragmentDefines(JsValue options) {
+    Map<string, JsValue> fDefines = copyMap(options.defines);
+
+    if ((options.soft as float) > 0.0) fDefines.set("SOFT", "");
+    if (bool(options.halflambert)) fDefines.set("HALF_LAMBERT", "");
+
+    fDefines.set("NORMAL", normalTypeNames[options.normal as int]);
+    fDefines.set("BLEND", blendNames[options.blend]);
+
+    return fDefines;
+  }
+
+  JsValue createShaderDefinition(JsValue device, JsValue options) {
+    string shaderLanguage = if (bool(device.isWebGPU)) { SHADERLANGUAGE_WGSL } else { SHADERLANGUAGE_GLSL };
+    JsValue engineChunks = chunksOf(device, shaderLanguage);
+
+    JsValue attributes = object {};
+    Map<string, JsValue> vDefines = this.createVertexDefines(options, attributes);
+    Map<string, JsValue> fDefines = this.createFragmentDefines(options);
+
+    string executionDefine = if (bool(options.useCpu)) { "PARTICLE_CPU\n" } else { "PARTICLE_GPU\n" };
+    vDefines.set(executionDefine, "");
+    fDefines.set(executionDefine, "");
+
+    Map<string, JsValue> includes = copyMap(engineChunks);
+
+    return ShaderDefinitionUtils.createDefinition(device, object {
+      name: "ParticleShader",
+      shaderLanguage: shaderLanguage,
+      attributes: attributes,
+      vertexCode: engineChunks.get("particle_shaderVS"),
+      fragmentCode: engineChunks.get("particle_shaderPS"),
+      fragmentDefines: fDefines,
+      fragmentIncludes: includes,
+      vertexIncludes: includes,
+      vertexDefines: vDefines
+    });
+  }
+}
+
+export ShaderGeneratorParticle particle = new ShaderGeneratorParticle();

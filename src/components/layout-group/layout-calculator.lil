@@ -5,12 +5,10 @@
 // then element, then defaults), hands flat numbers to LayoutSolver, and writes the results back in upstream's
 // order. LayoutGroupComponent calls the solver natively and does not go through this edge.
 
-import extern { Vec4 as HostVec4 } from "../../../upstream/engine/src/core/math/vec4.js";
-extern JsValue HostVec4;
-extern JsValue Error;
-extern bool Boolean(JsValue value);
-
-import { Fitting, Orientation } from "../enums.lil";
+import { Error } from "../../host.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { Fitting } from "../../constants/components/layout-group.lil";
+import { Orientation } from "../../constants/scene.lil";
 import {
   LayoutSolver, INPUT_STRIDE, RESULT_STRIDE, IN_MIN_WIDTH, IN_MIN_HEIGHT, IN_MAX_WIDTH, IN_MAX_HEIGHT, IN_WIDTH,
   IN_HEIGHT, IN_FIT_WIDTH, IN_FIT_HEIGHT, IN_PIVOT_X, IN_PIVOT_Y, OUT_WIDTH, OUT_HEIGHT, OUT_X, OUT_Y,
@@ -52,7 +50,7 @@ Fitting? fittingOf(JsValue value) {
 
 bool included(JsValue element) {
   JsValue child = element.entity.layoutchild;
-  return !Boolean(child) || !Boolean(child.enabled) || !Boolean(child.excludeFromLayout);
+  return !child.truthy() || !child.enabled.truthy() || !child.excludeFromLayout.truthy();
 }
 
 export class LayoutCalculator {
@@ -90,7 +88,7 @@ export class LayoutCalculator {
     for (int i = 0; i < count; i++) {
       JsValue element = elements[i];
       JsValue anchor = element.anchor;
-      if (anchor.x !== 0 || anchor.y !== 0 || anchor.z !== 0 || anchor.w !== 0) element.anchor = HostVec4.ZERO;
+      if (anchor.x !== 0 || anchor.y !== 0 || anchor.z !== 0 || anchor.w !== 0) element.anchor = (Vec4 as JsValue).ZERO;
     }
 
     // Upstream checks the fitting mode of axis A (along a line) first, then axis B.
@@ -114,7 +112,7 @@ export class LayoutCalculator {
     for (int i = 0; i < count; i++) {
       JsValue element = elements[i];
       JsValue child = element.entity.layoutchild;
-      bool active = Boolean(child) && Boolean(child.enabled);
+      bool active = child.truthy() && child.enabled.truthy();
       int at = i * INPUT_STRIDE;
       if (active) {
         input[at + IN_MIN_WIDTH] = either(child.minWidth, element.minWidth, 0.0);
@@ -156,15 +154,15 @@ export class LayoutCalculator {
     p[P_ALIGNMENT_X] = float(alignment.x);
     p[P_ALIGNMENT_Y] = float(alignment.y);
 
-    bool reverseX = Boolean(options.reverseX);
-    bool reverseY = Boolean(options.reverseY);
+    bool reverseX = options.reverseX.truthy();
+    bool reverseY = options.reverseY.truthy();
     bool reverseAlong = (strictHorizontal && reverseX) || (strictVertical && reverseY);
     bool reverseAcross = (strictHorizontal && reverseY) || (strictVertical && reverseX);
     // The solver takes the flags per screen axis; along a line is x for a horizontal layout.
     if (horizontal) {
-      solver.solve(count, orientation, widthFitting, heightFitting, Boolean(options.wrap), reverseAlong, reverseAcross);
+      solver.solve(count, orientation, widthFitting, heightFitting, options.wrap.truthy(), reverseAlong, reverseAcross);
     } else {
-      solver.solve(count, orientation, widthFitting, heightFitting, Boolean(options.wrap), reverseAcross, reverseAlong);
+      solver.solve(count, orientation, widthFitting, heightFitting, options.wrap.truthy(), reverseAcross, reverseAlong);
     }
     bool swapPosition = horizontal && !strictHorizontal;
 
@@ -189,7 +187,7 @@ export class LayoutCalculator {
       }
     }
     Float64Array b = solver.bounds;
-    return LayoutInfo{bounds: new HostVec4(b[0], b[1], b[2], b[3])};
+    return LayoutInfo{bounds: new Vec4(b[0], b[1], b[2], b[3]) as JsValue};
   }
 }
 

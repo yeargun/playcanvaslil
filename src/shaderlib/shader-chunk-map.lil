@@ -1,0 +1,128 @@
+// Port of upstream scene/shader-lib/shader-chunk-map.js.
+// Extends native JS Map via [host.javascript] HostMap = "Map" so `instanceof Map`, iteration,
+// `.size`, and insertion order are native JS Map behavior.
+import { Object, defAccessor } from "../host";
+import { Debug } from "../core/debug";
+import { hashCode } from "../core/hash";
+import { sortNames } from "./sort";
+
+extern class HostMap {
+  init();
+  int size;
+  bool has(string key);
+  JsValue get(string key);
+}
+
+JsValue mapProto = ((new Map<string, string>() as JsValue).constructor as JsValue).prototype;
+
+debug void debugValidateChunk(JsValue validations, string name, JsValue code) {
+  if (!bool(validations)) return;
+  JsValue validation = validations.get(name);
+  if (bool(validation)) {
+    bool isDefault = code === validation.defaultCodeGLSL || code === validation.defaultCodeWGSL;
+    if (!isDefault) {
+      if (bool(validation.message)) (Debug as JsValue).deprecated(validation.message);
+      if (bool(validation.callback)) validation.callback(name, code);
+    }
+  }
+}
+
+export class ShaderChunkMap extends HostMap {
+  JsValue _validations;
+  JsValue _dirty = undefined;
+  bool _keyDirty = false;
+  string _key = "";
+
+  init(JsValue validations = undefined) {
+    super();
+    this._validations = validations;
+  }
+
+  ShaderChunkMap set(string name, JsValue code) {
+    debugValidateChunk(this._validations, name, code);
+    if (!this.has(name) || this.get(name) !== code) {
+      this.markDirty();
+    }
+    mapProto.set.call(this, name, code);
+    return this;
+  }
+
+  ShaderChunkMap add(JsValue obj, bool override = true) {
+    JsValue entries = Object.entries(obj);
+    float len = entries.length;
+    for (int i = 0; i < len; i++) {
+      JsValue pair = entries[i];
+      string key = pair[0] as string;
+      if (override || !this.has(key)) {
+        this.set(key, pair[1]);
+      }
+    }
+    return this;
+  }
+
+  bool delete(string name) {
+    bool existed = this.has(name);
+    bool result = bool(mapProto.delete.call(this, name));
+    if (existed && result) {
+      this.markDirty();
+    }
+    return result;
+  }
+
+  void clear() {
+    if (this.size > 0) {
+      this.markDirty();
+    }
+    mapProto.clear.call(this);
+  }
+
+  void markDirty() {
+    this._dirty = true;
+    this._keyDirty = true;
+  }
+
+  JsValue isDirty() {
+    return this._dirty;
+  }
+
+  void resetDirty() {
+    this._dirty = false;
+  }
+
+  ShaderChunkMap copy(JsValue source) {
+    string[] toDelete = [];
+    (this as JsValue).forEach((JsValue _v, string k) => {
+      if (!bool(source.has(k))) toDelete.push(k);
+    });
+    for (int i = 0; i < toDelete.length; i++) {
+      this.delete(toDelete[i]);
+    }
+    source.forEach((JsValue v, string k) => {
+      this.set(k, v);
+    });
+    return this;
+  }
+}
+export constructor ShaderChunkMap;
+
+string computeChunkMapKey(ShaderChunkMap self) {
+  if (self._keyDirty) {
+    self._keyDirty = false;
+    string[] keys = [];
+    (self as JsValue).forEach((JsValue _v, string k) => {
+      keys.push(k);
+    });
+    sortNames(keys);
+    string out = "";
+    for (int i = 0; i < keys.length; i++) {
+      if (i > 0) out += ",";
+      string k = keys[i];
+      JsValue v = self.get(k);
+      out += `${k}=${hashCode(v as string)}`;
+    }
+    self._key = out;
+  }
+  return self._key;
+}
+
+Object.defineProperty((ShaderChunkMap as JsValue).prototype, "key", object { get: (this ShaderChunkMap self) => computeChunkMapKey(self), configurable: true });

@@ -2,21 +2,19 @@
 // Fields are public, user-assignable array-likes and stay `undefined` until set,
 // as upstream's.
 
+import { TypeError } from "../../host.lil";
 import { calculateNormals, calculateTangents } from "./geometry-utils.lil";
 
-extern bool Boolean(JsValue value);
-extern JsValue TypeError;
-
 export class Geometry {
-  float[] | undefined positions;
-  float[] | undefined normals;
-  float[] | undefined colors;
-  float[] | undefined uvs;
-  float[] | undefined uvs1;
-  float[] | undefined blendIndices;
-  float[] | undefined blendWeights;
-  float[] | undefined tangents;
-  int[] | undefined indices;
+  float[] | undefined positions = undefined as (float[] | undefined);
+  float[] | undefined normals = undefined as (float[] | undefined);
+  float[] | undefined colors = undefined as (float[] | undefined);
+  float[] | undefined uvs = undefined as (float[] | undefined);
+  float[] | undefined uvs1 = undefined as (float[] | undefined);
+  float[] | undefined blendIndices = undefined as (float[] | undefined);
+  float[] | undefined blendWeights = undefined as (float[] | undefined);
+  float[] | undefined tangents = undefined as (float[] | undefined);
+  int[] | undefined indices = undefined as (int[] | undefined);
 
   init() { }
 
@@ -55,7 +53,7 @@ export int optInt(JsValue v, int fallback) {
 }
 
 export bool optFlag(JsValue v) {
-  return Boolean(v);
+  return v.truthy();
 }
 
 // Padding of each face's cell in the 3x2 lightmap uv1 layout of box-like shapes.

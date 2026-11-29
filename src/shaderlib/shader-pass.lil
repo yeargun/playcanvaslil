@@ -5,9 +5,9 @@
 
 // external upstream modules first: a single-file build evaluates them before any initializer
 import { DeviceCache } from "./upstream";
-import { ShaderPassIndex, LightType, lightTypeNames, shadowTypeNames, isVsmShadow } from "./scene-constants";
-
-extern JsValue Object;
+import { Object } from "../host";
+import { LightType, ShaderPassKind } from "../constants/scene";
+import { lightTypeNames, shadowTypeNames, isVsmShadow } from "./scene-constants";
 
 export class ShaderPassInfo {
   int index;
@@ -59,9 +59,9 @@ export class ShaderPassInfo {
       defines.set("SHADOW_PASS", "");
     } else if (this.isForward) {
       defines.set("FORWARD_PASS", "");
-    } else if (this.index == ShaderPassIndex.Pick.abi) {
+    } else if (this.index == ShaderPassKind.Pick.abi) {
       defines.set("PICK_PASS", "");
-    } else if (this.index == ShaderPassIndex.DepthPick.abi) {
+    } else if (this.index == ShaderPassKind.DepthPick.abi) {
       // depth pick generates both PICK_PASS and DEPTH_PICK_PASS
       defines.set("DEPTH_PICK_PASS", "");
       defines.set("PICK_PASS", "");
@@ -107,9 +107,8 @@ export class ShaderPass {
     return this.passesIndexed[index];
   }
 
-  // undefined, not null, for an unknown name, as upstream's Map lookup (needs absence = "unified")
-  ShaderPassInfo | undefined getByName(string name) {
-    return this.passesNamed.get(name);
+  JsValue getByName(string name) {
+    return (this.passesNamed as JsValue).get(name);
   }
 }
 export constructor ShaderPass;
