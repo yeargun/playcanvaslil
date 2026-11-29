@@ -3,6 +3,7 @@
 //   node scripts/build.mjs --dev    development build of the engine only into dist/playcanvaslil.mjs (no search; iteration)
 //   node scripts/build.mjs --engine published engine build only, written to dist/playcanvaslil.mjs (keeps other dist files)
 //   --entry <file.lil> --out <file.mjs>  with --dev/--engine: build another entry (e.g. a work-in-progress group) to <out>
+//   --no-host                       with --entry: drop [host.javascript] (for entries that don't reach ShaderChunkMap)
 //   node scripts/build.mjs --lane <lane> [--release]  a lane's build: the whole package entry (core + every lane barrel
 //                                    on this checkout) into .tmp/lanes/<lane>.mjs; development mode unless --release.
 //                                    `npm run test:upstream -- --lane <lane>` tests that file.
@@ -44,7 +45,10 @@ try {
     let config = resolve(root, 'lilscript.toml')
     if (entry) {
       config = resolve(root, '.tmp', `entry-${process.pid}.toml`)
-      writeFileSync(config, readFileSync(resolve(root, 'lilscript.toml'), 'utf8').replace(/^public = ".*"$/m, `public = ${JSON.stringify(resolve(root, entry))}`))
+      let toml = readFileSync(resolve(root, 'lilscript.toml'), 'utf8').replace(/^public = ".*"$/m, `public = ${JSON.stringify(resolve(root, entry))}`)
+      // --no-host: an entry that doesn't reach the extended host classes (the compiler rejects unused host bindings).
+      if (argv.includes('--no-host')) toml = toml.replace(/^\[host\.javascript\]\n(?:[A-Za-z]\w* = .*\n)*/m, '')
+      writeFileSync(config, toml)
     }
     const r = spawnSync(compiler, ['--config', config, '--target', 'js-module', '--mode', dev ? 'development' : 'production', '--out-dir', out],
       {cwd:root, stdio:['ignore', 'inherit', 'pipe'], encoding:'utf8', maxBuffer:1 << 28})

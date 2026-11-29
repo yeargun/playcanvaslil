@@ -11,10 +11,10 @@ Statuses: `todo` (upstream JS), `converted` (LilScript, upstream tests redirecte
 
 | Phase | verified (files / bytes) | converted | todo | total |
 | --- | ---: | ---: | ---: | ---: |
-| 1 | 7 / 21,783 | 125 / 918,829 | 1052 / 7,116,131 | 1184 / 8,056,743 |
+| 1 | 7 / 21,783 | 140 / 977,573 | 1037 / 7,057,387 | 1184 / 8,056,743 |
 | 2 | 0 / 0 | 0 / 0 | 30 / 382,338 | 30 / 382,338 |
 | 3 | 0 / 0 | 5 / 49,922 | 172 / 1,208,691 | 177 / 1,258,613 |
-| total | 7 / 21,783 | 130 / 968,751 | 1254 / 8,707,160 | 1391 / 9,697,694 |
+| total | 7 / 21,783 | 145 / 1,027,495 | 1239 / 8,648,416 | 1391 / 9,697,694 |
 
 Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<lane>.status.json` on `main`):
 
@@ -22,9 +22,9 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | --- | ---: | ---: | ---: | ---: |
 | graphics | 0 / 0 | 1 / 30,000 | 95 / 915,956 | 96 / 945,956 |
 | shaderlib | 7 / 21,783 | 1 / 10,402 | 556 / 1,311,385 | 564 / 1,343,570 |
-| scene | 0 / 0 | 14 / 129,038 | 89 / 1,100,455 | 103 / 1,229,493 |
+| scene | 0 / 0 | 28 / 183,521 | 75 / 1,045,972 | 103 / 1,229,493 |
 | components | 0 / 0 | 17 / 118,059 | 45 / 1,132,227 | 62 / 1,250,286 |
-| framework | 0 / 0 | 11 / 42,705 | 152 / 1,185,788 | 163 / 1,228,493 |
+| framework | 0 / 0 | 12 / 46,966 | 151 / 1,181,527 | 163 / 1,228,493 |
 | extras | 0 / 0 | 3 / 44,423 | 217 / 1,671,100 | 220 / 1,715,523 |
 | next | 0 / 0 | 3 / 43,593 | 99 / 1,364,974 | 102 / 1,408,567 |
 | integrator | 0 / 0 | 80 / 550,531 | 1 / 25,275 | 81 / 575,806 |
@@ -455,7 +455,7 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/framework/i18n/constants.js` | 1 | 541 | converted | upstream suite (redirected) | integrator |
 | `src/framework/i18n/i18n-parser.js` | 1 | 1,464 | todo |  | framework |
 | `src/framework/i18n/i18n.js` | 1 | 14,565 | todo |  | framework |
-| `src/framework/i18n/utils.js` | 1 | 4,261 | todo |  | framework |
+| `src/framework/i18n/utils.js` | 1 | 4,261 | converted |  | framework |
 | `src/framework/input/element-input.js` | 1 | 42,460 | todo |  | framework |
 | `src/framework/lightmapper/bake-light-ambient.js` | 1 | 2,107 | todo |  | framework |
 | `src/framework/lightmapper/bake-light-simple.js` | 1 | 1,601 | todo |  | framework |
@@ -705,22 +705,22 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/platform/sound/listener.js` | 1 | 2,712 | todo |  | extras |
 | `src/platform/sound/manager.js` | 1 | 5,899 | todo |  | extras |
 | `src/platform/sound/sound.js` | 1 | 1,034 | todo |  | extras |
-| `src/scene/animation/animation.js` | 1 | 2,055 | todo |  | scene |
-| `src/scene/animation/skeleton.js` | 1 | 10,338 | todo |  | scene |
-| `src/scene/area-light-luts.js` | 1 | 3,405 | todo |  | scene |
+| `src/scene/animation/animation.js` | 1 | 2,055 | converted | full upstream suite, lane test build (scripts/lanes/scene/test-entry.mjs; package entry + lane internals) redirected: 4,774 passed / 44 pending / 0 mismatches (2026-11-29) | scene |
+| `src/scene/animation/skeleton.js` | 1 | 10,338 | converted | full upstream suite, lane test build (scripts/lanes/scene/test-entry.mjs; package entry + lane internals) redirected: 4,774 passed / 44 pending / 0 mismatches (2026-11-29) | scene |
+| `src/scene/area-light-luts.js` | 1 | 3,405 | todo | written (src/scene/area-light-luts.lil), unwired: needs native graphics Texture/DeviceCache (an extern upstream texture.js import cycles through redirected core) | scene |
 | `src/scene/batching/batch-group.js` | 1 | 2,317 | todo |  | scene |
 | `src/scene/batching/batch-manager.js` | 1 | 37,355 | todo |  | scene |
 | `src/scene/batching/batch.js` | 1 | 3,138 | todo |  | scene |
 | `src/scene/batching/skin-batch-instance.js` | 1 | 1,417 | todo |  | scene |
 | `src/scene/camera-shader-params.js` | 1 | 10,402 | converted | src/shaderlib/camera-shader-params.lil; differential: 20 runs x 300 random setters, defines/getters/markDirty calls equal, hash equality classes equal (hash value is internal and differs); upstream suite matches baseline with the file redirected (leaves.test.mjs) | shaderlib |
 | `src/scene/camera.js` | 1 | 46,821 | todo |  | scene |
-| `src/scene/clip-planes.js` | 1 | 4,814 | todo |  | scene |
+| `src/scene/clip-planes.js` | 1 | 4,814 | converted | full upstream suite, lane test build (scripts/lanes/scene/test-entry.mjs; package entry + lane internals) redirected: 4,774 passed / 44 pending / 0 mismatches (2026-11-29) | scene |
 | `src/scene/composition/layer-composition.js` | 1 | 29,499 | todo |  | scene |
 | `src/scene/composition/render-action.js` | 1 | 1,641 | todo |  | scene |
-| `src/scene/compress/compress-utils.js` | 1 | 1,844 | todo |  | scene |
-| `src/scene/compress/decompress.js` | 1 | 1,612 | todo |  | scene |
+| `src/scene/compress/compress-utils.js` | 1 | 1,844 | converted | full upstream suite, lane test build (scripts/lanes/scene/test-entry.mjs; package entry + lane internals) redirected: 4,774 passed / 44 pending / 0 mismatches (2026-11-29) | scene |
+| `src/scene/compress/decompress.js` | 1 | 1,612 | converted | full upstream suite, lane test build (scripts/lanes/scene/test-entry.mjs; package entry + lane internals) redirected: 4,774 passed / 44 pending / 0 mismatches (2026-11-29) | scene |
 | `src/scene/constants.js` | 1 | 35,232 | converted | upstream suite; diff shapes-core (scene tables) | integrator |
-| `src/scene/fog-params.js` | 1 | 1,213 | todo |  | scene |
+| `src/scene/fog-params.js` | 1 | 1,213 | converted | full upstream suite, lane test build (scripts/lanes/scene/test-entry.mjs; package entry + lane internals) redirected: 4,774 passed / 44 pending / 0 mismatches (2026-11-29) | scene |
 | `src/scene/frame-graph.js` | 1 | 10,854 | todo |  | scene |
 | `src/scene/geometry/box-geometry.js` | 1 | 6,401 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements) (re-run round 3 with core and graph-node redirected too: same); rendering check pending | scene |
 | `src/scene/geometry/capsule-geometry.js` | 1 | 2,733 | converted | full upstream suite with geometry/* redirected: 4771 passed, 44 pending, 0 mismatches vs baseline (scripts/lanes/scene/test.mjs); bit-exact differential test/lanes/scene/geometry.differential.mjs (227 configs, 213,464 elements) (re-run round 3 with core and graph-node redirected too: same); rendering check pending | scene |
@@ -805,14 +805,14 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/scene/immediate/immediate-batch.js` | 1 | 9,222 | todo |  | scene |
 | `src/scene/immediate/immediate-batches.js` | 1 | 801 | todo |  | scene |
 | `src/scene/immediate/immediate.js` | 1 | 8,551 | todo |  | scene |
-| `src/scene/immediate/line-writer.js` | 1 | 6,083 | todo |  | scene |
+| `src/scene/immediate/line-writer.js` | 1 | 6,083 | converted | full upstream suite, lane test build (scripts/lanes/scene/test-entry.mjs; package entry + lane internals) redirected: 4,774 passed / 44 pending / 0 mismatches (2026-11-29) | scene |
 | `src/scene/layer.js` | 1 | 31,196 | todo |  | scene |
-| `src/scene/light-mask.js` | 1 | 1,348 | todo |  | scene |
+| `src/scene/light-mask.js` | 1 | 1,348 | converted | full upstream suite, lane test build (scripts/lanes/scene/test-entry.mjs; package entry + lane internals) redirected: 4,774 passed / 44 pending / 0 mismatches (2026-11-29) | scene |
 | `src/scene/light.js` | 1 | 43,988 | todo |  | scene |
 | `src/scene/lighting/light-list.js` | 1 | 4,682 | todo |  | scene |
 | `src/scene/lighting/light-slot-uniforms.js` | 1 | 20,979 | todo |  | scene |
 | `src/scene/lighting/light-texture-atlas.js` | 1 | 14,277 | todo |  | scene |
-| `src/scene/lighting/lighting-params.js` | 1 | 10,944 | todo |  | scene |
+| `src/scene/lighting/lighting-params.js` | 1 | 10,944 | converted | full upstream suite, lane test build (scripts/lanes/scene/test-entry.mjs; package entry + lane internals) redirected: 4,774 passed / 44 pending / 0 mismatches (2026-11-29) | scene |
 | `src/scene/lighting/lights-buffer.js` | 1 | 11,668 | todo |  | scene |
 | `src/scene/lighting/world-clusters-debug.js` | 1 | 8,429 | todo |  | scene |
 | `src/scene/lighting/world-clusters.js` | 1 | 15,785 | todo |  | scene |
@@ -836,14 +836,14 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/scene/mesh.js` | 1 | 46,801 | todo |  | scene |
 | `src/scene/model.js` | 1 | 6,383 | todo |  | scene |
 | `src/scene/morph-instance.js` | 1 | 9,967 | todo |  | scene |
-| `src/scene/morph-target.js` | 1 | 3,167 | todo |  | scene |
+| `src/scene/morph-target.js` | 1 | 3,167 | converted | full upstream suite, lane test build (scripts/lanes/scene/test-entry.mjs; package entry + lane internals) redirected: 4,774 passed / 44 pending / 0 mismatches (2026-11-29) | scene |
 | `src/scene/morph.js` | 1 | 12,207 | todo |  | scene |
 | `src/scene/particle-system/cpu-updater.js` | 1 | 19,593 | todo |  | scene |
 | `src/scene/particle-system/gpu-updater.js` | 1 | 7,944 | todo |  | scene |
 | `src/scene/particle-system/particle-emitter.js` | 1 | 47,390 | todo |  | scene |
 | `src/scene/particle-system/particle-material.js` | 1 | 3,078 | todo |  | scene |
-| `src/scene/picker-id.js` | 1 | 292 | todo |  | scene |
-| `src/scene/render-view.js` | 1 | 5,673 | todo |  | scene |
+| `src/scene/picker-id.js` | 1 | 292 | converted | full upstream suite, lane test build (scripts/lanes/scene/test-entry.mjs; package entry + lane internals) redirected: 4,774 passed / 44 pending / 0 mismatches (2026-11-29) | scene |
+| `src/scene/render-view.js` | 1 | 5,673 | converted | full upstream suite, lane test build (scripts/lanes/scene/test-entry.mjs; package entry + lane internals) redirected: 4,774 passed / 44 pending / 0 mismatches (2026-11-29) | scene |
 | `src/scene/render.js` | 1 | 2,217 | todo |  | scene |
 | `src/scene/renderer/culler.js` | 1 | 22,688 | todo |  | scene |
 | `src/scene/renderer/forward-renderer.js` | 1 | 39,328 | todo |  | scene |
@@ -1416,9 +1416,9 @@ Per lane (owners in `scripts/lib/lanes.mjs`; lane rows come from `docs/lanes/<la
 | `src/scene/shader-pass.js` | 1 | 6,178 | verified | src/shaderlib/shader-pass.lil; differential: pass tables, defines in order, per-device cache, user options; upstream suite matches baseline with the file redirected (leaves.test.mjs) | shaderlib |
 | `src/scene/skin-instance-cache.js` | 1 | 5,032 | todo |  | scene |
 | `src/scene/skin-instance.js` | 1 | 5,854 | todo |  | scene |
-| `src/scene/skin.js` | 1 | 981 | todo |  | scene |
+| `src/scene/skin.js` | 1 | 981 | converted | full upstream suite, lane test build (scripts/lanes/scene/test-entry.mjs; package entry + lane internals) redirected: 4,774 passed / 44 pending / 0 mismatches (2026-11-29) | scene |
 | `src/scene/skybox/sky-geometry.js` | 1 | 1,172 | todo |  | scene |
 | `src/scene/skybox/sky-mesh.js` | 1 | 4,513 | todo |  | scene |
 | `src/scene/skybox/sky.js` | 1 | 8,800 | todo |  | scene |
 | `src/scene/sprite.js` | 1 | 11,510 | todo |  | scene |
-| `src/scene/texture-atlas.js` | 1 | 4,119 | todo |  | scene |
+| `src/scene/texture-atlas.js` | 1 | 4,119 | converted | full upstream suite, lane test build (scripts/lanes/scene/test-entry.mjs; package entry + lane internals) redirected: 4,774 passed / 44 pending / 0 mismatches (2026-11-29) | scene |
