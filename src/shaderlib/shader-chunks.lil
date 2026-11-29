@@ -2,14 +2,14 @@
 // device, and of each material that overrides chunks.
 
 import { Object, defAccessor, defMethod } from "../host";
-import { DeviceCache } from "./upstream";
+import { DeviceCache } from "../graphics/device-cache";
 import { ShaderChunkMap } from "./shader-chunk-map";
 
 // Chunk validations shared by every map: chunk name to { message, callback, defaultCodeGLSL,
 // defaultCodeWGSL }. The maps run them in debug builds.
 Map<string, JsValue> validations = new Map<string, JsValue>();
 
-JsValue deviceChunks = new DeviceCache();
+DeviceCache deviceChunks = new DeviceCache();
 
 export class ShaderChunks {
   /** The GLSL chunks (a ShaderChunkMap). */

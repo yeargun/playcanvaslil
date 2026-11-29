@@ -6,7 +6,8 @@ import {
   SHADERDEF_CLIP, SHADERDEF_INSTANCING, SHADERDEF_MORPH_NORMAL, SHADERDEF_MORPH_POSITION,
   SHADERDEF_MORPH_TEXTURE_BASED_INT, SHADERDEF_SKIN
 } from "../constants/scene";
-import { ShaderProcessorOptions } from "./upstream";
+import { createProcessingOptions } from "./processing-options";
+import { ShaderProcessorOptions } from "../graphics/shader-processor-options";
 import { getProgramLibrary } from "./get-program-library";
 import { shaderGeneratorShader } from "./shader-generator-shader";
 import { getCoreDefines } from "./shader-utils";
@@ -43,15 +44,15 @@ export class ShaderMaterial extends Material {
       gamma: params.cameraShaderParams.shaderOutputGamma,
       toneMapping: params.cameraShaderParams.toneMapping,
       fog: params.cameraShaderParams.fog,
-      useDualSourceBlending: shaderPassInfo.isForward && bool(this._blendState.usesDualSourceBlending),
+      useDualSourceBlending: shaderPassInfo.isForward && this._blendState.getUsesDualSourceBlending(),
       shaderDesc: this._shaderDesc,
       shaderChunks: this._ensureShaderChunks()
     };
 
-    JsValue processingOptions = new ShaderProcessorOptions(params.viewUniformFormat, params.vertexFormat);
+    ShaderProcessorOptions processingOptions = createProcessingOptions(params, false);
     JsValue library = getProgramLibrary(params.device);
     library.register("shader-material", shaderGeneratorShader);
-    return library.getProgram("shader-material", options, processingOptions, this.userId);
+    return library.getProgram("shader-material", options, processingOptions as JsValue, this.userId);
   }
 }
 export constructor ShaderMaterial;

@@ -14,33 +14,18 @@ import extern { isViewTexture, getViewTextures } from "../../upstream/engine/src
 export extern bool isViewTexture(string name);
 export extern JsValue getViewTextures(JsValue viewUniformFormat);
 
-// Converted by the graphics lane: the native classes, as the dynamic values the lane's code still uses.
-import { DeviceCache as NativeDeviceCache } from "../graphics/device-cache.lil";
+// Converted by the graphics lane. The lane's modules import the native classes directly; these two stay
+// dynamic until graphics exports `createDefinition` natively (request G-NativeAPI) and `instanceof` can test
+// a native class on a host value.
 import { ShaderDefinitionUtils as NativeShaderDefinitionUtils } from "../graphics/shader-definition-utils.lil";
-import { BlendState as NativeBlendState } from "../graphics/blend-state.lil";
-import { DepthState as NativeDepthState } from "../graphics/depth-state.lil";
-export JsValue DeviceCache = NativeDeviceCache as JsValue;
-export JsValue ShaderDefinitionUtils = NativeShaderDefinitionUtils as JsValue;
-export JsValue BlendState = NativeBlendState as JsValue;
-export JsValue DepthState = NativeDepthState as JsValue;
-import { UniformBufferFormat as NativeUniformBufferFormat } from "../graphics/uniform-buffer-format.lil";
-import { UniformFormat as NativeUniformFormat } from "../graphics/uniform-buffer-format.lil";
-import { BindGroup as NativeBindGroup } from "../graphics/bind-group.lil";
-import { UniformBuffer as NativeUniformBuffer } from "../graphics/uniform-buffer.lil";
 import { Texture as NativeTexture } from "../graphics/texture.lil";
-export JsValue UniformBufferFormat = NativeUniformBufferFormat as JsValue;
-export JsValue UniformFormat = NativeUniformFormat as JsValue;
-export JsValue BindGroup = NativeBindGroup as JsValue;
-export JsValue UniformBuffer = NativeUniformBuffer as JsValue;
+export JsValue ShaderDefinitionUtils = NativeShaderDefinitionUtils as JsValue;
 export JsValue Texture = NativeTexture as JsValue;
+
+// Graphics' own dynamic-buffer, transform-feedback, compute and webgl-xr-msaa-copy still take these three from
+// here as dynamic values (request G-NativeAPI: import them from src/graphics directly); this lane no longer uses them.
 import { Shader as NativeShader } from "../graphics/shader.lil";
-import { ShaderProcessorOptions as NativeShaderProcessorOptions } from "../graphics/shader-processor-options.lil";
-import {
-  BindGroupFormat as NativeBindGroupFormat, BindTextureFormat as NativeBindTextureFormat,
-  BindUniformBufferFormat as NativeBindUniformBufferFormat
-} from "../graphics/bind-group-format.lil";
+import { BindGroupFormat as NativeBindGroupFormat, BindUniformBufferFormat as NativeBindUniformBufferFormat } from "../graphics/bind-group-format.lil";
 export JsValue Shader = NativeShader as JsValue;
-export JsValue ShaderProcessorOptions = NativeShaderProcessorOptions as JsValue;
 export JsValue BindGroupFormat = NativeBindGroupFormat as JsValue;
-export JsValue BindTextureFormat = NativeBindTextureFormat as JsValue;
 export JsValue BindUniformBufferFormat = NativeBindUniformBufferFormat as JsValue;
