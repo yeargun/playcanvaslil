@@ -2,21 +2,13 @@
 // in the public `Http.ContentType` / `Http.ResponseType` tables and on the XHR. The caller's option bag stays a
 // `JsValue`: upstream writes `callback`, `async`, `headers`, `postdata`, `retries` and `retrying` into it, and the
 // protected `_on*` hooks receive it.
-import { Math } from "../host/dom.lil";
+import { Math, XMLHttpRequest, Document, FormData, JSON, setTimeout } from "../host/dom.lil";
 import { Object, console, encodeURIComponent, defAccessor } from "../../host.lil";
 import { clamp } from "../../core/math/math.lil";
 import { URI } from "../../core/uri.lil";
 import { extend } from "../../core/core.lil";
 import { now } from "../../core/time.lil";
-import { path } from "../../core/path.lil";
-
-// Read at each request: tests swap the global between requests.
-extern JsValue XMLHttpRequest;
-extern JsValue Document;
-extern JsValue FormData;
-extern JsValue JSON;
-
-extern void setTimeout(func()->void callback, float delay);
+import { pathGetExtension } from "../../core/path.lil";
 
 extern class Xhr {
   int readyState;
@@ -138,7 +130,7 @@ bool isBinaryResponse(HttpResponse? type) {
 
 HttpResponse guessResponse(string url) {
   URI uri = new URI(url);
-  string ext = (path.getExtension(uri.path) as string).toLowerCase();
+  string ext = pathGetExtension(uri.path).toLowerCase();
   if ((httpClass().binaryExtensions.indexOf(ext) as int) >= 0) {
     return HttpResponse.ArrayBuffer;
   }
@@ -173,7 +165,7 @@ JsValue encodeBody(JsValue postdata, JsValue headers) {
         } else {
           body += "&";
         }
-        body += `${encodeURIComponent(key)}=${encodeURIComponent(postdata[key])}`;
+        body += `${encodeURIComponent(key)}=${encodeURIComponent(`${postdata[key]}`)}`;
       }
     }
     return body;
@@ -195,16 +187,13 @@ class QueuedSend {
 }
 
 export class Http {
-  bool withCredentials;
-  float _maxConcurrentRequests;
-  int _activeRequests;
+  bool withCredentials = false;
+  float _maxConcurrentRequests = 128;
+  int _activeRequests = 0;
   QueuedSend[] _sendQueue;
   int _sendQueueHead;
 
   init() {
-    this.withCredentials = false;
-    this._maxConcurrentRequests = 128;
-    this._activeRequests = 0;
     this._sendQueue = [];
     this._sendQueueHead = 0;
   }
@@ -283,10 +272,10 @@ export class Http {
 
     if (options.cache === false) {
       // A timestamp in the query defeats the browser cache.
-      float timestamp = now();
+      float timestamp = now() as float;
       URI uri = new URI(url);
-      string? query = uri.query;
-      uri.query = if (query == null || query == "") { `ts=${timestamp}` } else { `${query}&ts=${timestamp}` };
+      JsValue query = uri.query;
+      uri.query = if (query.truthy()) { `${query}&ts=${timestamp}` } else { `ts=${timestamp}` };
       url = uri.toString();
     }
     if (bool(options.query)) {
@@ -402,8 +391,8 @@ export class Http {
     if (bool(options.retry) && bool(options.retries < options.maxRetries)) {
       options.retries = (options.retries as float) + 1;
       options.retrying = true;
-      float retryDelay = clamp(Math.pow(2.0, options.retries as float) * (httpClass().retryDelay as float), 0,
-        if (bool(options.maxRetryDelay)) { options.maxRetryDelay } else { 5000 }) as float;
+      float maxDelay = if (bool(options.maxRetryDelay)) { options.maxRetryDelay as float } else { 5000.0 };
+      float retryDelay = clamp(Math.pow(2.0, options.retries as float) * (httpClass().retryDelay as float), 0.0, maxDelay);
       console.log(`${method}: ${url} - Error ${xhr.status}. Retrying in ${retryDelay} ms`);
       setTimeout(() => {
         options.retrying = false;

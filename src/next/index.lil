@@ -20,10 +20,11 @@ export constructor XrImageTracking;
 // xr group A begin
 import { XrJoint } from "./xr/xr-joint.lil";
 import { XrFinger } from "./xr/xr-finger.lil";
-// XrHand (xr-hand.lil) stays internal until src/constants/xr.lil renames its enum `XrHand` (lane doc, request 6).
+import { XrHand } from "./xr/xr-hand.lil";
 import { XrInputSource } from "./xr/xr-input-source.lil";
 import { XrInput } from "./xr/xr-input.lil";
-export { XrJoint, XrFinger, XrInputSource, XrInput };
+export { XrJoint, XrFinger, XrHand, XrInputSource, XrInput };
+export constructor XrHand;
 export constructor XrJoint;
 export constructor XrFinger;
 export constructor XrInputSource;
@@ -52,3 +53,60 @@ import { GSplatBudgetBalancer } from "./gsplat/budget-balancer.lil";
 export { GSplatBudgetBalancer };
 export constructor GSplatBudgetBalancer;
 // gsplat end
+
+// gsplat data begin
+import { GSplatData } from "./gsplat/gsplat-data.lil";
+// Internal upstream class (the PLY parser creates it); exported for the lane's internals build (request 7).
+import { GSplatCompressedData } from "./gsplat/gsplat-compressed-data.lil";
+export { GSplatData, GSplatCompressedData };
+export constructor GSplatData;
+export constructor GSplatCompressedData;
+// gsplat data end
+
+// gsplat unified leaves begin
+// Internal upstream modules of scene/gsplat-unified; exported for the lane's internals build (request 7).
+import { ALPHA_VISIBILITY_THRESHOLD, SPLAT_BUDGET_DEFAULT } from "./gsplat/constants.lil";
+import { GsplatAllocId } from "./gsplat/alloc-id.lil";
+import { GSplatOctreeNode } from "./gsplat/octree-node.lil";
+import { INTERVAL_STRIDE, buildGSplatIntervalData } from "./gsplat/interval-data.lil";
+import { GSplatSortBinWeights } from "./gsplat/sort-bin-weights-api.lil";
+import { LOD_DEBUG_COLORS, getLodDebugColors, lodDebugColorIndex } from "./gsplat/lod-colors.lil";
+import { buildLodTree } from "./gsplat/lod-tree.lil";
+import { GSplatPlacementStateTracker } from "./gsplat/placement-state-tracker.lil";
+export { ALPHA_VISIBILITY_THRESHOLD, SPLAT_BUDGET_DEFAULT, GsplatAllocId, GSplatOctreeNode, INTERVAL_STRIDE,
+  buildGSplatIntervalData, GSplatSortBinWeights, LOD_DEBUG_COLORS, getLodDebugColors, lodDebugColorIndex,
+  buildLodTree, GSplatPlacementStateTracker };
+export constructor GSplatOctreeNode;
+export constructor GSplatSortBinWeights;
+export constructor GSplatPlacementStateTracker;
+// gsplat unified leaves end
+
+// xr views begin
+// XrView extends the native RenderView; its upstream Texture comes through src/scene/upstream.lil, whose extern the
+// generated src/externs.lil orders first (compiler issue 18).
+import { XrView } from "./xr/xr-view.lil";
+import { XrViews } from "./xr/xr-views.lil";
+export { XrView, XrViews };
+export constructor XrView;
+export constructor XrViews;
+// xr views end
+
+// webgpu leaves begin
+import { WebgpuUtils } from "./webgpu/utils.lil";
+import { getCanvasNavigatorGpu } from "./webgpu/navigator-gpu.lil";
+import { WebgpuDebug } from "./webgpu/debug.lil";
+import { WebgpuQuerySet } from "./webgpu/query-set.lil";
+import { WebgpuDrawCommands } from "./webgpu/draw-commands.lil";
+import { WebgpuUploadStream } from "./webgpu/upload-stream.lil";
+import { WebgpuVertexBufferLayout } from "./webgpu/vertex-buffer-layout.lil";
+import { WebgpuBindGroupFormat } from "./webgpu/bind-group-format.lil";
+export { WebgpuUtils, getCanvasNavigatorGpu, WebgpuDebug, WebgpuQuerySet, WebgpuDrawCommands, WebgpuUploadStream,
+  WebgpuVertexBufferLayout, WebgpuBindGroupFormat };
+export constructor WebgpuUtils;
+export constructor WebgpuDebug;
+export constructor WebgpuQuerySet;
+export constructor WebgpuDrawCommands;
+export constructor WebgpuUploadStream;
+export constructor WebgpuVertexBufferLayout;
+export constructor WebgpuBindGroupFormat;
+// webgpu leaves end

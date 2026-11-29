@@ -1,0 +1,48 @@
+// Port of src/scene/gsplat-unified/gsplat-sort-bin-weights.js (playcanvas v2.24.3): camera-relative bin weights
+// for GSplat sorting, with upstream's public shape (fields, `compute`, static NUM_BINS, WEIGHT_TIERS and
+// computeCameraBin). The kernel is shared with the unified sort worker (sort-bin-weights.lil).
+import { SORT_BINS, TIER_COUNT, TIER_DISTANCE, TIER_WEIGHT, cameraBin, computeBinWeights, fillWeightTable }
+  from "./sort-bin-weights";
+import { defAccessor, defMethod } from "../../host.lil";
+
+class GSplatSortBinWeights {
+  // Interleaved [base0, divider0, base1, divider1, ...].
+  Float32Array binWeights = new Float32Array(SORT_BINS * 2);
+  // Scratch array for bits per bin calculation.
+  Float32Array bitsPerBin = new Float32Array(SORT_BINS);
+  // Weight lookup table by distance from camera.
+  Float32Array weightByDistance = new Float32Array(SORT_BINS);
+  // Inputs of the last compute call.
+  float lastCameraBin = -1.0;
+  float lastBucketCount = -1.0;
+
+  init() {
+    fillWeightTable(this.weightByDistance);
+  }
+
+  // Computes bin weights for the given camera bin and bucket count (typically 2^numBits); returns the same
+  // binWeights array. Results are cached: a repeat of the last inputs returns at once.
+  Float32Array compute(float cameraBin, float bucketCount) {
+    Float32Array weights = this.binWeights;
+    if (cameraBin == this.lastCameraBin && bucketCount == this.lastBucketCount) return weights;
+    this.lastCameraBin = cameraBin;
+    this.lastBucketCount = bucketCount;
+    computeBinWeights(weights, this.bitsPerBin, this.weightByDistance, cameraBin, bucketCount);
+    return weights;
+  }
+}
+
+// A fresh array per read, as upstream's static getter.
+JsValue weightTiers() {
+  JsValue[] tiers = [];
+  for (int t = 0; t < TIER_COUNT; t++) tiers.push(object { maxDistance: TIER_DISTANCE[t], weight: TIER_WEIGHT[t] });
+  return tiers as JsValue;
+}
+
+JsValue binWeightsCtor = GSplatSortBinWeights as JsValue;
+defAccessor(binWeightsCtor, "NUM_BINS", () => SORT_BINS);
+defAccessor(binWeightsCtor, "WEIGHT_TIERS", () => weightTiers());
+defMethod(binWeightsCtor, "computeCameraBin", (float minDist, float range) => cameraBin(minDist, range));
+
+export { GSplatSortBinWeights };
+export constructor GSplatSortBinWeights;

@@ -1,13 +1,37 @@
 // Port of upstream scene/materials/material-property.js: the descriptor of a typed material
 // property stored in the material uniform buffer, and the conversions of its public value.
 //
-// `convert` is the conversion function itself while StandardMaterial (upstream) builds the
-// descriptors with its own closures; it becomes a `Convert` enum matched in the uniform writer
-// when StandardMaterial and Material are converted (lane doc, "Materials").
+// The engine's own properties name their conversion with a `Convert` kind, matched by the
+// material's uniform writer, and read their value through a typed reader of their material class
+// (`slot`). A property built by JavaScript code keeps the function it was given
+// (`Convert.Custom`), which the writer calls with the value of the backing field, as upstream does.
 
 import { Color } from "../core/math/color";
 
 Color tempColor = new Color(0.0, 0.0, 0.0, 1.0);
+
+/** How the uniform writer turns the value of a property into uniform data. */
+export enum Convert: int {
+  /** The JavaScript function `convert(value, storage, offset, material)`. */
+  Custom = 0,
+  /** The linear RGB of an sRGB color. */
+  ColorToLinear = 1,
+  Float = 2,
+  /** 1 for true, 0 for false. */
+  Boolean = 3,
+  /** An angle in degrees as its direction (cos, sin). */
+  DegreesToDirection = 4,
+  /** The inverse of a distance, 0 for a distance of 0. */
+  Inverse = 5,
+  /** The height map factor as the height range in uv units. */
+  HeightMapFactor = 6,
+  /** The dither alpha relative to the opacity. */
+  AlphaDitherScale = 7,
+  /** The minimum corner of a box, zero without a box. */
+  BoxMin = 8,
+  /** The maximum corner of a box, zero without a box. */
+  BoxMax = 9
+}
 
 export class MaterialProperty {
   /** The public property name, for example 'diffuse'. */
@@ -20,10 +44,14 @@ export class MaterialProperty {
   int type;
   /** The uniform's array size; 0 when it is not an array. */
   int count;
-  /** `(value, storage: Float32Array, offset, material) => void`, writing the uniform data. */
+  /** The conversion function of a property built by JavaScript code; undefined for the engine's own. */
   JsValue convert;
   /** `uniformName:type:count`; orders and identifies layouts. */
   string key;
+  /** How the uniform writer converts the value. */
+  Convert kind = Convert.Custom;
+  /** The index of the value's typed reader in its material class; -1 when the value is read by name. */
+  int slot = -1;
 
   init(string name, string uniformName, int type, JsValue convert, int count = 0) {
     this.name = name;
@@ -36,6 +64,14 @@ export class MaterialProperty {
   }
 }
 export constructor MaterialProperty;
+
+/** An engine property converted by `kind`, its value read by the typed reader `slot` of its material class. */
+export MaterialProperty typedMaterialProperty(string name, string uniformName, int type, Convert kind, int slot) {
+  MaterialProperty property = new MaterialProperty(name, uniformName, type, undefined);
+  property.kind = kind;
+  property.slot = slot;
+  return property;
+}
 
 /** Writes the linear RGB of an sRGB color. */
 export void convertColorToLinear(Color color, Float32Array storage, int offset) {

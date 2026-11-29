@@ -1,0 +1,595 @@
+// Port of src/platform/graphics/shader-processor-glsl.js (playcanvas v2.24.3).
+// Rewrites GLSL for WebGPU: attribute, varying and uniform declarations are cut out of both stages and replaced by
+// a block with explicit locations, uniform buffers and bind group slots. Upstream finds the declarations with
+// global regular expressions; the scanners below reproduce those matches exactly (word boundaries, the blanks
+// before a keyword, the `;` runs closing a line) without regex state. The declarations are classified once into
+// enums and flat tables, and the generated code is byte-identical to upstream's.
+import { TypeError, defMethod } from "../host.lil";
+import { debugAssert, debugDeprecated, debugError } from "../core/debug.lil";
+import {
+  BINDGROUP_MESH, BINDGROUP_MESH_UB, BINDGROUP_VIEW, SampleType, ShaderStage, TextureDimension, UNUSED_UNIFORM_NAME,
+  UniformType, VertexType, bindGroupNames, textureDimensionAbi, semanticToLocation, uniformTypeToName
+} from "../constants/graphics.lil";
+import { BindBaseFormat, BindGroupFormat, BindTextureFormat } from "./bind-group-format.lil";
+import { ShaderProcessorOptions } from "./shader-processor-options.lil";
+import { UniformBufferFormat, UniformFormat } from "./uniform-buffer-format.lil";
+import { getViewBindGroupFormat } from "./view-bind-group-format.lil";
+
+// Where the generated declarations are injected: the place of the first declaration cut out.
+export const string MARKER = "@@@";
+
+// ---------------------------------------------------------------------------------------------------------------
+// Scanning
+
+enum Keyword: int { Attribute = 0, Varying = 1, Uniform = 2, Out = 3, None = 4 }
+
+const string[] keywordNames = ["attribute", "varying", "uniform", "out", ""];
+
+// A character of `\w`.
+bool isWordCode(int c) {
+  return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95;
+}
+
+// A character of `[\w-]`.
+bool isIdentifierCode(int c) {
+  return isWordCode(c) || c == 45;
+}
+
+bool isBlank(int c) {
+  return c == 32 || c == 9;
+}
+
+// A character of `\s`.
+bool isSpace(int c) {
+  if (c < 128) return c == 32 || (c >= 9 && c <= 13);
+  return c == 160 || c == 5760 || (c >= 8192 && c <= 8202) || c == 8232 || c == 8233 || c == 8239 ||
+    c == 8287 || c == 12288 || c == 65279;
+}
+
+bool hasAt(string s, int index, string word) {
+  if (index + word.length > s.length) return false;
+  for (int i = 0; i < word.length; i++) {
+    if (s.codeUnitAt(index + i) != word.codeUnitAt(i)) return false;
+  }
+  return true;
+}
+
+// The keyword at `at` with a word boundary on both sides (`\bkeyword\b`), or None. `out` only ends lines.
+Keyword keywordAt(string src, int at, bool withOut) {
+  Keyword keyword = match (src.codeUnitAt(at)) {
+    97 => Keyword.Attribute,
+    118 => Keyword.Varying,
+    117 => Keyword.Uniform,
+    111 => if (withOut) { Keyword.Out } else { Keyword.None },
+    _ => Keyword.None
+  };
+  if (keyword == Keyword.None) return keyword;
+  string word = keywordNames[keyword.abi];
+  int end = at + word.length;
+  bool bounded = (at == 0 || !isWordCode(src.codeUnitAt(at - 1))) && (end >= src.length || !isWordCode(src.codeUnitAt(end)));
+  return if (bounded && hasAt(src, at, word)) { keyword } else { Keyword.None };
+}
+
+struct LineMatch {
+  int text;
+  int textEnd;
+  int end;
+}
+
+// `\b(attribute|varying|out|uniform)\b[ \t]*([^;]+)(;+)` searched from `from`: the line text (group 2) and the end
+// of the match, or `end` -1 when there is none.
+LineMatch matchLine(string src, int from) {
+  for (int at = from; at < src.length; at++) {
+    Keyword keyword = keywordAt(src, at, true);
+    if (keyword == Keyword.None) continue;
+    int afterKeyword = at + keywordNames[keyword.abi].length;
+    int semicolon = src.indexOf(";", afterKeyword);
+    if (semicolon < 0) break;
+    int text = afterKeyword;
+    while (text < semicolon && isBlank(src.codeUnitAt(text))) text++;
+    if (text == semicolon) {
+      // `[^;]+` needs a character: the blanks give one back, and without blanks there is no match here
+      if (text == afterKeyword) continue;
+      text = semicolon - 1;
+    }
+    int end = semicolon + 1;
+    while (end < src.length && src.codeUnitAt(end) == 59) end++;
+    return LineMatch{text, semicolon, end};
+  }
+  return LineMatch{-1, -1, -1};
+}
+
+// The declarations of one stage, and its source with them cut out.
+export class ExtractedSource {
+  string src;
+  string[] attributes = [];
+  string[] varyings = [];
+  string[] uniforms = [];
+
+  init(string src) {
+    this.src = src;
+  }
+}
+
+// Where the next extraction starts searching. Upstream's keyword expression is global and shared by both
+// processors: a declaration without its `;` throws with the search position left after that keyword, and the
+// next source is searched from there (past its end, not at all: the failed search resets the position).
+int keywordSearchFrom = 0;
+
+// Cuts the attribute, varying and uniform declarations out of `source` (only the uniforms when `uniformsOnly`),
+// leaving MARKER at the place of the first one. A match of `[ \t]*\b(attribute|varying|uniform)\b` starts at the
+// blanks before the keyword, and the search resumes after the inserted marker.
+export ExtractedSource extract(string source, bool uniformsOnly = false) {
+  ExtractedSource extracted = new ExtractedSource(source);
+  string src = source;
+  string replacement = MARKER + "\n";
+  int from = keywordSearchFrom;
+  int at = from;
+  keywordSearchFrom = 0;
+  while (at < src.length) {
+    Keyword keyword = keywordAt(src, at, false);
+    if (keyword == Keyword.None) {
+      at++;
+      continue;
+    }
+    if (uniformsOnly && keyword != Keyword.Uniform) {
+      at += keywordNames[keyword.abi].length;
+      from = at;
+      continue;
+    }
+
+    int start = at;
+    while (start > from && isBlank(src.codeUnitAt(start - 1))) start--;
+    LineMatch line = matchLine(src, start);
+    // upstream reads the groups of a failed match
+    if (line.end < 0) {
+      keywordSearchFrom = at + keywordNames[keyword.abi].length;
+      throw new TypeError("Cannot read properties of null (reading '2')");
+    }
+    string text = src.slice(line.text, line.textEnd);
+    match (keyword) {
+      Keyword.Attribute => extracted.attributes.push(text),
+      Keyword.Varying => extracted.varyings.push(text),
+      _ => extracted.uniforms.push(text)
+    };
+
+    src = src.slice(0, start) + replacement + src.slice(line.end);
+    at = start + replacement.length;
+    from = at;
+    replacement = "";
+  }
+  extracted.src = src;
+  return extracted;
+}
+
+// `line.trim().split(/\s+/)`: the words of a line, a single empty word for a blank line.
+string[] splitWords(string line) {
+  string[] words = [];
+  int i = 0;
+  while (i < line.length) {
+    while (i < line.length && isSpace(line.codeUnitAt(i))) i++;
+    if (i == line.length) break;
+    int start = i;
+    while (i < line.length && !isSpace(line.codeUnitAt(i))) i++;
+    words.push(line.slice(start, i));
+  }
+  if (words.length == 0) words.push("");
+  return words;
+}
+
+string joinWords(string[] words, int from, int to) {
+  string text = "";
+  for (int i = from; i < to; i++) {
+    if (i > from) text += " ";
+    text += words[i];
+  }
+  return text;
+}
+
+// The uniforms of both stages, in order, each once.
+export string[] mergeUniforms(string[] vertex, string[] fragment) {
+  Set<string> seen = new Set<string>();
+  string[] merged = [];
+  for (string line of vertex) {
+    if (!seen.has(line)) {
+      seen.add(line);
+      merged.push(line);
+    }
+  }
+  for (string line of fragment) {
+    if (!seen.has(line)) {
+      seen.add(line);
+      merged.push(line);
+    }
+  }
+  return merged;
+}
+
+// `src.replace(MARKER, code)`: the first marker replaced, with the `$` patterns a string replacement expands
+// (`$$`, `$&`, `` $` ``, `$'`); source without a marker is returned as it is.
+export string replaceMarker(string src, string code) {
+  int at = src.indexOf(MARKER);
+  if (at < 0) return src;
+  string before = src.slice(0, at);
+  string after = src.slice(at + MARKER.length);
+  if (code.indexOf("$") < 0) return before + code + after;
+  string expanded = "";
+  int i = 0;
+  while (i < code.length) {
+    int c = code.codeUnitAt(i);
+    int next = if (i + 1 < code.length) { code.codeUnitAt(i + 1) } else { 0 };
+    if (c == 36 && next == 36) {
+      expanded += "$";
+    } else if (c == 36 && next == 38) {
+      expanded += MARKER;
+    } else if (c == 36 && next == 96) {
+      expanded += before;
+    } else if (c == 36 && next == 39) {
+      expanded += after;
+    } else {
+      expanded += code.slice(i, i + 1);
+      i++;
+      continue;
+    }
+    i += 2;
+  }
+  return before + expanded + after;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Uniform lines
+
+// The GLSL sampler types and the dimension of their textures; the shadow samplers sample depth.
+const string[] samplerTypes = [
+  "sampler2D", "sampler3D", "samplerCube", "sampler2DArray", "isampler2D", "usampler2D", "isampler3D", "usampler3D",
+  "isamplerCube", "usamplerCube", "isampler2DArray", "usampler2DArray",
+  "sampler2DShadow", "samplerCubeShadow", "sampler2DArrayShadow"
+];
+const TextureDimension[] samplerDimensions = [
+  TextureDimension.D2, TextureDimension.D3, TextureDimension.Cube, TextureDimension.D2Array,
+  TextureDimension.D2, TextureDimension.D2, TextureDimension.D3, TextureDimension.D3,
+  TextureDimension.Cube, TextureDimension.Cube, TextureDimension.D2Array, TextureDimension.D2Array,
+  TextureDimension.D2, TextureDimension.Cube, TextureDimension.D2Array
+];
+const int firstShadowSampler = 12;
+
+// One uniform declaration, for example `lowp vec4 tints[4]`.
+export class UniformLine {
+  string line;
+  bool highp = false;
+  string type = "";
+  string name = "";
+  // 0 for a single uniform, NaN when the size is not a number
+  float arraySize = 0.0;
+  bool isSampler = false;
+  bool isSignedInt = false;
+  bool isUnsignedInt = false;
+  // index of the sampler type in samplerTypes, -1 for an unknown one
+  int sampler = -1;
+
+  init(string line, JsValue shader) {
+    this.line = line;
+    string[] words = splitWords(line);
+    int next = 0;
+    string first = words[0];
+    if (first == "highp" || first == "mediump" || first == "lowp") {
+      this.highp = first == "highp";
+      next = 1;
+    }
+    this.type = words.get(next) ?? "";
+    next++;
+
+    if (line.includes(",")) {
+      debugError("A comma on a uniform line is not supported, split it into multiple uniforms: " + line, shader);
+    }
+
+    if (line.includes("[")) {
+      this.parseArray(joinWords(words, next, words.length));
+      if (this.arraySize != this.arraySize) {
+        shader.failed = true;
+        debugError("Only numerically specified uniform array sizes are supported, this uniform is not supported: '" + line + "'", shader);
+      }
+    } else {
+      this.name = words.get(next) ?? "";
+    }
+
+    if (this.name == "uScreenSize") {
+      debugDeprecated("Shader uniform uScreenSize is deprecated. Use screen_size instead.");
+    }
+
+    this.isSampler = this.type.includes("sampler");
+    this.isSignedInt = this.type.includes("isampler");
+    this.isUnsignedInt = this.type.includes("usampler");
+    this.sampler = if (this.isSampler) { samplerTypes.indexOf(this.type) } else { -1 };
+  }
+
+  // `([\w-]+)\[(.*?)\]` on the words after the type: the first identifier directly followed by `[` is the name,
+  // and the text up to the next `]` the size, converted as `Number()` does.
+  void parseArray(string rest) {
+    int i = 0;
+    while (i < rest.length) {
+      int start = i;
+      while (i < rest.length && isIdentifierCode(rest.codeUnitAt(i))) i++;
+      if (i > start && i < rest.length && rest.codeUnitAt(i) == 91) {
+        int close = rest.indexOf("]", i + 1);
+        if (close < 0) break;
+        this.name = rest.slice(start, i);
+        this.arraySize = float(rest.slice(i + 1, close) as JsValue);
+        return;
+      }
+      if (i == start) i++;
+    }
+    debugAssert(false);
+    throw new TypeError("Cannot read properties of null (reading '1')");
+  }
+
+  TextureDimension dimension() {
+    return if (this.sampler >= 0) { samplerDimensions[this.sampler] } else { TextureDimension.D2 };
+  }
+
+  SampleType sampleType() {
+    // WebGPU does not support filtered float textures here, so highp samplers read unfilterable floats
+    if (this.isSignedInt) return SampleType.Int;
+    if (this.isUnsignedInt) return SampleType.Uint;
+    if (this.sampler >= firstShadowSampler) return SampleType.Depth;
+    return if (this.highp) { SampleType.UnfilterableFloat } else { SampleType.Float };
+  }
+}
+
+export UniformLine[] parseUniformLines(string[] lines, JsValue shader) {
+  UniformLine[] parsed = [];
+  for (string line of lines) parsed.push(new UniformLine(line, shader));
+  return parsed;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Code generation
+
+// The member lines of a uniform block.
+export string uniformMembers(UniformBufferFormat format) {
+  string code = "";
+  for (UniformFormat uniform of format.uniforms) {
+    string typeString = uniformTypeToName[uniform.type];
+    debugAssert(typeString.length > 0, "Uniform type " + uniform.type + " is not handled.");
+    string count = if (uniform.count != 0) { "[" + uniform.count + "]" } else { "" };
+    code += "    " + typeString + " " + uniform.shortName + count + ";\n";
+  }
+  return code;
+}
+
+string uniformDeclaration(UniformBufferFormat format, int bindGroup, int bindIndex) {
+  return "layout(set = " + bindGroup + ", binding = " + bindIndex + ", std140) uniform ub_" + bindGroupNames[bindGroup] + " {\n" +
+    uniformMembers(format) + "};\n";
+}
+
+string textureTypeName(TextureDimension dimension) {
+  return match (dimension) {
+    TextureDimension.D2 => "texture2D",
+    TextureDimension.Cube => "textureCube",
+    TextureDimension.D3 => "texture3D",
+    TextureDimension.D2Array => "texture2DArray",
+    _ => "undefined"
+  };
+}
+
+// The texture and sampler declarations of a bind group. A 2D array texture is renamed and a macro combines it
+// with its sampler under the declared name.
+string texturesDeclaration(BindGroupFormat format, int bindGroup) {
+  string code = "";
+  for (BindTextureFormat texture of format.textureFormats) {
+    TextureDimension dimension = texture.dimension;
+    debugAssert(textureTypeName(dimension) != "undefined", "Unsupported texture type", textureDimensionAbi(dimension));
+    string prefix = match (texture.sampleType) {
+      SampleType.Uint => "u",
+      SampleType.Int => "i",
+      _ => ""
+    };
+    string name = texture.name;
+    bool isArray = dimension == TextureDimension.D2Array;
+    string postfix = if (isArray) { "_texture" } else { "" };
+    code += "layout(set = " + bindGroup + ", binding = " + texture.slot + ") uniform " + prefix + textureTypeName(dimension) + " " + name + postfix + ";\n";
+    if (texture.hasSampler) {
+      code += "layout(set = " + bindGroup + ", binding = " + (texture.slot + 1) + ") uniform sampler " + name + "_sampler;\n";
+    }
+    if (isArray) {
+      code += "#define " + name + " " + prefix + "sampler2DArray(" + name + "_texture, " + name + "_sampler)\n";
+    }
+  }
+  return code;
+}
+
+struct UniformsData {
+  string code;
+  UniformBufferFormat meshUniformBufferFormat;
+  BindGroupFormat meshBindGroupFormat;
+  BindGroupFormat? viewBindGroupFormat;
+}
+
+// Uniforms not supplied by the processing options go to the mesh uniform buffer, unsupplied textures to the mesh
+// bind group, or to the view bind group when the renderer supplies them per pass.
+UniformsData processUniforms(JsValue device, UniformLine[] uniforms, ShaderProcessorOptions options, JsValue shader) {
+  UniformFormat[] meshUniforms = [];
+  BindBaseFormat[] textureFormats = [];
+  BindTextureFormat[] viewTextureFormats = [];
+  Set<string>? viewTextures = options.viewTextures;
+  for (UniformLine uniform of uniforms) {
+    if (!uniform.isSampler && !options.hasUniform(uniform.name)) {
+      options.debugCheckMeshUniform(uniform.name);
+      int uniformType = uniformTypeToName.indexOf(uniform.type);
+      debugAssert(uniformType >= 0, "Uniform type " + uniform.type + " is not recognized on line [" + uniform.line + "]");
+      UniformFormat uniformFormat = new UniformFormat(uniform.name, uniformType, uniform.arraySize);
+      debugAssert(!uniformFormat.invalid, "Invalid uniform line: " + uniform.line, shader);
+      meshUniforms.push(uniformFormat);
+    }
+  }
+
+  // an empty uniform buffer cannot be bound (a null binding moves the other bindings), so keep one uniform
+  if (meshUniforms.length == 0) meshUniforms.push(new UniformFormat(UNUSED_UNIFORM_NAME, UniformType.Float.abi));
+  UniformBufferFormat meshUniformBufferFormat = new UniformBufferFormat(device, meshUniforms, object { pack: true });
+
+  for (UniformLine uniform of uniforms) {
+    if (uniform.isSampler && !options.hasTexture(uniform.name)) {
+      // set on the default-constructed format, as the constructor would (it is not multisampled)
+      BindTextureFormat textureFormat = new BindTextureFormat(uniform.name, ShaderStage.Vertex | ShaderStage.Fragment);
+      textureFormat.dimension = uniform.dimension();
+      textureFormat.sampleType = uniform.sampleType();
+      if (viewTextures != null && viewTextures.has(uniform.name)) {
+        viewTextureFormats.push(textureFormat);
+      } else {
+        textureFormats.push(textureFormat);
+      }
+    }
+  }
+  BindGroupFormat meshBindGroupFormat = new BindGroupFormat(device, textureFormats);
+  BindGroupFormat? viewBindGroupFormat = if (viewTextureFormats.length > 0) { getViewBindGroupFormat(device, viewTextureFormats) } else { null };
+
+  // the supplied uniform buffers, the view textures after the view buffer, the mesh buffer, the supplied
+  // textures and the mesh textures
+  string code = "";
+  for (int i = 0; i < options.uniformFormats.length; i++) {
+    UniformBufferFormat? format = options.uniformFormats[i];
+    if (format != null) code += uniformDeclaration(format, i, 0);
+  }
+  if (viewBindGroupFormat != null) code += texturesDeclaration(viewBindGroupFormat, BINDGROUP_VIEW);
+  code += uniformDeclaration(meshUniformBufferFormat, BINDGROUP_MESH_UB, 0);
+  for (int i = 0; i < options.bindGroupFormats.length; i++) {
+    BindGroupFormat? format = options.bindGroupFormats[i];
+    if (format != null) code += texturesDeclaration(format, i);
+  }
+  code += texturesDeclaration(meshBindGroupFormat, BINDGROUP_MESH);
+
+  return UniformsData{code, meshUniformBufferFormat, meshBindGroupFormat, viewBindGroupFormat};
+}
+
+// `layout(location = n) out|in type name;` per varying. A fragment varying takes the location of the vertex one.
+string processVaryings(string[] lines, Map<string, int> varyingMap, bool isVertex) {
+  string block = "";
+  string op = if (isVertex) { "out" } else { "in" };
+  for (int i = 0; i < lines.length; i++) {
+    string[] words = splitWords(lines[i]);
+    string name = words[words.length - 1];
+    string type = joinWords(words, 0, words.length - 1);
+    string location = "" + i;
+    if (isVertex) {
+      varyingMap.set(name, i);
+    } else {
+      debugAssert(varyingMap.has(name), "Fragment shader requires varying [" + name + "] but vertex shader does not generate it.");
+      int? index = varyingMap.get(name);
+      location = if (index != null) { "" + index } else { "undefined" };
+    }
+    block += "layout(location = " + location + ") " + op + " " + type + " " + name + ";\n";
+  }
+  return block;
+}
+
+// The component count of a type from its last character: `vec3` is 3, `float` 1.
+int typeCount(string type) {
+  int last = if (type.length > 0) { type.codeUnitAt(type.length - 1) } else { 0 };
+  return if (last >= 48 && last <= 57) { last - 48 } else { 1 };
+}
+
+bool isSignedType(VertexType type) {
+  return match (type) {
+    VertexType.Int8 => true,
+    VertexType.Int16 => true,
+    VertexType.Int32 => true,
+    _ => false
+  };
+}
+
+// `layout(location = n) in type name;` per attribute the definition maps to a semantic. An attribute the vertex
+// format supplies as unnormalized integers is declared with an integer type and converted to the declared one.
+string processAttributes(string[] lines, JsValue definitionAttributes, Map<int, string> attributesMap, ShaderProcessorOptions options) {
+  string block = "";
+  Map<int, string> usedLocations = new Map<int, string>();
+  for (string line of lines) {
+    string[] words = splitWords(line);
+    string type = words[0];
+    string name = words.get(1) ?? "";
+    if (!definitionAttributes.hasOwnProperty(name).truthy()) continue;
+
+    string semantic = string(definitionAttributes[name]);
+    JsValue known = semanticToLocation[semantic];
+    debugAssert(known !== undefined, "Semantic " + semantic + " used by the attribute " + name + " is not known - make sure it's one of the supported semantics.");
+    // upstream goes on with an 'undefined' location, which does not compile
+    if (known === undefined) continue;
+    int location = known as int;
+    debugAssert(!usedLocations.has(location), "WARNING: Two vertex attributes are mapped to the same location in a shader: " + (usedLocations.get(location) ?? "undefined") + " and " + semantic);
+    usedLocations.set(location, semantic);
+    attributesMap.set(location, name);
+
+    string copyCode = "";
+    JsValue element = options.getVertexElement(semantic);
+    if (element.truthy()) {
+      VertexType? dataType = VertexType.from(element.dataType as int);
+      bool isFloat = dataType == VertexType.Float32 || dataType == VertexType.Float16;
+      if (!isFloat && !element.normalize.truthy() && !element.asInt.truthy()) {
+        int count = typeCount(type);
+        string privateName = "_private_" + name;
+        copyCode = "vec" + count + " " + name + " = vec" + count + "(" + privateName + ");\n";
+        name = privateName;
+        bool signed = dataType != null && isSignedType(dataType);
+        if (count == 1) {
+          type = if (signed) { "int" } else { "uint" };
+        } else {
+          type = (if (signed) { "ivec" } else { "uvec" }) + count;
+        }
+      }
+    }
+    block += "layout(location = " + location + ") in " + type + " " + name + ";\n" + copyCode;
+  }
+  return block;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Entry
+
+export shape ProcessedShaderGLSL {
+  data string vshader;
+  data string fshader;
+  data Map<int, string> attributes;
+  data UniformBufferFormat meshUniformBufferFormat;
+  data BindGroupFormat meshBindGroupFormat;
+  data BindGroupFormat | null viewBindGroupFormat;
+}
+
+ProcessedShaderGLSL run(JsValue device, JsValue shaderDefinition, JsValue shader) {
+  ShaderProcessorOptions options = shaderDefinition.processingOptions as ShaderProcessorOptions;
+  ExtractedSource vertex = extract(string(shaderDefinition.vshader));
+  ExtractedSource fragment = extract(string(shaderDefinition.fshader));
+
+  Map<int, string> attributesMap = new Map<int, string>();
+  string attributesBlock = processAttributes(vertex.attributes, shaderDefinition.attributes, attributesMap, options);
+  Map<string, int> varyingMap = new Map<string, int>();
+  string vertexVaryingsBlock = processVaryings(vertex.varyings, varyingMap, true);
+  string fragmentVaryingsBlock = processVaryings(fragment.varyings, varyingMap, false);
+
+  // both stages share the uniform buffers, so a uniform must have one declaration
+  UniformLine[] uniforms = parseUniformLines(mergeUniforms(vertex.uniforms, fragment.uniforms), shader);
+  Map<string, string> declarations = new Map<string, string>();
+  for (UniformLine uniform of uniforms) {
+    string? existing = declarations.get(uniform.name);
+    debugAssert(existing == null, "Vertex and fragment shaders cannot use the same uniform name with different types: '" + (existing ?? "undefined") + "' and '" + uniform.line + "'", shader);
+    declarations.set(uniform.name, uniform.line);
+  }
+  UniformsData uniformsData = processUniforms(device, uniforms, options, shader);
+
+  // the fragment block has an empty line where upstream places the (never extracted) outputs
+  string vshader = replaceMarker(vertex.src, attributesBlock + "\n" + vertexVaryingsBlock + "\n" + uniformsData.code);
+  string fshader = replaceMarker(fragment.src, fragmentVaryingsBlock + "\n\n" + uniformsData.code);
+  return ProcessedShaderGLSL{
+    vshader: vshader,
+    fshader: fshader,
+    attributes: attributesMap,
+    meshUniformBufferFormat: uniformsData.meshUniformBufferFormat,
+    meshBindGroupFormat: uniformsData.meshBindGroupFormat,
+    viewBindGroupFormat: uniformsData.viewBindGroupFormat
+  };
+}
+
+export class ShaderProcessorGLSL {}
+export constructor ShaderProcessorGLSL;
+
+JsValue processorCtor = ShaderProcessorGLSL as JsValue;
+processorCtor.MARKER = MARKER;
+defMethod(processorCtor, "run", run);

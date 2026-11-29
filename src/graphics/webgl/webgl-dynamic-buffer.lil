@@ -1,0 +1,39 @@
+// Port of src/platform/graphics/webgl/webgl-dynamic-buffer.js (playcanvas v2.24.3).
+import { DynamicBuffer } from "../dynamic-buffer.lil";
+
+// One whole uniform buffer per allocation (WebGL has no bump-allocated dynamic uniform buffers here).
+export class WebglDynamicBuffer extends DynamicBuffer {
+  JsValue bufferId = null;
+  int size = 0;
+
+  init(JsValue device, int size) {
+    super(device);
+    this.size = size;
+    this.setStorage(new ArrayBuffer(size) as JsValue);
+    JsValue vram = device._vram;
+    vram.ub = (vram.ub as float) + float(size);
+  }
+
+  void destroy(JsValue device) {
+    if (this.bufferId.truthy()) {
+      device.gl.deleteBuffer(this.bufferId);
+      this.bufferId = null;
+    }
+    JsValue vram = device._vram;
+    vram.ub = (vram.ub as float) - float(this.size);
+  }
+
+  void loseContext() {
+    this.bufferId = null;
+  }
+
+  override void upload() {
+    JsValue gl = this.device.gl;
+    if (!this.bufferId.truthy()) {
+      this.bufferId = gl.createBuffer();
+    }
+    gl.bindBuffer(gl.UNIFORM_BUFFER, this.bufferId);
+    gl.bufferData(gl.UNIFORM_BUFFER, this.storageInt32, gl.STREAM_DRAW);
+  }
+}
+export constructor WebglDynamicBuffer;

@@ -1,0 +1,95 @@
+// The payload of Mouse events. A new event is built per DOM event, as upstream: listeners may keep it.
+import { document } from "../host/dom.lil";
+import { MouseButton } from "../../constants/input.lil";
+import { Mouse, buttonPressed } from "./mouse.lil";
+import { Error, defAccessor } from "../../host.lil";
+
+// Read at each call: the page may lock or release the pointer at any time.
+export bool isMousePointerLocked() {
+  JsValue doc = document as JsValue;
+  return bool(doc.pointerLockElement || doc.mozPointerLockElement || doc.webkitPointerLockElement);
+}
+
+export class MouseEvent {
+  float x = 0;
+  float y = 0;
+  float dx = 0;
+  float dy = 0;
+  int button;
+  JsValue buttons;
+  int wheelDelta;
+  JsValue element;
+  bool ctrlKey;
+  bool altKey;
+  bool shiftKey;
+  bool metaKey;
+  JsValue event;
+
+  init(Mouse mouse, JsValue event) {
+    this.button = MouseButton.None.abi;
+    this.buttons = undefined;
+    this.wheelDelta = 0;
+    this.element = undefined;
+    this.ctrlKey = false;
+    this.altKey = false;
+    this.shiftKey = false;
+    this.metaKey = false;
+    this.event = undefined;
+
+    JsValue coords = object { x: 0, y: 0 };
+    if (bool(event)) {
+      if (event instanceof MouseEvent) {
+        throw Error("Expected MouseEvent");
+      }
+      // Dynamic on purpose: `_getTargetCoords` is the override point tests stub on the instance.
+      coords = (mouse as JsValue)._getTargetCoords(event);
+    } else {
+      event = object {};
+    }
+
+    if (bool(coords)) {
+      this.x = coords.x as float;
+      this.y = coords.y as float;
+    } else if (!isMousePointerLocked()) {
+      // Outside the target: the event stays empty and Mouse does not fire it.
+      return;
+    }
+
+    // deltaY ranges differ across browsers; only its sign is consistent.
+    if (event.type === "wheel") {
+      float deltaY = event.deltaY as float;
+      if (deltaY > 0) {
+        this.wheelDelta = 1;
+      } else if (deltaY < 0) {
+        this.wheelDelta = -1;
+      }
+    }
+
+    if (isMousePointerLocked()) {
+      this.dx = (event.movementX || event.webkitMovementX || event.mozMovementX || 0) as float;
+      this.dy = (event.movementY || event.webkitMovementY || event.mozMovementY || 0) as float;
+    } else if (mouse._lastPositionValid) {
+      this.dx = this.x - mouse._lastX;
+      this.dy = this.y - mouse._lastY;
+    }
+
+    if (event.type === "mousedown" || event.type === "mouseup") {
+      this.button = event.button as int;
+    }
+    this.buttons = [buttonPressed(mouse, 0), buttonPressed(mouse, 1), buttonPressed(mouse, 2)] as JsValue;
+
+    this.element = event.target;
+
+    this.ctrlKey = bool(event.ctrlKey);
+    this.altKey = bool(event.altKey);
+    this.shiftKey = bool(event.shiftKey);
+    this.metaKey = bool(event.metaKey);
+
+    this.event = event;
+  }
+}
+export constructor MouseEvent;
+
+// Deprecated upstream in favour of `wheelDelta`.
+defAccessor((MouseEvent as JsValue).prototype, "wheel",
+  (this MouseEvent self) => self.wheelDelta * -2);

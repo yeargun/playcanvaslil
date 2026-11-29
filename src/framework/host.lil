@@ -2,10 +2,7 @@
 export extern JsValue Object;
 export extern JsValue Array;
 export extern float Infinity;
-export extern bool Boolean(JsValue value);
 export extern bool isFinite(float value);
-export extern class NumberHost { bool isInteger(JsValue value); }
-export extern NumberHost Number;
 
 // Installs a read-only prototype accessor, as an upstream class body `get name() {}` does.
 export void getter<T, V>(JsValue cls, string key, func(this: T)->V get) {
@@ -22,12 +19,13 @@ export void setter<T, V>(JsValue cls, string key, func(this: T, V)->void set) {
     Object.defineProperty(cls.prototype, key, object { set: set, configurable: true });
 }
 
-// JavaScript's `!!value` for a host value.
-export bool truthy(JsValue value) {
-    return Boolean(value);
+// JavaScript's `Number.isInteger(n)` for a number (`Number` is declared once, by extras' dom.lil).
+export bool isInteger(float n) {
+    return isFinite(n) && n % 1.0 == 0.0;
 }
 
-// JavaScript's `value == null` for a host value.
-export bool isNullish(JsValue value) {
-    return value === null || value === undefined;
+// JavaScript's `Number.isInteger(value)` for a host value.
+export bool isIntegerValue(JsValue value) {
+    return typeof value === "number" && isInteger(value as float);
 }
+

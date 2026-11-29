@@ -1,0 +1,1728 @@
+// The core of the element component and system (upstream framework/components/element/component.js and
+// system.js): layout, transforms, screen binding, masking, layers, input and the default materials.
+//
+// Contract for the image and text elements. ElementComponent (component.lil) imports ImageElement and TextElement
+// to build them from its `type`, so they must not import component.lil. Everything they use on the element and on
+// the system lives here instead, and a native ImageElement/TextElement imports this file:
+// - ElementComponentBase: `entity`, `system`, `screen` (the screen entity), `_beingInitialized`, the size and
+//   anchor state (`_calculatedWidth`/`_calculatedHeight` with the `width`/`height` accessors, `_anchor`, `_pivot`,
+//   `_fitMode`, `_layers`, `_drawOrder`, `_maskedBy`), `_isScreenSpace()`, `_isScreenCulled()`,
+//   `_setMaskedBy()`, `_dirtifyMask()`, `getMaskOffset()`, `isVisibleForCamera()`, `addModelToLayers()`,
+//   `removeModelFromLayers()` and its events (`resize`, `set:screen`, `screen:set:*`, `enableelement`, ...).
+// - ElementSystemBase: `getImageElementMaterial()`, `getTextElementMaterial()`, the `default*Material` slots,
+//   `defaultImageMaterials`, `getUnicodeConverter()` and `getRtlReorder()`.
+// The element holds the image and text through the ImageElementHost/TextElementHost views below, which name every
+// member the element reads or calls on them. A native port replaces those views with its classes' base types
+// declared in (or imported by) this file, and keeps those member names: upstream code (the batch manager) and
+// tests read `_image`, `_text`, `_renderable.model`, `_model` and `_maskRef`.
+//
+// The element patches its entity's `_sync`, `setPosition` and `setLocalPosition` (upstream behaviour, public); the
+// patched functions are module functions with the entity as receiver, and the element's own position updates call
+// them directly. Corner, anchor and margin math keeps upstream's float operation order; the sync path allocates
+// nothing.
+
+import { defAccessor } from "../../host.lil";
+import { emit } from "../../core/event-handler.lil";
+import { debugTrace, debugWarn } from "../../core/debug.lil";
+import { Color } from "../../core/math/color.lil";
+import { Mat4 } from "../../core/math/mat4.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { TRACEID_ELEMENT } from "../../constants/core.lil";
+import { FUNC_ALWAYS, FUNC_EQUAL, PIXELFORMAT_SRGBA8, STENCILOP_INCREMENT, STENCILOP_REPLACE } from "../../constants/graphics.lil";
+import { BLEND_PREMULTIPLIED, LAYERID_UI, SPRITE_RENDERMODE_SLICED, SPRITE_RENDERMODE_TILED } from "../../constants/scene.lil";
+import { FitMode, fitModeAbi, fitModeFrom } from "../../constants/components/element.lil";
+import { StencilParameters } from "../../graphics/stencil-parameters.lil";
+import { GraphNode, nodeEnabled } from "../../scene/graph-node.lil";
+import { Component } from "../component.lil";
+import { ComponentSystem } from "../system.lil";
+import { ScreenComponent } from "../screen/component.lil";
+import { upstreamStandardMaterial, upstreamTexture } from "./upstream-element.lil";
+
+// --- host views (upstream scene, graphics and app objects) ---
+
+export extern class EventHandleHost { void off(); }
+
+export extern class ModelHost { JsValue meshInstances; }
+
+export extern class LayerHost {
+  int id;
+  void addMeshInstances(JsValue meshInstances);
+  void removeMeshInstances(JsValue meshInstances);
+}
+
+export extern class LayerCompositionHost {
+  LayerHost? getLayerById(int id);
+  EventHandleHost on(string name, JsValue callback, JsValue scope);
+}
+
+export extern class SceneHost {
+  LayerCompositionHost? layers;
+  EventHandleHost on(string name, JsValue callback, JsValue scope);
+}
+
+export extern class BatcherHost {
+  void insert(string type, int groupId, JsValue node);
+  void remove(string type, int groupId, JsValue node);
+  void markGroupDirty(int groupId);
+}
+
+export extern class ElementInputHost {
+  void addElement(JsValue element);
+  void removeElement(JsValue element);
+}
+
+export extern class CanvasHost {
+  float clientWidth;
+  float clientHeight;
+}
+
+export extern class DeviceHost {
+  float width;
+  float height;
+  float maxPixelRatio;
+  CanvasHost canvas;
+}
+
+export extern class AppHost {
+  SceneHost scene;
+  BatcherHost? batcher;
+  ElementInputHost? elementInput;
+  DeviceHost graphicsDevice;
+  JsValue mouse;
+  int frame;
+  EventHandleHost once(string name, JsValue callback, JsValue scope);
+}
+
+// The scene camera `isVisibleForCamera` culls against.
+export extern class CameraHost { Vec4 _rect; }
+
+export extern class TextureHost {
+  JsValue lock();
+  void unlock();
+  void destroy();
+}
+
+export extern class StandardMaterialHost {
+  string name;
+  int nineSlicedMode;
+  bool depthTest;
+  bool depthWrite;
+  float alphaTest;
+  bool redWrite;
+  bool greenWrite;
+  bool blueWrite;
+  bool alphaWrite;
+  Color diffuse;
+  Color emissive;
+  JsValue emissiveMap;
+  JsValue opacityMap;
+  string opacityMapChannel;
+  JsValue msdfMap;
+  JsValue msdfTextAttribute;
+  bool emissiveVertexColor;
+  bool useLighting;
+  bool useTonemap;
+  bool useFog;
+  bool useSkybox;
+  int blendType;
+  void setDefine(string name, JsValue value);
+  void update();
+  JsValue clone();
+}
+
+// --- image and text element views (see the file comment) ---
+
+export extern class ImageRenderableHost { ModelHost? model; }
+
+export extern class ImageElementHost {
+  ImageRenderableHost _renderable;
+  int _maskRef;
+  bool _meshDirty;
+  JsValue mesh;
+  JsValue mask;
+  JsValue aabb;
+  void _setStencil(StencilParameters? stencil);
+  void _updateMesh(JsValue mesh);
+  void refreshMesh();
+  void onEnable();
+  void onDisable();
+  void destroy();
+}
+
+export extern class TextElementHost {
+  ModelHost? _model;
+  float width;
+  float height;
+  Vec2 alignment;
+  JsValue aabb;
+  void _setStencil(StencilParameters? stencil);
+  void onEnable();
+  void onDisable();
+  void destroy();
+}
+
+// `BatchGroup.ELEMENT`, the batcher's key for element components.
+const string BATCH_GROUP_ELEMENT = "element";
+
+// Scratch values shared by every element (upstream's module-level temporaries).
+Vec3 position = new Vec3();
+Mat4 invParentWtm = new Mat4();
+Vec3 depthOffset = new Vec3();
+Vec3 cornerPoint = new Vec3();
+Vec3 zero = new Vec3();
+Mat4 matA = new Mat4();
+Mat4 matB = new Mat4();
+Mat4 matC = new Mat4();
+Mat4 matD = new Mat4();
+// Corners of the content bounds `isVisibleForCamera` culls against when text overflows its box.
+Vec3[] tmpCorners = [new Vec3(), new Vec3(), new Vec3(), new Vec3()];
+
+// The entity functions an element patches, as the entity's class defines them.
+JsValue nodeProto = (GraphNode as JsValue).prototype;
+JsValue nodeSync = nodeProto._sync;
+JsValue nodeSetPosition = nodeProto.setPosition;
+JsValue nodeSetLocalPosition = nodeProto.setLocalPosition;
+
+// --- entity helpers ---
+
+// The element component of an entity, when it has one.
+export ElementComponentBase? elementOf(GraphNode? node) {
+  if (node == null) return null;
+  JsValue element = (node as JsValue).element;
+  if (element.truthy()) return element as ElementComponentBase;
+  return null;
+}
+
+// The element component of an entity known to have one (a patched entity, a mask).
+export ElementComponentBase elementOn(GraphNode node) {
+  return (node as JsValue).element as ElementComponentBase;
+}
+
+// The screen component of an entity, when it has one.
+export ScreenComponent? screenOf(GraphNode? node) {
+  if (node == null) return null;
+  JsValue screen = (node as JsValue).screen;
+  if (screen.truthy()) return screen as ScreenComponent;
+  return null;
+}
+
+// The screen component of a screen entity (upstream reads `screen.screen` unchecked).
+export ScreenComponent screenOn(GraphNode screen) {
+  return (screen as JsValue).screen as ScreenComponent;
+}
+
+bool hasScreen(GraphNode node) {
+  return (node as JsValue).screen.truthy();
+}
+
+// The stencil reference a mask entity writes; a mask always has an image element (`mask` is an image property).
+int maskRef(GraphNode mask) {
+  ImageElementHost? image = elementOn(mask)._image;
+  if (image == null) return 0;
+  return image._maskRef;
+}
+
+// --- the patched entity functions (receiver: the entity) ---
+
+JsValue elementSync = (this GraphNode node) => { syncElementEntity(node); };
+JsValue elementSetPosition = (this GraphNode node, JsValue x, float y, float z) => { setElementPosition(node, x, y, z); };
+JsValue elementSetLocalPosition = (this GraphNode node, JsValue x, float y, float z) => {
+  if (x instanceof Vec3) {
+    node.localPosition.copy(x as Vec3);
+  } else {
+    node.localPosition.set(x as float, y, z);
+  }
+  elementOn(node).positionChanged();
+};
+
+void patchEntity(GraphNode node) {
+  JsValue entity = node as JsValue;
+  entity._sync = elementSync;
+  entity.setPosition = elementSetPosition;
+  entity.setLocalPosition = elementSetLocalPosition;
+}
+
+void unpatchEntity(GraphNode node) {
+  JsValue entity = node as JsValue;
+  entity._sync = nodeSync;
+  entity.setPosition = nodeSetPosition;
+  entity.setLocalPosition = nodeSetLocalPosition;
+}
+
+void setElementPosition(GraphNode node, JsValue x, float y, float z) {
+  ElementComponentBase element = elementOn(node);
+  if (element.screen == null) {
+    nodeSetPosition.call(node, x, y, z);
+    return;
+  }
+
+  if (x instanceof Vec3) {
+    position.copy(x as Vec3);
+  } else {
+    position.set(x as float, y, z);
+  }
+
+  node.getWorldTransform(); // ensure hierarchy is up to date
+  invParentWtm.copy(element._screenToWorld).invert(null);
+  invParentWtm.transformPoint(position, node.localPosition);
+
+  if (!node._dirtyLocal) node._dirtifyLocal();
+}
+
+// Replaces GraphNode#_sync on an element's entity.
+void syncElementEntity(GraphNode node) {
+  ElementComponentBase element = elementOn(node);
+  GraphNode? screen = element.screen;
+  if (screen != null) {
+    if (element._anchorDirty) {
+      element.updateAnchorTransform(node, screen);
+    }
+    // WARNING: order is important as calculateSize resets dirtyLocal, so this needs to run before resetting
+    // dirtyLocal to false below
+    if (element._sizeDirty) {
+      element._calculateSize(false, false);
+    }
+  }
+
+  if (node._dirtyLocal) {
+    node.localTransform.setTRS(node.localPosition, node.localRotation, node.localScale);
+    element.updateMargin(node.localPosition);
+    node._dirtyLocal = false;
+  }
+
+  if (screen == null) {
+    if (node._dirtyWorld) {
+      element.dirtifyCorners();
+    }
+    nodeSync.call(node);
+    return;
+  }
+
+  if (node._dirtyWorld) {
+    GraphNode? parent = node._parent;
+    if (parent == null) {
+      node.worldTransform.copy(node.localTransform);
+    } else {
+      element.syncScreenTransforms(node, parent, screen);
+    }
+    node._dirtyWorld = false;
+  }
+}
+
+JsValue onEntityInsert = (this ElementComponentBase self, JsValue parent) => { self.handleInsert(); };
+
+export class ElementComponentBase extends Component {
+  // set to true by the ElementComponentSystem while the component is being initialized
+  bool _beingInitialized = false;
+
+  Vec4 _anchor = new Vec4();
+  Vec2 _pivot = new Vec2();
+  // pixel positions of the anchor relative to the parent rect (upstream's `_localAnchor`)
+  float _localAnchorLeft = 0.0;
+  float _localAnchorBottom = 0.0;
+  float _localAnchorRight = 0.0;
+  float _localAnchorTop = 0.0;
+  float _width = 32.0;
+  float _height = 32.0;
+  float _calculatedWidth = 32.0;
+  float _calculatedHeight = 32.0;
+  Vec4 _margin = new Vec4(0.0, 0.0, -32.0, -32.0);
+
+  // the model transform used to render
+  Mat4 _modelTransform = new Mat4();
+  Mat4 _screenToWorld = new Mat4();
+  // transform that updates local position according to anchor values
+  Mat4 _anchorTransform = new Mat4();
+  bool _anchorDirty = true;
+  bool _sizeDirty = false;
+  // transforms to calculate screen coordinates
+  Mat4 _parentWorldTransform = new Mat4();
+  Mat4 _screenTransform = new Mat4();
+
+  // Corners, ordered bottom left, bottom right, top right, top left: relative to the screen, in canvas space and
+  // in world space.
+  Vec3[] _screenCorners = [new Vec3(), new Vec3(), new Vec3(), new Vec3()];
+  Vec2[] _canvasCorners = [new Vec2(), new Vec2(), new Vec2(), new Vec2()];
+  Vec3[] _worldCorners = [new Vec3(), new Vec3(), new Vec3(), new Vec3()];
+  bool _cornersDirty = true;
+  bool _canvasCornersDirty = true;
+  bool _worldCornersDirty = true;
+
+  // the entity of the screen this element renders in
+  GraphNode? screen = null;
+  ImageElementHost? _image = null;
+  TextElementHost? _text = null;
+  float _drawOrder = 0.0;
+  FitMode _fitMode = FitMode.Stretch;
+  bool _useInput = false;
+  int[] _layers = [LAYERID_UI];
+  // models that have been added to layers, so they can be re-added when the layers change
+  ModelHost[] _addedModels = [];
+  int _batchGroupId = -1;
+  int _offsetReadAt = 0;
+  float _maskOffset = 0.5;
+  // the entity that is masking this element
+  GraphNode? _maskedBy = null;
+
+  EventHandleHost? _evtLayersChanged = null;
+  EventHandleHost? _evtLayerAdded = null;
+  EventHandleHost? _evtLayerRemoved = null;
+
+  init(JsValue system, JsValue entity) {
+    super(system, entity);
+    GraphNode node = this.node();
+    node.on("insert", onEntityInsert, this as JsValue);
+    patchEntity(node);
+  }
+
+  GraphNode node() {
+    return this.entity as GraphNode;
+  }
+
+  AppHost app() {
+    return this.system.app as AppHost;
+  }
+
+  // the scene's layer composition (upstream reads it unchecked)
+  LayerCompositionHost layerComposition() {
+    return this.app().scene.layers as JsValue as LayerCompositionHost;
+  }
+
+  ElementSystemBase elementSystem() {
+    return this.system as ElementSystemBase;
+  }
+
+  float absLeft() { return this._localAnchorLeft + this._margin.x; }
+
+  float absRight() { return this._localAnchorRight - this._margin.z; }
+
+  float absTop() { return this._localAnchorTop - this._margin.w; }
+
+  float absBottom() { return this._localAnchorBottom + this._margin.y; }
+
+  bool hasSplitAnchorsX() { return (this._anchor.x - this._anchor.z).abs() > 0.001; }
+
+  bool hasSplitAnchorsY() { return (this._anchor.y - this._anchor.w).abs() > 0.001; }
+
+  bool isMask() {
+    ImageElementHost? image = this._image;
+    return image != null && image.mask.truthy();
+  }
+
+  void dirtifyCorners() {
+    this._cornersDirty = true;
+    this._canvasCornersDirty = true;
+    this._worldCornersDirty = true;
+  }
+
+  // Margins from the entity's local position (what moving the entity means for the element).
+  void updateMargin(Vec3 p) {
+    Vec4 margin = this._margin;
+    Vec2 pvt = this._pivot;
+    margin.x = p.x - this._calculatedWidth * pvt.x;
+    margin.z = this._localAnchorRight - this._localAnchorLeft - this._calculatedWidth - margin.x;
+    margin.y = p.y - this._calculatedHeight * pvt.y;
+    margin.w = this._localAnchorTop - this._localAnchorBottom - this._calculatedHeight - margin.y;
+  }
+
+  // What the patched `entity.setLocalPosition` does after storing the position; the layout setters move the entity
+  // through it.
+  void positionChanged() {
+    GraphNode node = this.node();
+    this.updateMargin(node.localPosition);
+    if (!node._dirtyLocal) node._dirtifyLocal();
+  }
+
+  void updateAnchorTransform(GraphNode node, GraphNode screen) {
+    float resx = 0.0;
+    float resy = 0.0;
+    float px = 0.0;
+    float py = 1.0;
+    ElementComponentBase? parentElement = elementOf(node._parent);
+    if (parentElement != null) {
+      // use parent rect
+      resx = parentElement._calculatedWidth;
+      resy = parentElement._calculatedHeight;
+      px = parentElement._pivot.x;
+      py = parentElement._pivot.y;
+    } else {
+      // use screen rect
+      ScreenComponent sc = screenOn(screen);
+      Vec2 resolution = sc._resolution;
+      resx = resolution.x / sc.scale;
+      resy = resolution.y / sc.scale;
+    }
+    this._anchorTransform.setTranslate(resx * (this._anchor.x - px), -(resy * (py - this._anchor.y)), 0.0);
+    this._anchorDirty = false;
+    this._calculateLocalAnchors();
+  }
+
+  // The world transform of an element under a screen, and the transforms its corners are computed from.
+  void syncScreenTransforms(GraphNode node, GraphNode parent, GraphNode screen) {
+    ElementComponentBase? parentElement = elementOf(parent);
+    if (parentElement != null) {
+      this._screenToWorld.mul2(parentElement._modelTransform, this._anchorTransform);
+    } else {
+      this._screenToWorld.copy(this._anchorTransform);
+    }
+
+    this._modelTransform.mul2(this._screenToWorld, node.localTransform);
+
+    ScreenComponent sc = screenOn(screen);
+    this._screenToWorld.mul2(sc._screenMatrix, this._screenToWorld);
+    if (!sc._screenSpace) {
+      this._screenToWorld.mul2(screen.worldTransform, this._screenToWorld);
+    }
+    node.worldTransform.mul2(this._screenToWorld, node.localTransform);
+
+    // update parent world transform
+    Mat4 parentWorldTransform = this._parentWorldTransform;
+    parentWorldTransform.setIdentity();
+    if (parentElement != null && parent != screen) {
+      matA.setTRS(zero, parent.localRotation, parent.localScale);
+      parentWorldTransform.mul2(parentElement._parentWorldTransform, matA);
+    }
+
+    // update element transform: rotate and scale around pivot
+    depthOffset.set(0.0, 0.0, node.localPosition.z);
+    float pivotX = this.absLeft() + this._pivot.x * this._calculatedWidth;
+    float pivotY = this.absBottom() + this._pivot.y * this._calculatedHeight;
+    // upstream negates the pivot's zero z, giving -0
+    matA.setTranslate(-pivotX, -pivotY, -0.0);
+    matB.setTRS(depthOffset, node.localRotation, node.localScale);
+    matC.setTranslate(pivotX, pivotY, 0.0);
+    this._screenTransform.mul2(parentWorldTransform, matC).mul(matB).mul(matA);
+
+    this.dirtifyCorners();
+  }
+
+  // --- layout ---
+
+  void setAnchor(JsValue value) {
+    if (value instanceof Vec4) {
+      this._anchor.copy(value as Vec4);
+    } else {
+      this._anchor.set(value[0] as float, value[1] as float, value[2] as float, value[3] as float);
+    }
+    this.anchorChanged();
+  }
+
+  void anchorChanged() {
+    GraphNode node = this.node();
+    if (node._parent == null && this.screen == null) {
+      this._calculateLocalAnchors();
+    } else {
+      this._calculateSize(this.hasSplitAnchorsX(), this.hasSplitAnchorsY());
+    }
+    this._anchorDirty = true;
+    if (!node._dirtyLocal) node._dirtifyLocal();
+    emit(this, "set:anchor", this._anchor);
+  }
+
+  void setBatchGroupId(int value) {
+    if (this._batchGroupId == value) return;
+
+    GraphNode node = this.node();
+    BatcherHost? batcher = this.app().batcher;
+    if (nodeEnabled(node) && this._batchGroupId >= 0 && batcher != null) {
+      batcher.remove(BATCH_GROUP_ELEMENT, this._batchGroupId, node);
+    }
+    if (nodeEnabled(node) && value >= 0 && batcher != null) {
+      batcher.insert(BATCH_GROUP_ELEMENT, value, node);
+    }
+
+    if (value < 0 && this._batchGroupId >= 0 && this._enabled && nodeEnabled(node)) {
+      // re-add model to scene, in case it was removed by batching
+      this.addRenderModel();
+    }
+
+    this._batchGroupId = value;
+  }
+
+  // Adds the image's or the text's model to the layers (group elements have neither).
+  void addRenderModel() {
+    ImageElementHost? image = this._image;
+    TextElementHost? text = this._text;
+    if (image != null) {
+      ModelHost? model = image._renderable.model;
+      if (model != null) this.addModelToLayers(model);
+    } else if (text != null) {
+      ModelHost? model = text._model;
+      if (model != null) this.addModelToLayers(model);
+    }
+  }
+
+  void setLeft(float value) {
+    this._margin.x = value;
+    Vec3 p = this.node().getLocalPosition();
+    float wr = this.absRight();
+    float wl = this._localAnchorLeft + value;
+    this._setWidth(wr - wl);
+    p.x = value + this._calculatedWidth * this._pivot.x;
+    this.positionChanged();
+  }
+
+  void setRight(float value) {
+    this._margin.z = value;
+    Vec3 p = this.node().getLocalPosition();
+    float wl = this.absLeft();
+    float wr = this._localAnchorRight - value;
+    this._setWidth(wr - wl);
+    p.x = this._localAnchorRight - this._localAnchorLeft - value - this._calculatedWidth * (1.0 - this._pivot.x);
+    this.positionChanged();
+  }
+
+  void setBottom(float value) {
+    this._margin.y = value;
+    Vec3 p = this.node().getLocalPosition();
+    float wt = this.absTop();
+    float wb = this._localAnchorBottom + value;
+    this._setHeight(wt - wb);
+    p.y = value + this._calculatedHeight * this._pivot.y;
+    this.positionChanged();
+  }
+
+  void setTop(float value) {
+    this._margin.w = value;
+    Vec3 p = this.node().getLocalPosition();
+    float wb = this.absBottom();
+    float wt = this._localAnchorTop - value;
+    this._setHeight(wt - wb);
+    p.y = this._localAnchorTop - this._localAnchorBottom - value - this._calculatedHeight * (1.0 - this._pivot.y);
+    this.positionChanged();
+  }
+
+  void setDrawOrder(float requested) {
+    int priority = 0;
+    ScreenComponent? sc = screenOf(this.screen);
+    if (sc != null) {
+      priority = sc._priority.toInt();
+    }
+    float value = requested;
+    if (value > 16777215.0) {
+      debugWarn(`Element.drawOrder larger than max size of: ${0xFFFFFF}`);
+      value = 16777215.0;
+    }
+    // screen priority is stored in the top 8 bits
+    this._drawOrder = float(priority << 24) + value;
+    emit(this, "set:draworder", this._drawOrder);
+  }
+
+  void setWidth(float value) {
+    this._width = value;
+    if (!this.hasSplitAnchorsX()) {
+      this._setCalculatedWidth(value, true);
+    }
+    emit(this, "set:width", this._width);
+  }
+
+  void setHeight(float value) {
+    this._height = value;
+    if (!this.hasSplitAnchorsY()) {
+      this._setCalculatedHeight(value, true);
+    }
+    emit(this, "set:height", this._height);
+  }
+
+  void setLayers(int[] value) {
+    ModelHost[] models = this._addedModels;
+    LayerCompositionHost layers = this.layerComposition();
+    if (models.length > 0) {
+      for (int i = 0; i < this._layers.length; i++) {
+        LayerHost? layer = layers.getLayerById(this._layers[i]);
+        if (layer != null) {
+          for (int j = 0; j < models.length; j++) {
+            layer.removeMeshInstances(models[j].meshInstances);
+          }
+        }
+      }
+    }
+
+    this._layers = value;
+
+    if (!this._enabled || !nodeEnabled(this.node()) || models.length == 0) return;
+
+    for (int i = 0; i < this._layers.length; i++) {
+      LayerHost? layer = layers.getLayerById(this._layers[i]);
+      if (layer != null) {
+        for (int j = 0; j < models.length; j++) {
+          layer.addMeshInstances(models[j].meshInstances);
+        }
+      }
+    }
+  }
+
+  void setMargin(Vec4 value) {
+    this._margin.copy(value);
+    this._calculateSize(true, true);
+    emit(this, "set:margin", this._margin);
+  }
+
+  void setPivot(JsValue value) {
+    Vec2 pivot = this._pivot;
+    Vec4 margin = this._margin;
+    float prevX = pivot.x;
+    float prevY = pivot.y;
+
+    if (value instanceof Vec2) {
+      pivot.copy(value as Vec2);
+    } else {
+      pivot.set(value[0] as float, value[1] as float);
+    }
+
+    float mx = margin.x + margin.z;
+    float dx = pivot.x - prevX;
+    margin.x += mx * dx;
+    margin.z -= mx * dx;
+
+    float my = margin.y + margin.w;
+    float dy = pivot.y - prevY;
+    margin.y += my * dy;
+    margin.w -= my * dy;
+
+    this._anchorDirty = true;
+    this._cornersDirty = true;
+    this._worldCornersDirty = true;
+
+    this._calculateSize(false, false);
+
+    // we need to flag children as dirty too in order for them to update their position
+    this._flagChildrenAsDirty();
+
+    emit(this, "set:pivot", pivot);
+  }
+
+  void setUseInput(bool value) {
+    if (this._useInput == value) return;
+
+    this._useInput = value;
+
+    ElementInputHost? input = this.app().elementInput;
+    if (input != null) {
+      if (value) {
+        if (this._enabled && nodeEnabled(this.node())) {
+          input.addElement(this);
+        }
+      } else {
+        input.removeElement(this);
+      }
+    } else if (this._useInput) {
+      debugWarn("Elements will not get any input events because this.system.app.elementInput is not created");
+    }
+
+    emit(this, "set:useInput", value);
+  }
+
+  void setFitMode(JsValue value) {
+    FitMode mode = FitMode.Stretch;
+    if (typeof value === "string") {
+      mode = fitModeFrom(value as string) ?? FitMode.Stretch;
+    }
+    this._fitMode = mode;
+    this._calculateSize(true, true);
+    ImageElementHost? image = this._image;
+    if (image != null) image.refreshMesh();
+  }
+
+  // --- corners ---
+
+  Vec2[] canvasCornersValue() {
+    GraphNode? screen = this.screen;
+    if (!this._canvasCornersDirty || screen == null || !screenOn(screen)._screenSpace) {
+      return this._canvasCorners;
+    }
+
+    DeviceHost device = this.app().graphicsDevice;
+    Vec3[] screenCorners = this.screenCornersValue();
+    float sx = device.canvas.clientWidth / device.width;
+    float sy = device.canvas.clientHeight / device.height;
+
+    // scale screen corners to canvas size and reverse y
+    for (int i = 0; i < 4; i++) {
+      this._canvasCorners[i].set(screenCorners[i].x * sx, (device.height - screenCorners[i].y) * sy);
+    }
+
+    this._canvasCornersDirty = false;
+
+    return this._canvasCorners;
+  }
+
+  Vec3[] screenCornersValue() {
+    if (!this._cornersDirty || this.screen == null) {
+      return this._screenCorners;
+    }
+
+    this._calcScreenCorners(this.absLeft(), this.absBottom(), this.absRight(), this.absTop(), this._screenCorners);
+
+    this._cornersDirty = false;
+    this._canvasCornersDirty = true;
+    this._worldCornersDirty = true;
+
+    return this._screenCorners;
+  }
+
+  // Transforms an anchor-space rectangle (its left/bottom/right/top edges) into the 4 screen-space corners (bottom
+  // left, bottom right, top right, top left), filling and returning `corners`.
+  Vec3[] _calcScreenCorners(float left, float bottom, float right, float top, Vec3[] corners) {
+    Vec3? parentBottomLeft = null;
+    ElementComponentBase? parentElement = elementOf(this.node()._parent);
+    if (parentElement != null) {
+      parentBottomLeft = parentElement.screenCornersValue()[0];
+    }
+
+    // init corners
+    corners[0].set(left, bottom, 0.0);
+    corners[1].set(right, bottom, 0.0);
+    corners[2].set(right, top, 0.0);
+    corners[3].set(left, top, 0.0);
+
+    // transform corners to screen space
+    ScreenComponent sc = screenOn(this.screen as JsValue as GraphNode);
+    bool screenSpace = sc._screenSpace;
+    for (int i = 0; i < 4; i++) {
+      this._screenTransform.transformPoint(corners[i], corners[i]);
+      if (screenSpace) {
+        corners[i].mulScalar(sc.scale);
+      }
+      if (parentBottomLeft != null) {
+        corners[i].add(parentBottomLeft);
+      }
+    }
+
+    return corners;
+  }
+
+  Vec3[] worldCornersValue() {
+    if (!this._worldCornersDirty) {
+      return this._worldCorners;
+    }
+
+    GraphNode? screen = this.screen;
+    if (screen != null) {
+      Vec3[] screenCorners = this.screenCornersValue();
+      ScreenComponent sc = screenOn(screen);
+      if (!sc._screenSpace) {
+        matA.copy(sc._screenMatrix);
+
+        // flip screen matrix along the horizontal axis
+        matA.data[13] = -matA.data[13];
+
+        // create transform that brings screen corners to world space
+        matA.mul2(screen.getWorldTransform(), matA);
+
+        // transform screen corners to world space
+        for (int i = 0; i < 4; i++) {
+          matA.transformPoint(screenCorners[i], this._worldCorners[i]);
+        }
+      }
+    } else {
+      this.calcWorldCornersWithoutScreen();
+    }
+
+    this._worldCornersDirty = false;
+
+    return this._worldCorners;
+  }
+
+  void calcWorldCornersWithoutScreen() {
+    GraphNode node = this.node();
+    Vec3 localPos = node.getLocalPosition();
+
+    // rotate and scale around pivot
+    matA.setTranslate(-localPos.x, -localPos.y, -localPos.z);
+    matB.setTRS(zero, node.getLocalRotation(), node.getLocalScale());
+    matC.setTranslate(localPos.x, localPos.y, localPos.z);
+
+    // get parent world transform (but use this entity if there is no parent)
+    GraphNode? parent = node._parent;
+    GraphNode frame = parent ?? node;
+    matD.copy(frame.getWorldTransform());
+    matD.mul(matC).mul(matB).mul(matA);
+
+    float w = this._calculatedWidth;
+    float h = this._calculatedHeight;
+    Vec2 pivot = this._pivot;
+    Vec3[] corners = this._worldCorners;
+
+    // bottom left
+    cornerPoint.set(localPos.x - pivot.x * w, localPos.y - pivot.y * h, localPos.z);
+    matD.transformPoint(cornerPoint, corners[0]);
+
+    // bottom right
+    cornerPoint.set(localPos.x + (1.0 - pivot.x) * w, localPos.y - pivot.y * h, localPos.z);
+    matD.transformPoint(cornerPoint, corners[1]);
+
+    // top right
+    cornerPoint.set(localPos.x + (1.0 - pivot.x) * w, localPos.y + (1.0 - pivot.y) * h, localPos.z);
+    matD.transformPoint(cornerPoint, corners[2]);
+
+    // top left
+    cornerPoint.set(localPos.x - pivot.x * w, localPos.y + (1.0 - pivot.y) * h, localPos.z);
+    matD.transformPoint(cornerPoint, corners[3]);
+  }
+
+  // --- screen binding ---
+
+  void handleInsert() {
+    // when the entity is reparented find a possible new screen and mask
+    GraphNode? screen = this.findScreen();
+    this.node()._dirtifyWorld();
+    this._updateScreen(screen);
+    this._dirtifyMask();
+  }
+
+  // Search up the parent hierarchy until a screen; that screen is the parent screen.
+  GraphNode? findScreen() {
+    GraphNode? parent = this.node()._parent;
+    while (parent != null && !hasScreen(parent)) {
+      parent = parent._parent;
+    }
+    return parent;
+  }
+
+  // The nearest masking ancestor below the parent screen.
+  GraphNode? findMask() {
+    GraphNode? parent = this.node()._parent;
+    while (parent != null && !hasScreen(parent)) {
+      ElementComponentBase? parentElement = elementOf(parent);
+      if (parentElement != null && parentElement.isMask()) {
+        return parent;
+      }
+      parent = parent._parent;
+    }
+    return null;
+  }
+
+  void _dirtifyMask() {
+    GraphNode node = this.node();
+    GraphNode? current = node;
+    while (current != null) {
+      // search up the hierarchy until we find an entity which has no parent or a screen component on its parent
+      GraphNode? next = current._parent;
+      if ((next == null || hasScreen(next)) && elementOf(current) != null) {
+        GraphNode[] prerender = this.elementSystem()._prerender;
+        if (prerender.length == 0) {
+          this.app().once("prerender", (this as JsValue)._onPrerender, this as JsValue);
+          debugTrace(TRACEID_ELEMENT, "register prerender");
+        }
+        int i = prerender.indexOf(node);
+        if (i >= 0) {
+          prerender.splice(i, 1);
+        }
+        int j = prerender.indexOf(current);
+        if (j < 0) {
+          prerender.push(current);
+        }
+        debugTrace(TRACEID_ELEMENT, `set prerender root to: ${current.name}`);
+      }
+
+      current = next;
+    }
+  }
+
+  void _onPrerender() {
+    GraphNode[] prerender = this.elementSystem()._prerender;
+    for (int i = 0; i < prerender.length; i++) {
+      GraphNode mask = prerender[i];
+      debugTrace(TRACEID_ELEMENT, `prerender from: ${mask.name}`);
+
+      // prevent call if element has been removed since being added
+      ElementComponentBase? element = elementOf(mask);
+      if (element != null) {
+        element.syncMask(1);
+      }
+    }
+
+    (prerender as JsValue).length = 0;
+  }
+
+  void _updateScreen(GraphNode? screen) {
+    GraphNode? current = this.screen;
+    if (current != null && current != screen) {
+      screenOn(current)._unbindElement(this as JsValue);
+    }
+
+    GraphNode? previousScreen = this.screen;
+    this.screen = screen;
+    if (screen != null) {
+      // The screen keeps its elements and calls them directly: subscribing to screen events was very slow with
+      // thousands of elements, when the time came to find the callbacks to remove.
+      screenOn(screen)._bindElement(this as JsValue);
+    }
+
+    this._calculateSize(this.hasSplitAnchorsX(), this.hasSplitAnchorsY());
+
+    emit(this, "set:screen", this.screen, previousScreen);
+
+    this._anchorDirty = true;
+
+    // update all child screens
+    GraphNode[] children = this.node()._children;
+    int count = children.length;
+    for (int i = 0; i < count; i++) {
+      ElementComponentBase? child = elementOf(children[i]);
+      if (child != null) child._updateScreen(screen);
+    }
+
+    // calculate draw order
+    GraphNode? bound = this.screen;
+    if (bound != null) screenOn(bound).syncDrawOrder();
+  }
+
+  void _onScreenResize(JsValue res) {
+    this._anchorDirty = true;
+    this._cornersDirty = true;
+    this._worldCornersDirty = true;
+
+    this._calculateSize(this.hasSplitAnchorsX(), this.hasSplitAnchorsY());
+
+    emit(this, "screen:set:resolution", res);
+  }
+
+  void _onScreenSpaceChange() {
+    emit(this, "screen:set:screenspace", screenOn(this.screen as JsValue as GraphNode)._screenSpace);
+  }
+
+  void _onScreenRemove() {
+    GraphNode? screen = this.screen;
+    if (screen != null) {
+      if ((screen as JsValue)._destroying.truthy()) {
+        // The screen entity is being destroyed: skip _updateScreen() as an optimization, but still drop the
+        // dangling reference.
+        this.screen = null;
+      } else {
+        this._updateScreen(null);
+      }
+    }
+  }
+
+  // --- masking ---
+
+  void syncMask(int depth) {
+    this._updateMask(this.findMask(), depth);
+  }
+
+  // Sets `maskedBy` to the entity masking this element and sets the stencil test of its image or text to render
+  // only inside the mask. A mask's own stencil parameters are set in _updateMask.
+  void _setMaskedBy(GraphNode? mask) {
+    ImageElementHost? image = this._image;
+    TextElementHost? text = this._text;
+    if (mask != null) {
+      int ref = maskRef(mask);
+      debugTrace(TRACEID_ELEMENT, `masking: ${this.node().name} with ${ref}`);
+
+      if (image != null) {
+        image._setStencil(maskedStencil(ref));
+      } else if (text != null) {
+        text._setStencil(maskedStencil(ref));
+      }
+      this._maskedBy = mask;
+    } else {
+      debugTrace(TRACEID_ELEMENT, `no masking on: ${this.node().name}`);
+
+      if (image != null) {
+        image._setStencil(null);
+      } else if (text != null) {
+        text._setStencil(null);
+      }
+      this._maskedBy = null;
+    }
+  }
+
+  // Recursively updates the stencil parameters of the hierarchy to render the right value into the stencil buffer.
+  void _updateMask(GraphNode? currentMask, int depth) {
+    GraphNode? childMask = currentMask;
+    int childDepth = depth;
+
+    // a masked element is masked by currentMask; without one, the mask is cleared
+    this._setMaskedBy(currentMask);
+
+    // this element is also masking others
+    ImageElementHost? image = this._image;
+    if (image != null && image.mask.truthy()) {
+      StencilParameters sp = maskingStencil(currentMask, depth);
+      image._setStencil(sp);
+      image._maskRef = depth;
+
+      // increment counter to count mask depth
+      childDepth++;
+
+      if (currentMask != null) {
+        debugTrace(TRACEID_ELEMENT, `masking from: ${this.node().name} with ${sp._ref + 1}`);
+      } else {
+        debugTrace(TRACEID_ELEMENT, `masking from: ${this.node().name} with ${sp._ref}`);
+      }
+      debugTrace(TRACEID_ELEMENT, "depth++ to: ", childDepth);
+
+      childMask = this.node();
+    }
+
+    // recurse through all children
+    GraphNode[] children = this.node()._children;
+    int count = children.length;
+    for (int i = 0; i < count; i++) {
+      ElementComponentBase? child = elementOf(children[i]);
+      if (child != null) child._updateMask(childMask, childDepth);
+    }
+  }
+
+  // --- size ---
+
+  // store pixel positions of anchor relative to current parent resolution
+  void _calculateLocalAnchors() {
+    float resx = 1000.0;
+    float resy = 1000.0;
+    ElementComponentBase? parentElement = elementOf(this.node()._parent);
+    GraphNode? screen = this.screen;
+    if (parentElement != null) {
+      resx = parentElement._calculatedWidth;
+      resy = parentElement._calculatedHeight;
+    } else if (screen != null) {
+      ScreenComponent sc = screenOn(screen);
+      Vec2 res = sc._resolution;
+      float scale = sc.scale;
+      resx = res.x / scale;
+      resy = res.y / scale;
+    }
+
+    this._localAnchorLeft = this._anchor.x * resx;
+    this._localAnchorBottom = this._anchor.y * resy;
+    this._localAnchorRight = this._anchor.z * resx;
+    this._localAnchorTop = this._anchor.w * resy;
+  }
+
+  // apply offset x,y to local position and find point in world space
+  Vec3 getOffsetPosition(float x, float y) {
+    Vec3 p = this.node().getLocalPosition().clone() as Vec3;
+    p.x += x;
+    p.y += y;
+
+    this._screenToWorld.transformPoint(p, p);
+
+    return p;
+  }
+
+  void _calculateSize(bool propagateCalculatedWidth, bool propagateCalculatedHeight) {
+    // can't calculate if local anchors are wrong
+    GraphNode node = this.node();
+    if (node._parent == null && this.screen == null) return;
+
+    this._calculateLocalAnchors();
+
+    float newWidth = this.absRight() - this.absLeft();
+    float newHeight = this.absTop() - this.absBottom();
+
+    if (propagateCalculatedWidth) {
+      this._setWidth(newWidth);
+    } else {
+      this._setCalculatedWidth(newWidth, false);
+    }
+
+    if (propagateCalculatedHeight) {
+      this._setHeight(newHeight);
+    } else {
+      this._setCalculatedHeight(newHeight, false);
+    }
+
+    Vec3 p = node.getLocalPosition();
+    p.x = this._margin.x + this._calculatedWidth * this._pivot.x;
+    p.y = this._margin.y + this._calculatedHeight * this._pivot.y;
+
+    this.positionChanged();
+
+    this._sizeDirty = false;
+  }
+
+  void _setWidth(float w) {
+    this._width = w;
+    this._setCalculatedWidth(w, false);
+
+    emit(this, "set:width", this._width);
+  }
+
+  void _setHeight(float h) {
+    this._height = h;
+    this._setCalculatedHeight(h, false);
+
+    emit(this, "set:height", this._height);
+  }
+
+  void _setCalculatedWidth(float value, bool updateMargins) {
+    if ((value - this._calculatedWidth).abs() <= 1e-4) return;
+
+    this._calculatedWidth = value;
+    GraphNode node = this.node();
+    node._dirtifyLocal();
+
+    if (updateMargins) {
+      Vec3 p = node.getLocalPosition();
+      Vec2 pvt = this._pivot;
+      this._margin.x = p.x - this._calculatedWidth * pvt.x;
+      this._margin.z = this._localAnchorRight - this._localAnchorLeft - this._calculatedWidth - this._margin.x;
+    }
+
+    this._flagChildrenAsDirty();
+
+    emit(this, "set:calculatedWidth", this._calculatedWidth);
+    emit(this, "resize", this._calculatedWidth, this._calculatedHeight);
+  }
+
+  void _setCalculatedHeight(float value, bool updateMargins) {
+    if ((value - this._calculatedHeight).abs() <= 1e-4) return;
+
+    this._calculatedHeight = value;
+    GraphNode node = this.node();
+    node._dirtifyLocal();
+
+    if (updateMargins) {
+      Vec3 p = node.getLocalPosition();
+      Vec2 pvt = this._pivot;
+      this._margin.y = p.y - this._calculatedHeight * pvt.y;
+      this._margin.w = this._localAnchorTop - this._localAnchorBottom - this._calculatedHeight - this._margin.y;
+    }
+
+    this._flagChildrenAsDirty();
+
+    emit(this, "set:calculatedHeight", this._calculatedHeight);
+    emit(this, "resize", this._calculatedWidth, this._calculatedHeight);
+  }
+
+  void _flagChildrenAsDirty() {
+    GraphNode[] children = this.node()._children;
+    int count = children.length;
+    for (int i = 0; i < count; i++) {
+      ElementComponentBase? child = elementOf(children[i]);
+      if (child != null) {
+        child._anchorDirty = true;
+        child._sizeDirty = true;
+      }
+    }
+  }
+
+  // --- layers ---
+
+  void onLayersChanged(LayerCompositionHost oldComp, LayerCompositionHost newComp) {
+    this.addRenderModel();
+
+    // store the new handles, so that onDisable can unsubscribe from the current composition
+    offHandle(this._evtLayerAdded);
+    this._evtLayerAdded = newComp.on("add", (this as JsValue).onLayerAdded, this as JsValue);
+    offHandle(this._evtLayerRemoved);
+    this._evtLayerRemoved = newComp.on("remove", (this as JsValue).onLayerRemoved, this as JsValue);
+  }
+
+  void onLayerAdded(LayerHost layer) {
+    if (this._layers.indexOf(layer.id) < 0) return;
+    ModelHost? model = this.renderModel();
+    if (model != null) layer.addMeshInstances(model.meshInstances);
+  }
+
+  void onLayerRemoved(LayerHost layer) {
+    if (this._layers.indexOf(layer.id) < 0) return;
+    ModelHost? model = this.renderModel();
+    if (model != null) layer.removeMeshInstances(model.meshInstances);
+  }
+
+  // The image's or the text's model.
+  ModelHost? renderModel() {
+    ImageElementHost? image = this._image;
+    TextElementHost? text = this._text;
+    if (image != null) return image._renderable.model;
+    if (text != null) return text._model;
+    return null;
+  }
+
+  void addModelToLayers(ModelHost model) {
+    this._addedModels.push(model);
+    LayerCompositionHost layers = this.layerComposition();
+    for (int i = 0; i < this._layers.length; i++) {
+      LayerHost? layer = layers.getLayerById(this._layers[i]);
+      if (layer != null) layer.addMeshInstances(model.meshInstances);
+    }
+  }
+
+  void removeModelFromLayers(ModelHost model) {
+    int idx = this._addedModels.indexOf(model);
+    if (idx >= 0) {
+      this._addedModels.splice(idx, 1);
+    }
+    LayerCompositionHost layers = this.layerComposition();
+    for (int i = 0; i < this._layers.length; i++) {
+      LayerHost? layer = layers.getLayerById(this._layers[i]);
+      if (layer != null) layer.removeMeshInstances(model.meshInstances);
+    }
+  }
+
+  // --- lifecycle ---
+
+  override void onEnable() {
+    AppHost app = this.app();
+    SceneHost scene = app.scene;
+    LayerCompositionHost? layers = scene.layers;
+
+    ImageElementHost? image = this._image;
+    if (image != null) image.onEnable();
+    TextElementHost? text = this._text;
+    if (text != null) text.onEnable();
+
+    ElementInputHost? input = app.elementInput;
+    if (this._useInput && input != null) {
+      input.addElement(this);
+    }
+
+    JsValue self = this as JsValue;
+    this._evtLayersChanged = scene.on("set:layers", self.onLayersChanged, self);
+    if (layers != null) {
+      this._evtLayerAdded = layers.on("add", self.onLayerAdded, self);
+      this._evtLayerRemoved = layers.on("remove", self.onLayerRemoved, self);
+    }
+
+    BatcherHost? batcher = app.batcher;
+    if (this._batchGroupId >= 0 && batcher != null) {
+      batcher.insert(BATCH_GROUP_ELEMENT, this._batchGroupId, this.entity);
+    }
+
+    emit(this, "enableelement");
+  }
+
+  override void onDisable() {
+    AppHost app = this.app();
+    LayerCompositionHost? layers = app.scene.layers;
+
+    offHandle(this._evtLayersChanged);
+    this._evtLayersChanged = null;
+    if (layers != null) {
+      offHandle(this._evtLayerAdded);
+      this._evtLayerAdded = null;
+      offHandle(this._evtLayerRemoved);
+      this._evtLayerRemoved = null;
+    }
+
+    ImageElementHost? image = this._image;
+    if (image != null) image.onDisable();
+    TextElementHost? text = this._text;
+    if (text != null) text.onDisable();
+
+    ElementInputHost? input = app.elementInput;
+    if (input != null && this._useInput) {
+      input.removeElement(this);
+    }
+
+    BatcherHost? batcher = app.batcher;
+    if (this._batchGroupId >= 0 && batcher != null) {
+      batcher.remove(BATCH_GROUP_ELEMENT, this._batchGroupId, this.entity);
+    }
+
+    emit(this, "disableelement");
+  }
+
+  void onBeforeRemove() {
+    GraphNode node = this.node();
+    // removing a component does not disable it first, so undo what onEnable set up. This runs before the image /
+    // text elements are destroyed below, as onDisable uses them.
+    if (this._enabled && nodeEnabled(node)) {
+      this.onDisable();
+    }
+
+    node.off("insert", onEntityInsert, this as JsValue);
+    unpatchEntity(node);
+
+    ImageElementHost? image = this._image;
+    if (image != null) image.destroy();
+    TextElementHost? text = this._text;
+    if (text != null) text.destroy();
+
+    ElementInputHost? input = this.app().elementInput;
+    if (input != null && this._useInput) {
+      input.removeElement(this);
+    }
+
+    // if there is a screen, update draw-order
+    ScreenComponent? sc = screenOf(this.screen);
+    if (sc != null) {
+      sc._unbindElement(this as JsValue);
+      sc.syncDrawOrder();
+    }
+
+    this.off(undefined, undefined, undefined);
+  }
+
+  // --- rendering helpers for the image and text elements ---
+
+  float getMaskOffset() {
+    // reset offset on new frame; we always count offset down from 0.5
+    int frame = this.app().frame;
+    if (this._offsetReadAt != frame) {
+      this._maskOffset = 0.5;
+      this._offsetReadAt = frame;
+    }
+    float mo = this._maskOffset;
+    this._maskOffset -= 0.001;
+    return mo;
+  }
+
+  bool isVisibleForCamera(CameraHost camera) {
+    float clipL = 0.0;
+    float clipR = 0.0;
+    float clipT = 0.0;
+    float clipB = 0.0;
+
+    GraphNode? maskedBy = this._maskedBy;
+    if (maskedBy != null) {
+      Vec3[] corners = elementOn(maskedBy).screenCornersValue();
+      clipL = minX(corners);
+      clipR = maxX(corners);
+      clipB = minY(corners);
+      clipT = maxY(corners);
+    } else {
+      DeviceHost device = this.app().graphicsDevice;
+      float sw = device.width;
+      float sh = device.height;
+      Vec4 rect = camera._rect;
+      float cameraWidth = rect.z * sw;
+      float cameraHeight = rect.w * sh;
+      clipL = rect.x * sw;
+      clipR = clipL + cameraWidth;
+      clipT = (1.0 - rect.y) * sh;
+      clipB = clipT - cameraHeight;
+    }
+
+    // A text element's rendered glyphs can overflow its element box (e.g. wrapped text that is taller or wider than
+    // the configured size), so cull against the actual content bounds rather than the box - otherwise visible text
+    // whose box falls outside the clip region is wrongly culled (see https://github.com/playcanvas/engine/issues/4615).
+    Vec3[] hitCorners = this.screenCornersValue();
+    TextElementHost? text = this._text;
+    if (text != null) {
+      float overflowX = (text.width - this._calculatedWidth).max(0.0);
+      float overflowY = (text.height - this._calculatedHeight).max(0.0);
+      if (overflowX > 0.0 || overflowY > 0.0) {
+        float ha = text.alignment.x;
+        float va = text.alignment.y;
+        hitCorners = this._calcScreenCorners(
+          this.absLeft() - ha * overflowX,
+          this.absBottom() - va * overflowY,
+          this.absRight() + (1.0 - ha) * overflowX,
+          this.absTop() + (1.0 - va) * overflowY,
+          tmpCorners
+        );
+      }
+    }
+
+    float left = minX(hitCorners);
+    float right = maxX(hitCorners);
+    float bottom = minY(hitCorners);
+    float top = maxY(hitCorners);
+
+    return !(right < clipL || left > clipR || bottom > clipT || top < clipB);
+  }
+
+  bool _isScreenSpace() {
+    ScreenComponent? sc = screenOf(this.screen);
+    return sc != null && sc._screenSpace;
+  }
+
+  bool _isScreenCulled() {
+    ScreenComponent? sc = screenOf(this.screen);
+    return sc != null && sc.cull;
+  }
+
+  void _dirtyBatch() {
+    BatcherHost? batcher = this.app().batcher;
+    if (this._batchGroupId != -1 && batcher != null) {
+      batcher.markGroupDirty(this._batchGroupId);
+    }
+  }
+}
+export constructor ElementComponentBase;
+
+
+// The stencil a mask renders with: nested in currentMask it increments the parent mask's value, a top mask writes
+// its depth.
+StencilParameters maskingStencil(GraphNode? currentMask, int depth) {
+  if (currentMask != null) {
+    return new StencilParameters(object { ref: maskRef(currentMask), func: FUNC_EQUAL, zpass: STENCILOP_INCREMENT });
+  }
+  return new StencilParameters(object { ref: depth, func: FUNC_ALWAYS, zpass: STENCILOP_REPLACE });
+}
+
+StencilParameters maskedStencil(int ref) {
+  return new StencilParameters(object { ref: ref, func: FUNC_EQUAL });
+}
+
+void offHandle(EventHandleHost? handle) {
+  if (handle != null) handle.off();
+}
+
+// Corner bounds, in upstream's pairwise Math.min/Math.max order.
+float minX(Vec3[] c) { return c[0].x.min(c[1].x).min(c[2].x.min(c[3].x)); }
+float maxX(Vec3[] c) { return c[0].x.max(c[1].x).max(c[2].x.max(c[3].x)); }
+float minY(Vec3[] c) { return c[0].y.min(c[1].y).min(c[2].y.min(c[3].y)); }
+float maxY(Vec3[] c) { return c[0].y.max(c[1].y).max(c[2].y.max(c[3].y)); }
+
+JsValue baseProto = (ElementComponentBase as JsValue).prototype;
+defAccessor(baseProto, "anchor",
+  (this ElementComponentBase self) => self._anchor,
+  (this ElementComponentBase self, JsValue value) => { self.setAnchor(value); });
+defAccessor(baseProto, "batchGroupId",
+  (this ElementComponentBase self) => self._batchGroupId,
+  (this ElementComponentBase self, int value) => { self.setBatchGroupId(value); });
+defAccessor(baseProto, "bottom",
+  (this ElementComponentBase self) => self._margin.y,
+  (this ElementComponentBase self, float value) => { self.setBottom(value); });
+defAccessor(baseProto, "calculatedWidth",
+  (this ElementComponentBase self) => self._calculatedWidth,
+  (this ElementComponentBase self, float value) => { self._setCalculatedWidth(value, true); });
+defAccessor(baseProto, "calculatedHeight",
+  (this ElementComponentBase self) => self._calculatedHeight,
+  (this ElementComponentBase self, float value) => { self._setCalculatedHeight(value, true); });
+defAccessor(baseProto, "canvasCorners", (this ElementComponentBase self) => self.canvasCornersValue());
+defAccessor(baseProto, "drawOrder",
+  (this ElementComponentBase self) => self._drawOrder,
+  (this ElementComponentBase self, float value) => { self.setDrawOrder(value); });
+defAccessor(baseProto, "height",
+  (this ElementComponentBase self) => self._height,
+  (this ElementComponentBase self, float value) => { self.setHeight(value); });
+defAccessor(baseProto, "layers",
+  (this ElementComponentBase self) => self._layers,
+  (this ElementComponentBase self, int[] value) => { self.setLayers(value); });
+defAccessor(baseProto, "left",
+  (this ElementComponentBase self) => self._margin.x,
+  (this ElementComponentBase self, float value) => { self.setLeft(value); });
+defAccessor(baseProto, "margin",
+  (this ElementComponentBase self) => self._margin,
+  (this ElementComponentBase self, Vec4 value) => { self.setMargin(value); });
+defAccessor(baseProto, "maskedBy", (this ElementComponentBase self) => nodeOrNull(self._maskedBy));
+defAccessor(baseProto, "pivot",
+  (this ElementComponentBase self) => self._pivot,
+  (this ElementComponentBase self, JsValue value) => { self.setPivot(value); });
+defAccessor(baseProto, "right",
+  (this ElementComponentBase self) => self._margin.z,
+  (this ElementComponentBase self, float value) => { self.setRight(value); });
+defAccessor(baseProto, "screenCorners", (this ElementComponentBase self) => self.screenCornersValue());
+defAccessor(baseProto, "top",
+  (this ElementComponentBase self) => self._margin.w,
+  (this ElementComponentBase self, float value) => { self.setTop(value); });
+defAccessor(baseProto, "useInput",
+  (this ElementComponentBase self) => self._useInput,
+  (this ElementComponentBase self, bool value) => { self.setUseInput(value); });
+defAccessor(baseProto, "fitMode",
+  (this ElementComponentBase self) => fitModeAbi(self._fitMode),
+  (this ElementComponentBase self, JsValue value) => { self.setFitMode(value); });
+defAccessor(baseProto, "width",
+  (this ElementComponentBase self) => self._width,
+  (this ElementComponentBase self, float value) => { self.setWidth(value); });
+defAccessor(baseProto, "worldCorners", (this ElementComponentBase self) => self.worldCornersValue());
+
+// Upstream's `null` for an absent entity.
+JsValue nodeOrNull(GraphNode? node) {
+  if (node == null) return null;
+  return node as JsValue;
+}
+
+// --- system ---
+
+// Default image materials, one slot per (screen space, mask, nine-slice mode): slot = 6 * screenSpace + 3 * mask +
+// (1 when 9-sliced, 2 when 9-tiled). The names are the system's public property names and the materials' names.
+const string[] imageMaterialNames = [
+  "defaultImageMaterial",
+  "defaultImage9SlicedMaterial",
+  "defaultImage9TiledMaterial",
+  "defaultImageMaskMaterial",
+  "defaultImage9SlicedMaskMaterial",
+  "defaultImage9TiledMaskMaterial",
+  "defaultScreenSpaceImageMaterial",
+  "defaultScreenSpaceImage9SlicedMaterial",
+  "defaultScreenSpaceImage9TiledMaterial",
+  "defaultScreenSpaceImageMaskMaterial",
+  "defaultScreenSpaceImageMask9SlicedMaterial",
+  "defaultScreenSpaceImageMask9TiledMaterial"
+];
+const int IMAGE_MATERIAL_COUNT = 12;
+const int SLOT_SCREEN_SPACE_9_TILED = 8;
+const int SLOT_SCREEN_SPACE_MASK_9_TILED = 11;
+
+int imageMaterialSlot(bool screenSpace, bool mask, bool nineSliced, bool nineSliceTiled) {
+  int slot = 0;
+  if (screenSpace) slot += 6;
+  if (mask) slot += 3;
+  if (nineSliced) {
+    slot += 1;
+  } else if (nineSliceTiled) {
+    slot += 2;
+  }
+  return slot;
+}
+
+export class ElementSystemBase extends ComponentSystem {
+  JsValue _unicodeConverter = null;
+  JsValue _rtlReorder = null;
+  // default texture - white so it can be tinted with the emissive color
+  TextureHost _defaultTexture;
+  StandardMaterialHost?[] _imageMaterials = [];
+  // text element materials created on demand by getTextElementMaterial(), by (screen space, msdf, text attributes)
+  StandardMaterialHost?[] _defaultTextMaterials = [null, null, null, null, null, null, null, null];
+  StandardMaterialHost[] defaultImageMaterials = [];
+  // the root entities whose masks sync on the next prerender
+  GraphNode[] _prerender = [];
+
+  init(JsValue app) {
+    super(app);
+
+    JsValue Texture = upstreamTexture();
+    this._defaultTexture = new Texture(app.graphicsDevice, object {
+      width: 1,
+      height: 1,
+      format: PIXELFORMAT_SRGBA8,
+      name: "element-system"
+    }) as TextureHost;
+    JsValue pixels = this._defaultTexture.lock();
+    pixels.fill(255);
+    this._defaultTexture.unlock();
+
+    for (int i = 0; i < IMAGE_MATERIAL_COUNT; i++) {
+      this._imageMaterials.push(null);
+    }
+  }
+
+  StandardMaterialHost getTextElementMaterial(JsValue screenSpace, JsValue msdf, JsValue textAttributes) {
+    int hash = 0;
+    if (screenSpace.truthy()) hash |= 1;
+    if (msdf.truthy()) hash |= 2;
+    if (textAttributes.truthy()) hash |= 4;
+
+    StandardMaterialHost? cached = this._defaultTextMaterials[hash];
+    if (cached != null) return cached;
+
+    string name = "TextMaterial";
+
+    JsValue StandardMaterial = upstreamStandardMaterial();
+    StandardMaterialHost material = new StandardMaterial() as StandardMaterialHost;
+    material.setDefine("MESH_COLOR", true);
+
+    if (msdf.truthy()) {
+      material.msdfMap = this._defaultTexture;
+      material.msdfTextAttribute = textAttributes;
+      material.emissive.set(1.0, 1.0, 1.0);
+    } else {
+      name = "Bitmap" + name;
+      material.emissive.set(1.0, 1.0, 1.0);
+      material.emissiveMap = this._defaultTexture;
+      material.opacityMap = this._defaultTexture;
+      material.opacityMapChannel = "a";
+    }
+
+    if (screenSpace.truthy()) {
+      name = "ScreenSpace" + name;
+      material.depthTest = false;
+    }
+
+    // defaultTextMaterial, defaultBitmapTextMaterial, defaultScreenSpaceTextMaterial or
+    // defaultScreenSpaceBitmapTextMaterial
+    material.name = "default" + name;
+    material.useLighting = false;
+    material.useTonemap = false;
+    material.useFog = false;
+    material.useSkybox = false;
+    material.diffuse.set(0.0, 0.0, 0.0); // black diffuse color to prevent ambient light being included
+    material.blendType = BLEND_PREMULTIPLIED;
+    material.depthWrite = false;
+    material.emissiveVertexColor = true;
+    material.update();
+
+    this._defaultTextMaterials[hash] = material;
+
+    return material;
+  }
+
+  StandardMaterialHost _createBaseImageMaterial() {
+    JsValue StandardMaterial = upstreamStandardMaterial();
+    StandardMaterialHost material = new StandardMaterial() as StandardMaterialHost;
+    material.setDefine("MESH_COLOR", true);
+    material.diffuse.set(0.0, 0.0, 0.0); // black diffuse color to prevent ambient light being included
+    material.emissive.set(1.0, 1.0, 1.0);
+    material.emissiveMap = this._defaultTexture;
+    material.opacityMap = this._defaultTexture;
+    material.opacityMapChannel = "a";
+    material.useLighting = false;
+    material.useTonemap = false;
+    material.useFog = false;
+    material.useSkybox = false;
+    material.blendType = BLEND_PREMULTIPLIED;
+    material.depthWrite = false;
+    return material;
+  }
+
+  StandardMaterialHost getImageElementMaterial(bool screenSpace, bool mask, bool nineSliced, bool nineSliceTiled) {
+    int slot = imageMaterialSlot(screenSpace, mask, nineSliced, nineSliceTiled);
+    StandardMaterialHost? existing = this._imageMaterials[slot];
+    if (existing != null) return existing;
+
+    StandardMaterialHost material = this.newImageMaterial(slot);
+    material.name = imageMaterialNames[slot];
+    if (nineSliced) {
+      material.nineSlicedMode = SPRITE_RENDERMODE_SLICED;
+    } else if (nineSliceTiled) {
+      material.nineSlicedMode = SPRITE_RENDERMODE_TILED;
+    }
+    if (screenSpace) {
+      material.depthTest = false;
+    }
+    if (mask) {
+      material.alphaTest = 1.0;
+      material.redWrite = false;
+      material.greenWrite = false;
+      material.blueWrite = false;
+      material.alphaWrite = false;
+    }
+    material.update();
+
+    this._imageMaterials[slot] = material;
+    this.defaultImageMaterials.push(material);
+    return material;
+  }
+
+  StandardMaterialHost newImageMaterial(int slot) {
+    if (slot == SLOT_SCREEN_SPACE_MASK_9_TILED) {
+      // Upstream starts the screen space 9-tiled mask material from the screen space 9-tiled one (and throws when
+      // that one was not created yet).
+      JsValue tiled = this._imageMaterials[SLOT_SCREEN_SPACE_9_TILED] as JsValue;
+      return tiled.clone() as StandardMaterialHost;
+    }
+    return this._createBaseImageMaterial();
+  }
+
+  void registerUnicodeConverter(JsValue callback) {
+    this._unicodeConverter = callback;
+  }
+
+  void registerRtlReorder(JsValue callback) {
+    this._rtlReorder = callback;
+  }
+
+  JsValue getUnicodeConverter() {
+    return this._unicodeConverter;
+  }
+
+  JsValue getRtlReorder() {
+    return this._rtlReorder;
+  }
+}
+export constructor ElementSystemBase;
+
+void defImageMaterialAccessor(JsValue proto, int slot) {
+  defAccessor(proto, imageMaterialNames[slot],
+    (this ElementSystemBase self) => materialOrNull(self._imageMaterials[slot]),
+    (this ElementSystemBase self, JsValue value) => { self._imageMaterials[slot] = value as StandardMaterialHost; });
+}
+
+JsValue materialOrNull(StandardMaterialHost? material) {
+  if (material == null) return null;
+  return material as JsValue;
+}
+
+JsValue systemProto = (ElementSystemBase as JsValue).prototype;
+for (int i = 0; i < IMAGE_MATERIAL_COUNT; i++) {
+  defImageMaterialAccessor(systemProto, i);
+}

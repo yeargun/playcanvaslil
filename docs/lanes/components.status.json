@@ -1,11 +1,12 @@
 {
   "lane": "components",
-  "upstream": "playcanvas@2.24.2",
+  "upstream": "playcanvas@2.24.3",
   "files": {
     "src/framework/components/anim/component-binder.js": {
-      "status": "todo",
+      "status": "converted",
       "evidence": [
-        "WIP src/components/anim/component-binder.lil; internal (not public) so the package cannot carry it until anim/component.js lands"
+        "src/components/anim/component-binder.lil, internal: reached through the native AnimComponent; upstream anim-controller.test imports upstream component-binder.js directly (not public), so that one test file still runs upstream's copy",
+        "Slice C native LilScript; full upstream suite 4774/4818 same list with lane + slice C redirected (90 files, 29 Nov r6)"
       ],
       "bytes": 11053,
       "depth": 0
@@ -17,12 +18,6 @@
         "upstream anim component tests"
       ],
       "bytes": 12696,
-      "depth": 0
-    },
-    "src/framework/components/button/constants.js": {
-      "status": "todo",
-      "evidence": [],
-      "bytes": 334,
       "depth": 0
     },
     "src/framework/components/camera/post-effect-queue.js": {
@@ -42,12 +37,6 @@
       "bytes": 6885,
       "depth": 0
     },
-    "src/framework/components/element/constants.js": {
-      "status": "todo",
-      "evidence": [],
-      "bytes": 905,
-      "depth": 0
-    },
     "src/framework/components/element/markup.js": {
       "status": "converted",
       "evidence": [
@@ -59,30 +48,12 @@
       "bytes": 15018,
       "depth": 0
     },
-    "src/framework/components/joint/constants.js": {
-      "status": "todo",
-      "evidence": [],
-      "bytes": 1506,
-      "depth": 0
-    },
-    "src/framework/components/layout-group/constants.js": {
-      "status": "todo",
-      "evidence": [],
-      "bytes": 492,
-      "depth": 0
-    },
     "src/framework/components/registry.js": {
       "status": "converted",
       "evidence": [
         "Slice A native LilScript port; wired in src/components/index.lil"
       ],
       "bytes": 11047,
-      "depth": 0
-    },
-    "src/framework/components/rigid-body/constants.js": {
-      "status": "todo",
-      "evidence": [],
-      "bytes": 1325,
       "depth": 0
     },
     "src/framework/components/rigid-body/contact-point.js": {
@@ -117,18 +88,6 @@
       "bytes": 3446,
       "depth": 0
     },
-    "src/framework/components/screen/constants.js": {
-      "status": "todo",
-      "evidence": [],
-      "bytes": 386,
-      "depth": 0
-    },
-    "src/framework/components/scroll-view/constants.js": {
-      "status": "todo",
-      "evidence": [],
-      "bytes": 704,
-      "depth": 0
-    },
     "src/framework/components/sound/slot.js": {
       "status": "converted",
       "evidence": [
@@ -136,12 +95,6 @@
         "sound-slot.differential.mjs 2000 cases / 67,962 ops identical"
       ],
       "bytes": 23724,
-      "depth": 0
-    },
-    "src/framework/components/sprite/constants.js": {
-      "status": "todo",
-      "evidence": [],
-      "bytes": 297,
       "depth": 0
     },
     "src/framework/components/sprite/sprite-animation-clip.js": {
@@ -166,8 +119,10 @@
       "depth": 0
     },
     "src/framework/components/anim/component.js": {
-      "status": "todo",
-      "evidence": [],
+      "status": "converted",
+      "evidence": [
+        "Slice C native LilScript; full upstream suite 4774/4818 same list with lane + slice C redirected (90 files, 29 Nov r6)"
+      ],
       "bytes": 29545,
       "depth": 1
     },
@@ -195,8 +150,10 @@
       "depth": 1
     },
     "src/framework/components/camera/component.js": {
-      "status": "todo",
-      "evidence": [],
+      "status": "converted",
+      "evidence": [
+        "Slice C native LilScript; full upstream suite 4774/4818 same list with lane + slice C redirected (90 files, 29 Nov r6)"
+      ],
       "bytes": 58180,
       "depth": 1
     },
@@ -251,14 +208,20 @@
       "depth": 1
     },
     "src/framework/components/light/component.js": {
-      "status": "todo",
-      "evidence": [],
+      "status": "converted",
+      "evidence": [
+        "src/components/light/component.lil; light differential 400 cases / 9,833 log entries identical",
+        "Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7)"
+      ],
       "bytes": 45427,
       "depth": 1
     },
     "src/framework/components/model/component.js": {
-      "status": "todo",
-      "evidence": [],
+      "status": "converted",
+      "evidence": [
+        "src/components/model/component.lil",
+        "Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7)"
+      ],
       "bytes": 39189,
       "depth": 1
     },
@@ -269,8 +232,11 @@
       "depth": 1
     },
     "src/framework/components/render/component.js": {
-      "status": "todo",
-      "evidence": [],
+      "status": "converted",
+      "evidence": [
+        "src/components/render/component.lil (+ render/upstream-render.lil)",
+        "Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7)"
+      ],
       "bytes": 42299,
       "depth": 1
     },
@@ -290,20 +256,28 @@
       "depth": 1
     },
     "src/framework/components/script/component.js": {
-      "status": "todo",
-      "evidence": [],
+      "status": "converted",
+      "evidence": [
+        "src/components/script/component.lil",
+        "Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7)"
+      ],
       "bytes": 44105,
       "depth": 1
     },
     "src/framework/components/sound/component.js": {
-      "status": "todo",
-      "evidence": [],
+      "status": "converted",
+      "evidence": [
+        "Slice C native LilScript; full upstream suite 4774/4818 same list with lane + slice C redirected (90 files, 29 Nov r6)"
+      ],
       "bytes": 21186,
       "depth": 1
     },
     "src/framework/components/sprite/component.js": {
-      "status": "todo",
-      "evidence": [],
+      "status": "converted",
+      "evidence": [
+        "src/components/sprite/component.lil (+ sprite/upstream-sprite.lil)",
+        "Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7)"
+      ],
       "bytes": 33287,
       "depth": 1
     },
@@ -316,8 +290,10 @@
       "depth": 1
     },
     "src/framework/components/anim/system.js": {
-      "status": "todo",
-      "evidence": [],
+      "status": "converted",
+      "evidence": [
+        "Slice C native LilScript; full upstream suite 4774/4818 same list with lane + slice C redirected (90 files, 29 Nov r6)"
+      ],
       "bytes": 8179,
       "depth": 2
     },
@@ -345,8 +321,10 @@
       "depth": 2
     },
     "src/framework/components/camera/system.js": {
-      "status": "todo",
-      "evidence": [],
+      "status": "converted",
+      "evidence": [
+        "Slice C native LilScript; full upstream suite 4774/4818 same list with lane + slice C redirected (90 files, 29 Nov r6)"
+      ],
       "bytes": 6085,
       "depth": 2
     },
@@ -357,8 +335,11 @@
       "depth": 2
     },
     "src/framework/components/element/component.js": {
-      "status": "todo",
-      "evidence": [],
+      "status": "converted",
+      "evidence": [
+        "src/components/element/component.lil + element-base.lil; element differential 400 cases / 101,897 log entries identical",
+        "Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7)"
+      ],
       "bytes": 92556,
       "depth": 2
     },
@@ -386,14 +367,20 @@
       "depth": 2
     },
     "src/framework/components/light/system.js": {
-      "status": "todo",
-      "evidence": [],
+      "status": "converted",
+      "evidence": [
+        "src/components/light/system.lil",
+        "Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7)"
+      ],
       "bytes": 3904,
       "depth": 2
     },
     "src/framework/components/model/system.js": {
-      "status": "todo",
-      "evidence": [],
+      "status": "converted",
+      "evidence": [
+        "src/components/model/system.lil",
+        "Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7)"
+      ],
       "bytes": 5862,
       "depth": 2
     },
@@ -404,8 +391,11 @@
       "depth": 2
     },
     "src/framework/components/render/system.js": {
-      "status": "todo",
-      "evidence": [],
+      "status": "converted",
+      "evidence": [
+        "src/components/render/system.lil",
+        "Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7)"
+      ],
       "bytes": 4547,
       "depth": 2
     },
@@ -425,20 +415,28 @@
       "depth": 2
     },
     "src/framework/components/script/system.js": {
-      "status": "todo",
-      "evidence": [],
+      "status": "converted",
+      "evidence": [
+        "src/components/script/system.lil",
+        "Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7)"
+      ],
       "bytes": 9689,
       "depth": 2
     },
     "src/framework/components/sound/system.js": {
-      "status": "todo",
-      "evidence": [],
+      "status": "converted",
+      "evidence": [
+        "Slice C native LilScript; full upstream suite 4774/4818 same list with lane + slice C redirected (90 files, 29 Nov r6)"
+      ],
       "bytes": 5425,
       "depth": 2
     },
     "src/framework/components/sprite/system.js": {
-      "status": "todo",
-      "evidence": [],
+      "status": "converted",
+      "evidence": [
+        "src/components/sprite/system.lil",
+        "Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7)"
+      ],
       "bytes": 9319,
       "depth": 2
     },
@@ -451,14 +449,20 @@
       "depth": 2
     },
     "src/framework/components/element/element-drag-helper.js": {
-      "status": "todo",
-      "evidence": [],
+      "status": "converted",
+      "evidence": [
+        "src/components/element/element-drag-helper.lil",
+        "Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7)"
+      ],
       "bytes": 10155,
       "depth": 3
     },
     "src/framework/components/element/system.js": {
-      "status": "todo",
-      "evidence": [],
+      "status": "converted",
+      "evidence": [
+        "src/components/element/system.lil (ElementSystemBase in element-base.lil)",
+        "Slice D native LilScript; full upstream suite 4774/4818 same list with lane + slice D redirected (103 files, 30 Nov r7)"
+      ],
       "bytes": 29670,
       "depth": 3
     },
@@ -472,26 +476,34 @@
       "depth": 3
     },
     "src/framework/components/scroll-view/component.js": {
-      "status": "todo",
-      "evidence": [],
+      "status": "converted",
+      "evidence": [
+        "Slice C native LilScript; full upstream suite 4774/4818 same list with lane + slice C redirected (90 files, 29 Nov r6)"
+      ],
       "bytes": 42560,
       "depth": 4
     },
     "src/framework/components/scrollbar/component.js": {
-      "status": "todo",
-      "evidence": [],
+      "status": "converted",
+      "evidence": [
+        "Slice C native LilScript; full upstream suite 4774/4818 same list with lane + slice C redirected (90 files, 29 Nov r6)"
+      ],
       "bytes": 12177,
       "depth": 4
     },
     "src/framework/components/scroll-view/system.js": {
-      "status": "todo",
-      "evidence": [],
+      "status": "converted",
+      "evidence": [
+        "Slice C native LilScript; full upstream suite 4774/4818 same list with lane + slice C redirected (90 files, 29 Nov r6)"
+      ],
       "bytes": 3886,
       "depth": 5
     },
     "src/framework/components/scrollbar/system.js": {
-      "status": "todo",
-      "evidence": [],
+      "status": "converted",
+      "evidence": [
+        "Slice C native LilScript; full upstream suite 4774/4818 same list with lane + slice C redirected (90 files, 29 Nov r6)"
+      ],
       "bytes": 1806,
       "depth": 5
     }

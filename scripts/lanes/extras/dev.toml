@@ -1,4 +1,4 @@
-# Lane iteration build: fast, development profile, upstream classes external (one copy per class).
+# Lane iteration build: fast, development profile. Core and constants are native modules on main.
 [policy]
 version=3
 [javascript]
@@ -21,13 +21,5 @@ mode="single"
 directory="."
 host_modules="external"
 entry_names="extras.lane.js"
-[delivery.external_specifiers]
-"./host/upstream-bridge.js"="../../../src/extras/host/upstream-bridge.js"
-"../host/upstream-bridge.js"="../../../src/extras/host/upstream-bridge.js"
-[host.javascript]
-EventHandler = "__pcUpstream.EventHandler"
-Vec3 = "__pcUpstream.Vec3"
-Mat4 = "__pcUpstream.Mat4"
-URI = "__pcUpstream.URI"
 [execution]
 jobs = 1

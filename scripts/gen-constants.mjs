@@ -52,14 +52,14 @@ const MODULES = {
 // Prefix (without the trailing _) -> enum name. Prefixes not listed get PascalCase of their tokens.
 const NAMES = {
   TRACEID: 'TraceId', FILLMODE: 'FillMode', XRTYPE: 'XrType', XRSPACE: 'XrSpace', XRTARGETRAY: 'XrTargetRay',
-  XREYE: 'XrEye', XRHAND: 'XrHand', XRTRACKABLE: 'XrTrackable', XRDEPTHSENSINGUSAGE: 'XrDepthSensingUsage',
+  XREYE: 'XrEye', XRHAND: 'XrHandedness', XRTRACKABLE: 'XrTrackable', XRDEPTHSENSINGUSAGE: 'XrDepthSensingUsage',
   XRDEPTHSENSINGFORMAT: 'XrDepthSensingFormat', SCROLLBAR: 'ScrollbarVisibility', SCROLL: 'ScrollMode',
   ELEMENTTYPE: 'ElementType', FITMODE: 'FitMode', BUTTON: 'ButtonTransition', BODYTYPE: 'BodyType',
   BODYGROUP: 'BodyGroup', BODYMASK: 'BodyMask', SCALEMODE: 'ScaleMode', JOINTTYPE: 'JointType', MOTION: 'JointMotion',
   SPRITETYPE: 'SpriteType', FITTING: 'Fitting', CF: 'CollisionFlag', DISABLE: 'Deactivation', FONT: 'FontType',
   ACTION: 'InputAction', AXIS: 'InputAxis', KEY: 'Key', MOUSEBUTTON: 'MouseButton', PAD_FACE: 'PadFace', XRPAD: 'XrPad',
   ADDRESS: 'AddressMode', BLENDMODE: 'BlendMode', BLENDEQUATION: 'BlendEquation', BUFFERUSAGE: 'BufferUsage',
-  BUFFER: 'BufferAccess', TRANSFORM: 'TransformFeedback', CLEARFLAG: 'ClearFlags', CUBEFACE: 'CubeFace',
+  BUFFER: 'BufferAccess', TRANSFORM: 'TransformFeedbackMode', CLEARFLAG: 'ClearFlags', CUBEFACE: 'CubeFace',
   RENDERTARGET: 'RenderTargetFlag', DEPTHRESOLVE: 'DepthResolve', CULLFACE: 'CullFace', FRONTFACE: 'FrontFace',
   FILTER: 'Filter', MIPMAPFILTER: 'MipmapFilter', FUNC: 'CompareFunc', INDEXFORMAT: 'IndexFormat',
   PIXELFORMAT: 'PixelFormat', PRIMITIVE: 'Primitive', SEMANTIC: 'Semantic', STENCILOP: 'StencilOp',

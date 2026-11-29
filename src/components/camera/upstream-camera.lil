@@ -3,6 +3,8 @@
 import { loadUpstream } from "../upstream.lil";
 import { DebugGraphics } from "../../graphics/debug-graphics.lil";
 import { RenderTarget } from "../../graphics/render-target.lil";
+import { Camera } from "../../scene/camera.lil";
+import { ShaderPass } from "../../shaderlib/shader-pass.lil";
 
 // RenderTarget and DebugGraphics are native on main (round 4 integration).
 export JsValue upstreamRenderTarget() { return RenderTarget as JsValue; }
@@ -14,3 +16,7 @@ export JsValue upstreamTexture() {
 }
 
 export JsValue upstreamDebugGraphics() { return DebugGraphics as JsValue; }
+
+// Scene classes the camera component wraps: native on main.
+export JsValue upstreamCamera() { return Camera as JsValue; }
+export JsValue upstreamShaderPass() { return ShaderPass as JsValue; }

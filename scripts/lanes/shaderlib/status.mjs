@@ -41,12 +41,36 @@ const suite = 'upstream suite matches baseline with the file redirected (leaves.
 const ported = {
     'scene/shader-lib/chunk-utils.js': ['verified', `src/shaderlib/chunk-utils.lil; differential: every encoding, equal results; ${suite}`],
     'scene/shader-pass.js': ['verified', `src/shaderlib/shader-pass.lil; differential: pass tables, defines in order, per-device cache, user options; ${suite}`],
-    'scene/shader-lib/shader-chunks.js': ['verified', `src/shaderlib/shader-chunks.lil (maps are upstream's ShaderChunkMap, C6); differential: per-device/language maps, 60 random edit sequences of key/useWGSL/isDirty/version/entries, copy, registerValidation; ${suite}`],
+    'scene/shader-lib/shader-chunks.js': ['verified', `src/shaderlib/shader-chunks.lil (maps are the native ShaderChunkMap); differential: per-device/language maps, 60 random edit sequences of key/useWGSL/isDirty/version/entries, copy, registerValidation; ${suite}`],
     'scene/shader-lib/get-program-library.js': ['verified', `src/shaderlib/get-program-library.lil; differential: unset device throws as upstream, first library kept; ${suite}`],
     'scene/shader-lib/programs/shader-generator.js': ['verified', `src/shaderlib/shader-generator.lil; differential: definesHash of 400 random define maps (mixed value types, escapes) equal; ${suite}`],
     'scene/shader-lib/programs/lit-options-utils.js': ['verified', `src/shaderlib/lit-options-utils.lil; differential: generateKey/generateLightsKey of 300 randomly edited options (sparse lights, chunk keys, user props) equal; ${suite}`],
     'scene/shader-lib/programs/lit-shader-options.js': ['verified', `src/shaderlib/lit-shader-options.lil; differential: own keys in order, every default value and type equal; ${suite}`],
-    'scene/camera-shader-params.js': ['converted', `src/shaderlib/camera-shader-params.lil; differential: 20 runs x 300 random setters, defines/getters/markDirty calls equal, hash equality classes equal (hash value is internal and differs); ${suite}`]
+    'scene/camera-shader-params.js': ['converted', `src/shaderlib/camera-shader-params.lil; differential: 20 runs x 300 random setters, defines/getters/markDirty calls equal, hash equality classes equal (hash value is internal and differs); ${suite}`],
+    'scene/shader-lib/program-library.js': ['converted', `src/shaderlib/program-library.lil; ${suite}; program-source differential pending`],
+    'scene/shader-lib/shader-utils.js': ['converted', `src/shaderlib/shader-utils.lil; ${suite}; program-source differential pending`],
+    'scene/shader-lib/shader-chunk-map.js': ['converted', `src/shaderlib/shader-chunk-map.lil; ${suite}; program-source differential pending`],
+    'scene/shader-lib/glsl/chunks/chunk-validation.js': ['converted', `src/shaderlib/chunk-validation.lil; ${suite}; program-source differential pending`],
+    'scene/shader-lib/programs/shader-generator-shader.js': ['converted', `src/shaderlib/shader-generator-shader.lil; ${suite}; program-source differential pending`],
+    'scene/shader-lib/programs/lit-shader.js': ['converted', `src/shaderlib/lit-shader.lil; ${suite}; program-source differential pending`],
+    'scene/shader-lib/programs/lit.js': ['converted', `src/shaderlib/lit.lil; ${suite}; program-source differential pending`],
+    'scene/shader-lib/programs/particle.js': ['converted', `src/shaderlib/particle.lil; ${suite}; program-source differential pending`],
+    'scene/shader-lib/programs/standard.js': ['converted', `src/shaderlib/standard.lil; ${suite}; program-source differential pending`],
+    'scene/materials/standard-material-options.js': ['converted', `src/shaderlib/standard-material-options.lil; ${suite}; program-source differential pending`],
+    'scene/materials/lit-material-options.js': ['converted', `src/shaderlib/lit-material-options.lil; ${suite}; program-source differential pending`],
+    'scene/materials/material-property.js': ['converted', `src/shaderlib/material-property.lil; ${suite}; program-source differential pending`],
+    'scene/materials/material-uniform-buffer-layout.js': ['converted', `src/shaderlib/material-uniform-buffer-layout.lil; ${suite}; program-source differential pending`],
+    'scene/materials/default-material.js': ['converted', `src/shaderlib/default-material.lil; ${suite}; program-source differential pending`],
+    'scene/materials/material-debug.js': ['converted', `src/shaderlib/material-debug.lil; ${suite}; program-source differential pending`],
+    'scene/materials/material.js': ['converted', `src/shaderlib/material.lil; ${suite}; program-source differential pending`],
+    'scene/materials/shader-material.js': ['converted', `src/shaderlib/shader-material.lil; ${suite}; program-source differential pending`],
+    'scene/materials/lit-material.js': ['converted', `src/shaderlib/lit-material.lil; ${suite}; program-source differential pending`],
+    'scene/materials/lit-material-options-builder.js': ['converted', `src/shaderlib/lit-material-options-builder.lil; ${suite}; program-source differential pending`],
+    'scene/materials/standard-material-map-transforms.js': ['converted', `src/shaderlib/standard-material-map-transforms.lil; ${suite}; program-source differential pending`],
+    'scene/materials/standard-material-options-builder.js': ['converted', `src/shaderlib/standard-material-options-builder.lil; ${suite}; program-source differential pending`],
+    'scene/materials/standard-material-parameters.js': ['converted', `src/shaderlib/standard-material-parameters.lil; ${suite}; program-source differential pending`],
+    'scene/materials/standard-material-textures.js': ['converted', `src/shaderlib/standard-material-textures.lil; ${suite}; program-source differential pending`],
+    'scene/materials/standard-material-validator.js': ['converted', `src/shaderlib/standard-material-validator.lil; ${suite}; program-source differential pending`]
 };
 
 const out = {};
@@ -60,8 +84,10 @@ for (const file of files) {
         entry.evidence = `generated into src/shaderlib/chunks/${rel.split('/')[2]}/collections.lil; ${differential} (names, order, code)`;
     }
     const kept = previous[rel];
+    // a status recorded with more evidence (verified over converted) is never downgraded by the table
+    const rank = { todo: 0, converted: 1, verified: 2 };
     if (ported[rel]) [entry.status, entry.evidence] = ported[rel];
-    else if (kept && kept.status !== 'todo') Object.assign(entry, { status: kept.status, evidence: kept.evidence });
+    if (kept && rank[kept.status] > rank[entry.status]) Object.assign(entry, { status: kept.status, evidence: kept.evidence });
     out[rel] = entry;
 }
 

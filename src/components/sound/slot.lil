@@ -35,7 +35,7 @@ extern class SlotAppHost { SlotAssetRegistryHost assets; }
 extern class SlotSystemHost { SlotAppHost app; JsValue manager; }
 extern class SlotEntityHost { bool enabled; Vec3 getPosition(); }
 
-extern class SoundComponentHost {
+export extern class SoundComponentHost {
   SlotSystemHost system;
   SlotEntityHost entity;
   bool enabled;
@@ -49,10 +49,12 @@ extern class SoundComponentHost {
   void fire(string name, JsValue slot, JsValue instance);
 }
 
-extern class SoundInstanceHost {
+export extern class SoundInstanceHost {
   bool isPlaying;
   bool isPaused;
   bool isStopped;
+  bool isSuspended;
+  JsValue currentTime;
   JsValue _playWhenLoaded;
   JsValue sound;
   float volume;
@@ -61,6 +63,10 @@ extern class SoundInstanceHost {
   float startTime;
   JsValue duration;
   JsValue position;
+  JsValue maxDistance;
+  JsValue refDistance;
+  JsValue rollOffFactor;
+  JsValue distanceModel;
   bool play();
   bool pause();
   bool resume();
@@ -111,7 +117,7 @@ bool hasAsset(SoundSlot slot) {
   return slot._asset != null;
 }
 
-bool slotLoaded(SoundSlot slot) {
+export bool slotLoaded(SoundSlot slot) {
   if (hasAsset(slot)) {
     SlotAssetHost? asset = slot._assets.get(slot._asset);
     if (asset != null) return asset.resource.truthy();
@@ -426,7 +432,7 @@ float slotDuration(SoundSlot slot) {
   return assetDuration;
 }
 
-bool slotPaused(SoundSlot slot) {
+export bool slotPaused(SoundSlot slot) {
   SoundInstanceHost[] instances = slot.instances;
   int len = instances.length;
   if (len == 0) return false;
@@ -436,7 +442,7 @@ bool slotPaused(SoundSlot slot) {
   return true;
 }
 
-bool slotPlaying(SoundSlot slot) {
+export bool slotPlaying(SoundSlot slot) {
   SoundInstanceHost[] instances = slot.instances;
   int len = instances.length;
   for (int i = 0; i < len; i++) {
@@ -445,7 +451,7 @@ bool slotPlaying(SoundSlot slot) {
   return false;
 }
 
-bool slotStopped(SoundSlot slot) {
+export bool slotStopped(SoundSlot slot) {
   SoundInstanceHost[] instances = slot.instances;
   int len = instances.length;
   for (int i = 0; i < len; i++) {

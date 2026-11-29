@@ -1,0 +1,235 @@
+// Port of src/platform/graphics/bind-group-format.js (playcanvas v2.24.3).
+// A bind group format lists the resources of one bind group: uniform buffers, textures, storage textures and
+// storage buffers. The backends read the formats by upstream's field names; the texture dimension is an enum
+// internally and its public `textureDimension` string is converted at the accessor.
+import { defAccessor } from "../host.lil";
+import { DebugHelper, debugAssert, debugTrace } from "../core/debug.lil";
+import { TRACEID_BINDGROUPFORMAT_ALLOC } from "../constants/core.lil";
+import {
+  PIXELFORMAT_RGBA8, SampleType, ShaderStage, TEXTUREDIMENSION_2D, TextureDimension, textureDimensionAbi,
+  textureDimensionFrom
+} from "../constants/graphics.lil";
+import { debugGraphicsToString } from "./debug-graphics.lil";
+import { SceneDepthMapHandle } from "./scene-depth-map-handle.lil";
+import { ScopeId } from "./scope-id.lil";
+import { ScopeSpace } from "./scope-space.lil";
+
+int nextId = 0;
+
+// The dimension a public TEXTUREDIMENSION_* string names; an unknown one asserts and reads as 2D.
+TextureDimension dimensionOf(string name) {
+  TextureDimension? dimension = textureDimensionFrom(name);
+  debugAssert(dimension != null, "Unsupported texture dimension " + name);
+  return dimension ?? TextureDimension.D2;
+}
+
+// The common part of the formats; not published, as upstream does not export it.
+export class BindBaseFormat {
+  int slot = -1;
+  ScopeId? scopeId = null;
+  string name;
+  ShaderStage visibility;
+
+  init(string name, ShaderStage visibility) {
+    this.name = name;
+    this.visibility = visibility;
+  }
+}
+
+export class BindUniformBufferFormat extends BindBaseFormat {
+  init(string name, ShaderStage visibility) {
+    super(name, visibility);
+  }
+}
+export constructor BindUniformBufferFormat;
+
+export class BindStorageBufferFormat extends BindBaseFormat {
+  // the WGSL type of the buffer, set by the shader processor
+  string format = "";
+  bool readOnly;
+
+  init(string name, ShaderStage visibility, bool readOnly = false) {
+    super(name, visibility);
+    this.readOnly = readOnly;
+    debugAssert(readOnly || !visibility.has(ShaderStage.Vertex), "Storage buffer can only be used in read-only mode in SHADERSTAGE_VERTEX.");
+  }
+}
+export constructor BindStorageBufferFormat;
+
+export class BindTextureFormat extends BindBaseFormat {
+  TextureDimension dimension;
+  bool multisampled;
+  bool hasSampler;
+  string? samplerName;
+  SampleType sampleType;
+  // the built-in texture bound when none is set: 'white' or 'pink'
+  string substituteTexture;
+
+  init(string name, ShaderStage visibility, string textureDimension = TEXTUREDIMENSION_2D,
+    SampleType sampleType = SampleType.Float, bool hasSampler = true, string? samplerName = null,
+    bool multisampled = false) {
+    super(name, visibility);
+    this.dimension = dimensionOf(textureDimension);
+    this.multisampled = multisampled;
+
+    // a multisampled binding cannot be paired with a sampler (WGSL only allows textureLoad on it)
+    this.hasSampler = !multisampled && hasSampler;
+    this.samplerName = if (multisampled) { null } else { samplerName ?? name + "_sampler" };
+    this.sampleType = if (multisampled && sampleType == SampleType.Float) { SampleType.UnfilterableFloat } else { sampleType };
+
+    // a missing scene depth reads as the far plane, anything else missing is made obvious
+    this.substituteTexture = if ((SceneDepthMapHandle as JsValue).uniformName === name) { "white" } else { "pink" };
+
+    if (multisampled) {
+      debugAssert(this.dimension == TextureDimension.D2, "Multisampled texture binding '" + name + "' requires TEXTUREDIMENSION_2D.");
+    }
+  }
+}
+export constructor BindTextureFormat;
+
+export class BindStorageTextureFormat extends BindBaseFormat {
+  // PIXELFORMAT_*
+  int format;
+  TextureDimension dimension;
+  bool write;
+  bool read;
+
+  init(string name, int format = PIXELFORMAT_RGBA8, string textureDimension = TEXTUREDIMENSION_2D,
+    bool write = true, bool read = false) {
+    super(name, ShaderStage.Compute);
+    this.format = format;
+    this.dimension = dimensionOf(textureDimension);
+    this.write = write;
+    this.read = read;
+  }
+}
+export constructor BindStorageTextureFormat;
+
+int flag(bool value) {
+  return if (value) { 1 } else { 0 };
+}
+
+// The resource key of a format: its kind, slot, name, visibility and kind-specific layout. Bind group formats and
+// shader caches are keyed by these.
+string resourceKey(BindBaseFormat format) {
+  string base = format.slot + ":" + format.name + ":" + format.visibility.abi;
+  BindTextureFormat? texture = format as? BindTextureFormat;
+  if (texture != null) {
+    string sampler = if (texture.hasSampler) { texture.samplerName ?? "null" } else { "" };
+    return "T" + base + ":" + textureDimensionAbi(texture.dimension) + ":" + texture.sampleType.abi + ":" + sampler + ":" + flag(texture.multisampled);
+  }
+  BindStorageBufferFormat? buffer = format as? BindStorageBufferFormat;
+  if (buffer != null) return "SB" + base + ":" + flag(buffer.readOnly) + ":" + buffer.format;
+  BindStorageTextureFormat? storage = format as? BindStorageTextureFormat;
+  if (storage != null) {
+    return "ST" + base + ":" + storage.format + ":" + textureDimensionAbi(storage.dimension) + ":" + flag(storage.write) + ":" + flag(storage.read);
+  }
+  return "U" + base;
+}
+
+export string joinKeys(BindBaseFormat[] formats) {
+  string key = "";
+  for (int i = 0; i < formats.length; i++) {
+    if (i > 0) key += ",";
+    key += resourceKey(formats[i]);
+  }
+  return key;
+}
+
+defAccessor((BindBaseFormat as JsValue).prototype, "key", (this BindBaseFormat self) => resourceKey(self));
+defAccessor((BindTextureFormat as JsValue).prototype, "textureDimension",
+  (this BindTextureFormat self) => textureDimensionAbi(self.dimension),
+  (this BindTextureFormat self, string value) => { self.dimension = dimensionOf(value); });
+defAccessor((BindStorageTextureFormat as JsValue).prototype, "textureDimension",
+  (this BindStorageTextureFormat self) => textureDimensionAbi(self.dimension),
+  (this BindStorageTextureFormat self, string value) => { self.dimension = dimensionOf(value); });
+
+export class BindGroupFormat {
+  BindUniformBufferFormat[] uniformBufferFormats = [];
+  BindTextureFormat[] textureFormats = [];
+  BindStorageTextureFormat[] storageTextureFormats = [];
+  BindStorageBufferFormat[] storageBufferFormats = [];
+  string key = "";
+  bool empty = true;
+  int id;
+  JsValue device = null;
+  // format name to its index in the list of its kind
+  Map<string, int> bufferFormatsMap = new Map<string, int>();
+  Map<string, int> textureFormatsMap = new Map<string, int>();
+  Map<string, int> storageTextureFormatsMap = new Map<string, int>();
+  Map<string, int> storageBufferFormatsMap = new Map<string, int>();
+  JsValue impl = null;
+
+  init(JsValue graphicsDevice, BindBaseFormat[] formats) {
+    this.id = nextId;
+    nextId++;
+    (DebugHelper as JsValue).setName(this, "BindGroupFormat_" + this.id);
+
+    // slots in declaration order, a sampled texture takes a second slot for its sampler
+    int slot = 0;
+    for (BindBaseFormat format of formats) {
+      format.slot = slot;
+      slot++;
+      BindUniformBufferFormat? uniformBuffer = format as? BindUniformBufferFormat;
+      BindTextureFormat? texture = format as? BindTextureFormat;
+      BindStorageTextureFormat? storageTexture = format as? BindStorageTextureFormat;
+      BindStorageBufferFormat? storageBuffer = format as? BindStorageBufferFormat;
+      if (uniformBuffer != null) {
+        this.uniformBufferFormats.push(uniformBuffer);
+      } else if (texture != null) {
+        if (texture.hasSampler) slot++;
+        this.textureFormats.push(texture);
+      } else if (storageTexture != null) {
+        this.storageTextureFormats.push(storageTexture);
+      } else if (storageBuffer != null) {
+        this.storageBufferFormats.push(storageBuffer);
+      }
+    }
+
+    // the slots are assigned, so the resource keys are complete
+    this.key = joinKeys(formats);
+    this.empty = formats.length == 0;
+    this.device = graphicsDevice;
+
+    for (int i = 0; i < this.uniformBufferFormats.length; i++) {
+      this.bufferFormatsMap.set(this.uniformBufferFormats[i].name, i);
+    }
+    ScopeSpace scope = graphicsDevice.scope as ScopeSpace;
+    for (int i = 0; i < this.textureFormats.length; i++) {
+      BindTextureFormat format = this.textureFormats[i];
+      this.textureFormatsMap.set(format.name, i);
+      format.scopeId = scope.resolve(format.name);
+    }
+    for (int i = 0; i < this.storageTextureFormats.length; i++) {
+      BindStorageTextureFormat format = this.storageTextureFormats[i];
+      this.storageTextureFormatsMap.set(format.name, i);
+      format.scopeId = scope.resolve(format.name);
+    }
+    for (int i = 0; i < this.storageBufferFormats.length; i++) {
+      BindStorageBufferFormat format = this.storageBufferFormats[i];
+      this.storageBufferFormatsMap.set(format.name, i);
+      format.scopeId = scope.resolve(format.name);
+    }
+
+    this.impl = graphicsDevice.createBindGroupFormatImpl(this);
+
+    debugTrace(TRACEID_BINDGROUPFORMAT_ALLOC, "Alloc: Id " + this.id + ", while rendering [" + debugGraphicsToString() + "]", this);
+  }
+
+  void destroy() {
+    this.impl.destroy();
+  }
+
+  BindTextureFormat? getTexture(string name) {
+    int? index = this.textureFormatsMap.get(name);
+    return if (index != null) { this.textureFormats[index] } else { null };
+  }
+
+  BindStorageTextureFormat? getStorageTexture(string name) {
+    int? index = this.storageTextureFormatsMap.get(name);
+    return if (index != null) { this.storageTextureFormats[index] } else { null };
+  }
+
+  void loseContext() {}
+}
+export constructor BindGroupFormat;

@@ -1,0 +1,72 @@
+// Port of src/extras/input/controllers/focus-controller.js: ignores the input frame and eases the pose from where it
+// was towards the pose given to `attach`, smoothed by `focusDamping`; `complete()` reports when it has arrived.
+import { Quat } from "../../../core/math/quat.lil";
+import { Vec3 } from "../../../core/math/vec3.lil";
+import { InputController, InputFrame } from "../input.lil";
+import { damp } from "../math.lil";
+import { Pose } from "../pose.lil";
+
+const float EPSILON = 0.001;
+
+Vec3 dir = new Vec3(0.0, 0.0, 0.0);
+Vec3 position = new Vec3(0.0, 0.0, 0.0);
+Quat rotation = new Quat(0.0, 0.0, 0.0, 1.0);
+
+export class FocusController extends InputController {
+  // The focus point and angles (root), and the offset from it along the view (child).
+  Pose _targetRootPose;
+  Pose _rootPose;
+  Pose _targetChildPose;
+  Pose _childPose;
+  // In the range 0 to 1, where 0 means no damping and 1 full damping.
+  float focusDamping;
+
+  init() {
+    super();
+    this._targetRootPose = new Pose();
+    this._rootPose = new Pose();
+    this._targetChildPose = new Pose();
+    this._childPose = new Pose();
+    this.focusDamping = 0.98;
+  }
+
+  override void attach(Pose pose, bool smooth = true) {
+    this._targetRootPose.set(pose.getFocus(dir), pose.angles, 0.0);
+    this._targetChildPose.position.set(0.0, 0.0, pose.distance);
+    if (!smooth) {
+      this._rootPose.copy(this._targetRootPose);
+      this._childPose.copy(this._targetChildPose);
+    }
+  }
+
+  override void detach() {
+    this._targetRootPose.copy(this._rootPose);
+    this._targetChildPose.copy(this._childPose);
+  }
+
+  bool complete() {
+    return this._targetRootPose.equalsApprox(this._rootPose, EPSILON) &&
+      this._targetChildPose.equalsApprox(this._childPose, EPSILON);
+  }
+
+  override JsValue update(InputFrame frame, float dt) {
+    // discard frame as inputs not used
+    (frame as JsValue).read();
+
+    // smoothing
+    this._rootPose.lerp(this._rootPose, this._targetRootPose, damp(this.focusDamping, dt),
+      damp(this.focusDamping, dt), 1.0);
+    this._childPose.lerp(this._childPose, this._targetChildPose, damp(this.focusDamping, dt), 1.0, 1.0);
+
+    // calculate final pose
+    rotation.setFromEulerAngles(this._rootPose.angles as JsValue, 0.0, 0.0)
+      .transformVector(this._childPose.position, position)
+      .add(this._rootPose.position);
+    return this._pose.set(position, this._rootPose.angles, this._childPose.position.length()) as JsValue;
+  }
+
+  override void destroy() {
+    (this as JsValue).detach();
+  }
+}
+export constructor FocusController;

@@ -1,0 +1,134 @@
+// Port of src/platform/graphics/vertex-buffer.js (playcanvas v2.24.3).
+import { Math, globalThis } from "../host.lil";
+import { Debug, debugAssert, debugError, debugTrace } from "../core/debug.lil";
+import { TRACEID_VRAM_VB } from "../constants/core.lil";
+import { BUFFER_STATIC } from "../constants/graphics.lil";
+import { VertexFormat } from "./vertex-format.lil";
+
+int nextId = 0;
+
+// ArrayBuffer.isView: storage and user data may be an ArrayBuffer or any typed array view.
+export bool isArrayBufferView(JsValue v) {
+  return globalThis.ArrayBuffer.isView(v).truthy();
+}
+
+bool isInteger(float v) {
+  return Math.trunc(v) == v;
+}
+
+// Upstream's `unlock(byteOffset, byteLength)` range rule, shared with IndexBuffer. The assert goes through the
+// public `Debug` so tests that stub `Debug.assert` see it; false means skip the upload.
+export bool validUploadRange(float byteOffset, float byteLength, int numBytes) {
+  float size = float(numBytes);
+  bool fullRange = byteOffset == 0.0 && byteLength == size;
+  bool valid = isInteger(byteOffset) && byteOffset >= 0.0 && byteOffset % 4.0 == 0.0 &&
+    isInteger(byteLength) && byteLength >= 0.0 && (fullRange || byteLength % 4.0 == 0.0) &&
+    byteOffset + byteLength <= size;
+  (Debug as JsValue).assert(valid, "Buffer upload range must contain non-negative integers and fit within the buffer; partial ranges must be aligned to 4 bytes");
+  return valid && byteLength != 0.0;
+}
+
+export class VertexBuffer {
+  int usage = BUFFER_STATIC;
+  JsValue device = null;
+  VertexFormat format;
+  int numVertices = 0;
+  int id = 0;
+  JsValue impl = null;
+  int numBytes = 0;
+  JsValue storage = null;
+
+  init(JsValue graphicsDevice, VertexFormat format, int numVertices, JsValue options = undefined, JsValue... extra) {
+    debugAssert(extra.length == 0 && (options == null || typeof options == "object"), "incorrect arguments");
+
+    // static by default: the data can be cached in VRAM
+    JsValue usage = if (options == null) { undefined } else { options.usage };
+    this.usage = if (usage == null) { BUFFER_STATIC } else { usage as int };
+
+    this.device = graphicsDevice;
+    this.format = format;
+    this.numVertices = numVertices;
+
+    this.id = nextId;
+    nextId++;
+
+    this.impl = graphicsDevice.createVertexBufferImpl(this, format, options);
+
+    // a non-interleaved format knows its byte size
+    this.numBytes = if (format.verticesByteSize != 0) { format.verticesByteSize } else { format.size * numVertices };
+    this.adjustVramSizeTracking(graphicsDevice._vram, this.numBytes);
+
+    JsValue initialData = if (options == null) { undefined } else { options.data };
+    if (initialData.truthy()) {
+      this.setData(initialData);
+    } else {
+      this.storage = new ArrayBuffer(this.numBytes) as JsValue;
+    }
+
+    this.device.buffers.add(this);
+  }
+
+  void destroy() {
+    JsValue device = this.device;
+    device.buffers.delete(this);
+
+    if (this.impl.initialized.truthy()) {
+      this.impl.destroy(device);
+      this.adjustVramSizeTracking(device._vram, -(this.storage.byteLength as int));
+    }
+  }
+
+  void adjustVramSizeTracking(JsValue vram, int size) {
+    float cur = vram.vb as float;
+    debugTrace(TRACEID_VRAM_VB, "" + this.id + " size: " + size + " vram.vb: " + cur + " => " + (cur + float(size)));
+    vram.vb = cur + float(size);
+  }
+
+  void loseContext() {
+    this.impl.loseContext();
+  }
+
+  void restoreContext() {
+    this.unlock();
+  }
+
+  VertexFormat getFormat() {
+    return this.format;
+  }
+
+  int getUsage() {
+    return this.usage;
+  }
+
+  int getNumVertices() {
+    return this.numVertices;
+  }
+
+  JsValue lock() {
+    return this.storage;
+  }
+
+  void unlock(JsValue byteOffset = undefined, JsValue byteLength = undefined) {
+    if (byteOffset !== undefined || byteLength !== undefined) {
+      float off = if (byteOffset == null) { 0.0 } else { byteOffset as float };
+      float len = if (byteLength == null) { float(this.numBytes) - off } else { byteLength as float };
+      if (!validUploadRange(off, len, this.numBytes)) {
+        return;
+      }
+      this.impl.unlock(this, off, len);
+      return;
+    }
+    this.impl.unlock(this, undefined, undefined);
+  }
+
+  bool setData(JsValue data) {
+    if (data.byteLength !== this.numBytes) {
+      debugError("VertexBuffer: wrong initial data size: expected " + this.numBytes + ", got " + data.byteLength);
+      return false;
+    }
+    this.storage = data;
+    this.unlock();
+    return true;
+  }
+}
+export constructor VertexBuffer;

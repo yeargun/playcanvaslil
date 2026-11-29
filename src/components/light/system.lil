@@ -1,0 +1,184 @@
+// The public LightComponentSystem (upstream framework/components/light/system.js).
+//
+// Options are applied in upstream's `_properties` order, each through the same path as the public setter (the
+// module setters of component.lil, or the scene light's own setter for plain forwards). `color`, `cookieOffset` and
+// `cookieScale` also accept arrays and `layers` is copied, as upstream; the user's options object is never modified.
+
+import { Array, console } from "../../host.lil";
+import { Color } from "../../core/math/color.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+import { BlurType, LightFalloff, LightShape, ShadowType, ShadowUpdate } from "../../constants/scene.lil";
+import { ComponentSystem, baseInitComponentData } from "../system.lil";
+import {
+  LightComponent, cookieAssetValue, setAffectDynamic, setAffectLightmapped, setAffectSpecularity, setBake,
+  setBakeArea, setBakeNumSamples, setCascadeBlend, setCascadeDistribution, setCastShadows, setCookieAngle,
+  setCookieAsset, setCookieIntensity, setCookieScale, setLayers, setNormalOffsetBias, setNumCascades,
+  setShadowBias, setType, setVsmBias, typeValue
+} from "./component.lil";
+
+bool hasOwn(JsValue data, string name) {
+  return data.hasOwnProperty(name) as bool;
+}
+
+Color toColor(JsValue value) {
+  if (value.truthy() && value.isArray()) return new Color(value[0] as float, value[1] as float, value[2] as float);
+  return value as Color;
+}
+
+Vec2? toVec2(JsValue value) {
+  if (value.truthy() && value instanceof Array) return new Vec2(value[0] as float, value[1] as float);
+  return value as Vec2?;
+}
+
+int[] copyLayers(JsValue value) {
+  if (value.truthy() && value.isArray()) return (value as int[]).slice(0);
+  return value as int[];
+}
+
+JsValue cloneVec2(Vec2? value) {
+  if (value != null) return value.clone();
+  return null;
+}
+
+export class LightComponentSystem extends ComponentSystem {
+  init(JsValue app) {
+    super(app);
+    this.id = "light";
+    this.ComponentType = LightComponent as JsValue;
+
+    // 'enable' is a deprecated alias for 'enabled', handled in initializeComponentData
+    this.extraDataProperties = ["enable"];
+
+    JsValue self = this as JsValue;
+    this.on("beforeremove", self.onBeforeRemove, self);
+  }
+
+  override void initializeComponentData(JsValue component, JsValue data = undefined, JsValue properties = undefined) {
+    LightComponent c = component as LightComponent;
+    JsValue state = data;
+    if (hasOwn(data, "enable")) {
+      console.warn("WARNING: enable: Property is deprecated. Set enabled property instead.");
+      state = object { enabled: data.enable };
+    }
+
+    if (hasOwn(data, "type")) setType(c, data.type);
+    if (hasOwn(data, "color")) c._light.setColor(toColor(data.color));
+    if (hasOwn(data, "intensity")) c._light.intensity = data.intensity as float;
+    if (hasOwn(data, "luminance")) c._light.luminance = data.luminance as float;
+    if (hasOwn(data, "shape")) c._light.shape = data.shape as LightShape;
+    if (hasOwn(data, "affectSpecularity")) setAffectSpecularity(c, data.affectSpecularity as bool);
+    if (hasOwn(data, "castShadows")) setCastShadows(c, data.castShadows as bool);
+    if (hasOwn(data, "shadowDistance")) c._light.shadowDistance = data.shadowDistance as float;
+    if (hasOwn(data, "shadowBounds")) c._light.shadowBounds = data.shadowBounds as BoundingBox?;
+    if (hasOwn(data, "shadowIntensity")) c._light.shadowIntensity = data.shadowIntensity as float;
+    if (hasOwn(data, "shadowResolution")) c._light.shadowResolution = data.shadowResolution as int;
+    if (hasOwn(data, "shadowBias")) setShadowBias(c, data.shadowBias as float);
+    if (hasOwn(data, "numCascades")) setNumCascades(c, data.numCascades as float);
+    if (hasOwn(data, "cascadeBlend")) setCascadeBlend(c, data.cascadeBlend as float);
+    if (hasOwn(data, "bakeNumSamples")) setBakeNumSamples(c, data.bakeNumSamples as float);
+    if (hasOwn(data, "bakeArea")) setBakeArea(c, data.bakeArea as float);
+    if (hasOwn(data, "cascadeDistribution")) setCascadeDistribution(c, data.cascadeDistribution as float);
+    if (hasOwn(data, "normalOffsetBias")) setNormalOffsetBias(c, data.normalOffsetBias as float);
+    if (hasOwn(data, "range")) c._light.attenuationEnd = data.range as float;
+    if (hasOwn(data, "innerConeAngle")) c._light.innerConeAngle = data.innerConeAngle as float;
+    if (hasOwn(data, "outerConeAngle")) c._light.outerConeAngle = data.outerConeAngle as float;
+    if (hasOwn(data, "falloffMode")) c._light.falloffMode = data.falloffMode as LightFalloff;
+    if (hasOwn(data, "shadowType")) c._light.shadowType = data.shadowType as ShadowType;
+    if (hasOwn(data, "vsmBlurSize")) c._light.vsmBlurSize = data.vsmBlurSize as int;
+    if (hasOwn(data, "vsmBlurMode")) c._light.vsmBlurMode = data.vsmBlurMode as BlurType;
+    if (hasOwn(data, "vsmBias")) setVsmBias(c, data.vsmBias as float);
+    if (hasOwn(data, "cookieAsset")) setCookieAsset(c, data.cookieAsset);
+    if (hasOwn(data, "cookie")) c._light.cookie = data.cookie;
+    if (hasOwn(data, "cookieIntensity")) setCookieIntensity(c, data.cookieIntensity as float);
+    if (hasOwn(data, "cookieFalloff")) c._light.cookieFalloff = data.cookieFalloff as bool;
+    if (hasOwn(data, "cookieChannel")) c._light.cookieChannel = data.cookieChannel as string;
+    if (hasOwn(data, "cookieAngle")) setCookieAngle(c, data.cookieAngle as float);
+    if (hasOwn(data, "cookieScale")) setCookieScale(c, toVec2(data.cookieScale));
+    if (hasOwn(data, "cookieOffset")) c._light.cookieOffset = toVec2(data.cookieOffset);
+    if (hasOwn(data, "shadowUpdateMode")) c._light.shadowUpdateMode = data.shadowUpdateMode as ShadowUpdate;
+    if (hasOwn(data, "mask")) c._light.mask = data.mask as int;
+    if (hasOwn(data, "affectDynamic")) setAffectDynamic(c, data.affectDynamic as bool);
+    if (hasOwn(data, "affectLightmapped")) setAffectLightmapped(c, data.affectLightmapped as bool);
+    if (hasOwn(data, "bake")) setBake(c, data.bake as bool);
+    if (hasOwn(data, "bakeDir")) c._light.bakeDir = data.bakeDir as bool;
+    if (hasOwn(data, "isStatic")) c._light.isStatic = data.isStatic as bool;
+    if (hasOwn(data, "layers")) setLayers(c, copyLayers(data.layers));
+    if (hasOwn(data, "penumbraSize")) c._light.penumbraSize = data.penumbraSize as float;
+    if (hasOwn(data, "penumbraFalloff")) c._light.penumbraFalloff = data.penumbraFalloff as float;
+    if (hasOwn(data, "shadowSamples")) c._light.shadowSamples = data.shadowSamples as int;
+    if (hasOwn(data, "shadowBlockerSamples")) c._light.shadowBlockerSamples = data.shadowBlockerSamples as int;
+    if (hasOwn(data, "volumetricScattering")) c._light.volumetricScattering = data.volumetricScattering as float;
+
+    baseInitComponentData(this, component, state);
+  }
+
+  void onBeforeRemove(JsValue entity, LightComponent component) {
+    component.onBeforeRemove();
+  }
+
+  override JsValue cloneComponent(JsValue entity, JsValue clone) {
+    LightComponent c = entity.light as LightComponent;
+
+    // the keys in upstream's `_properties` order, values that have a `clone` cloned
+    JsValue data = object {
+      enabled: c._enabled,
+      type: typeValue(c),
+      color: c._light.getColor().clone(),
+      intensity: c._light.intensity,
+      luminance: c._light.luminance,
+      shape: c._light.shape,
+      affectSpecularity: c._affectSpecularity,
+      castShadows: c._castShadows,
+      shadowDistance: c._light.shadowDistance,
+      shadowBounds: cloneBounds(c),
+      shadowIntensity: c._light.shadowIntensity,
+      shadowResolution: c._light.shadowResolution,
+      shadowBias: c._shadowBias,
+      numCascades: c._light.numCascades,
+      cascadeBlend: c._light.cascadeBlend,
+      bakeNumSamples: c._light.bakeNumSamples,
+      bakeArea: c._light.bakeArea,
+      cascadeDistribution: c._light.cascadeDistribution,
+      normalOffsetBias: c._light.normalOffsetBias,
+      range: c._light.attenuationEnd,
+      innerConeAngle: c._light.innerConeAngle,
+      outerConeAngle: c._light.outerConeAngle,
+      falloffMode: c._light.falloffMode,
+      shadowType: c._light.shadowType,
+      vsmBlurSize: c._light.vsmBlurSize,
+      vsmBlurMode: c._light.vsmBlurMode,
+      vsmBias: c._light.vsmBias,
+      cookieAsset: cookieAssetValue(c),
+      cookie: c._light.cookie,
+      cookieIntensity: c._light.cookieIntensity,
+      cookieFalloff: c._light.cookieFalloff,
+      cookieChannel: c._light.cookieChannel,
+      cookieAngle: c._cookieAngle,
+      cookieScale: cloneVec2(c._cookieScale),
+      cookieOffset: cloneVec2(c._light.cookieOffset),
+      shadowUpdateMode: c._light.shadowUpdateMode,
+      mask: c._light.mask,
+      affectDynamic: c._affectDynamic,
+      affectLightmapped: c._affectLightmapped,
+      bake: c._bake,
+      bakeDir: c._light.bakeDir,
+      isStatic: c._light.isStatic,
+      layers: c._layers,
+      penumbraSize: c._light.penumbraSize,
+      penumbraFalloff: c._light.penumbraFalloff,
+      shadowSamples: c._light.shadowSamples,
+      shadowBlockerSamples: c._light.shadowBlockerSamples,
+      volumetricScattering: c._light.volumetricScattering
+    };
+
+    return this.addComponent(clone, data);
+  }
+}
+export constructor LightComponentSystem;
+
+JsValue cloneBounds(LightComponent component) {
+  BoundingBox? bounds = component._light.shadowBounds;
+  if (bounds != null) return bounds.clone() as JsValue;
+  return null;
+}

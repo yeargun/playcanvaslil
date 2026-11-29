@@ -1,6 +1,6 @@
 // Keyboard state, indexed by DOM keyCode. Upstream keys its maps by identifier strings ("Enter", "U+0041"); an
 // identifier is a bijection of its code, so one byte per code and frame holds the same state.
-import { EventHandler, emit } from "../host/core.lil";
+import { EventHandler, emit } from "../../core/event-handler.lil";
 import { DomEventTarget, window, document } from "../host/dom.lil";
 import { KeyboardEvent } from "./keyboard-event.lil";
 
@@ -14,11 +14,11 @@ void ignoreEvent(JsValue event) {}
 KeyboardEvent sharedEvent = new KeyboardEvent(undefined, undefined);
 
 export class Keyboard extends EventHandler {
-  JsValue _element;
-  bool preventDefault;
-  bool stopPropagation;
-  Uint8Array down;
-  Uint8Array last;
+  JsValue _element = null;
+  bool preventDefault = false;
+  bool stopPropagation = false;
+  Uint8Array down = new Uint8Array(KEY_TABLE_SIZE);
+  Uint8Array last = new Uint8Array(KEY_TABLE_SIZE);
   func(JsValue)->void onKeyDown = ignoreEvent;
   func(JsValue)->void onKeyUp = ignoreEvent;
   func(JsValue)->void onKeyPress = ignoreEvent;
@@ -27,11 +27,6 @@ export class Keyboard extends EventHandler {
 
   init(JsValue element, JsValue options = undefined) {
     super();
-    this._element = null;
-    this.preventDefault = false;
-    this.stopPropagation = false;
-    this.down = new Uint8Array(KEY_TABLE_SIZE);
-    this.last = new Uint8Array(KEY_TABLE_SIZE);
     this.onKeyDown = (JsValue e) => handleKey(this, e, "keydown", 1);
     this.onKeyUp = (JsValue e) => handleKey(this, e, "keyup", 0);
     this.onKeyPress = (JsValue e) => dispatch(this, e, "keypress");

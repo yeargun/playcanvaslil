@@ -4,6 +4,8 @@
 // During merge, replace each getter here with native cross-lane LilScript imports.
 
 import { globalThis } from "../host.lil";
+import { Asset } from "../framework/asset/asset.lil";
+import { Debug } from "../core/debug.lil";
 
 JsValue _req = null;
 
@@ -34,14 +36,11 @@ export JsValue loadUpstream(string relPath, string exportName) {
 
 // --- Cached upstream exports (framework / scene / graphics / sound / shaderlib) ---
 
-JsValue _Asset = null;
+// Converted: the native classes, as the dynamic values the lane's code still uses.
 export JsValue upstreamAsset() {
-  if (_Asset === null) _Asset = loadUpstream("./framework/asset/asset.js", "Asset");
-  return _Asset;
+  return Asset as JsValue;
 }
 
-JsValue _Debug = null;
 export JsValue upstreamDebug() {
-  if (_Debug === null) _Debug = loadUpstream("./core/debug.js", "Debug");
-  return _Debug;
+  return Debug as JsValue;
 }

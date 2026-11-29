@@ -1,0 +1,48 @@
+// Port of src/framework/bundle/bundle.js: the files of a loaded bundle asset, by url.
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { accessor } from "../host.lil";
+
+export class Bundle extends EventHandler {
+    Map<string, JsValue> _index;        // file url -> DataView
+    bool _loaded;
+
+    init() {
+        super();
+        this._index = new Map<string, JsValue>();
+        this._loaded = false;
+    }
+
+    void addFile(string url, JsValue data) {
+        if (this._index.has(url)) {
+            return;
+        }
+        this._index.set(url, data);
+        emit(this, "add", url, data);
+    }
+
+    bool has(string url) {
+        return this._index.has(url);
+    }
+
+    JsValue get(string url) {
+        return this._index.get(url) ?? null;
+    }
+
+    void destroy() {
+        this._index.clear();
+    }
+}
+export constructor Bundle;
+
+JsValue bundleCtor = Bundle as JsValue;
+bundleCtor.EVENT_ADD = "add";
+bundleCtor.EVENT_LOAD = "load";
+
+// Setting `loaded` only ever turns it on, firing "load" once.
+accessor(bundleCtor, "loaded", (this Bundle self) => self._loaded, (this Bundle self, JsValue value) => {
+    if (!value.truthy() || self._loaded) {
+        return;
+    }
+    self._loaded = true;
+    emit(self, "load");
+});

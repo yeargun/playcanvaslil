@@ -1,0 +1,1152 @@
+// Port of src/extras/mini-stats/mini-stats.js: the realtime performance overlay. Counter rows (Graph) are sampled
+// every frame; their text is laid out into Render2d quads only when a value or the layout changes, and their history
+// is written into one shared RGBA8 texture with a row per counter. The options bag stays upstream's plain object at
+// the API edge and is read once in the constructor and the size setter.
+import { Object, defAccessor, defMethod, globalThis } from "../../host.lil";
+import { Infinity } from "../../framework/host.lil";
+import { clamp, nextPowerOfTwo } from "../../core/math/math.lil";
+import { ADDRESS_REPEAT, FILTER_LINEAR } from "../../constants/graphics.lil";
+import { LAYERID_UI } from "../../constants/scene.lil";
+import { Number } from "../host/dom.lil";
+import { Texture } from "../../graphics/texture.lil";
+import { CpuTimer } from "./cpu-timer.lil";
+import { GpuTimer } from "./gpu-timer.lil";
+import { StatsTimer } from "./stats-timer.lil";
+import { Graph, StatGroup, TEXT_AVERAGE_CHANGED, TEXT_PEAK_CHANGED } from "./graph.lil";
+import { WordAtlas } from "./word-atlas.lil";
+import { Render2d } from "./render2d.lil";
+
+// The `app.stats.frame` CPU sub-timings, in display order; the last three only appear once they are non-zero.
+const string[] CPU_STAT_NAMES = ["renderTime", "scriptUpdate", "scriptPostUpdate", "animUpdate", "physicsTime", "gsplatSort"];
+const int CPU_STATS_DELAYED_FROM = 3;
+// The `app.stats.vram` categories; buffers only on WebGPU.
+const string[] VRAM_STAT_NAMES = ["tex", "geom", "buffers"];
+// Upstream's display-name tables in their key order (the atlas words follow it).
+const string[] CPU_DISPLAY_NAMES = ["Script update", "Script post-update", "Animation", "Physics", "Render", "Splat sort"];
+const string[] VRAM_DISPLAY_NAMES = ["Textures", "Geometry", "Buffers"];
+
+// Packed RGBA bytes for the vertex color attribute, as upstream's unsigned numbers (they reach the atlas through a
+// dynamic call). The overlay is authored in display space.
+const float BACKGROUND = 4280490773.0; // 0xff231b15
+const float GROUP_BACKGROUND = 4281805602.0; // 0xff372b22
+const float BORDER = 4283317552.0; // 0xff4e3d30
+const float TEXT = 4294637042.0; // 0xfffaf5f2
+const float MUTED = 4291344557.0; // 0xffc8b8ad
+// Indexed by StatGroup.
+// 0xff6db1d9, 0xfff7b884, 0xffb6d16d, 0xffdda0b8, 0xff6db1d9, 0xffc8b8ad, 0xffa4cfb0, by StatGroup.
+const float[] GRAPH_COLORS = [4285379033.0, 4294424708.0, 4290171245.0, 4292714680.0, 4285379033.0, 4291344557.0, 4288991152.0];
+
+// Atlas fonts.
+const int STYLE_LABEL = 0;
+const int STYLE_VALUE = 1;
+
+const float MB = 1.0 / (1024.0 * 1024.0);
+// Frames a GPU pass row stays after its last non-zero sample.
+const int GPU_PASS_LINGER_FRAMES = 240;
+
+// Which stats object a sub-counter reads: units, multiplier and display name follow from it.
+enum SubStatKind: int { Frame = 0, Gpu = 1, Vram = 2 }
+
+string subStatPrefix(SubStatKind kind) {
+  return match(kind) {
+    SubStatKind.Frame => "frame",
+    SubStatKind.Gpu => "gpu",
+    SubStatKind.Vram => "vram"
+  };
+}
+
+string subStatLabel(SubStatKind kind, string name) {
+  return match(kind) {
+    SubStatKind.Frame => match(name) {
+      "scriptUpdate" => CPU_DISPLAY_NAMES[0],
+      "scriptPostUpdate" => CPU_DISPLAY_NAMES[1],
+      "animUpdate" => CPU_DISPLAY_NAMES[2],
+      "physicsTime" => CPU_DISPLAY_NAMES[3],
+      "renderTime" => CPU_DISPLAY_NAMES[4],
+      "gsplatSort" => CPU_DISPLAY_NAMES[5],
+      _ => name
+    },
+    SubStatKind.Vram => match(name) {
+      "tex" => VRAM_DISPLAY_NAMES[0],
+      "geom" => VRAM_DISPLAY_NAMES[1],
+      "buffers" => VRAM_DISPLAY_NAMES[2],
+      _ => name
+    },
+    SubStatKind.Gpu => name
+  };
+}
+
+// Sort keys: headings first, then draw calls and frame time; sections Engine, User, CPU, GPU, VRAM, Resources.
+int graphOrder(Graph graph) {
+  if (graph.headerOnly) {
+    return 0;
+  }
+  if (graph.name == "DrawCalls") {
+    return 1;
+  }
+  if (graph.name == "Frame") {
+    return 2;
+  }
+  return 3;
+}
+
+int groupOrder(Graph graph) {
+  return match(graph.group) {
+    StatGroup.Engine => 0,
+    StatGroup.User => 1,
+    _ => graph.group.abi + 1
+  };
+}
+
+int compareGraphs(Graph a, Graph b) {
+  int byGroup = groupOrder(a) - groupOrder(b);
+  return if (byGroup != 0) { byGroup } else { graphOrder(a) - graphOrder(b) };
+}
+
+// Stable insertion sort by compareGraphs (upstream's Array#sort is stable); a few dozen rows, once.
+void sortGraphs(Graph[] graphs) {
+  for (int i = 1; i < graphs.length; i++) {
+    Graph graph = graphs[i];
+    int j = i - 1;
+    while (j >= 0 && compareGraphs(graphs[j], graph) > 0) {
+      graphs[j + 1] = graphs[j];
+      j--;
+    }
+    graphs[j + 1] = graph;
+  }
+}
+
+// `value ?? fallback` for a numeric option.
+float numberOption(JsValue value, float fallback) {
+  return if (value === undefined || value === null) { fallback } else { Number(value) as float };
+}
+
+// A StatsTimer argument the caller may omit (`undefined` selects the parameter's default, as in JavaScript).
+int decimalPlacesArg(JsValue value) {
+  return if (value === undefined) { 0 } else { Number(value) as int };
+}
+
+string unitsNameArg(JsValue value) {
+  return if (value === undefined || value === null) { "" } else { string(value) };
+}
+
+float multiplierArg(JsValue value) {
+  return if (value === undefined) { 1.0 } else { Number(value) as float };
+}
+
+// `graph.timer.unitsName || ''`.
+string unitsOf(Graph graph) {
+  JsValue units = graph.timer.unitsName;
+  return if (units.truthy()) { string(units) } else { "" };
+}
+
+bool allStartWith(string[] paths, string prefix) {
+  for (int i = 0; i < paths.length; i++) {
+    if (!paths[i].startsWith(prefix)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool anyStartsWith(string[] paths, string prefix) {
+  for (int i = 0; i < paths.length; i++) {
+    if (paths[i].startsWith(prefix)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export class MiniStats {
+  JsValue app;
+  JsValue device;
+  // Copies of the options' size objects (plain objects, read by the size setter).
+  JsValue[] sizes;
+  Graph[] graphs;
+  Map<Graph, int> graphRows;
+  int[] freeRows;
+  int nextRowIndex;
+  Map<string, Graph> gpuPassGraphs;
+  Map<string, Graph> cpuGraphs;
+  Map<string, Graph> vramGraphs;
+  Set<StatGroup> collapsedGroups;
+  bool _resourcesEnabled;
+  float _resourceElapsed;
+  Map<string, float> _resourceCounts;
+  Map<string, Graph> _resourceGraphs;
+  int gpuTimingMinSize;
+  int cpuTimingMinSize;
+  int vramTimingMinSize;
+  float textRefreshRate;
+  string _averageLabel;
+  int frameIndex;
+  bool _enabled;
+  bool _showGraphs;
+  bool _destroyed;
+  bool _geometryDirty;
+  bool _layoutDirty;
+  float _clientWidth;
+  float _clientHeight;
+  float _scroll;
+  float _maxScroll;
+  float _overallHeight;
+  float[] clr;
+  // The section totals; each is set only when its section is enabled, as upstream.
+  Graph? cpuGraph = null;
+  Graph? gpuGraph = null;
+  Graph? vramGraph = null;
+  Graph _resourceGraph;
+  JsValue texture;
+  WordAtlas wordAtlas;
+  Render2d render2d;
+  JsValue drawLayer = null;
+  JsValue div = null;
+  int _activeSizeIndex = 0;
+  bool _detailed = false;
+  bool _showPeak = false;
+  float gspacing = 0.0;
+  float width = 0.0;
+  float height = 0.0;
+  float _panelWidth = 0.0;
+  float _panelHeight = 0.0;
+
+  init(JsValue app, JsValue options = undefined) {
+    JsValue opts = if (options === undefined) { (MiniStats as JsValue).getDefaultOptions() } else { options };
+    this.app = app;
+    this.device = app.graphicsDevice;
+    JsValue optionSizes = opts.sizes;
+    JsValue[] sizes = [];
+    int sizeCount = optionSizes.length.toInt();
+    for (int i = 0; i < sizeCount; i++) {
+      sizes.push(Object.assign(object {}, optionSizes[i]));
+    }
+    this.sizes = sizes;
+    this.graphs = [];
+    this.graphRows = new Map<Graph, int>();
+    this.freeRows = [];
+    this.nextRowIndex = 0;
+    this.gpuPassGraphs = new Map<string, Graph>();
+    this.cpuGraphs = new Map<string, Graph>();
+    this.vramGraphs = new Map<string, Graph>();
+    Set<StatGroup> collapsedGroups = new Set<StatGroup>();
+    JsValue resourcesCollapsed = opts.resourcesCollapsed;
+    if (resourcesCollapsed === undefined || resourcesCollapsed === null || resourcesCollapsed.truthy()) {
+      collapsedGroups.add(StatGroup.Resources);
+    }
+    this.collapsedGroups = collapsedGroups;
+    JsValue resourcesEnabled = opts.resourcesEnabled;
+    this._resourcesEnabled = resourcesEnabled === undefined || resourcesEnabled === null || resourcesEnabled.truthy();
+    this._resourceElapsed = Infinity;
+    this._resourceCounts = new Map<string, float>();
+    this._resourceGraphs = new Map<string, Graph>();
+    this.gpuTimingMinSize = numberOption(opts.gpuTimingMinSize, 1.0).toInt();
+    this.cpuTimingMinSize = numberOption(opts.cpuTimingMinSize, 1.0).toInt();
+    this.vramTimingMinSize = numberOption(opts.vramTimingMinSize, 1.0).toInt();
+    float refresh = opts.textRefreshRate as float;
+    this.textRefreshRate = refresh;
+    string averageLabel = "Avg (" + (refresh / 1000.0) + "s)";
+    this._averageLabel = averageLabel;
+    this.frameIndex = 0;
+    this._enabled = true;
+    this._showGraphs = false;
+    this._destroyed = false;
+    this._geometryDirty = true;
+    this._layoutDirty = true;
+    this._clientWidth = -1.0;
+    this._clientHeight = -1.0;
+    this._scroll = 0.0;
+    this._maxScroll = 0.0;
+    this._overallHeight = 0.0;
+    this.clr = [1.0, 1.0, 1.0, 0.95];
+    // Upstream's initGraphs, split so every field is set before `this` is observed (R3): the rows are built here,
+    // the shared texture is created, then the atlas and renderer, and the history rows are allocated last.
+    JsValue device = app.graphicsDevice;
+    GraphSet set = buildGraphs(app, device, opts);
+    this.graphs = set.graphs;
+    this.cpuGraph = set.cpu;
+    this.gpuGraph = set.gpu;
+    this.vramGraph = set.vram;
+    this._resourceGraph = set.resources;
+    this._resourceGraphs = set.resourceGraphs;
+    JsValue texture = createGraphTexture(device);
+    this.texture = texture;
+
+    string[] words = ["Metric", averageLabel, "Peak", "Count", "ms", "MB"];
+    for (int i = 0; i < set.graphs.length; i++) {
+      words.push(set.graphs[i].label);
+      words.push(unitsOf(set.graphs[i]));
+    }
+    for (int i = 0; i < CPU_DISPLAY_NAMES.length; i++) {
+      words.push(CPU_DISPLAY_NAMES[i]);
+    }
+    for (int i = 0; i < VRAM_DISPLAY_NAMES.length; i++) {
+      words.push(VRAM_DISPLAY_NAMES[i]);
+    }
+    this.wordAtlas = new WordAtlas(device, words);
+    this.render2d = new Render2d(device);
+    this.allocateRows();
+    this.drawLayer = app.scene.layers.getLayerById(LAYERID_UI);
+
+    JsValue div = globalThis.document.createElement("div");
+    div.id = "mini-stats";
+    div.style.cssText = "position:fixed;background:transparent;cursor:pointer;touch-action:none;user-select:none;";
+    div.setAttribute("role", "button");
+    div.tabIndex = 0;
+    div.title = "Click a category to expand or collapse it. Click elsewhere to change size. Scroll or drag to view more metrics.";
+    globalThis.document.body.appendChild(div);
+    this.div = div;
+    bindPointer(this, div);
+
+    JsValue self = this as JsValue;
+    JsValue render2d = this.render2d as JsValue;
+    this.device.on("resizecanvas", self.updateDiv, self);
+    this.device.on("losecontext", self.loseContext, self);
+    app.on("frameupdate", self.update, self);
+    app.on("prerender", render2d.frameUpdate, render2d);
+    app.scene.on("prerender:layer", render2d.onPreRenderLayer, render2d);
+    app.scene.on("postrender:layer", render2d.onPostRenderLayer, render2d);
+    app.on("postrender", self.postRender, self);
+    app.on("destroy", self.destroy, self);
+    setActiveSizeIndex(this, opts.startSizeIndex);
+  }
+
+  void destroy() {
+    if (this._destroyed) {
+      return;
+    }
+    this._destroyed = true;
+    JsValue self = this as JsValue;
+    JsValue render2d = this.render2d as JsValue;
+    this.device.off("resizecanvas", self.updateDiv, self);
+    this.device.off("losecontext", self.loseContext, self);
+    this.app.off("frameupdate", self.update, self);
+    this.app.off("prerender", render2d.frameUpdate, render2d);
+    this.app.scene.off("prerender:layer", render2d.onPreRenderLayer, render2d);
+    this.app.scene.off("postrender:layer", render2d.onPostRenderLayer, render2d);
+    this.app.off("postrender", self.postRender, self);
+    this.app.off("destroy", self.destroy, self);
+    for (int i = 0; i < this.graphs.length; i++) {
+      this.graphs[i].destroy();
+    }
+    this.gpuPassGraphs.clear();
+    this.cpuGraphs.clear();
+    this.vramGraphs.clear();
+    this._resourceGraphs.clear();
+    this._resourceCounts.clear();
+    this.graphRows.clear();
+    this.wordAtlas.destroy();
+    this.texture.destroy();
+    this.render2d.destroy();
+    this.div.remove();
+  }
+
+  void setGroupCollapsed(StatGroup group, bool collapsed) {
+    if (this.collapsedGroups.has(group) == collapsed) {
+      return;
+    }
+    if (group == StatGroup.Resources) {
+      this._resourceElapsed = Infinity;
+    }
+    if (collapsed) {
+      this.collapsedGroups.add(group);
+    } else {
+      this.collapsedGroups.delete(group);
+    }
+    this.updateDiv();
+  }
+
+  // A click on a section heading toggles it; anywhere else changes size.
+  void handleClick(JsValue event) {
+    if (this._detailed) {
+      float y = (this.div.getBoundingClientRect().bottom as float) - (event.clientY as float) + 8.0;
+      for (int i = 0; i < this.graphs.length; i++) {
+        Graph graph = this.graphs[i];
+        if (y >= graph.headerBottom && y < graph.headerTop) {
+          this.setGroupCollapsed(graph.group, !this.collapsedGroups.has(graph.group));
+          return;
+        }
+      }
+    }
+    cycleSize(this);
+  }
+
+  void initGraphs(JsValue app, JsValue device, JsValue options) {
+    GraphSet set = buildGraphs(app, device, options);
+    for (int i = 0; i < set.graphs.length; i++) {
+      this.graphs.push(set.graphs[i]);
+    }
+    sortGraphs(this.graphs);
+    if (set.cpu != null) {
+      this.cpuGraph = set.cpu;
+    }
+    if (set.gpu != null) {
+      this.gpuGraph = set.gpu;
+    }
+    if (set.vram != null) {
+      this.vramGraph = set.vram;
+    }
+    this._resourceGraph = set.resources;
+    for (string key, Graph graph of set.resourceGraphs) {
+      this._resourceGraphs.set(key, graph);
+    }
+    this.texture = createGraphTexture(device);
+    this.allocateRows();
+  }
+
+  // Every row but the headings gets a history row of the shared texture.
+  void allocateRows() {
+    for (int i = 0; i < this.graphs.length; i++) {
+      Graph graph = this.graphs[i];
+      graph.texture = this.texture;
+      if (!graph.headerOnly) {
+        this.allocateRow(graph);
+      }
+    }
+  }
+
+  void resize(float width, float height, bool showGraphs) {
+    this.width = width;
+    this.height = height;
+    this._showGraphs = showGraphs;
+    for (int i = 0; i < this.graphs.length; i++) {
+      this.graphs[i].enabled = this._enabled && showGraphs;
+    }
+    this.updateDiv();
+  }
+
+  // Whether the row takes part in the current layout.
+  bool isGraphVisible(Graph graph) {
+    if (graph.countOnly && (!this._resourcesEnabled || !this._detailed)) {
+      return false;
+    }
+    if (!this._detailed) {
+      return !graph.headerOnly;
+    }
+    return graph.parent == null || !this.collapsedGroups.has(graph.group);
+  }
+
+  void updateDiv() {
+    JsValue rect = this.device.canvas.getBoundingClientRect();
+    float rectWidth = rect.width as float;
+    float rectHeight = rect.height as float;
+    this.render2d.targetWidth = rectWidth;
+    this.render2d.targetHeight = rectHeight;
+    float total = if (this._detailed) { 31.0 } else { 8.0 };
+    StatGroup previousGroup = StatGroup.None;
+    bool first = true;
+    int visibleRows = 0;
+    for (int i = 0; i < this.graphs.length; i++) {
+      Graph graph = this.graphs[i];
+      if (!this.isGraphVisible(graph)) {
+        continue;
+      }
+      if (this._detailed && visibleRows > 0 && (first || graph.group != previousGroup)) {
+        total += 5.0;
+      }
+      total += this.height + (if (visibleRows > 0) { this.gspacing } else { 0.0 });
+      visibleRows++;
+      previousGroup = graph.group;
+      first = false;
+    }
+    this._overallHeight = total;
+    this._panelWidth = (0.0).max(this.width.min(rectWidth - 16.0));
+    this._panelHeight = (0.0).max(total.min(rectHeight - 16.0));
+    this._maxScroll = (0.0).max(total - this._panelHeight);
+    this._scroll = this._scroll.min(this._maxScroll);
+    JsValue style = this.div.style;
+    style.left = ((rect.left as float) + 8.0) + "px";
+    style.bottom = ((globalThis.window.innerHeight as float) - (rect.bottom as float) + 8.0) + "px";
+    style.width = this._panelWidth + "px";
+    style.height = this._panelHeight + "px";
+    this._layoutDirty = false;
+    this._geometryDirty = true;
+  }
+
+  // Scrolls by `delta` CSS pixels.
+  void scroll(float delta) {
+    float value = clamp(this._scroll + delta, 0.0, this._maxScroll);
+    if (value != this._scroll) {
+      this._scroll = value;
+      this._geometryDirty = true;
+    }
+  }
+
+  // Samples every counter; `ms` is the elapsed frame time.
+  void update(float ms) {
+    if (!this._enabled) {
+      return;
+    }
+    if (this._resourcesEnabled && this._detailed) {
+      this._resourceElapsed += ms;
+      if (this._resourceElapsed >= this.textRefreshRate) {
+        this._resourceElapsed = 0.0;
+        refreshResourceCounts(this);
+      }
+    }
+    Uint8Array? data = if (this._showGraphs) { this.texture.lock() as Uint8Array } else { null };
+    int shown = if (this._showPeak) { TEXT_AVERAGE_CHANGED | TEXT_PEAK_CHANGED } else { TEXT_AVERAGE_CHANGED };
+    for (int i = 0; i < this.graphs.length; i++) {
+      Graph graph = this.graphs[i];
+      if (graph.countOnly && (!this._resourcesEnabled || !this._detailed)) {
+        continue;
+      }
+      if ((graph.update(ms, data) & shown) != 0) {
+        this._geometryDirty = true;
+      }
+    }
+    if (data != null) {
+      this.texture.unlock();
+    }
+  }
+
+  void render() {
+    // The layout is in CSS pixels, which can change without a resizecanvas event (a window resize with
+    // RESOLUTION_FIXED); the device measures the canvas in update(). Compared with its last value rather than the
+    // layout's size, as a host that only renders never refreshes it (resizecanvas covers that host).
+    JsValue clientRect = this.device.clientRect;
+    float width = clientRect.width as float;
+    float height = clientRect.height as float;
+    if (width != this._clientWidth || height != this._clientHeight) {
+      this._clientWidth = width;
+      this._clientHeight = height;
+      this._layoutDirty = true;
+    }
+    if (this._layoutDirty) {
+      this.updateDiv();
+    }
+    if (this._geometryDirty) {
+      this.rebuildGeometry();
+      this._geometryDirty = false;
+    } else if (this._showGraphs) {
+      for (int i = 0; i < this.graphs.length; i++) {
+        this.render2d.graphCursor(this.graphs[i]);
+      }
+    }
+    this.render2d.render(this.drawLayer, this.texture, this.wordAtlas.texture, this.clr);
+  }
+
+  void rebuildGeometry() {
+    Render2d renderer = this.render2d;
+    // Text goes through the atlas's public methods, which applications and tests may wrap.
+    JsValue atlas = this.wordAtlas as JsValue;
+    JsValue target = renderer as JsValue;
+    float x = 8.0;
+    float bottom = 8.0;
+    float width = this._panelWidth;
+    float top = bottom + this._panelHeight;
+    float right = x + width - 10.0;
+    float avgRight = right - (if (this._showPeak) { 44.0 } else { 0.0 });
+    renderer.startFrame();
+    renderer.setClip(x, bottom, width, this._panelHeight);
+    renderer.rect(x, bottom, width, this._panelHeight, BACKGROUND);
+    float rowTop = top - 4.0;
+    if (this._detailed) {
+      float baseline = top - 16.0;
+      atlas.render(target, "Metric", x + 10.0, baseline, STYLE_LABEL, MUTED);
+      atlas.render(target, this._averageLabel, avgRight - (atlas.measure(this._averageLabel) as float), baseline,
+        STYLE_LABEL, MUTED);
+      if (this._showPeak) {
+        atlas.render(target, "Peak", right - (atlas.measure("Peak") as float), baseline, STYLE_LABEL, MUTED);
+      }
+      renderer.rect(x, top - 23.0, width, 1.0, BORDER);
+      rowTop = top - 27.0;
+      renderer.setClip(x, bottom, width, this._panelHeight - 23.0);
+    }
+    StatGroup previousGroup = StatGroup.None;
+    bool first = true;
+    float clipTop = rowTop;
+    renderer.setClip(x, bottom, width, (0.0).max(rowTop - bottom));
+    rowTop += this._scroll;
+    bool resourcesCollapsed = this.collapsedGroups.has(StatGroup.Resources);
+    for (int i = 0; i < this.graphs.length; i++) {
+      Graph graph = this.graphs[i];
+      graph.quad = -1;
+      graph.headerTop = 0.0;
+      graph.headerBottom = 0.0;
+      if (!this.isGraphVisible(graph)) {
+        continue;
+      }
+      if (this._detailed && i > 0 && (first || graph.group != previousGroup)) {
+        rowTop -= 5.0;
+      }
+      float y = rowTop - this.height;
+      if (y < top && rowTop > bottom) {
+        bool heading = this._detailed && graph.group != StatGroup.None && graph.parent == null;
+        float color = GRAPH_COLORS[graph.group.abi];
+        if (heading) {
+          // Scrolled headings must not receive clicks through the column labels.
+          graph.headerTop = rowTop.min(clipTop);
+          graph.headerBottom = y.max(bottom);
+          renderer.rect(x, y, width, this.height, GROUP_BACKGROUND);
+          renderer.rect(x, y + 5.0, 2.0, this.height - 10.0, color);
+        }
+        if (this._showGraphs && !graph.headerOnly) {
+          renderer.graph(graph, x, y, width, this.height, color);
+        }
+        float baseline = (y + (this.height - 14.0) / 2.0 + 3.0).round();
+        string units = unitsOf(graph);
+        Graph? parent = graph.parent;
+        bool showUnits = this._detailed && units != "" && (parent == null || parent.headerOnly);
+        bool hasValue = !graph.headerOnly || (graph.countOnly && resourcesCollapsed);
+        float valueWidth = if (hasValue) { atlas.measure(graph.timingText, STYLE_VALUE) as float } else { 0.0 };
+        float valueRight = if (graph.countOnly) { right } else { avgRight };
+        if (heading && graph.countOnly && !resourcesCollapsed) {
+          atlas.render(target, "Count", right - (atlas.measure("Count") as float), baseline, STYLE_LABEL, MUTED);
+        }
+        if (!this._detailed && units != "") {
+          float unitsWidth = atlas.measure(units) as float;
+          atlas.render(target, units, right - unitsWidth, baseline, STYLE_LABEL, MUTED);
+          valueRight -= unitsWidth + 4.0;
+        }
+        float valueX = if (hasValue) { (x + 10.0).max(valueRight - valueWidth) } else { right };
+        if (hasValue) {
+          atlas.render(target, graph.timingText, valueX, baseline, STYLE_VALUE, TEXT, valueRight - valueX);
+        }
+        if (this._showPeak && !graph.headerOnly && !graph.countOnly) {
+          float peakWidth = atlas.measure(graph.maxText) as float;
+          atlas.render(target, graph.maxText, right - peakWidth.min(40.0), baseline, STYLE_LABEL, MUTED, 40.0);
+        }
+        float labelX = x + 10.0 + (if (this._detailed && parent != null) { 5.0 } else { 0.0 });
+        int labelStyle = if (heading) { STYLE_VALUE } else { STYLE_LABEL };
+        float unitsSpace = if (showUnits) { (atlas.measure(units) as float) + 4.0 } else { 0.0 };
+        float labelWidth = atlas.render(target, graph.label, labelX, baseline, labelStyle,
+          if (heading) { TEXT } else { MUTED }, valueX - labelX - 8.0 - unitsSpace) as float;
+        if (showUnits) {
+          atlas.render(target, units, labelX + labelWidth + 4.0, baseline, STYLE_LABEL, MUTED,
+            valueX - labelX - labelWidth - 8.0);
+        }
+      }
+      rowTop = y - this.gspacing;
+      previousGroup = graph.group;
+      first = false;
+    }
+  }
+
+  void loseContext() {
+    for (int i = 0; i < this.graphs.length; i++) {
+      this.graphs[i].loseContext();
+    }
+    this.render2d.dirty = true;
+  }
+
+  // Gives the graph a persistent history row (a freed one first). Returns the row.
+  int allocateRow(Graph graph) {
+    int row = 0;
+    if (this.freeRows.length > 0) {
+      row = this.freeRows.pop();
+    } else {
+      row = this.nextRowIndex;
+      this.nextRowIndex = row + 1;
+    }
+    this.ensureTextureHeight(this.nextRowIndex);
+    this.graphRows.set(graph, row);
+    graph.yOffset = row;
+    graph.needsClear = true;
+    return row;
+  }
+
+  // Grows the history texture to the widest size and `requiredRows` rows, keeping every existing row.
+  void ensureTextureHeight(int requiredRows) {
+    float maxWidth = 1.0;
+    for (int i = 0; i < this.sizes.length; i++) {
+      maxWidth = maxWidth.max(this.sizes[i].width as float);
+    }
+    float width = nextPowerOfTwo(maxWidth.toInt());
+    float height = nextPowerOfTwo(if (requiredRows > 1) { requiredRows } else { 1 });
+    JsValue texture = this.texture;
+    int oldWidth = texture.width as int;
+    int oldHeight = texture.height as int;
+    if (width > oldWidth || height > oldHeight) {
+      Uint8Array oldData = texture.lock() as Uint8Array;
+      texture.unlock();
+      texture.resize(width.max(oldWidth), height.max(oldHeight));
+      Uint8Array data = texture.lock() as Uint8Array;
+      int newWidth = texture.width as int;
+      for (int row = 0; row < oldHeight; row++) {
+        data.set(oldData.subarray(row * oldWidth * 4, (row + 1) * oldWidth * 4), row * newWidth * 4);
+      }
+      texture.unlock();
+      this._geometryDirty = true;
+    }
+  }
+
+  // Removes a sub-counter row and frees its history row.
+  void removeGraph(Graph graph) {
+    int index = this.graphs.indexOf(graph);
+    if (index != -1) {
+      this.graphs.splice(index, 1);
+    }
+    int? row = this.graphRows.get(graph);
+    if (row != null) {
+      this.freeRows.push(row);
+    }
+    this.graphRows.delete(graph);
+    graph.destroy();
+    this._layoutDirty = true;
+  }
+
+  void clearSubGraphs(Map<string, Graph> map) {
+    for (string name, Graph graph of map) {
+      this.removeGraph(graph);
+    }
+    map.clear();
+  }
+
+  // Adds the sub-counter `name` of a section on first sight (`delayed`: on its first positive sample) and keeps it
+  // alive while it reports.
+  void updateSubStat(Map<string, Graph> map, Graph? parent, string name, float value, SubStatKind kind, bool delayed) {
+    if (parent == null) {
+      return;
+    }
+    Graph? existing = map.get(name);
+    if (existing == null && delayed && !(value > 0.0)) {
+      return;
+    }
+    Graph graph = existing ?? addSubStat(this, map, parent, name, kind);
+    graph.watermark = parent.watermark;
+    if (value > 0.0) {
+      graph.lastNonZeroFrame = this.frameIndex;
+    }
+  }
+
+  // `app.stats.gpu.forEach` callback: a GPU pass duration in ms and its literal name.
+  void updateGpuPass(float value, string name) {
+    this.updateSubStat(this.gpuPassGraphs, this.gpuGraph, name, value, SubStatKind.Gpu, true);
+  }
+
+  void postRender() {
+    if (!this._enabled) {
+      return;
+    }
+    this.frameIndex++;
+    if (this._detailed) {
+      Graph? gpuGraph = this.gpuGraph;
+      if (gpuGraph != null && this._activeSizeIndex >= this.gpuTimingMinSize) {
+        JsValue gpu = this.app.stats.gpu;
+        if (gpu !== undefined && gpu !== null) {
+          JsValue self = this as JsValue;
+          gpu.forEach(self.updateGpuPass, self);
+        }
+        for (int i = this.graphs.length - 1; i >= 0; i--) {
+          Graph graph = this.graphs[i];
+          if (graph.parent == gpuGraph && this.frameIndex - graph.lastNonZeroFrame > GPU_PASS_LINGER_FRAMES) {
+            this.gpuPassGraphs.delete(graph.statName);
+            this.removeGraph(graph);
+          }
+        }
+      }
+      if (this.cpuGraph != null && this._activeSizeIndex >= this.cpuTimingMinSize) {
+        JsValue frame = this.app.stats.frame;
+        for (int i = 0; i < CPU_STAT_NAMES.length; i++) {
+          string name = CPU_STAT_NAMES[i];
+          this.updateSubStat(this.cpuGraphs, this.cpuGraph, name, Number(frame[name]) as float, SubStatKind.Frame,
+            i >= CPU_STATS_DELAYED_FROM);
+        }
+      }
+      if (this.vramGraph != null && this._activeSizeIndex >= this.vramTimingMinSize) {
+        JsValue vram = this.app.stats.vram;
+        int count = if (this.device.isWebGPU.truthy()) { 3 } else { 2 };
+        for (int i = 0; i < count; i++) {
+          string name = VRAM_STAT_NAMES[i];
+          this.updateSubStat(this.vramGraphs, this.vramGraph, name, Number(vram[name]) as float, SubStatKind.Vram,
+            false);
+        }
+      }
+    }
+    this.render();
+  }
+}
+export constructor MiniStats;
+
+// The DOM listeners of the overlay: hover opacity, clicks (not ending a drag or scroll), keyboard size changes,
+// wheel and touch-drag scrolling.
+void bindPointer(MiniStats stats, JsValue div) {
+  bool dragging = false;
+  float pointerY = 0.0;
+  float startX = 0.0;
+  float startY = 0.0;
+  div.addEventListener("mouseenter", (JsValue event) => {
+    stats.clr[3] = 1.0;
+  });
+  div.addEventListener("mouseleave", (JsValue event) => {
+    stats.clr[3] = 0.95;
+  });
+  div.addEventListener("click", (JsValue event) => {
+    event.preventDefault();
+    if (stats._enabled && !dragging) {
+      stats.handleClick(event);
+    }
+    dragging = false;
+  });
+  div.addEventListener("keydown", (JsValue event) => {
+    JsValue key = event.key;
+    if (stats._enabled && (key === "Enter" || key === " ")) {
+      event.preventDefault();
+      cycleSize(stats);
+    }
+  });
+  div.addEventListener("wheel", (JsValue event) => {
+    if (stats._maxScroll > 0.0) {
+      event.preventDefault();
+      dragging = true;
+      JsValue mode = event.deltaMode;
+      float multiplier = if (mode === 1) { stats.height } else { if (mode === 2) { stats._panelHeight } else { 1.0 } };
+      stats.scroll((event.deltaY as float) * multiplier);
+    }
+  }, object { passive: false });
+  div.addEventListener("pointerdown", (JsValue event) => {
+    dragging = false;
+    startX = event.clientX as float;
+    startY = event.clientY as float;
+    pointerY = startY;
+    if (event.pointerType !== "mouse") {
+      div.setPointerCapture(event.pointerId);
+    }
+  });
+  div.addEventListener("pointermove", (JsValue event) => {
+    if (event.buttons.truthy()) {
+      float clientX = event.clientX as float;
+      float clientY = event.clientY as float;
+      dragging = dragging || (clientY - startY).abs() > 5.0 || (clientX - startX).abs() > 5.0;
+      if (dragging && event.pointerType !== "mouse" && stats._maxScroll > 0.0) {
+        stats.scroll(pointerY - clientY);
+      }
+      pointerY = clientY;
+    }
+  });
+  div.addEventListener("pointercancel", (JsValue event) => {
+    dragging = true;
+  });
+}
+
+// The rows of the overlay before their history rows are allocated: sorted, with the section totals.
+class GraphSet {
+  Graph[] graphs;
+  Graph? cpu;
+  Graph? gpu;
+  Graph? vram;
+  Graph resources;
+  Map<string, Graph> resourceGraphs;
+
+  init(Graph[] graphs, Graph? cpu, Graph? gpu, Graph? vram, Graph resources, Map<string, Graph> resourceGraphs) {
+    this.graphs = graphs;
+    this.cpu = cpu;
+    this.gpu = gpu;
+    this.vram = vram;
+    this.resources = resources;
+    this.resourceGraphs = resourceGraphs;
+  }
+}
+
+GraphSet buildGraphs(JsValue app, JsValue device, JsValue options) {
+  Graph[] graphs = [];
+  Graph? cpuGraph = null;
+  Graph? gpuGraph = null;
+  Graph? vramGraph = null;
+  Map<string, Graph> resourceGraphs = new Map<string, Graph>();
+  float refresh = options.textRefreshRate as float;
+  if (options.cpu.enabled.truthy()) {
+    Graph cpu = new Graph("CPU", app, options.cpu.watermark, refresh, new CpuTimer(app) as JsValue);
+    cpu.group = StatGroup.Cpu;
+    cpuGraph = cpu;
+    graphs.push(cpu);
+  }
+  if (options.gpu.enabled.truthy()) {
+    Graph gpu = new Graph("GPU", app, options.gpu.watermark, refresh, new GpuTimer(device) as JsValue);
+    gpu.group = StatGroup.Gpu;
+    gpuGraph = gpu;
+    graphs.push(gpu);
+  }
+  Graph? engine = null;
+  Graph? user = null;
+  JsValue entries = options.stats;
+  int entryCount = if (entries === undefined || entries === null) { 0 } else { entries.length.toInt() };
+  for (int i = 0; i < entryCount; i++) {
+    JsValue entry = entries[i];
+    string[] paths = entry.stats as string[];
+    // Compute counters only exist on devices supporting compute shaders.
+    if (!device.supportsCompute.truthy() && anyStartsWith(paths, "frame.compute")) {
+      continue;
+    }
+    StatsTimer timer = new StatsTimer(app, paths, decimalPlacesArg(entry.decimalPlaces),
+      unitsNameArg(entry.unitsName), multiplierArg(entry.multiplier));
+    string name = string(entry.name);
+    Graph graph = new Graph(name, app, entry.watermark, refresh, timer as JsValue);
+    if (name == "VRAM") {
+      graph.group = StatGroup.Vram;
+      vramGraph = graph;
+    } else {
+      bool isUser = paths.length > 0 && allStartWith(paths, "user.");
+      Graph parent = (if (isUser) { user } else { engine }) ?? addCounterHeader(graphs, app, isUser, refresh);
+      if (isUser) {
+        user = parent;
+      } else {
+        engine = parent;
+      }
+      graph.group = parent.group;
+      graph.parent = parent;
+    }
+    graphs.push(graph);
+  }
+  Graph resources = new Graph("Resources", app, 0, refresh, new StatsTimer(app, []) as JsValue);
+  resources.group = StatGroup.Resources;
+  resources.headerOnly = true;
+  resources.countOnly = true;
+  graphs.push(resources);
+  // The device's resource count keys and their labels, per backend.
+  string[] keys = ["vertexBuffers", "indexBuffers", "uniformBuffers", "textures", "renderTargets"];
+  string[] labels = ["Vertex buffers", "Index buffers", "Uniform buffers", "Textures", "Render targets"];
+  if (device.isWebGL2.truthy()) {
+    keys.push("shaders");
+    labels.push("Shaders");
+  }
+  if (device.isWebGPU.truthy()) {
+    keys.push("storageBuffers");
+    labels.push("Storage buffers");
+    keys.push("computes");
+    labels.push("Computes");
+    keys.push("bindGroups");
+    labels.push("Bind groups");
+    keys.push("bindGroupFormats");
+    labels.push("Bind group formats");
+    keys.push("drawCommands");
+    labels.push("Draw commands");
+    keys.push("renderPipelines");
+    labels.push("Render pipelines");
+    keys.push("computePipelines");
+    labels.push("Compute pipelines");
+  }
+  for (int i = 0; i < keys.length; i++) {
+    Graph graph = new Graph(labels[i], app, 0, refresh, new StatsTimer(app, []) as JsValue);
+    graph.group = resources.group;
+    graph.parent = resources;
+    graph.countOnly = true;
+    resourceGraphs.set(keys[i], graph);
+    graphs.push(graph);
+  }
+  sortGraphs(graphs);
+  return new GraphSet(graphs, cpuGraph, gpuGraph, vramGraph, resources, resourceGraphs);
+}
+
+// The graph history texture all rows share, one row each, grown by allocateRow.
+JsValue createGraphTexture(JsValue device) {
+  return new Texture(device, object {
+    name: "mini-stats-graph-texture",
+    width: 1,
+    height: 1,
+    mipmaps: false,
+    minFilter: FILTER_LINEAR,
+    magFilter: FILTER_LINEAR,
+    addressU: ADDRESS_REPEAT,
+    addressV: ADDRESS_REPEAT
+  });
+}
+
+// The collapsible User or Engine heading, created when its first counter is seen.
+Graph addCounterHeader(Graph[] graphs, JsValue app, bool isUser, float refresh) {
+  Graph header = new Graph(if (isUser) { "User" } else { "Engine" }, app, 0, refresh, new StatsTimer(app, []) as JsValue);
+  header.group = if (isUser) { StatGroup.User } else { StatGroup.Engine };
+  header.headerOnly = true;
+  graphs.push(header);
+  return header;
+}
+
+// Creates the row of a newly seen sub-counter, right after its parent's existing sub-rows.
+Graph addSubStat(MiniStats stats, Map<string, Graph> map, Graph parent, string name, SubStatKind kind) {
+  bool vram = kind == SubStatKind.Vram;
+  StatsTimer timer = new StatsTimer(stats.app, [name], 1, if (vram) { "MB" } else { "ms" }, if (vram) { MB } else { 1.0 });
+  // GPU pass names are literal Map keys and may themselves contain dots.
+  timer.paths[0] = [subStatPrefix(kind), name];
+  Graph graph = new Graph(name, stats.app, parent.watermark, stats.textRefreshRate, timer as JsValue);
+  graph.label = subStatLabel(kind, name);
+  graph.parent = parent;
+  graph.group = parent.group;
+  graph.statName = name;
+  graph.texture = stats.texture;
+  graph.enabled = stats._showGraphs;
+  stats.allocateRow(graph);
+  int index = stats.graphs.indexOf(parent) + 1;
+  while (index < stats.graphs.length && stats.graphs[index].parent == parent) {
+    index++;
+  }
+  // Insert at `index` (typed splice takes no items): shift the tail up by one.
+  Graph[] graphs = stats.graphs;
+  graphs.push(graph);
+  for (int i = graphs.length - 1; i > index; i--) {
+    graphs[i] = graphs[i - 1];
+  }
+  graphs[index] = graph;
+  map.set(name, graph);
+  stats._layoutDirty = true;
+  return graph;
+}
+
+// `activeSizeIndex = (activeSizeIndex + 1) % sizes.length`.
+void cycleSize(MiniStats stats) {
+  setActiveSizeIndex(stats, ((stats._activeSizeIndex + 1) % stats.sizes.length) as JsValue);
+}
+
+// The size setter: a missing size is ignored, as upstream.
+void setActiveSizeIndex(MiniStats stats, JsValue value) {
+  JsValue size = (stats.sizes as JsValue)[value];
+  if (!size.truthy()) {
+    return;
+  }
+  int index = value as int;
+  stats._activeSizeIndex = index;
+  stats._resourceElapsed = Infinity;
+  JsValue graphs = size.graphs;
+  JsValue detailed = size.detailed;
+  JsValue peak = size.peak;
+  // `size.detailed ?? (value > 0 || size.graphs)` and `detailed && (size.peak ?? size.graphs)`.
+  stats._detailed = if (detailed === undefined || detailed === null) { index > 0 || graphs.truthy() } else { detailed.truthy() };
+  stats._showPeak = stats._detailed && (if (peak === undefined || peak === null) { graphs.truthy() } else { peak.truthy() });
+  stats.gspacing = size.spacing as float;
+  stats._scroll = 0.0;
+  if (!stats._detailed || index < stats.gpuTimingMinSize) {
+    stats.clearSubGraphs(stats.gpuPassGraphs);
+  }
+  if (!stats._detailed || index < stats.cpuTimingMinSize) {
+    stats.clearSubGraphs(stats.cpuGraphs);
+  }
+  if (!stats._detailed || index < stats.vramTimingMinSize) {
+    stats.clearSubGraphs(stats.vramGraphs);
+  }
+  stats.resize(size.width as float, size.height as float, graphs.truthy());
+  string label = "MiniStats: grouped averages. Change size.";
+  if (!stats._detailed) {
+    label = "MiniStats: compact counters. Change size.";
+  } else if (graphs.truthy()) {
+    label = "MiniStats: averages, peaks and history. Change size.";
+  }
+  stats.div.setAttribute("aria-label", label);
+}
+
+// The refresh of the Resources rows: current counts, and their sum in the collapsed heading.
+void refreshResourceCounts(MiniStats stats) {
+  Map<string, float> counts = stats._resourceCounts;
+  stats.device.getResourceCounts(counts);
+  float total = 0.0;
+  for (string key, Graph graph of stats._resourceGraphs) {
+    float count = counts.get(key) ?? 0.0;
+    graph.count = count;
+    total += count;
+    string text = "" + count;
+    if (graph.timingText != text) {
+      graph.timingText = text;
+      stats._geometryDirty = true;
+    }
+  }
+  string totalText = "" + total;
+  if (stats._resourceGraph.timingText != totalText) {
+    stats._resourceGraph.timingText = totalText;
+    stats._geometryDirty = true;
+  }
+}
+
+// `MiniStats.getDefaultOptions(extraStats = [])`: three sizes (compact counters, grouped averages, grouped averages
+// and peaks with history) and the default counters, plus the named presets.
+JsValue getDefaultOptions(JsValue extraStats = undefined) {
+  JsValue options = object {
+    sizes: [
+      object { width: 128, height: 22, spacing: 0, graphs: false, detailed: false, peak: false },
+      object { width: 176, height: 20, spacing: 0, graphs: false, detailed: true, peak: false },
+      object { width: 224, height: 22, spacing: 0, graphs: true, detailed: true, peak: true }
+    ],
+    startSizeIndex: 0,
+    textRefreshRate: 500,
+    resourcesEnabled: true,
+    resourcesCollapsed: true,
+    cpu: object { enabled: true, watermark: 33 },
+    gpu: object { enabled: true, watermark: 33 },
+    stats: [
+      object { name: "DrawCalls", stats: ["drawCalls.total"], watermark: 1000 },
+      object { name: "Frame", stats: ["frame.ms"], decimalPlaces: 1, unitsName: "ms", watermark: 33 },
+      object { name: "VRAM", stats: ["vram.totalUsed"], decimalPlaces: 1, multiplier: MB, unitsName: "MB", watermark: 1024 }
+    ],
+    gpuTimingMinSize: 1,
+    cpuTimingMinSize: 1,
+    vramTimingMinSize: 1
+  };
+  if (extraStats !== undefined) {
+    JsValue presets = (MiniStats as JsValue).statPresets;
+    int n = extraStats.length.toInt();
+    for (int i = 0; i < n; i++) {
+      JsValue preset = presets[extraStats[i]];
+      if (preset !== undefined && preset !== null) {
+        int m = preset.length.toInt();
+        for (int j = 0; j < m; j++) {
+          options.stats.push(preset[j]);
+        }
+      }
+    }
+  }
+  return options;
+}
+
+JsValue ctor = MiniStats as JsValue;
+ctor.statPresets = object {
+  gsplats: [
+    object { name: "GSplats", stats: ["frame.gsplats"], decimalPlaces: 3, multiplier: 1.0 / 1000000.0, unitsName: "M", watermark: 10 }
+  ],
+  gsplatsCopy: [
+    object { name: "GsplatsCopy", stats: ["frame.gsplatBufferCopy"], decimalPlaces: 1, multiplier: 1, unitsName: "%", watermark: 100 }
+  ],
+  compute: [
+    object { name: "Dispatches", stats: ["frame.computeDispatches"], watermark: 100 },
+    object { name: "Compute passes", stats: ["frame.computePasses"], watermark: 100 }
+  ]
+};
+defMethod(ctor, "getDefaultOptions", getDefaultOptions);
+
+JsValue prototype = ctor.prototype;
+defAccessor(prototype, "activeSizeIndex",
+  (this MiniStats self) => self._activeSizeIndex,
+  (this MiniStats self, JsValue value) => setActiveSizeIndex(self, value));
+defAccessor(prototype, "opacity",
+  (this MiniStats self) => self.clr[3],
+  (this MiniStats self, float value) => {
+    self.clr[3] = value;
+  });
+defAccessor(prototype, "overallHeight", (this MiniStats self) => self._overallHeight);
+defAccessor(prototype, "enabled",
+  (this MiniStats self) => self._enabled,
+  (this MiniStats self, bool value) => setEnabled(self, value));
+defAccessor(prototype, "resourcesEnabled",
+  (this MiniStats self) => self._resourcesEnabled,
+  (this MiniStats self, bool value) => {
+    if (self._resourcesEnabled != value) {
+      self._resourcesEnabled = value;
+      self._resourceElapsed = Infinity;
+      self.updateDiv();
+    }
+  });
+defCollapsed(prototype, "resourcesCollapsed", StatGroup.Resources);
+defCollapsed(prototype, "engineCollapsed", StatGroup.Engine);
+defCollapsed(prototype, "userCollapsed", StatGroup.User);
+defCollapsed(prototype, "cpuCollapsed", StatGroup.Cpu);
+defCollapsed(prototype, "gpuCollapsed", StatGroup.Gpu);
+defCollapsed(prototype, "vramCollapsed", StatGroup.Vram);
+
+void defCollapsed(JsValue proto, string name, StatGroup group) {
+  defAccessor(proto, name,
+    (this MiniStats self) => self.collapsedGroups.has(group),
+    (this MiniStats self, bool value) => self.setGroupCollapsed(group, value));
+}
+
+void setEnabled(MiniStats stats, bool value) {
+  if (value != stats._enabled) {
+    stats._enabled = value;
+    stats._resourceElapsed = Infinity;
+    for (int i = 0; i < stats.graphs.length; i++) {
+      Graph graph = stats.graphs[i];
+      graph.enabled = value && stats._showGraphs;
+      graph.timer.enabled = value;
+    }
+    stats.div.style.display = if (value) { "block" } else { "none" };
+    if (!value) {
+      stats.render2d.setLayer(null);
+    }
+  }
+}

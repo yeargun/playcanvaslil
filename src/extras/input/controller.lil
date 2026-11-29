@@ -1,0 +1,407 @@
+// High-level input controller binding named actions and axes to Keyboard, Mouse and GamePads.
+// Action and axis names are interned to dense int ids at registration; per-frame lookups dispatch on int enums.
+import {
+  InputAction, inputActionFrom,
+  InputAxis, inputAxisFrom,
+  PAD_1, PAD_L_STICK_X, PAD_L_STICK_Y, PAD_R_STICK_X, PAD_R_STICK_Y
+} from "../../constants/input.lil";
+import { Error, TypeError } from "../../host.lil";
+import { Keyboard } from "./keyboard.lil";
+import { Mouse } from "./mouse.lil";
+import { GamePads } from "./game-pads.lil";
+
+class ActionBinding {
+  InputAction? kind;
+  JsValue[] keys;
+  int button;
+  int pad;
+
+  init(InputAction? kind, JsValue[] keys, int button, int pad) {
+    this.kind = kind;
+    this.keys = keys;
+    this.button = button;
+    this.pad = pad;
+  }
+}
+
+// One entry of an axis, in upstream's order: each `registerAxis` call pushes its name slot, then one entry per
+// polled source (key or pad stick). Mouse sources push nothing; their listener writes `values[i]`, where `i` is the
+// array length after the name slot was pushed.
+enum AxisSlot: int { Name = 0, Key = 1, PadLX = 2, PadLY = 3, PadRX = 4, PadRY = 5 }
+
+class AxisEntry {
+  AxisSlot slot;
+  int pad;
+  float value;
+  JsValue key;
+
+  init(AxisSlot slot, int pad, float value, JsValue key) {
+    this.slot = slot;
+    this.pad = pad;
+    this.value = value;
+    this.key = key;
+  }
+}
+
+// Absent values read as NaN, which never wins the `abs` comparison (upstream reads `undefined`).
+const float ABSENT = 0.0 / 0.0;
+
+class AxisState {
+  AxisEntry[] entries;
+  // The mouse values since the last `update`; null until the first `update` after registration, as upstream.
+  float[]? values;
+
+  init() {
+    this.entries = [];
+    this.values = null;
+  }
+}
+
+export class Controller {
+  Keyboard? _keyboard;
+  Mouse? _mouse;
+  GamePads? _gamepads;
+  JsValue _element;
+  Map<string, int> _actionIds;
+  ActionBinding[][] _actionList;
+  Map<string, int> _axisIds;
+  AxisState[] _axisList;
+
+  init(JsValue element, JsValue options = undefined) {
+    JsValue opts = if (options !== undefined) { options } else { object {} };
+    this._keyboard = if (bool(opts.keyboard)) { opts.keyboard as Keyboard } else { null };
+    this._mouse = if (bool(opts.mouse)) { opts.mouse as Mouse } else { null };
+    this._gamepads = if (bool(opts.gamepads)) { opts.gamepads as GamePads } else { null };
+    this._element = null;
+    this._actionIds = new Map<string, int>();
+    this._actionList = [];
+    this._axisIds = new Map<string, int>();
+    this._axisList = [];
+
+    if (bool(element)) {
+      this.attach(element);
+    }
+  }
+
+  void attach(JsValue element) {
+    this._element = element;
+    Keyboard? kb = this._keyboard;
+    if (kb != null) {
+      kb.attach(element);
+    }
+    Mouse? m = this._mouse;
+    if (m != null) {
+      m.attach(element);
+    }
+  }
+
+  void detach() {
+    Keyboard? kb = this._keyboard;
+    if (kb != null) {
+      kb.detach();
+    }
+    Mouse? m = this._mouse;
+    if (m != null) {
+      m.detach();
+    }
+    this._element = null;
+  }
+
+  void disableContextMenu() {
+    if (this._mouse == null) {
+      this._enableMouse();
+    }
+    Mouse? m = this._mouse;
+    if (m != null) {
+      m.disableContextMenu();
+    }
+  }
+
+  void enableContextMenu() {
+    if (this._mouse == null) {
+      this._enableMouse();
+    }
+    Mouse? m = this._mouse;
+    if (m != null) {
+      m.enableContextMenu();
+    }
+  }
+
+  void update(JsValue dt) {
+    Keyboard? kb = this._keyboard;
+    if (kb != null) {
+      kb.update();
+    }
+    Mouse? m = this._mouse;
+    if (m != null) {
+      m.update();
+    }
+    GamePads? gp = this._gamepads;
+    if (gp != null) {
+      gp.update();
+    }
+    for (int i = 0; i < this._axisList.length; i++) {
+      float[] fresh = [];
+      this._axisList[i].values = fresh;
+    }
+  }
+
+  void appendAction(string actionName, JsValue action) {
+    // An unknown type is still registered (it matches no device), as upstream stores the action as given.
+    InputAction? parsed = if (action.type is string) { inputActionFrom(action.type as string) } else { null };
+    JsValue[] keys = [];
+    if (parsed == InputAction.Keyboard && bool(action.keys)) {
+      int len = action.keys.length as JsValue as int;
+      for (int i = 0; i < len; i++) {
+        keys.push(action.keys[i]);
+      }
+    }
+    int btn = if (action.button !== undefined) { action.button as int } else { 0 };
+    int pad = if (action.pad !== undefined) { action.pad as int } else { 0 };
+    addActionBinding(this, actionName, new ActionBinding(parsed, keys, btn, pad));
+  }
+
+  void registerKeys(string action, JsValue keys) {
+    if (this._keyboard == null) {
+      this._enableKeyboard();
+    }
+    if (this._actionIds.has(action)) {
+      throw new Error(`Action: ${action} already registered`);
+    }
+    if (keys === undefined) {
+      throw new Error("Invalid button");
+    }
+    JsValue[] keyList = [];
+    if (!bool(keys.length)) {
+      keyList.push(keys);
+    } else {
+      int len = keys.length as JsValue as int;
+      for (int i = 0; i < len; i++) {
+        keyList.push(keys[i]);
+      }
+    }
+    addActionBinding(this, action, new ActionBinding(InputAction.Keyboard, keyList, 0, 0));
+  }
+
+  void registerMouse(string action, JsValue button) {
+    if (this._mouse == null) {
+      this._enableMouse();
+    }
+    if (button === undefined) {
+      throw new Error("Invalid button");
+    }
+    addActionBinding(this, action, new ActionBinding(InputAction.Mouse, [], button as int, 0));
+  }
+
+  void registerPadButton(string action, int pad, JsValue button) {
+    if (button === undefined) {
+      throw new Error("Invalid button");
+    }
+    addActionBinding(this, action, new ActionBinding(InputAction.Gamepad, [], button as int, pad));
+  }
+
+  void registerAxis(JsValue options) {
+    string name = options.name as string;
+    int? existing = this._axisIds.get(name);
+    int axisId = 0;
+    if (existing == null) {
+      axisId = this._axisList.length;
+      this._axisIds.set(name, axisId);
+      this._axisList.push(new AxisState());
+    } else {
+      axisId = existing;
+    }
+    AxisEntry[] entries = this._axisList[axisId].entries;
+    entries.push(new AxisEntry(AxisSlot.Name, 0, 0.0, undefined));
+    int slot = entries.length;
+    // Upstream writes the default back into the caller's options.
+    if (!bool(options.pad)) {
+      options.pad = PAD_1;
+    }
+    int pad = options.pad as int;
+
+    bindAxisSource(this, axisId, slot, options.positive, 1.0, options.positiveKey, pad);
+    if (bool(options.negativeKey) || options.negative !== options.positive) {
+      bindAxisSource(this, axisId, slot, options.negative, -1.0, options.negativeKey, pad);
+    }
+  }
+
+  bool isPressed(string actionName) {
+    int? id = this._actionIds.get(actionName);
+    if (id == null) {
+      return false;
+    }
+    ActionBinding[] list = this._actionList[id];
+    for (int i = 0; i < list.length; i++) {
+      ActionBinding a = list[i];
+      if (a.kind == InputAction.Keyboard) {
+        Keyboard? kb = this._keyboard;
+        if (kb != null) {
+          for (int k = 0; k < a.keys.length; k++) {
+            if (kb.isPressed(a.keys[k])) {
+              return true;
+            }
+          }
+        }
+      } else if (a.kind == InputAction.Mouse) {
+        Mouse? m = this._mouse;
+        if (m != null && m.isPressed(a.button)) {
+          return true;
+        }
+      } else if (a.kind == InputAction.Gamepad) {
+        GamePads? gp = this._gamepads;
+        if (gp != null && gp.isPressed(a.pad, a.button)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  bool wasPressed(string actionName) {
+    int? id = this._actionIds.get(actionName);
+    if (id == null) {
+      return false;
+    }
+    ActionBinding[] list = this._actionList[id];
+    for (int i = 0; i < list.length; i++) {
+      ActionBinding a = list[i];
+      if (a.kind == InputAction.Keyboard) {
+        Keyboard? kb = this._keyboard;
+        if (kb != null) {
+          for (int k = 0; k < a.keys.length; k++) {
+            if (kb.wasPressed(a.keys[k])) {
+              return true;
+            }
+          }
+        }
+      } else if (a.kind == InputAction.Mouse) {
+        Mouse? m = this._mouse;
+        if (m != null && m.wasPressed(a.button)) {
+          return true;
+        }
+      } else if (a.kind == InputAction.Gamepad) {
+        GamePads? gp = this._gamepads;
+        if (gp != null && gp.wasPressed(a.pad, a.button)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  float getAxis(string name) {
+    int? id = this._axisIds.get(name);
+    if (id == null) {
+      return 0.0;
+    }
+    float value = 0.0;
+    AxisState state = this._axisList[id];
+    float[]? values = state.values;
+    for (int i = 0; i < state.entries.length; i++) {
+      AxisEntry entry = state.entries[i];
+      if (entry.slot != AxisSlot.Name) {
+        float v = pollAxisEntry(this, entry);
+        if (v.abs() > value.abs()) {
+          value = v;
+        }
+      } else if (values != null) {
+        float v = if (i < values.length) { values[i] } else { ABSENT };
+        if (v.abs() > value.abs()) {
+          value = v;
+        }
+      }
+    }
+    return value;
+  }
+
+  void _enableMouse() {
+    Mouse m = new Mouse(undefined);
+    if (!bool(this._element)) {
+      throw new Error("Controller must be attached to an Element");
+    }
+    m.attach(this._element);
+    this._mouse = m;
+  }
+
+  void _enableKeyboard() {
+    Keyboard kb = new Keyboard(undefined, undefined);
+    if (!bool(this._element)) {
+      throw new Error("Controller must be attached to an Element");
+    }
+    kb.attach(this._element);
+    this._keyboard = kb;
+  }
+}
+export constructor Controller;
+
+void addActionBinding(Controller ctrl, string actionName, ActionBinding binding) {
+  int? existing = ctrl._actionIds.get(actionName);
+  if (existing == null) {
+    int id = ctrl._actionList.length;
+    ctrl._actionIds.set(actionName, id);
+    ctrl._actionList.push([binding]);
+  } else {
+    ctrl._actionList[existing].push(binding);
+  }
+}
+
+void bindAxisSource(Controller ctrl, int axisId, int slot, JsValue source, float value, JsValue key, int pad) {
+  InputAxis? kind = if (source is string) { inputAxisFrom(source) } else { null };
+  if (kind == null) {
+    throw new Error("Unknown axis");
+  }
+  if (kind == InputAxis.MouseX || kind == InputAxis.MouseY) {
+    Mouse? m = ctrl._mouse;
+    if (m == null) {
+      throw new TypeError("Cannot read properties of null (reading 'on')");
+    }
+    bool horizontal = kind == InputAxis.MouseX;
+    m.on("mousemove", ((JsValue e) => {
+      float delta = if (horizontal) { e.dx as float } else { e.dy as float };
+      writeMouseValue(ctrl, axisId, slot, delta / 10.0);
+    }) as JsValue, undefined);
+    return;
+  }
+  AxisSlot entrySlot = match (kind) {
+    InputAxis.PadLX => AxisSlot.PadLX,
+    InputAxis.PadLY => AxisSlot.PadLY,
+    InputAxis.PadRX => AxisSlot.PadRX,
+    InputAxis.PadRY => AxisSlot.PadRY,
+    _ => AxisSlot.Key
+  };
+  ctrl._axisList[axisId].entries.push(new AxisEntry(entrySlot, pad, value, key));
+}
+
+void writeMouseValue(Controller ctrl, int axisId, int slot, float value) {
+  float[]? values = ctrl._axisList[axisId].values;
+  if (values == null) {
+    throw new TypeError("Cannot set properties of undefined");
+  }
+  while (values.length <= slot) {
+    values.push(ABSENT);
+  }
+  values[slot] = value;
+}
+
+// A polled source; a missing device throws as upstream's closure does.
+float pollAxisEntry(Controller ctrl, AxisEntry entry) {
+  if (entry.slot == AxisSlot.Key) {
+    Keyboard? kb = ctrl._keyboard;
+    if (kb == null) {
+      throw new TypeError("Cannot read properties of null (reading 'isPressed')");
+    }
+    return if (kb.isPressed(entry.key)) { entry.value } else { 0.0 };
+  }
+  GamePads? gp = ctrl._gamepads;
+  if (gp == null) {
+    throw new TypeError("Cannot read properties of null (reading 'getAxis')");
+  }
+  int stick = match (entry.slot) {
+    AxisSlot.PadRX => PAD_R_STICK_X,
+    AxisSlot.PadRY => PAD_R_STICK_Y,
+    AxisSlot.PadLX => PAD_L_STICK_X,
+    _ => PAD_L_STICK_Y
+  };
+  return gp.getAxis(entry.pad, stick);
+}

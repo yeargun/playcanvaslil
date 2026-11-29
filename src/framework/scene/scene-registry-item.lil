@@ -1,0 +1,22 @@
+// Port of src/framework/scene-registry-item.js: one scene of the registry, with its loaded data.
+import { getter } from "../host.lil";
+
+export class SceneRegistryItem {
+    string name;
+    string url;
+    JsValue data;                       // the scene's json once loaded, else null
+    bool _loading;
+    JsValue[] _onLoadedCallbacks;       // (err, item) callbacks waiting for the load in progress
+
+    init(string name, string url) {
+        this.name = name;
+        this.url = url;
+        this.data = null;
+        this._loading = false;
+        this._onLoadedCallbacks = [];
+    }
+}
+export constructor SceneRegistryItem;
+
+getter(SceneRegistryItem as JsValue, "loaded", (this SceneRegistryItem self) => self.data.truthy());
+getter(SceneRegistryItem as JsValue, "loading", (this SceneRegistryItem self) => self._loading);

@@ -1,0 +1,95 @@
+// Typed views of the WebGPU host objects the WebGPU backend calls, and of the upstream WebgpuGraphicsDevice members
+// they use. Names are host ABI. The GPUBufferUsage, GPUMapMode and GPUShaderStage bits are fixed by the WebGPU
+// specification, so they are constants here instead of global reads.
+
+export const int GPU_BUFFER_USAGE_MAP_READ = 0x1;
+export const int GPU_BUFFER_USAGE_MAP_WRITE = 0x2;
+export const int GPU_BUFFER_USAGE_COPY_SRC = 0x4;
+export const int GPU_BUFFER_USAGE_COPY_DST = 0x8;
+export const int GPU_BUFFER_USAGE_UNIFORM = 0x40;
+export const int GPU_BUFFER_USAGE_STORAGE = 0x80;
+export const int GPU_BUFFER_USAGE_QUERY_RESOLVE = 0x200;
+
+export const int GPU_MAP_MODE_READ = 0x1;
+export const int GPU_MAP_MODE_WRITE = 0x2;
+
+export const int GPU_SHADER_STAGE_VERTEX = 0x1;
+export const int GPU_SHADER_STAGE_FRAGMENT = 0x2;
+export const int GPU_SHADER_STAGE_COMPUTE = 0x4;
+
+// Labels a GPU object for debugging tools; debug builds only, as upstream's DebugHelper.setLabel.
+export debug void setGpuLabel(JsValue gpuObject, string label) { gpuObject.label = label; }
+
+// GPUBuffer.
+export extern class GpuBuffer {
+  int size;
+  string label;
+  ArrayBuffer getMappedRange();
+  void unmap();
+  void destroy();
+}
+
+// GPUQuerySet.
+export extern class GpuQuerySet {
+  string label;
+}
+
+// GPUBindGroupLayout.
+export extern class GpuBindGroupLayout {
+  string label;
+}
+
+// GPUCommandEncoder.
+export extern class GpuCommandEncoder {
+  void resolveQuerySet(GpuQuerySet querySet, int firstQuery, int queryCount, GpuBuffer destination, int offset);
+  void copyBufferToBuffer(GpuBuffer source, int sourceOffset, GpuBuffer destination, int destinationOffset, int size);
+}
+
+// GPUError, as popErrorScope reports it.
+export extern class GpuError {
+  string message;
+}
+
+// GPUCompilationMessage and GPUCompilationInfo.
+export extern class GpuCompilationMessage {
+  string type;
+  int lineNum;
+  int linePos;
+  string message;
+}
+
+export extern class GpuCompilationInfo {
+  GpuCompilationMessage[] messages;
+}
+
+// GPUShaderModule.
+export extern class GpuShaderModule {
+  Task<GpuCompilationInfo?> getCompilationInfo();
+}
+
+// GPUDevice. Descriptors are host dictionaries.
+export extern class GpuDevice {
+  GpuBuffer createBuffer(JsValue descriptor);
+  GpuQuerySet createQuerySet(JsValue descriptor);
+  GpuBindGroupLayout createBindGroupLayout(JsValue descriptor);
+  void pushErrorScope(string filter);
+  Task<GpuError?> popErrorScope();
+}
+
+// A host Set (the device's registries of backend objects).
+export extern class HostSet {
+  void add(JsValue value);
+  bool delete(JsValue value);
+}
+
+// The upstream WebgpuGraphicsDevice, as far as these backend objects use it.
+export extern class WebgpuDeviceHost {
+  GpuDevice wgpu;
+  bool contextLost;
+  int submitVersion;
+  HostSet _drawCommands;
+  HostSet _bindGroupFormats;
+  GpuCommandEncoder getCommandEncoder();
+  Task<bool> mapBufferAsync(GpuBuffer buffer, int mode);
+  void deferDestroy(JsValue gpuObject);
+}

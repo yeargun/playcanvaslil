@@ -110,11 +110,17 @@ export function internalEntry(pkg) {
 // holds them all, ahead of everything, keeps that order whatever the lanes add.
 const externsPath = join(root, 'src/externs.lil');
 export function externsModule() {
-  const specs = new Map();
+  const specs = new Map(), contracts = new Map();
   const files = readdirSync(join(root, 'src'), { recursive: true })
     .filter((f) => f.endsWith('.lil') && !f.startsWith('shader-processing/') && !f.startsWith('.') && f !== 'externs.lil').sort();
   for (const f of files) {
     const text = readFileSync(join(root, 'src', f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    // The lane's own contract for a name when it uses only built-in types (two contracts for one global conflict).
+    for (const m of text.matchAll(/^(?:export\s+)?extern\s+((?:[A-Za-z]+\s+)?([A-Za-z_$][\w$]*)\s*(\([^)]*\))?)\s*;/gm)) {
+      if (contracts.has(m[2]) || /^\s*class\b/.test(m[1])) continue;
+      const types = m[1].replace(/\b[a-z_$][\w$]*\s*(?=[,)])/g, '').replace(m[2], '').match(/[A-Za-z_$][\w$]*/g) ?? [];
+      if (types.every((t) => /^(JsValue|bool|int|float|number|string|void)$/.test(t))) contracts.set(m[2], m[1].trim());
+    }
     for (const m of text.matchAll(/^import extern\s*\{([^}]*)\}\s*from\s*"([^"]+)"\s*;/gm)) {
       const spec = relative(join(root, 'src'), resolve(join(root, 'src', dirname(f)), m[2]));
       if (!specs.has(spec)) specs.set(spec, new Set());
@@ -128,7 +134,7 @@ export function externsModule() {
   for (const [spec, names] of [...specs].sort()) {
     const list = [...names].sort();
     out.push(`import extern { ${list.join(', ')} } from ${JSON.stringify(spec.startsWith('.') ? spec : './' + spec)};`);
-    for (const n of list) decls.push(`extern JsValue ${n};`);
+    for (const n of list) decls.push(`extern ${contracts.get(n) ?? `JsValue ${n}`};`);
   }
   return out.concat(decls).join('\n') + '\n';
 }

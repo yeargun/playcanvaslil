@@ -1,0 +1,16 @@
+// Classes the scrollbar and scroll view share: scene's GraphNode and this lane's ElementDragHelper, both native
+// (one class for `instanceof`).
+
+import { globalThis } from "../../host.lil";
+import { GraphNode } from "../../scene/graph-node.lil";
+import { ElementDragHelper } from "../element/element-drag-helper.lil";
+
+export JsValue upstreamGraphNode() { return GraphNode as JsValue; }
+
+export JsValue upstreamElementDragHelper() { return ElementDragHelper as JsValue; }
+
+// `Math.log10`; the shared MathHost in host.lil (integrator file) does not declare it.
+JsValue _log10 = globalThis.Math.log10;
+export float log10(float x) {
+  return _log10(x) as float;
+}

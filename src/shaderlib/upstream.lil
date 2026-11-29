@@ -2,21 +2,45 @@
 // every class). The integrator switches each import to the owning lane's module once converted.
 // `import extern` cannot back an `extern class` yet (extras lane issue C1), so constructors are
 // dynamic values.
+//
+// Rule (integrator, round 4): an external may not reach a converted module with identity
+// (registries, caches, classes users test with `instanceof`). `scene/graphics/env-lighting.js`
+// reaches `ShaderPass` and the program library, so it is installed late instead (see
+// `setEnvLighting` in standard-material.lil).
 
-// Graphics lane, not converted yet (switched to native src/graphics/* during Wave A merge).
-import extern { Shader } from "../../upstream/engine/src/platform/graphics/shader.js";
-import extern { UniformBufferFormat, UniformFormat } from "../../upstream/engine/src/platform/graphics/uniform-buffer-format.js";
-import extern { BindGroupFormat, BindTextureFormat, BindUniformBufferFormat } from "../../upstream/engine/src/platform/graphics/bind-group-format.js";
+// Scene lane, not converted yet (its closure holds only identity-free leaves).
+import extern { isViewTexture, getViewTextures } from "../../upstream/engine/src/scene/renderer/view-textures.js";
 
-export extern JsValue Shader;
-export extern JsValue UniformBufferFormat;
-export extern JsValue UniformFormat;
-export extern JsValue BindGroupFormat;
-export extern JsValue BindTextureFormat;
-export extern JsValue BindUniformBufferFormat;
+export extern bool isViewTexture(string name);
+export extern JsValue getViewTextures(JsValue viewUniformFormat);
 
-// Converted by the graphics lane (round 4): the native classes, as the dynamic values the lane's code still uses.
+// Converted by the graphics lane: the native classes, as the dynamic values the lane's code still uses.
 import { DeviceCache as NativeDeviceCache } from "../graphics/device-cache.lil";
 import { ShaderDefinitionUtils as NativeShaderDefinitionUtils } from "../graphics/shader-definition-utils.lil";
+import { BlendState as NativeBlendState } from "../graphics/blend-state.lil";
+import { DepthState as NativeDepthState } from "../graphics/depth-state.lil";
 export JsValue DeviceCache = NativeDeviceCache as JsValue;
 export JsValue ShaderDefinitionUtils = NativeShaderDefinitionUtils as JsValue;
+export JsValue BlendState = NativeBlendState as JsValue;
+export JsValue DepthState = NativeDepthState as JsValue;
+import { UniformBufferFormat as NativeUniformBufferFormat } from "../graphics/uniform-buffer-format.lil";
+import { UniformFormat as NativeUniformFormat } from "../graphics/uniform-buffer-format.lil";
+import { BindGroup as NativeBindGroup } from "../graphics/bind-group.lil";
+import { UniformBuffer as NativeUniformBuffer } from "../graphics/uniform-buffer.lil";
+import { Texture as NativeTexture } from "../graphics/texture.lil";
+export JsValue UniformBufferFormat = NativeUniformBufferFormat as JsValue;
+export JsValue UniformFormat = NativeUniformFormat as JsValue;
+export JsValue BindGroup = NativeBindGroup as JsValue;
+export JsValue UniformBuffer = NativeUniformBuffer as JsValue;
+export JsValue Texture = NativeTexture as JsValue;
+import { Shader as NativeShader } from "../graphics/shader.lil";
+import { ShaderProcessorOptions as NativeShaderProcessorOptions } from "../graphics/shader-processor-options.lil";
+import {
+  BindGroupFormat as NativeBindGroupFormat, BindTextureFormat as NativeBindTextureFormat,
+  BindUniformBufferFormat as NativeBindUniformBufferFormat
+} from "../graphics/bind-group-format.lil";
+export JsValue Shader = NativeShader as JsValue;
+export JsValue ShaderProcessorOptions = NativeShaderProcessorOptions as JsValue;
+export JsValue BindGroupFormat = NativeBindGroupFormat as JsValue;
+export JsValue BindTextureFormat = NativeBindTextureFormat as JsValue;
+export JsValue BindUniformBufferFormat = NativeBindUniformBufferFormat as JsValue;

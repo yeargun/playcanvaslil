@@ -1,0 +1,803 @@
+// The public ModelComponent (upstream framework/components/model/component.js).
+//
+// The primitive type is a `ModelType` int enum, parsed once at the `type` setter; the getter returns the ABI string.
+// Shadow, lightmap and batching state is scalar fields and the layer list an `int[]` that keeps its identity. The
+// model, its mesh instances, materials and assets are the scene and framework lanes' upstream objects, reached
+// through typed views. Asset ids and the material mapping are user values and stay as given.
+//
+// Listeners: the hierarchy and layer listeners are the public prototype methods, read from the instance as upstream
+// does; the model and material asset listeners are module functions with the component as receiver. Material
+// overrides of the mapping are `MaterialBinding` records (mesh instance, index, asset id) registered as the scope of
+// one shared listener per event, so `off` matches `on` without a closure per mesh instance. `_materialEvents` shows
+// them in upstream's shape for code that inspects it.
+
+import { Array, defAccessor, parseInt } from "../../host.lil";
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+import { LAYERID_WORLD } from "../../constants/scene.lil";
+import { Component } from "../component.lil";
+import { ModelType, parseModelType, modelTypeName } from "../enums.lil";
+import { upstreamDebug } from "../upstream.lil";
+import { assetId } from "../render/component.lil";
+import {
+  upstreamGetShapePrimitive, upstreamGraphNode, upstreamMeshInstance, upstreamModel, AppHost, AssetHost,
+  AssetRegistryHost, EntityHost, EventHandleHost, LayerCompositionHost, LayerHost, MaterialHost, MeshInstanceHost,
+  addToLayerList, batchInsert, batchRemove, offHandle, removeFromLayerList, setShadowCasting, setVisible
+} from "../render/upstream-render.lil";
+
+// `BatchGroup.MODEL`, the batcher's key for model components.
+const string BATCH_GROUP_MODEL = "model";
+
+export extern class ModelHost {
+  JsValue graph;
+  MeshInstanceHost[] meshInstances;
+  bool _immutable;
+  JsValue _entity;
+  JsValue getGraph();
+  ModelHost clone();
+  void destroy();
+}
+
+extern class ModelSystemHost {
+  AppHost app;
+  MaterialHost defaultMaterial;
+}
+
+// The asset registry events a mapped material listens to.
+enum MaterialEvent: int {
+  Load = 0,
+  Remove = 1
+}
+
+// One material override listener: mesh instance `index` of the component takes the material of asset `assetId`.
+class MaterialBinding {
+  ModelComponent component;
+  MeshInstanceHost meshInstance;
+  int index;
+  MaterialEvent event;
+  JsValue assetId;
+  // the registry event, `load:<id>` or `remove:<id>`
+  string key;
+
+  init(ModelComponent component, MeshInstanceHost meshInstance, int index, MaterialEvent event, JsValue assetId,
+       string key) {
+    this.component = component;
+    this.meshInstance = meshInstance;
+    this.index = index;
+    this.event = event;
+    this.assetId = assetId;
+    this.key = key;
+  }
+}
+
+JsValue onBoundMaterialLoad = (this MaterialBinding b, AssetHost asset) => {
+  b.meshInstance.material = asset.resource as MaterialHost;
+  setMaterialEvent(b.component, b.index, MaterialEvent.Remove, b.assetId, b.meshInstance);
+};
+JsValue onBoundMaterialRemove = (this MaterialBinding b) => {
+  b.meshInstance.material = b.component._system().defaultMaterial;
+};
+
+// Model asset listeners, registered with the component as scope.
+JsValue onModelAssetAdded = (this ModelComponent self, AssetHost asset) => {
+  self._app().assets.off(`add:${asset.id}`, onModelAssetAdded, self as JsValue);
+  if (asset.id === self._asset) bindModelAsset(self, asset);
+};
+JsValue onModelAssetLoad = (this ModelComponent self, AssetHost asset) => {
+  setModel(self, (asset.resource as ModelHost).clone());
+  self._clonedModel = true;
+};
+JsValue onModelAssetCleared = (this ModelComponent self) => { setModel(self, null); };
+JsValue onModelAssetChange = (this ModelComponent self, AssetHost asset, string attr) => {
+  if (attr === "data") setMapping(self, self._mapping);
+};
+
+// Material asset listeners, registered with the component as scope.
+JsValue onMaterialAssetAdd = (this ModelComponent self, AssetHost asset) => {
+  self._app().assets.off(`add:${asset.id}`, onMaterialAssetAdd, self as JsValue);
+  if (self._materialAsset === asset.id) bindMaterialAsset(self, asset);
+};
+JsValue onMaterialAssetLoad = (this ModelComponent self, AssetHost asset) => {
+  applyMaterial(self, asset.resource as MaterialHost);
+};
+JsValue onMaterialAssetCleared = (this ModelComponent self) => {
+  applyMaterial(self, self._system().defaultMaterial);
+};
+// upstream listens to `change` and ignores it; the registration stays observable
+JsValue onMaterialAssetChange = (this ModelComponent self) => {};
+
+export class ModelComponent extends Component {
+  ModelType _type = ModelType.Asset;
+  // The assigned name when it is not a primitive: the getter returns it, getShapePrimitive throws on it.
+  string _unknownType = "";
+  // the model asset id
+  JsValue _asset = null;
+  ModelHost? _model = null;
+  JsValue _mapping;
+  bool _castShadows = true;
+  bool _receiveShadows = true;
+  // the material asset id
+  JsValue _materialAsset = null;
+  MaterialHost? _material;
+  bool _castShadowsLightmap = true;
+  bool _lightmapped = false;
+  float _lightmapSizeMultiplier = 1.0;
+  bool isStatic = false;
+  int[] _layers = [LAYERID_WORLD];
+  int _batchGroupId = -1;
+  BoundingBox? _customAabb = null;
+  // The primitive's lightmap area, read by the lightmapper.
+  JsValue _area = null;
+  MaterialBinding[] _materialBindings = [];
+  bool _clonedModel = false;
+  EventHandleHost? _evtLayersChanged = null;
+  EventHandleHost? _evtLayerAdded = null;
+  EventHandleHost? _evtLayerRemoved = null;
+
+  init(JsValue system, JsValue entity) {
+    super(system, entity);
+    this._mapping = object {};
+    this._material = (system as ModelSystemHost).defaultMaterial;
+
+    // handle events when the entity is directly (or indirectly as a child of sub-hierarchy) added or removed from
+    // the parent
+    JsValue self = this as JsValue;
+    entity.on("remove", self.onRemoveChild, self);
+    entity.on("removehierarchy", self.onRemoveChild, self);
+    entity.on("insert", self.onInsertChild, self);
+    entity.on("inserthierarchy", self.onInsertChild, self);
+  }
+
+  ModelSystemHost _system() {
+    return this.system as ModelSystemHost;
+  }
+
+  AppHost _app() {
+    return this._system().app;
+  }
+
+  EntityHost _owner() {
+    return this.entity as EntityHost;
+  }
+
+  bool _active() {
+    return this._enabled && this._owner().enabled;
+  }
+
+  // The `meshInstances` getter: null without a model.
+  MeshInstanceHost[]? _meshInstanceList() {
+    ModelHost? model = this._model;
+    if (model == null) return null;
+    return model.meshInstances;
+  }
+
+  void addModelToLayers() {
+    addToLayerList(this._app(), this._layers, this._meshInstanceList());
+  }
+
+  void removeModelFromLayers() {
+    removeFromLayerList(this._app(), this._layers, this._meshInstanceList());
+  }
+
+  void onRemoveChild() {
+    if (this._model != null) this.removeModelFromLayers();
+  }
+
+  void onInsertChild() {
+    if (this._model != null && this._active()) this.addModelToLayers();
+  }
+
+  void onBeforeRemove() {
+    // removing a component does not disable it first, so undo what onEnable set up
+    if (this._active()) this.onDisable();
+
+    setAsset(this, null);
+    setModel(this, null);
+    setMaterialAsset(this, null);
+    unsetMaterialEvents(this);
+
+    JsValue self = this as JsValue;
+    EntityHost entity = this._owner();
+    entity.off("remove", self.onRemoveChild, self);
+    entity.off("removehierarchy", self.onRemoveChild, self);
+    entity.off("insert", self.onInsertChild, self);
+    entity.off("inserthierarchy", self.onInsertChild, self);
+  }
+
+  void onLayersChanged(JsValue oldComp, LayerCompositionHost newComp) {
+    this.addModelToLayers();
+
+    // store the new handles, so that onDisable can unsubscribe from the current composition
+    JsValue self = this as JsValue;
+    offHandle(this._evtLayerAdded);
+    this._evtLayerAdded = newComp.on("add", self.onLayerAdded, self);
+    offHandle(this._evtLayerRemoved);
+    this._evtLayerRemoved = newComp.on("remove", self.onLayerRemoved, self);
+  }
+
+  void onLayerAdded(LayerHost layer) {
+    if (this._layers.indexOf(layer.id) < 0) return;
+    layer.addMeshInstances(this._meshInstanceList());
+  }
+
+  void onLayerRemoved(LayerHost layer) {
+    if (this._layers.indexOf(layer.id) < 0) return;
+    layer.removeMeshInstances(this._meshInstanceList());
+  }
+
+  override void onEnable() {
+    AppHost app = this._app();
+    LayerCompositionHost? layers = app.scene.layers;
+    JsValue self = this as JsValue;
+
+    this._evtLayersChanged = app.scene.on("set:layers", self.onLayersChanged, self);
+    if (layers != null) {
+      this._evtLayerAdded = layers.on("add", self.onLayerAdded, self);
+      this._evtLayerRemoved = layers.on("remove", self.onLayerRemoved, self);
+    }
+
+    bool isAsset = this._type == ModelType.Asset;
+    if (this._model != null) {
+      this.addModelToLayers();
+    } else if (isAsset && this._asset.truthy()) {
+      // bind and load model asset if necessary
+      AssetHost? asset = app.assets.get(this._asset);
+      if (asset != null && asset.resource !== (this._model as JsValue)) bindModelAsset(this, asset);
+    }
+
+    if (this._materialAsset.truthy()) {
+      // bind and load material asset if necessary
+      AssetHost? asset = app.assets.get(this._materialAsset);
+      if (asset != null && asset.resource !== (this._material as JsValue)) bindMaterialAsset(this, asset);
+    }
+
+    // load the mapped material assets
+    if (isAsset && this._mapping.truthy()) {
+      JsValue mapping = this._mapping;
+      for (string index in mapping) {
+        if (mapping[index].truthy()) {
+          AssetHost? asset = assetByIdOrPath(this, mapping[index]);
+          if (asset != null && !asset.resource.truthy()) app.assets.load(asset);
+        }
+      }
+    }
+
+    if (this._batchGroupId >= 0) batchInsert(app, BATCH_GROUP_MODEL, this._batchGroupId, this.entity);
+  }
+
+  override void onDisable() {
+    AppHost app = this._app();
+    LayerCompositionHost? layers = app.scene.layers;
+
+    offHandle(this._evtLayersChanged);
+    this._evtLayersChanged = null;
+
+    if (layers != null) {
+      offHandle(this._evtLayerAdded);
+      this._evtLayerAdded = null;
+      offHandle(this._evtLayerRemoved);
+      this._evtLayerRemoved = null;
+    }
+
+    if (this._batchGroupId >= 0) batchRemove(app, BATCH_GROUP_MODEL, this._batchGroupId, this.entity);
+
+    if (this._model != null) this.removeModelFromLayers();
+  }
+
+  void hide() {
+    ModelHost? model = this._model;
+    if (model != null) setVisible(model.meshInstances, false);
+  }
+
+  void show() {
+    ModelHost? model = this._model;
+    if (model != null) setVisible(model.meshInstances, true);
+  }
+
+  void setVisible(bool visible) {
+    upstreamDebug().deprecated("ModelComponent#setVisible is deprecated. Use ModelComponent#enabled instead.");
+    (this as JsValue).enabled = visible;
+  }
+}
+export constructor ModelComponent;
+
+// --- mapped material listeners ---
+
+JsValue materialEventListener(MaterialEvent event) {
+  return match (event) {
+    MaterialEvent.Load => onBoundMaterialLoad,
+    MaterialEvent.Remove => onBoundMaterialRemove
+  };
+}
+
+string materialEventName(MaterialEvent event) {
+  return match (event) {
+    MaterialEvent.Load => "load",
+    MaterialEvent.Remove => "remove"
+  };
+}
+
+// Listens to `event` of material asset `id` for mesh instance `index`. A later binding of the same index and event
+// replaces the record, leaving the earlier listener registered, as upstream's per-index event table does.
+void setMaterialEvent(ModelComponent c, int index, MaterialEvent event, JsValue id, MeshInstanceHost meshInstance) {
+  string key = `${materialEventName(event)}:${id}`;
+  MaterialBinding binding = new MaterialBinding(c, meshInstance, index, event, id, key);
+  c._app().assets.on(key, materialEventListener(event), binding as JsValue);
+
+  MaterialBinding[] bindings = c._materialBindings;
+  for (int i = 0; i < bindings.length; i++) {
+    if (bindings[i].index == index && bindings[i].key == key) {
+      bindings[i] = binding;
+      return;
+    }
+  }
+  bindings.push(binding);
+}
+
+// Stops the mapped material listeners, by mesh instance index and then in registration order.
+void unsetMaterialEvents(ModelComponent c) {
+  MaterialBinding[] bindings = c._materialBindings;
+  if (bindings.length == 0) return;
+
+  AssetRegistryHost assets = c._app().assets;
+  int lastIndex = 0;
+  for (int i = 0; i < bindings.length; i++) {
+    if (bindings[i].index > lastIndex) lastIndex = bindings[i].index;
+  }
+  for (int index = 0; index <= lastIndex; index++) {
+    for (int i = 0; i < bindings.length; i++) {
+      MaterialBinding b = bindings[i];
+      if (b.index == index) assets.off(b.key, materialEventListener(b.event), b as JsValue);
+    }
+  }
+  bindings.length = 0;
+}
+
+// Upstream's `_materialEvents`: null, or per mesh instance index an object of `{ id, handler }` by event name.
+JsValue materialEventsView(ModelComponent c) {
+  MaterialBinding[] bindings = c._materialBindings;
+  if (bindings.length == 0) return null;
+  JsValue events = new Array();
+  for (int i = 0; i < bindings.length; i++) {
+    MaterialBinding b = bindings[i];
+    if (!events[b.index].truthy()) events[b.index] = object {};
+    events[b.index][b.key] = object { id: b.assetId, handler: materialEventListener(b.event) };
+  }
+  return events;
+}
+
+// The model asset's absolute url of `path`, or null without a model asset in the registry.
+string? materialAssetUrl(ModelComponent c, JsValue path) {
+  if (!c._asset.truthy()) return null;
+  AssetHost? modelAsset = c._app().assets.get(c._asset);
+  if (modelAsset == null) return null;
+  return modelAsset.getAbsoluteUrl(path);
+}
+
+AssetHost? assetByUrl(ModelComponent c, JsValue path) {
+  string? url = materialAssetUrl(c, path);
+  if (url == null || url.length == 0) return null;
+  return c._app().assets.getByUrl(url);
+}
+
+// A mapping entry is an asset id, or a path relative to the model asset.
+AssetHost? assetByIdOrPath(ModelComponent c, JsValue idOrPath) {
+  float parsed = parseInt(idOrPath as string, 10);
+  bool isPath = parsed != parsed;
+  if (!isPath) return c._app().assets.get(idOrPath);
+  if (c._asset.truthy()) return assetByUrl(c, idOrPath);
+  return null;
+}
+
+void loadAndSetMeshInstanceMaterial(ModelComponent c, AssetHost? materialAsset, MeshInstanceHost meshInstance,
+                                    int index) {
+  if (materialAsset == null) return;
+  if (materialAsset.resource.truthy()) {
+    meshInstance.material = materialAsset.resource as MaterialHost;
+    setMaterialEvent(c, index, MaterialEvent.Remove, materialAsset.id, meshInstance);
+  } else {
+    setMaterialEvent(c, index, MaterialEvent.Load, materialAsset.id, meshInstance);
+    if (c._active()) c._app().assets.load(materialAsset);
+  }
+}
+
+// --- model asset ---
+
+void unbindModelAsset(ModelComponent c, AssetHost asset) {
+  JsValue self = c as JsValue;
+  asset.off("load", onModelAssetLoad, self);
+  asset.off("unload", onModelAssetCleared, self);
+  asset.off("change", onModelAssetChange, self);
+  asset.off("remove", onModelAssetCleared, self);
+}
+
+void bindModelAsset(ModelComponent c, AssetHost asset) {
+  unbindModelAsset(c, asset);
+
+  JsValue self = c as JsValue;
+  asset.on("load", onModelAssetLoad, self);
+  asset.on("unload", onModelAssetCleared, self);
+  asset.on("change", onModelAssetChange, self);
+  asset.on("remove", onModelAssetCleared, self);
+
+  if (asset.resource.truthy()) {
+    setModel(c, (asset.resource as ModelHost).clone());
+    c._clonedModel = true;
+  } else if (c._active()) {
+    // don't trigger an asset load unless the component is enabled
+    c._app().assets.load(asset);
+  }
+}
+
+export void setAsset(ModelComponent c, JsValue value) {
+  AssetRegistryHost assets = c._app().assets;
+  JsValue id = assetId(value);
+  if (c._asset === id) return;
+
+  JsValue self = c as JsValue;
+  if (c._asset.truthy()) {
+    // remove previous asset
+    assets.off(`add:${c._asset}`, onModelAssetAdded, self);
+    AssetHost? previous = assets.get(c._asset);
+    if (previous != null) unbindModelAsset(c, previous);
+  }
+
+  c._asset = id;
+
+  if (id.truthy()) {
+    AssetHost? asset = assets.get(id);
+    if (asset == null) {
+      setModel(c, null);
+      assets.on(`add:${id}`, onModelAssetAdded, self);
+    } else {
+      bindModelAsset(c, asset);
+    }
+  } else {
+    setModel(c, null);
+  }
+}
+
+// --- material asset ---
+
+void unbindMaterialAsset(ModelComponent c, AssetHost asset) {
+  JsValue self = c as JsValue;
+  asset.off("load", onMaterialAssetLoad, self);
+  asset.off("unload", onMaterialAssetCleared, self);
+  asset.off("remove", onMaterialAssetCleared, self);
+  asset.off("change", onMaterialAssetChange, self);
+}
+
+void bindMaterialAsset(ModelComponent c, AssetHost asset) {
+  JsValue self = c as JsValue;
+  asset.on("load", onMaterialAssetLoad, self);
+  asset.on("unload", onMaterialAssetCleared, self);
+  asset.on("remove", onMaterialAssetCleared, self);
+  asset.on("change", onMaterialAssetChange, self);
+
+  if (asset.resource.truthy()) {
+    applyMaterial(c, asset.resource as MaterialHost);
+  } else if (c._active()) {
+    // don't trigger an asset load unless the component is enabled
+    c._app().assets.load(asset);
+  }
+}
+
+export void setMaterialAsset(ModelComponent c, JsValue value) {
+  JsValue id = assetId(value);
+  if (id === c._materialAsset) return;
+
+  AssetRegistryHost assets = c._app().assets;
+  JsValue self = c as JsValue;
+  if (c._materialAsset.truthy()) {
+    assets.off(`add:${c._materialAsset}`, onMaterialAssetAdd, self);
+    AssetHost? previous = assets.get(c._materialAsset);
+    if (previous != null) unbindMaterialAsset(c, previous);
+  }
+
+  c._materialAsset = id;
+
+  if (id.truthy()) {
+    AssetHost? asset = assets.get(id);
+    if (asset == null) {
+      applyMaterial(c, c._system().defaultMaterial);
+      assets.on(`add:${id}`, onMaterialAssetAdd, self);
+    } else {
+      bindMaterialAsset(c, asset);
+    }
+  } else {
+    applyMaterial(c, c._system().defaultMaterial);
+  }
+}
+
+// The component's material, which primitives use; models of type asset keep their own materials.
+void applyMaterial(ModelComponent c, MaterialHost? material) {
+  if (c._material == material) return;
+  c._material = material;
+
+  ModelHost? model = c._model;
+  if (model != null && c._type != ModelType.Asset) {
+    MeshInstanceHost[] meshInstances = model.meshInstances;
+    for (int i = 0; i < meshInstances.length; i++) {
+      meshInstances[i].material = material;
+    }
+  }
+}
+
+export void setMaterial(ModelComponent c, MaterialHost? value) {
+  if (c._material == value) return;
+  setMaterialAsset(c, null);
+  applyMaterial(c, value);
+}
+
+// --- property setters ---
+
+export void setModel(ModelComponent c, ModelHost? value) {
+  ModelHost? current = c._model;
+  if (current == value) return;
+
+  // return if the model has been flagged as immutable
+  if (value != null && value._immutable) {
+    upstreamDebug().error("Invalid attempt to assign a model to multiple ModelComponents");
+    return;
+  }
+
+  if (current != null) {
+    current._immutable = false;
+    c.removeModelFromLayers();
+    current.getGraph().destroy();
+    delete (current as JsValue)._entity;
+
+    if (c._clonedModel) {
+      current.destroy();
+      c._clonedModel = false;
+    }
+  }
+
+  c._model = value;
+  if (value == null) return;
+
+  // flag the model as being assigned to a component
+  value._immutable = true;
+
+  MeshInstanceHost[] meshInstances = value.meshInstances;
+  for (int i = 0; i < meshInstances.length; i++) {
+    meshInstances[i].castShadows = c._castShadows;
+    meshInstances[i].receiveShadows = c._receiveShadows;
+    meshInstances[i].setCustomAabb(c._customAabb);
+  }
+  // upstream re-assigns `lightmapped` to itself here, which leaves the mesh instances as they are
+
+  EntityHost entity = c._owner();
+  entity.addChild(value.graph);
+
+  if (c._active()) c.addModelToLayers();
+
+  // Store the entity that owns this model
+  value._entity = c.entity;
+
+  // Update any animation component
+  if (entity.animation.truthy()) entity.animation.setModel(value);
+
+  // Update any anim component
+  if (entity.anim.truthy()) entity.anim.rebind();
+
+  // trigger event handler to load mapping for new model
+  if (c._type == ModelType.Asset) {
+    setMapping(c, c._mapping);
+  } else {
+    unsetMaterialEvents(c);
+  }
+}
+
+export void setType(ModelComponent c, string value) {
+  ModelType type = parseModelType(value);
+  if (type == c._type && (type != ModelType.Unknown || value == c._unknownType)) return;
+
+  c._area = null;
+  c._type = type;
+  c._unknownType = if (type == ModelType.Unknown) { value } else { "" };
+
+  if (type == ModelType.Asset) {
+    if (c._asset !== null) {
+      // upstream binds the stored id itself, which is not an asset, so this throws as upstream does
+      bindModelAsset(c, c._asset as AssetHost);
+    } else {
+      setModel(c, null);
+    }
+  } else {
+    // get / create mesh of type; getShapePrimitive throws on a name that is not a primitive
+    JsValue primData = upstreamGetShapePrimitive()(c._app().graphicsDevice, value);
+    c._area = primData.area;
+
+    JsValue GraphNode = upstreamGraphNode();
+    JsValue node = new GraphNode();
+    JsValue Model = upstreamModel();
+    ModelHost model = new Model() as ModelHost;
+    model.graph = node;
+    JsValue MeshInstance = upstreamMeshInstance();
+    model.meshInstances = [new MeshInstance(primData.mesh, c._material, node) as MeshInstanceHost];
+
+    setModel(c, model);
+    c._asset = null;
+  }
+}
+
+string typeName(ModelComponent c) {
+  if (c._type == ModelType.Unknown) return c._unknownType;
+  return modelTypeName(c._type);
+}
+
+export void setMapping(ModelComponent c, JsValue value) {
+  if (c._type != ModelType.Asset) return;
+
+  // unsubscribe from old events
+  unsetMaterialEvents(c);
+
+  // can't have a null mapping
+  JsValue mapping = if (value.truthy()) { value } else { object {} };
+  c._mapping = mapping;
+
+  ModelHost? model = c._model;
+  if (model == null) return;
+
+  AssetRegistryHost assets = c._app().assets;
+  MaterialHost defaultMaterial = c._system().defaultMaterial;
+  MeshInstanceHost[] meshInstances = model.meshInstances;
+  AssetHost? modelAsset = if (c._asset.truthy()) { assets.get(c._asset) } else { null };
+  JsValue assetMapping = if (modelAsset != null) { modelAsset.data.mapping } else { null };
+  // carried over between mesh instances, as upstream's loop variable is
+  AssetHost? asset = null;
+
+  for (int i = 0; i < meshInstances.length; i++) {
+    JsValue entry = mapping[i];
+    if (entry !== undefined) {
+      if (entry.truthy()) {
+        asset = assets.get(entry);
+        loadAndSetMeshInstanceMaterial(c, asset, meshInstances[i], i);
+      } else {
+        meshInstances[i].material = defaultMaterial;
+      }
+    } else if (assetMapping.truthy()) {
+      JsValue mapped = assetMapping[i];
+      if (mapped.truthy() && (mapped.material.truthy() || mapped.path.truthy())) {
+        if (mapped.material !== undefined) {
+          asset = assets.get(mapped.material);
+        } else if (mapped.path !== undefined) {
+          string? url = materialAssetUrl(c, mapped.path);
+          if (url != null && url.length > 0) asset = assets.getByUrl(url);
+        }
+        loadAndSetMeshInstanceMaterial(c, asset, meshInstances[i], i);
+      } else {
+        meshInstances[i].material = defaultMaterial;
+      }
+    }
+  }
+}
+
+export void setCustomAabb(ModelComponent c, BoundingBox? value) {
+  c._customAabb = value;
+
+  // set it on meshInstances
+  ModelHost? model = c._model;
+  if (model != null && (model.meshInstances as JsValue).truthy()) {
+    MeshInstanceHost[] meshInstances = model.meshInstances;
+    for (int i = 0; i < meshInstances.length; i++) {
+      meshInstances[i].setCustomAabb(value);
+    }
+  }
+}
+
+export void setLightmapped(ModelComponent c, bool value) {
+  if (value == c._lightmapped) return;
+  c._lightmapped = value;
+
+  ModelHost? model = c._model;
+  if (model != null) {
+    MeshInstanceHost[] meshInstances = model.meshInstances;
+    for (int i = 0; i < meshInstances.length; i++) {
+      meshInstances[i].setLightmapped(value);
+    }
+  }
+}
+
+export void setCastShadows(ModelComponent c, bool value) {
+  if (c._castShadows == value) return;
+  ModelHost? model = c._model;
+  if (model != null) setShadowCasting(c._app(), c._layers, model.meshInstances, c._castShadows, value);
+  c._castShadows = value;
+}
+
+export void setReceiveShadows(ModelComponent c, bool value) {
+  if (c._receiveShadows == value) return;
+  c._receiveShadows = value;
+
+  ModelHost? model = c._model;
+  if (model != null) {
+    MeshInstanceHost[] meshInstances = model.meshInstances;
+    for (int i = 0; i < meshInstances.length; i++) {
+      meshInstances[i].receiveShadows = value;
+    }
+  }
+}
+
+export void setLayers(ModelComponent c, int[] value) {
+  AppHost app = c._app();
+  MeshInstanceHost[]? meshInstances = c._meshInstanceList();
+
+  // remove all mesh instances from old layers
+  if (meshInstances != null) removeFromLayerList(app, c._layers, meshInstances);
+
+  // set the layer list
+  int[] layers = c._layers;
+  layers.length = 0;
+  for (int i = 0; i < value.length; i++) {
+    layers.push(value[i]);
+  }
+
+  // don't add into layers until we're enabled
+  if (c._active() && meshInstances != null) addToLayerList(app, layers, meshInstances);
+}
+
+export void setBatchGroupId(ModelComponent c, int value) {
+  if (c._batchGroupId == value) return;
+  AppHost app = c._app();
+
+  // a disabled component is not in its batch group, onEnable inserts it
+  if (c._active() && c._batchGroupId >= 0) batchRemove(app, BATCH_GROUP_MODEL, c._batchGroupId, c.entity);
+  if (c._active() && value >= 0) batchInsert(app, BATCH_GROUP_MODEL, value, c.entity);
+
+  // re-add model to scene, in case it was removed by batching
+  if (value < 0 && c._batchGroupId >= 0 && c._active()) c.addModelToLayers();
+
+  c._batchGroupId = value;
+}
+
+JsValue modelProto = (ModelComponent as JsValue).prototype;
+defAccessor(modelProto, "meshInstances",
+  (this ModelComponent self) => self._meshInstanceList(),
+  (this ModelComponent self, JsValue value) => {
+    ModelHost? model = self._model;
+    if (model != null) (model as JsValue).meshInstances = value;
+  });
+defAccessor(modelProto, "customAabb",
+  (this ModelComponent self) => self._customAabb,
+  (this ModelComponent self, BoundingBox? value) => { setCustomAabb(self, value); });
+defAccessor(modelProto, "type",
+  (this ModelComponent self) => typeName(self),
+  (this ModelComponent self, string value) => { setType(self, value); });
+defAccessor(modelProto, "asset",
+  (this ModelComponent self) => self._asset,
+  (this ModelComponent self, JsValue value) => { setAsset(self, value); });
+defAccessor(modelProto, "model",
+  (this ModelComponent self) => self._model,
+  (this ModelComponent self, ModelHost? value) => { setModel(self, value); });
+defAccessor(modelProto, "lightmapped",
+  (this ModelComponent self) => self._lightmapped,
+  (this ModelComponent self, bool value) => { setLightmapped(self, value); });
+defAccessor(modelProto, "castShadows",
+  (this ModelComponent self) => self._castShadows,
+  (this ModelComponent self, bool value) => { setCastShadows(self, value); });
+defAccessor(modelProto, "receiveShadows",
+  (this ModelComponent self) => self._receiveShadows,
+  (this ModelComponent self, bool value) => { setReceiveShadows(self, value); });
+defAccessor(modelProto, "castShadowsLightmap",
+  (this ModelComponent self) => self._castShadowsLightmap,
+  (this ModelComponent self, bool value) => { self._castShadowsLightmap = value; });
+defAccessor(modelProto, "lightmapSizeMultiplier",
+  (this ModelComponent self) => self._lightmapSizeMultiplier,
+  (this ModelComponent self, float value) => { self._lightmapSizeMultiplier = value; });
+defAccessor(modelProto, "layers",
+  (this ModelComponent self) => self._layers,
+  (this ModelComponent self, int[] value) => { setLayers(self, value); });
+defAccessor(modelProto, "batchGroupId",
+  (this ModelComponent self) => self._batchGroupId,
+  (this ModelComponent self, int value) => { setBatchGroupId(self, value); });
+defAccessor(modelProto, "materialAsset",
+  (this ModelComponent self) => self._materialAsset,
+  (this ModelComponent self, JsValue value) => { setMaterialAsset(self, value); });
+defAccessor(modelProto, "material",
+  (this ModelComponent self) => self._material,
+  (this ModelComponent self, MaterialHost? value) => { setMaterial(self, value); });
+defAccessor(modelProto, "mapping",
+  (this ModelComponent self) => self._mapping,
+  (this ModelComponent self, JsValue value) => { setMapping(self, value); });
+defAccessor(modelProto, "_materialEvents", (this ModelComponent self) => materialEventsView(self));

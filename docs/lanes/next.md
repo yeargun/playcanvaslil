@@ -19,22 +19,23 @@ Public symbols from this scope (`src/index.js`):
 | Area | Files | Converted | Verified | Notes |
 | --- | --- | --- | --- | --- |
 | WebGPU | 30 | 0 | 0 | design below |
-| gsplat (scene, unified, framework, component) | 53 | 3 | 0 | both sort workers and the budget balancer converted (bit-exact, below) |
-| XR | 20 | 17 | 0 | every file but `xr-manager`, `xr-view(s)`, `webgpu-xr-bridge` (round 5, below) |
+| gsplat (scene, unified, framework, component) | 53 | 12 | 0 | both sort workers, the budget balancer, GSplatData/GSplatCompressedData and 7 unified leaves (round 6, below) |
+| XR | 20 | 17 | 0 | every file but `xr-manager`, `xr-view(s)`, `webgpu-xr-bridge` (round 5, below); `xr-view(s)` written, not wired (request 9) |
 
 Main has the lane scaffolding since round 5 (upstream v2.24.3; no diff in this lane's scope from v2.24.2). Public
 names go through `src/next/index.lil`; builds are `node scripts/build.mjs --lane next` and tests
 `node scripts/test-upstream.mjs --lane next`. `framework/xr/constants.js` is the integrator's
 (`src/constants/xr.lil`) and is no longer in this lane's ledger (103 files, 1,408,932 bytes).
 
-**Lane build path.** Build with `--out test-output/lane-next.mjs` and test with `--build test-output/lane-next.mjs`.
-The default `.tmp/lanes/next.mjs` sits two directories deep, so its `../upstream/...` externals resolve to
-`.tmp/upstream` (missing). A `.tmp/upstream` symlink does not help: Node realpaths the external, the redirect
-loader's external closure misses it, and the run dies on a TDZ cycle (`SEMANTIC_POSITION`) before any test
-(request 8).
+**Lane build (round 8).** Main's lane build now writes the test entry (package plus every barrel name, internals
+included) to `.tmp/lane-next.mjs`, one level deep, so externals resolve (request 8 done). Differentials take
+`--build .tmp/lane-next.mjs` (or `PLAYCANVASLIL_LANE_NEXT_BUILD=.tmp/lane-next.mjs`). Work in progress builds alone
+through a slice entry: `node scripts/lanes/next/build-internals.mjs --entry test/lanes/next/<slice>.lil --name
+<slice>` → `test-output/<slice>.mjs`, so parallel agents never break each other's builds. A fast full type check:
+`~/eddocu-work/playcanvaslil/lilc --check --target js-module --entry internal=src/playcanvaslil-internal.lil`.
 
-    LILSCRIPT_COMPILER=~/eddocu-work/playcanvaslil/lilc node scripts/build.mjs --lane next --out test-output/lane-next.mjs
-    node scripts/test-upstream.mjs --lane next --build test-output/lane-next.mjs
+    LILSCRIPT_COMPILER=~/eddocu-work/playcanvaslil/lilc node scripts/build.mjs --lane next
+    node scripts/test-upstream.mjs --lane next [--also <wip files>]
 
 ### XR, converted in round 5 (`src/next/xr/`)
 
@@ -55,6 +56,34 @@ statics (`EVENT_*`) as upstream.
 - Native audit (lane totals): jsvalue 341, stringCmp 3, stringMatch 0, unions 0, optionals 90. Worst files:
   `xr-anchors` 52, `xr-input-source` 31, `xr-input` 31, `xr-hit-test` 25, `xr-image-tracking` 22 (+2 string
   comparisons: the `"tracked"`/`"emulated"` WebXR tracking state, read once per image per frame).
+
+### Gsplat data and unified leaves, converted in round 6 (`src/next/gsplat/`)
+
+`GSplatData` (public, in the package) and `GSplatCompressedData`, plus the unified leaves `constants`,
+`GSplatOctreeNode`, `buildGSplatIntervalData`, `GSplatSortBinWeights` (`sort-bin-weights-api.lil`, over the kernel
+the unified sort worker shares in `sort-bin-weights.lil`), the LOD debug colors, `buildLodTree` and
+`GSplatPlacementStateTracker`. `GSplatData` resolves the vertex columns once per call into a `PlyCol`-indexed
+table and runs flat `Float32Array` loops; `calcMortonOrder` is an LSD radix sort of 30-bit codes.
+`gsplat-alloc-id.lil` is written but stays todo: the exported `NumericIds` instance loses `get` to property
+mangling (core `NumericIds` is not a published class), and its callers are not converted yet.
+
+- **Internals build.** The package drops internal names, so `node scripts/lanes/next/build-internals.mjs` builds
+  `test/lanes/next/internals.lil` (the barrel's internals plus core math) into `test-output/next-barrel.mjs`
+  (`scripts/lanes/next/internals.toml`: the package config without `[host.javascript]`). Differentials of
+  internal modules and the internals upstream run use it.
+- Upstream: full suite with the lane build, **4774/4818, 0 failed, same pass list** (72 files redirected, GSplatData
+  included). gsplat tests against the internals build with all 9 new files and the balancer redirected (16
+  files): **208/208, same pass list**.
+- Differential: `gsplat-data.differential.mjs` 6,688 entries identical (120 PLY + 60 compressed scenes);
+  `gsplat-leaves.differential.mjs` 14,898 entries identical (octree nodes, 200 world states, 40 bin-weight
+  sequences, LOD colors, 300 LOD-tree manifests, 100 placement sequences). Every module's perturbation is caught.
+  `unified-sorter.differential.mjs` still 480 sorts identical after the bin-weights kernel split.
+- Bench (`benchmarks/lanes/next/gsplat-data.bench.mjs`, median, 1M splats; internals build): calcMortonOrder
+  **0.022×**, reorderData 0.118×, reorder 0.755×, calcAabb 0.491×, getCenters 0.767×, shBands 0.123×; compressed
+  decompress **0.047×**, getCenters 0.898×. 100k: every row below 0.94×.
+- `createIter` returns a class that is not published, so its `read` was mangled away ("iter.read is not a
+  function" in 5 upstream tests). The method is now `readSplat` and `read` is installed on the prototype with
+  `defMethod` (compiler issue below).
 
 ### Splat sort kernel (`src/next/gsplat/splat-sorter.lil`)
 
@@ -504,16 +533,27 @@ Nothing is wired yet. Planned, so other lanes can design against it:
    mocha held the port, mocha wrote no report and the lane runner read the previous run's stale report. The
    lane runner now deletes each report first, waits for the port to be free, and fails without a report;
    `scripts/test-upstream.mjs` should do the same.
-6. **`XrHand` name clash.** `src/constants/xr.lil` exports an enum named `XrHand`; upstream's public
+6. *(Done in main round 4: the enum is `XrHandedness`; `XrHand` is public from round 8.)* **`XrHand` name clash.** `src/constants/xr.lil` exports an enum named `XrHand`; upstream's public
    `XrHand` is the class (`framework/xr/xr-hand.js`). Rename the enum (e.g. `XrHandedness`) so the lane can
    export the class.
 7. **Internal names for the redirect.** `GSplatBudgetBalancer`, `XrMesh` (and soon `XrHand`) are internal; the
    lane exports them from its barrel, `lane-entry.mjs` drops them from the package, so the redirect serves the
    upstream originals for them. That is fine for tests; just noting the converted modules are dead in the
    package until a converted caller imports them natively.
-8. **Lane build output depth.** `node scripts/build.mjs --lane <l>` writes `.tmp/lanes/<l>.mjs`, whose
+8. *(Done: lane builds are `.tmp/lane-<l>.mjs`.)* **Lane build output depth.** `node scripts/build.mjs --lane <l>` writes `.tmp/lanes/<l>.mjs`, whose
    `../upstream/engine/...` externals do not resolve (they point at `.tmp/upstream`). Write lane builds one
    directory below the root (e.g. `test-output/lanes-<l>.mjs`) or rewrite the external paths on copy.
+
+9. *(Done: `src/externs.lil` orders every extern first; XrView/XrViews extend the native RenderView and are wired
+   since round 8.)* **XrView needs its foreign imports first in the entry.** `xr-view.lil` extends upstream `RenderView` (through
+   `xr-view.host.js`, issue 10's global workaround) and creates upstream `Texture`s (`import extern`). Wired into
+   the barrel, the package build fails with "a foreign module must evaluate after a source initializer"
+   (compiler issue 18), as shaderlib's did. Either import a `src/next/upstream.lil` (this lane would write it)
+   at the top of `src/playcanvaslil.lil` like `./shaderlib/upstream.lil`, or merge the scene lane's native
+   `RenderView` (converted on `lane/scene`) and graphics `Texture`, after which XrView needs no foreign module.
+   Until then `xr-view.lil`/`xr-views.lil` stay unwired.
+10. **Publish `NumericIds`** (core, integrator) or give it a `defMethod`'d `get`: the lane's `GsplatAllocId`
+    instance loses `get` to property mangling.
 
 ## Compiler issues
 
@@ -571,9 +611,31 @@ Nothing is wired yet. Planned, so other lanes can design against it:
   heapKey:…,heapSize:0}` with `[mangle] properties = true`): `CutState` is module-private and never escapes,
   yet `heapKey`/`heapInst`/`heapNode`/`heapSize`/`instances` keep their names (≈60 raw bytes here).
 
+- **A class that is not published but is returned from a published method loses its method names** (round 6,
+  `GSplatData.createIter` -> `SplatIterator.read`; 5 upstream tests failed with "iter.read is not a function").
+  R6 says a value crossing a declared boundary is reflected; the returned instance is not. Repro: `class It {
+  int n = 0; void read(int i) { this.n = i; } } export class D { It make() { return new It(); } } export
+  constructor D;` with `[mangle] properties = true`: `new D().make().read` is undefined. Workaround: rename the
+  method and install the public name with `defMethod(proto, "read", ...)`. A same-named prototype install recurses
+  forever (the class method keeps the name `read` once a `defMethod` names it).
+- **`.length` on a `JsValue` is typed `float`**, so `x.length as int` is refused ("`as` views a `JsValue` as a type,
+  found `float`"); `x.length.toInt()` works. Other members (`x.byteLength as int`) are `JsValue`.
+- **A nullable local is not narrowed after `if (v == null) continue;`** (it is after `return`): `XrEye? e =
+  f(); if (e == null) continue; int k = e.abi;` fails with "type `XrEye?` has no member `abi`". Worked around
+  with `if (e != null) { ... }`.
+- **Hex literals above `0x7fffffff` are refused** for `int` ("integer literal is outside the signed 32-bit
+  range"): `x & 0xff0000ff` (Morton bit spreading). Worked around with an equivalent mask (`0x030000ff`, the high
+  bits are 0 there); upstream's spelling should be accepted as the int32 bit pattern.
+
 ## Integrator notes
 
+- **Round 5 (integrator), merged `ce18aeb`.** Clean merge; suite unchanged with the lane's files redirected.
+  Request 6 is done: the constants enum is `XrHandedness` (`src/constants/xr.lil`), so `XrHand` the class can go
+  in your barrel. Request 8: lane builds are `.tmp/lane-<lane>.mjs`, one level below the root.
 - **29 Nov, round 4: merged `8fdef5b`** (17 XR classes). `src/constants/xr.lil`'s enum is now `XrHandedness`
   (`xrHandednessAbi`/`xrHandednessFrom`), so the class `XrHand` can be exported (your request 6). Internal names
   (`GSplatBudgetBalancer`, `XrMesh`) now reach the test build (`src/playcanvaslil-internal.lil`, request 7); the
   published package still drops them. Lane builds are `.tmp/lane-next.mjs`.
+- Round 6 (30 Nov): `src/next/xr/xr-view.lil` takes graphics' native `Texture` (its `import extern` put a second
+  upstream `Texture` closure in the package through `src/externs.lil`). Your tip `4f1a8cb` is marked WIP
+  (interrupted), so it was not merged; merge `main` and commit a green tip.

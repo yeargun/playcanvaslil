@@ -1,0 +1,388 @@
+// Port of src/framework/bundle/bundle-registry.js: which bundle assets hold which asset ids and file urls, and
+// the file requests waiting for a bundle to load. Assets and the registry are host values until the asset slice
+// is native; asset ids are ints. Native maps do not iterate, so the maps that upstream iterates keep their keys
+// in insertion order beside them.
+
+import { decodeURIComponent } from "../../host.lil";
+
+// The bundle assets that contain one asset, in the order they were indexed. The same object is shared by
+// every file url of that asset, and compared by identity.
+class BundleSet {
+    JsValue[] bundles;
+
+    init() {
+        this.bundles = [];
+    }
+
+    void add(JsValue bundle) {
+        if (this.bundles.indexOf(bundle) == -1) {
+            this.bundles.push(bundle);
+        }
+    }
+
+    void remove(JsValue bundle) {
+        int i = this.bundles.indexOf(bundle);
+        if (i != -1) {
+            this.bundles.splice(i, 1);
+        }
+    }
+
+    bool has(JsValue bundle) {
+        return this.bundles.indexOf(bundle) != -1;
+    }
+}
+
+export class BundleRegistry {
+    JsValue _assets;                                // the AssetRegistry
+    Map<int, JsValue> _idToBundle;                  // bundle asset id -> bundle asset
+    int[] _bundleIds;                               // _idToBundle's keys
+    Map<int, BundleSet> _assetToBundles;            // asset id -> bundles containing it
+    Map<string, BundleSet> _urlsToBundles;          // file url -> bundles containing it
+    string[] _bundleUrls;                           // _urlsToBundles's keys
+    Map<string, JsValue[]> _fileRequests;           // file url -> (err, data) callbacks
+    string[] _requestUrls;                          // _fileRequests's keys
+    JsValue _onAdd;
+    JsValue _onRemove;
+    JsValue _onLoadStart;
+    JsValue _onLoad;
+    JsValue _onError;
+
+    init(JsValue assets) {
+        this._assets = assets;
+        this._idToBundle = new Map<int, JsValue>();
+        this._bundleIds = [];
+        this._assetToBundles = new Map<int, BundleSet>();
+        this._urlsToBundles = new Map<string, BundleSet>();
+        this._bundleUrls = [];
+        this._fileRequests = new Map<string, JsValue[]>();
+        this._requestUrls = [];
+        this._onAdd = null;
+        this._onRemove = null;
+        this._onLoadStart = null;
+        this._onLoad = null;
+        this._onError = null;
+        this._onAdd = ((JsValue asset) => onAssetAdd(this, asset)) as JsValue;
+        this._onRemove = ((JsValue asset) => onAssetRemove(this, asset)) as JsValue;
+        this._onLoadStart = ((JsValue asset) => onBundleLoadStart(this, asset)) as JsValue;
+        this._onLoad = ((JsValue asset) => onBundleLoad(this, asset)) as JsValue;
+        this._onError = ((JsValue err) => onBundleError(this, err)) as JsValue;
+        assets.bundles = this as JsValue;
+        assets.on("add", this._onAdd, this as JsValue);
+        assets.on("remove", this._onRemove, this as JsValue);
+    }
+
+    // The bundle assets that contain `asset`, or null.
+    JsValue listBundlesForAsset(JsValue asset) {
+        BundleSet? set = this._assetToBundles.get(asset.id as int);
+        if (set == null) {
+            return null;
+        }
+        return set.bundles.slice() as JsValue;
+    }
+
+    JsValue[] list() {
+        JsValue[] result = [];
+        for (int id of this._bundleIds) {
+            result.push(this._idToBundle.get(id) ?? null);
+        }
+        return result;
+    }
+
+    bool hasUrl(string url) {
+        return this._urlsToBundles.has(url);
+    }
+
+    bool urlIsLoadedOrLoading(string url) {
+        return (findLoadedOrLoadingBundleForUrl(this, url)).truthy();
+    }
+
+    // Calls `callback(err, data)` with the url's DataView once a bundle containing it has loaded.
+    void loadUrl(string url, JsValue callback) {
+        JsValue bundle = findLoadedOrLoadingBundleForUrl(this, url);
+        if (!bundle.truthy()) {
+            callback(`URL ${url} not found in any bundles`);
+            return;
+        }
+        if (bundle.loaded.truthy()) {
+            string decodedUrl = decodeURIComponent(url);
+            JsValue resource = bundle.resource;
+            if (resource.has(decodedUrl).truthy()) {
+                callback(null, resource.get(decodedUrl));
+                return;
+            } else if (resource.loaded.truthy()) {
+                callback(`Bundle ${string(bundle.id)} does not contain URL ${url}`);
+                return;
+            }
+        }
+        JsValue[]? callbacks = this._fileRequests.get(url);
+        if (callbacks == null) {
+            JsValue[] created = [];
+            this._fileRequests.set(url, created);
+            this._requestUrls.push(url);
+            created.push(callback);
+        } else {
+            callbacks.push(callback);
+        }
+    }
+
+    void destroy() {
+        this._assets.off("add", this._onAdd, this as JsValue);
+        this._assets.off("remove", this._onRemove, this as JsValue);
+        for (int id of this._bundleIds) {
+            unbindAssetEvents(this, id);
+        }
+        this._assets = null;
+        this._idToBundle.clear();
+        this._bundleIds = [];
+        this._assetToBundles.clear();
+        this._urlsToBundles.clear();
+        this._bundleUrls = [];
+        this._fileRequests.clear();
+        this._requestUrls = [];
+    }
+}
+export constructor BundleRegistry;
+
+void onAssetAdd(BundleRegistry registry, JsValue asset) {
+    int id = asset.id as int;
+    if (asset.type === "bundle") {
+        if (!registry._idToBundle.has(id)) {
+            registry._bundleIds.push(id);
+        }
+        registry._idToBundle.set(id, asset);
+        registry._assets.on(`load:start:${id}`, registry._onLoadStart, registry as JsValue);
+        registry._assets.on(`load:${id}`, registry._onLoad, registry as JsValue);
+        registry._assets.on(`error:${id}`, registry._onError, registry as JsValue);
+        JsValue assetIds = asset.data.assets;
+        int count = assetIds.length as JsValue as int;
+        for (int i = 0; i < count; i++) {
+            indexAssetInBundle(registry, assetIds[i] as int, asset);
+        }
+    } else if (registry._assetToBundles.has(id)) {
+        indexAssetFileUrls(registry, asset);
+    }
+}
+
+void unbindAssetEvents(BundleRegistry registry, int id) {
+    registry._assets.off(`load:start:${id}`, registry._onLoadStart, registry as JsValue);
+    registry._assets.off(`load:${id}`, registry._onLoad, registry as JsValue);
+    registry._assets.off(`error:${id}`, registry._onError, registry as JsValue);
+}
+
+void indexAssetInBundle(BundleRegistry registry, int id, JsValue bundle) {
+    BundleSet? found = registry._assetToBundles.get(id);
+    BundleSet set = found ?? new BundleSet();
+    if (found == null) {
+        registry._assetToBundles.set(id, set);
+    }
+    set.add(bundle);
+    JsValue asset = registry._assets.get(id);
+    if (asset.truthy()) {
+        indexAssetFileUrls(registry, asset);
+    }
+}
+
+void indexAssetFileUrls(BundleRegistry registry, JsValue asset) {
+    string[]? urls = assetFileUrls(asset);
+    if (urls == null) {
+        return;
+    }
+    BundleSet? set = registry._assetToBundles.get(asset.id as int);
+    if (set == null) {
+        return;
+    }
+    for (string url of urls) {
+        if (!registry._urlsToBundles.has(url)) {
+            registry._bundleUrls.push(url);
+        }
+        registry._urlsToBundles.set(url, set);
+    }
+}
+
+// The asset's file url without its query, plus the extra pages of a multi-map font.
+string[]? assetFileUrls(JsValue asset) {
+    JsValue fileUrl = asset.getFileUrl();
+    if (!fileUrl.truthy()) {
+        return null;
+    }
+    string url = (fileUrl as string).split("?")[0];
+    string[] urls = [url];
+    if (asset.type === "font") {
+        int numFiles = asset.data.info.maps.length as JsValue as int;
+        for (int i = 1; i < numFiles; i++) {
+            urls.push(replaceFirst(url, ".png", `${i}.png`));
+        }
+    }
+    return urls;
+}
+
+void onAssetRemove(BundleRegistry registry, JsValue asset) {
+    int id = asset.id as int;
+    if (asset.type === "bundle") {
+        registry._idToBundle.delete(id);
+        removeId(registry._bundleIds, id);
+        unbindAssetEvents(registry, id);
+        JsValue assetIds = asset.data.assets;
+        int count = assetIds.length as JsValue as int;
+        for (int i = 0; i < count; i++) {
+            int assetId = assetIds[i] as int;
+            BundleSet? found = registry._assetToBundles.get(assetId);
+            if (found != null) {
+                removeFromBundleSet(registry, assetId, found, asset);
+            }
+        }
+        onBundleError(registry, `Bundle ${id} was removed`);
+    } else {
+        if (!registry._assetToBundles.has(id)) {
+            return;
+        }
+        registry._assetToBundles.delete(id);
+        string[]? urls = assetFileUrls(asset);
+        if (urls == null) {
+            return;
+        }
+        for (string url of urls) {
+            deleteUrl(registry, url);
+        }
+    }
+}
+
+// Drops a removed bundle from the set of one asset; an emptied set also drops the asset and its urls.
+void removeFromBundleSet(BundleRegistry registry, int assetId, BundleSet set, JsValue bundle) {
+    set.remove(bundle);
+    if (set.bundles.length == 0) {
+        registry._assetToBundles.delete(assetId);
+        for (string url of registry._bundleUrls.slice()) {
+            if (registry._urlsToBundles.get(url) == set) {
+                deleteUrl(registry, url);
+            }
+        }
+    }
+}
+
+// Whether the bundle asset holds the file url.
+bool urlInBundle(BundleRegistry registry, string url, JsValue bundle) {
+    BundleSet? set = registry._urlsToBundles.get(url);
+    if (set == null) {
+        return false;
+    }
+    return set.has(bundle);
+}
+
+// JavaScript's `text.replace(search, replacement)` for a string search: the first occurrence only.
+string replaceFirst(string text, string search, string replacement) {
+    int i = text.indexOf(search);
+    if (i == -1) {
+        return text;
+    }
+    return text.slice(0, i) + replacement + text.slice(i + search.length);
+}
+
+void removeId(int[] ids, int id) {
+    int i = ids.indexOf(id);
+    if (i != -1) {
+        ids.splice(i, 1);
+    }
+}
+
+void removeUrl(string[] urls, string url) {
+    int i = urls.indexOf(url);
+    if (i != -1) {
+        urls.splice(i, 1);
+    }
+}
+
+// The callbacks waiting for a url, or none.
+JsValue[] requestsFor(BundleRegistry registry, string url) {
+    JsValue[]? callbacks = registry._fileRequests.get(url);
+    if (callbacks == null) {
+        return [];
+    }
+    return callbacks;
+}
+
+void deleteUrl(BundleRegistry registry, string url) {
+    if (registry._urlsToBundles.delete(url)) {
+        removeUrl(registry._bundleUrls, url);
+    }
+}
+
+void deleteRequest(BundleRegistry registry, string url) {
+    if (registry._fileRequests.delete(url)) {
+        removeUrl(registry._requestUrls, url);
+    }
+}
+
+// Answers the requests for each file as the bundle being loaded adds it.
+void onBundleLoadStart(BundleRegistry registry, JsValue asset) {
+    asset.resource.on("add", ((string url, JsValue data) => {
+        JsValue[]? callbacks = registry._fileRequests.get(url);
+        if (callbacks == null) {
+            return;
+        }
+        for (JsValue callback of callbacks) {
+            callback(null, data);
+        }
+        deleteRequest(registry, url);
+    }) as JsValue);
+}
+
+void onBundleLoad(BundleRegistry registry, JsValue asset) {
+    if (!asset.resource.truthy()) {
+        onBundleError(registry, `Bundle ${string(asset.id)} failed to load`);
+        return;
+    }
+    // a snapshot of the urls: answering a request deletes it
+    for (string url of registry._requestUrls.slice()) {
+        if (!registry._fileRequests.has(url)) {
+            continue;
+        }
+        if (!urlInBundle(registry, url, asset)) {
+            continue;
+        }
+        string decodedUrl = decodeURIComponent(url);
+        JsValue err = undefined;
+        JsValue data = undefined;
+        if (asset.resource.has(decodedUrl).truthy()) {
+            data = asset.resource.get(decodedUrl);
+        } else if (asset.resource.loaded.truthy()) {
+            err = `Bundle ${string(asset.id)} does not contain URL ${url}` as JsValue;
+        } else {
+            continue;
+        }
+        JsValue result = if (err.truthy()) { err } else { data };
+        for (JsValue callback of requestsFor(registry, url)) {
+            callback(err, result);
+        }
+        deleteRequest(registry, url);
+    }
+}
+
+// Fails the requests no loaded or loading bundle can answer any more.
+void onBundleError(BundleRegistry registry, JsValue err) {
+    for (string url of registry._requestUrls.slice()) {
+        if (registry._fileRequests.has(url) && !(findLoadedOrLoadingBundleForUrl(registry, url)).truthy()) {
+            for (JsValue callback of requestsFor(registry, url)) {
+                callback(err);
+            }
+            deleteRequest(registry, url);
+        }
+    }
+}
+
+// A loaded bundle holding the url, else the last loading one, else null.
+JsValue findLoadedOrLoadingBundleForUrl(BundleRegistry registry, string url) {
+    BundleSet? set = registry._urlsToBundles.get(url);
+    if (set == null) {
+        return null;
+    }
+    JsValue candidate = null;
+    for (JsValue bundle of set.bundles) {
+        if (bundle.loaded.truthy() && bundle.resource.truthy()) {
+            return bundle;
+        } else if (bundle.loading.truthy()) {
+            candidate = bundle;
+        }
+    }
+    return candidate;
+}

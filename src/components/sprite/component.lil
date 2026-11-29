@@ -1,0 +1,830 @@
+// The public SpriteComponent (upstream framework/components/sprite/component.js).
+//
+// The component's state is typed: the sprite type a `SpriteType` (a value outside SPRITETYPE_* is kept as given, for
+// the getter, as upstream stores it verbatim), tint, speed, size and draw order floats, flips bools, layers `int[]`.
+// The 9-slicing state (outer scale, inner offset, atlas rect) is float fields copied into one `Float32Array` uniform
+// each, allocated once per component, so showing a frame allocates nothing. The clips stay a plain object keyed by
+// name, as upstream's: it is public (`clips`) and `for…in` over it fixes the order clips are visited in. The sprite,
+// atlas, mesh instance, materials, layers and the batcher belong to other lanes and are reached through extern
+// views. Layer listeners are module functions with the component as receiver, so `off` finds what `on` registered.
+
+import { upstreamMeshInstance, AtlasFrameHost, EventHandleHost, MaterialHost, MeshInstanceHost, SpriteHost, TextureAtlasHost, TextureHost } from "./upstream-sprite.lil";
+import { defAccessor } from "../../host.lil";
+import { debugWarn } from "../../core/debug.lil";
+import { clamp } from "../../core/math/math.lil";
+import { Color } from "../../core/math/color.lil";
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+import { GraphNode } from "../../scene/graph-node.lil";
+import { LAYERID_WORLD, SPRITE_RENDERMODE_SLICED, SPRITE_RENDERMODE_TILED } from "../../constants/scene.lil";
+import { SpriteType, spriteTypeAbi, spriteTypeFrom } from "../../constants/components/sprite.lil";
+import { Component } from "../component.lil";
+import { SpriteAnimationClip, SpriteComponentHost, setFrameAndTime, setSprite, setSpriteAsset } from "./sprite-animation-clip.lil";
+
+extern class LayerHost {
+  int id;
+  void addMeshInstances(MeshInstanceHost[] meshInstances);
+  void removeMeshInstances(MeshInstanceHost[] meshInstances);
+}
+
+extern class LayerCompositionHost {
+  LayerHost? getLayerById(int id);
+  EventHandleHost on(string name, JsValue callback, JsValue scope);
+}
+
+extern class SceneHost {
+  LayerCompositionHost? layers;
+  EventHandleHost on(string name, JsValue callback, JsValue scope);
+}
+
+extern class BatcherHost {
+  void insert(string type, int groupId, JsValue entity);
+  void remove(string type, int groupId, JsValue entity);
+}
+
+extern class AppHost {
+  SceneHost scene;
+  BatcherHost? batcher;
+}
+
+// The system's public getters; the system module imports this one, so the component reads them through a view.
+extern class SpriteSystemHost {
+  AppHost app;
+  MaterialHost defaultMaterial;
+  MaterialHost default9SlicedMaterialSlicedMode;
+  MaterialHost default9SlicedMaterialTiledMode;
+}
+
+extern class SpriteEntityHost {
+  bool enabled;
+  JsValue name;
+  void addChild(GraphNode node);
+}
+
+const string PARAM_EMISSIVE_MAP = "texture_emissiveMap";
+const string PARAM_OPACITY_MAP = "texture_opacityMap";
+const string PARAM_COLOR = "mesh_color";
+const string PARAM_INNER_OFFSET = "innerOffset";
+const string PARAM_OUTER_SCALE = "outerScale";
+const string PARAM_ATLAS_RECT = "atlasRect";
+// BatchGroup.SPRITE
+const string BATCH_GROUP_SPRITE = "sprite";
+
+Color tempColor = new Color();
+
+bool isNineSliced(int renderMode) {
+  return renderMode == SPRITE_RENDERMODE_SLICED || renderMode == SPRITE_RENDERMODE_TILED;
+}
+
+void offHandle(EventHandleHost? handle) {
+  if (handle != null) handle.off();
+}
+
+// The atlas frame a sprite frame index names, if the atlas has it.
+AtlasFrameHost? frameData(SpriteHost sprite, TextureAtlasHost atlas, float frame) {
+  JsValue data = atlas.frames[(sprite.frameKeys as JsValue)[frame]];
+  if (data.truthy()) return data as AtlasFrameHost;
+  return null;
+}
+
+// Layer listeners, invoked by the scene and its layer composition with the component as `this`.
+JsValue onLayerAdded = (this SpriteComponent self, LayerHost layer) => {
+  if (self._layers.indexOf(layer.id) < 0) return;
+  MeshInstanceHost? meshInstance = self._meshInstance;
+  if (self._inLayers && self._isActive() && meshInstance != null) layer.addMeshInstances([meshInstance]);
+};
+
+JsValue onLayerRemoved = (this SpriteComponent self, LayerHost layer) => {
+  MeshInstanceHost? meshInstance = self._meshInstance;
+  if (meshInstance == null) return;
+  if (self._layers.indexOf(layer.id) < 0) return;
+  layer.removeMeshInstances([meshInstance]);
+};
+
+JsValue onLayersChanged = (this SpriteComponent self, JsValue oldComp, LayerCompositionHost newComp) => {
+  // store the new handles, so that onDisable can unsubscribe from the current composition
+  JsValue scope = self as JsValue;
+  offHandle(self._evtLayerAdded);
+  self._evtLayerAdded = newComp.on("add", onLayerAdded, scope);
+  offHandle(self._evtLayerRemoved);
+  self._evtLayerRemoved = newComp.on("remove", onLayerRemoved, scope);
+
+  if (self._isActive()) self.addToLayers();
+};
+
+export class SpriteComponent extends Component {
+  EventHandleHost? _evtLayersChanged = null;
+  EventHandleHost? _evtLayerAdded = null;
+  EventHandleHost? _evtLayerRemoved = null;
+  // A SPRITETYPE_* type, or null with the value as given in `_typeOther`.
+  SpriteType? _type = SpriteType.Simple;
+  JsValue _typeOther = null;
+  MaterialHost? _material = null;
+  Color _color = new Color(1.0, 1.0, 1.0, 1.0);
+  Float32Array _colorUniform = new Float32Array(4);
+  float _speed = 1.0;
+  bool _flipX = false;
+  bool _flipY = false;
+  float _width = 1.0;
+  float _height = 1.0;
+  float _drawOrder = 0.0;
+  int[] _layers = [LAYERID_WORLD];
+
+  // 9-slicing
+  float _outerScaleX = 1.0;
+  float _outerScaleY = 1.0;
+  float _innerOffsetX = 0.0;
+  float _innerOffsetY = 0.0;
+  float _innerOffsetZ = 0.0;
+  float _innerOffsetW = 0.0;
+  float _atlasRectX = 0.0;
+  float _atlasRectY = 0.0;
+  float _atlasRectZ = 0.0;
+  float _atlasRectW = 0.0;
+  Float32Array _outerScaleUniform = new Float32Array(2);
+  Float32Array _innerOffsetUniform = new Float32Array(4);
+  Float32Array _atlasRectUniform = new Float32Array(4);
+
+  int _batchGroupId = -1;
+  GraphNode _node = new GraphNode();
+  // Read by the batch manager (scene lane) and the clips under this name.
+  MeshInstanceHost? _meshInstance = null;
+  // The mesh instance's custom aabb function while 9-sliced, made on first use.
+  JsValue _updateAabbFunc = null;
+  bool _inLayers = false;
+
+  // animated sprites
+  JsValue _autoPlayClip = null;
+  JsValue _clips = object {};
+  SpriteAnimationClip? _defaultClip = null;
+  SpriteAnimationClip? _currentClip = null;
+
+  init(JsValue system, JsValue entity) {
+    super(system, entity);
+    this._material = (system as SpriteSystemHost).defaultMaterial;
+    (entity as SpriteEntityHost).addChild(this._node);
+
+    // create default clip for simple sprite type
+    this._defaultClip = new SpriteAnimationClip(this._asHost(), object {
+      name: entity.name,
+      fps: 0,
+      loop: false,
+      spriteAsset: null
+    });
+    this._currentClip = this._defaultClip;
+  }
+
+  SpriteComponentHost _asHost() {
+    return this as JsValue as SpriteComponentHost;
+  }
+
+  SpriteSystemHost _system() {
+    return this.system as SpriteSystemHost;
+  }
+
+  SpriteEntityHost _owner() {
+    return this.entity as SpriteEntityHost;
+  }
+
+  bool _isActive() {
+    return this._enabled && this._owner().enabled;
+  }
+
+  // The current clip, dereferenced as upstream does: it throws once the component is removed.
+  SpriteAnimationClip _current() {
+    return this._currentClip as JsValue as SpriteAnimationClip;
+  }
+
+  SpriteAnimationClip _default() {
+    return this._defaultClip as JsValue as SpriteAnimationClip;
+  }
+
+  LayerCompositionHost _sceneLayers() {
+    return this._system().app.scene.layers as JsValue as LayerCompositionHost;
+  }
+
+  JsValue _aabbFunc() {
+    if (this._updateAabbFunc === null) this._updateAabbFunc = (BoundingBox aabb) => updateAabb(this, aabb);
+    return this._updateAabbFunc;
+  }
+
+  override void onEnable() {
+    AppHost app = this._system().app;
+    SceneHost scene = app.scene;
+    LayerCompositionHost? layers = scene.layers;
+    JsValue self = this as JsValue;
+
+    this._evtLayersChanged = scene.on("set:layers", onLayersChanged, self);
+
+    if (layers != null) {
+      this._evtLayerAdded = layers.on("add", onLayerAdded, self);
+      this._evtLayerRemoved = layers.on("remove", onLayerRemoved, self);
+    }
+
+    this.addToLayers();
+    if (this._autoPlayClip.truthy()) tryAutoPlay(this);
+
+    if (this._batchGroupId >= 0) {
+      BatcherHost? batcher = app.batcher;
+      if (batcher != null) batcher.insert(BATCH_GROUP_SPRITE, this._batchGroupId, this.entity);
+    }
+  }
+
+  override void onDisable() {
+    AppHost app = this._system().app;
+
+    offHandle(this._evtLayersChanged);
+    this._evtLayersChanged = null;
+
+    if (app.scene.layers != null) {
+      offHandle(this._evtLayerAdded);
+      this._evtLayerAdded = null;
+      offHandle(this._evtLayerRemoved);
+      this._evtLayerRemoved = null;
+    }
+
+    this.stop();
+    this.removeFromLayers();
+
+    if (this._batchGroupId >= 0) {
+      BatcherHost? batcher = app.batcher;
+      if (batcher != null) batcher.remove(BATCH_GROUP_SPRITE, this._batchGroupId, this.entity);
+    }
+  }
+
+  void onBeforeRemove() {
+    // removing a component does not disable it first, so undo what onEnable set up. This runs before the clips are
+    // torn down below, as onDisable stops the current clip.
+    if (this._isActive()) this.onDisable();
+
+    this._currentClip = null;
+
+    SpriteAnimationClip? defaultClip = this._defaultClip;
+    if (defaultClip != null) {
+      defaultClip._destroy();
+      this._defaultClip = null;
+    }
+    JsValue clips = this._clips;
+    for (string key in clips) (clips[key] as SpriteAnimationClip)._destroy();
+    this._clips = null;
+
+    this.removeFromLayers();
+
+    // the node stays referenced (upstream drops it), so a late transform update goes to the detached node
+    this._node.remove();
+
+    MeshInstanceHost? meshInstance = this._meshInstance;
+    if (meshInstance != null) {
+      // make sure we decrease the ref counts materials and meshes
+      meshInstance.material = null;
+      meshInstance.mesh = null;
+      this._meshInstance = null;
+    }
+  }
+
+  void addToLayers() {
+    if (this._inLayers) return;
+    MeshInstanceHost? meshInstance = this._meshInstance;
+    if (meshInstance == null) return;
+
+    MeshInstanceHost[] meshInstances = [meshInstance];
+    int[] ids = this._layers;
+    for (int i = 0; i < ids.length; i++) {
+      LayerHost? layer = this._sceneLayers().getLayerById(ids[i]);
+      if (layer != null) layer.addMeshInstances(meshInstances);
+    }
+
+    this._inLayers = true;
+  }
+
+  void removeFromLayers() {
+    MeshInstanceHost? meshInstance = this._meshInstance;
+    if (!this._inLayers || meshInstance == null) return;
+
+    MeshInstanceHost[] meshInstances = [meshInstance];
+    int[] ids = this._layers;
+    for (int i = 0; i < ids.length; i++) {
+      LayerHost? layer = this._sceneLayers().getLayerById(ids[i]);
+      if (layer != null) layer.removeMeshInstances(meshInstances);
+    }
+
+    this._inLayers = false;
+  }
+
+  // Shows a frame of the current sprite: picks the material for its render mode, creates the mesh instance on first
+  // use and updates the mesh, the atlas texture and the 9-slicing uniforms.
+  void _showFrame(float frame) {
+    SpriteHost? currentSprite = this._current()._sprite;
+    if (currentSprite == null) return;
+    SpriteHost sprite = currentSprite;
+
+    JsValue mesh = sprite.meshes[frame];
+    // if mesh is null then hide the mesh instance
+    if (!mesh.truthy()) {
+      MeshInstanceHost? shown = this._meshInstance;
+      if (shown != null) {
+        shown.mesh = null;
+        shown.visible = false;
+      }
+      return;
+    }
+
+    MaterialHost material = materialFor(this._system(), sprite.renderMode);
+
+    // create mesh instance if it doesn't exist yet
+    MeshInstanceHost? existing = this._meshInstance;
+    MeshInstanceHost meshInstance;
+    if (existing != null) {
+      meshInstance = existing;
+    } else {
+      JsValue MeshInstance = upstreamMeshInstance();
+      meshInstance = new MeshInstance(mesh, this._material, this._node) as MeshInstanceHost;
+      this._meshInstance = meshInstance;
+      meshInstance.castShadows = false;
+      meshInstance.receiveShadows = false;
+      meshInstance.drawOrder = this._drawOrder;
+
+      updateColor(this, meshInstance);
+
+      // now that we created the mesh instance, add it to the layers
+      if (this._isActive()) this.addToLayers();
+    }
+
+    if (meshInstance.material != material) meshInstance.material = material;
+
+    if (meshInstance.mesh !== mesh) {
+      meshInstance.mesh = mesh;
+      meshInstance.visible = true;
+      // reset aabb
+      meshInstance._aabbVer = -1;
+    }
+
+    // set texture params
+    TextureAtlasHost? atlas = sprite.atlas;
+    if (atlas != null && atlas.texture.truthy()) {
+      meshInstance.setParameter(PARAM_EMISSIVE_MAP, atlas.texture);
+      meshInstance.setParameter(PARAM_OPACITY_MAP, atlas.texture);
+    } else {
+      // no texture so reset texture params
+      meshInstance.deleteParameter(PARAM_EMISSIVE_MAP);
+      meshInstance.deleteParameter(PARAM_OPACITY_MAP);
+    }
+
+    if (atlas != null && isNineSliced(sprite.renderMode)) {
+      meshInstance._updateAabbFunc = this._aabbFunc();
+      updateNineSlice(this, meshInstance, sprite, atlas, frame);
+    } else {
+      meshInstance._updateAabbFunc = null;
+    }
+
+    updateTransform(this);
+  }
+
+  SpriteAnimationClip addClip(JsValue data) {
+    SpriteAnimationClip clip = new SpriteAnimationClip(this._asHost(), object {
+      name: data.name,
+      fps: data.fps,
+      loop: data.loop,
+      spriteAsset: data.spriteAsset
+    });
+
+    this._clips[data.name] = clip;
+
+    if (clip.name.truthy() && clip.name === this._autoPlayClip) tryAutoPlay(this);
+
+    return clip;
+  }
+
+  void removeClip(JsValue name) {
+    delete this._clips[name];
+  }
+
+  SpriteAnimationClip? clip(JsValue name) {
+    return this._clips[name] as SpriteAnimationClip?;
+  }
+
+  SpriteAnimationClip? play(JsValue name) {
+    SpriteAnimationClip? clip = this.clip(name);
+
+    SpriteAnimationClip? current = this._currentClip;
+    if (current != null && current != clip) current._playing = false;
+
+    this._currentClip = clip;
+
+    if (clip != null) {
+      clip.play();
+    } else {
+      debugWarn(`Trying to play sprite animation ${name} which does not exist.`);
+    }
+
+    return clip;
+  }
+
+  void pause() {
+    if (this._currentClip == this._defaultClip) return;
+    SpriteAnimationClip current = this._current();
+    if (current._playing) current.pause();
+  }
+
+  void resume() {
+    if (this._currentClip == this._defaultClip) return;
+    SpriteAnimationClip current = this._current();
+    if (current._paused) current.resume();
+  }
+
+  void stop() {
+    if (this._currentClip == this._defaultClip) return;
+    this._current().stop();
+  }
+}
+export constructor SpriteComponent;
+
+// The default material for a render mode, from the system (created there on first use).
+MaterialHost materialFor(SpriteSystemHost system, int renderMode) {
+  if (renderMode == SPRITE_RENDERMODE_SLICED) return system.default9SlicedMaterialSlicedMode;
+  if (renderMode == SPRITE_RENDERMODE_TILED) return system.default9SlicedMaterialTiledMode;
+  return system.defaultMaterial;
+}
+
+// Color uniforms are in linear space.
+void updateColor(SpriteComponent component, MeshInstanceHost meshInstance) {
+  tempColor.linear(component._color);
+  Float32Array uniform = component._colorUniform;
+  uniform[0] = tempColor.r;
+  uniform[1] = tempColor.g;
+  uniform[2] = tempColor.b;
+  uniform[3] = component._color.a;
+  meshInstance.setParameter(PARAM_COLOR, uniform as JsValue);
+}
+
+// The inner offset and atlas rect of a 9-sliced frame, written to their uniforms.
+void updateNineSlice(SpriteComponent c, MeshInstanceHost meshInstance, SpriteHost sprite, TextureAtlasHost atlas, float frame) {
+  AtlasFrameHost? data = frameData(sprite, atlas, frame);
+  if (data != null) {
+    float borderWidthScale = 2.0 / data.rect.z;
+    float borderHeightScale = 2.0 / data.rect.w;
+    c._innerOffsetX = data.border.x * borderWidthScale;
+    c._innerOffsetY = data.border.y * borderHeightScale;
+    c._innerOffsetZ = data.border.z * borderWidthScale;
+    c._innerOffsetW = data.border.w * borderHeightScale;
+
+    TextureHost tex = atlas.texture as TextureHost;
+    c._atlasRectX = data.rect.x / tex.width;
+    c._atlasRectY = data.rect.y / tex.height;
+    c._atlasRectZ = data.rect.z / tex.width;
+    c._atlasRectW = data.rect.w / tex.height;
+  } else {
+    c._innerOffsetX = 0.0;
+    c._innerOffsetY = 0.0;
+    c._innerOffsetZ = 0.0;
+    c._innerOffsetW = 0.0;
+  }
+
+  Float32Array innerOffset = c._innerOffsetUniform;
+  innerOffset[0] = c._innerOffsetX;
+  innerOffset[1] = c._innerOffsetY;
+  innerOffset[2] = c._innerOffsetZ;
+  innerOffset[3] = c._innerOffsetW;
+  meshInstance.setParameter(PARAM_INNER_OFFSET, innerOffset as JsValue);
+  Float32Array atlasRect = c._atlasRectUniform;
+  atlasRect[0] = c._atlasRectX;
+  atlasRect[1] = c._atlasRectY;
+  atlasRect[2] = c._atlasRectZ;
+  atlasRect[3] = c._atlasRectW;
+  meshInstance.setParameter(PARAM_ATLAS_RECT, atlasRect as JsValue);
+}
+
+// Scales (flip, pixels per unit, 9-slice borders) and pivots the sprite's node.
+void updateTransform(SpriteComponent c) {
+  // flip
+  float scaleX = if (c._flipX) { -1.0 } else { 1.0 };
+  float scaleY = if (c._flipY) { -1.0 } else { 1.0 };
+
+  // pivot
+  float posX = 0.0;
+  float posY = 0.0;
+
+  SpriteHost? sprite = c._current()._sprite;
+  if (sprite != null && isNineSliced(sprite.renderMode)) {
+    float w = 1.0;
+    float h = 1.0;
+
+    TextureAtlasHost? atlas = sprite.atlas;
+    if (atlas != null) {
+      AtlasFrameHost? data = frameData(sprite, atlas, c._current()._frame);
+      if (data != null) {
+        // get frame dimensions
+        w = data.rect.z;
+        h = data.rect.w;
+
+        // update pivot
+        posX = (0.5 - data.pivot.x) * c._width;
+        posY = (0.5 - data.pivot.y) * c._height;
+      }
+    }
+
+    // scale: apply PPU
+    float scaleMulX = w / sprite.pixelsPerUnit;
+    float scaleMulY = h / sprite.pixelsPerUnit;
+
+    // scale borders if necessary instead of overlapping
+    c._outerScaleX = c._width.max(c._innerOffsetX * scaleMulX);
+    c._outerScaleY = c._height.max(c._innerOffsetY * scaleMulY);
+
+    scaleX *= scaleMulX;
+    scaleY *= scaleMulY;
+
+    c._outerScaleX /= scaleMulX;
+    c._outerScaleY /= scaleMulY;
+
+    // scale: shrinking below 1
+    scaleX *= clamp(c._width / (c._innerOffsetX * scaleMulX), 0.0001, 1.0);
+    scaleY *= clamp(c._height / (c._innerOffsetY * scaleMulY), 0.0001, 1.0);
+
+    // update outer scale
+    MeshInstanceHost? meshInstance = c._meshInstance;
+    if (meshInstance != null) {
+      Float32Array outerScale = c._outerScaleUniform;
+      outerScale[0] = c._outerScaleX;
+      outerScale[1] = c._outerScaleY;
+      meshInstance.setParameter(PARAM_OUTER_SCALE, outerScale as JsValue);
+    }
+  }
+
+  c._node.setLocalScale(scaleX, scaleY, 1.0);
+  c._node.setLocalPosition(posX, posY, 0.0);
+}
+
+// The mesh instance's aabb while 9-sliced: the outer scale around the node.
+BoundingBox updateAabb(SpriteComponent c, BoundingBox aabb) {
+  aabb.center.set(0.0, 0.0, 0.0);
+  aabb.halfExtents.set(c._outerScaleX * 0.5, c._outerScaleY * 0.5, 0.001);
+  aabb.setFromTransformedAabb(aabb, c._node.getWorldTransform());
+  return aabb;
+}
+
+void tryAutoPlay(SpriteComponent c) {
+  if (!c._autoPlayClip.truthy()) return;
+  if (c._type != SpriteType.Animated) return;
+
+  SpriteAnimationClip? clip = c.clip(c._autoPlayClip);
+  if (clip == null || clip._playing) return;
+  // play it if nothing else is playing
+  SpriteAnimationClip? current = c._currentClip;
+  if (current != null && current._playing) return;
+  if (c._isActive()) c.play(clip.name);
+}
+
+export JsValue typeValue(SpriteComponent c) {
+  SpriteType? type = c._type;
+  if (type != null) return spriteTypeAbi(type);
+  return c._typeOther;
+}
+
+export void setType(SpriteComponent c, JsValue value) {
+  if (typeValue(c) === value) return;
+
+  SpriteType? type = null;
+  if (typeof value === "string") type = spriteTypeFrom(value as string);
+  c._type = type;
+  c._typeOther = if (type == null) { value } else { null };
+  if (type == null) return;
+
+  match (type) {
+    SpriteType.Simple => becomeSimple(c),
+    SpriteType.Animated => becomeAnimated(c)
+  };
+}
+
+// Back to the default clip, shown at its frame when the component is active.
+void becomeSimple(SpriteComponent c) {
+  c.stop();
+  c._currentClip = c._defaultClip;
+
+  if (c._isActive()) {
+    SpriteAnimationClip current = c._current();
+    setFrameAndTime(current, current._frame);
+
+    if (current._sprite != null) c.addToLayers();
+    else c.removeFromLayers();
+  }
+}
+
+// Stops the current clip and auto-plays; shown only while a clip plays.
+void becomeAnimated(SpriteComponent c) {
+  c.stop();
+
+  if (c._autoPlayClip.truthy()) tryAutoPlay(c);
+
+  SpriteAnimationClip? current = c._currentClip;
+  if (current != null && current._playing && c._isActive()) c.addToLayers();
+  else c.removeFromLayers();
+}
+
+export void setColor(SpriteComponent c, Color value) {
+  c._color.r = value.r;
+  c._color.g = value.g;
+  c._color.b = value.b;
+
+  MeshInstanceHost? meshInstance = c._meshInstance;
+  if (meshInstance != null) updateColor(c, meshInstance);
+}
+
+export void setOpacity(SpriteComponent c, float value) {
+  c._color.a = value;
+  MeshInstanceHost? meshInstance = c._meshInstance;
+  if (meshInstance != null) {
+    c._colorUniform[3] = value;
+    meshInstance.setParameter(PARAM_COLOR, c._colorUniform as JsValue);
+  }
+}
+
+// Updates the clips that are in both, removes the ones not in `value` and adds the new ones.
+export void setClips(SpriteComponent c, JsValue value) {
+  JsValue clips = c._clips;
+
+  // if value is null remove all clips
+  if (!value.truthy()) {
+    for (string name in clips) c.removeClip(name);
+    return;
+  }
+
+  for (string name in clips) {
+    bool found = false;
+    for (string key in value) {
+      JsValue data = value[key];
+      if (data.name === name) {
+        found = true;
+        SpriteAnimationClip clip = clips[name] as SpriteAnimationClip;
+        clip.fps = data.fps as float;
+        clip.loop = data.loop as bool;
+
+        if (data.hasOwnProperty("sprite") as bool) {
+          setSprite(clip, data.sprite as SpriteHost?);
+        } else if (data.hasOwnProperty("spriteAsset") as bool) {
+          setSpriteAsset(clip, data.spriteAsset);
+        }
+
+        break;
+      }
+    }
+
+    if (!found) c.removeClip(name);
+  }
+
+  // add clips that do not exist
+  for (string key in value) {
+    JsValue data = value[key];
+    if (clips[data.name].truthy()) continue;
+    c.addClip(data);
+  }
+
+  if (c._autoPlayClip.truthy()) tryAutoPlay(c);
+
+  // if the current clip doesn't have a sprite then remove the mesh instance from layers
+  SpriteAnimationClip? current = c._currentClip;
+  if (current == null || current._sprite == null) c.removeFromLayers();
+}
+
+export void setFlipX(SpriteComponent c, bool value) {
+  if (c._flipX == value) return;
+  c._flipX = value;
+  updateTransform(c);
+}
+
+export void setFlipY(SpriteComponent c, bool value) {
+  if (c._flipY == value) return;
+  c._flipY = value;
+  updateTransform(c);
+}
+
+// Whether the current sprite renders 9-sliced, the only case its size matters in.
+bool sizeMatters(SpriteComponent c) {
+  SpriteHost? sprite = c._current()._sprite;
+  return sprite != null && isNineSliced(sprite.renderMode);
+}
+
+export void setWidth(SpriteComponent c, float value) {
+  if (value == c._width) return;
+  c._width = value;
+  c._outerScaleX = value;
+  if (sizeMatters(c)) updateTransform(c);
+}
+
+export void setHeight(SpriteComponent c, float value) {
+  if (value == c._height) return;
+  c._height = value;
+  c._outerScaleY = value;
+  if (sizeMatters(c)) updateTransform(c);
+}
+
+export void setBatchGroupId(SpriteComponent c, int value) {
+  if (c._batchGroupId == value) return;
+
+  int prev = c._batchGroupId;
+  c._batchGroupId = value;
+
+  bool entityEnabled = c._owner().enabled;
+  BatcherHost? batcher = c._system().app.batcher;
+  if (entityEnabled && prev >= 0 && batcher != null) batcher.remove(BATCH_GROUP_SPRITE, prev, c.entity);
+  if (entityEnabled && value >= 0) {
+    if (batcher != null) batcher.insert(BATCH_GROUP_SPRITE, value, c.entity);
+  } else if (prev >= 0) {
+    // re-add the sprite mesh instance to layers in case it was removed by batching
+    SpriteAnimationClip? clip = c._currentClip;
+    if (clip != null && clip._sprite != null && c._isActive()) c.addToLayers();
+  }
+}
+
+export void setAutoPlayClip(SpriteComponent c, JsValue value) {
+  SpriteAnimationClip? clip = value as? SpriteAnimationClip;
+  c._autoPlayClip = if (clip != null) { clip.name } else { value };
+  tryAutoPlay(c);
+}
+
+export void setDrawOrder(SpriteComponent c, float value) {
+  c._drawOrder = value;
+  MeshInstanceHost? meshInstance = c._meshInstance;
+  if (meshInstance != null) meshInstance.drawOrder = value;
+}
+
+export void setLayers(SpriteComponent c, int[] value) {
+  if (c._inLayers) c.removeFromLayers();
+
+  c._layers = value;
+
+  // early out
+  if (c._meshInstance == null) return;
+
+  if (c._isActive()) c.addToLayers();
+}
+
+JsValue spriteCtor = SpriteComponent as JsValue;
+spriteCtor.EVENT_PLAY = "play";
+spriteCtor.EVENT_PAUSE = "pause";
+spriteCtor.EVENT_RESUME = "resume";
+spriteCtor.EVENT_STOP = "stop";
+spriteCtor.EVENT_END = "end";
+spriteCtor.EVENT_LOOP = "loop";
+
+JsValue spriteProto = spriteCtor.prototype;
+defAccessor(spriteProto, "type",
+  (this SpriteComponent self) => typeValue(self),
+  (this SpriteComponent self, JsValue value) => { setType(self, value); });
+defAccessor(spriteProto, "frame",
+  (this SpriteComponent self) => self._current()._frame,
+  (this SpriteComponent self, float value) => { setFrameAndTime(self._current(), value); });
+defAccessor(spriteProto, "spriteAsset",
+  (this SpriteComponent self) => self._default()._spriteAsset,
+  (this SpriteComponent self, JsValue value) => { setSpriteAsset(self._default(), value); });
+defAccessor(spriteProto, "sprite",
+  (this SpriteComponent self) => self._current()._sprite,
+  (this SpriteComponent self, SpriteHost? value) => { setSprite(self._current(), value); });
+defAccessor(spriteProto, "material",
+  (this SpriteComponent self) => self._material,
+  (this SpriteComponent self, MaterialHost? value) => {
+    self._material = value;
+    MeshInstanceHost? meshInstance = self._meshInstance;
+    if (meshInstance != null) meshInstance.material = value;
+  });
+defAccessor(spriteProto, "color",
+  (this SpriteComponent self) => self._color,
+  (this SpriteComponent self, Color value) => { setColor(self, value); });
+defAccessor(spriteProto, "opacity",
+  (this SpriteComponent self) => self._color.a,
+  (this SpriteComponent self, float value) => { setOpacity(self, value); });
+defAccessor(spriteProto, "clips",
+  (this SpriteComponent self) => self._clips,
+  (this SpriteComponent self, JsValue value) => { setClips(self, value); });
+defAccessor(spriteProto, "currentClip", (this SpriteComponent self) => self._currentClip);
+defAccessor(spriteProto, "speed",
+  (this SpriteComponent self) => self._speed,
+  (this SpriteComponent self, float value) => { self._speed = value; });
+defAccessor(spriteProto, "flipX",
+  (this SpriteComponent self) => self._flipX,
+  (this SpriteComponent self, bool value) => { setFlipX(self, value); });
+defAccessor(spriteProto, "flipY",
+  (this SpriteComponent self) => self._flipY,
+  (this SpriteComponent self, bool value) => { setFlipY(self, value); });
+defAccessor(spriteProto, "width",
+  (this SpriteComponent self) => self._width,
+  (this SpriteComponent self, float value) => { setWidth(self, value); });
+defAccessor(spriteProto, "height",
+  (this SpriteComponent self) => self._height,
+  (this SpriteComponent self, float value) => { setHeight(self, value); });
+defAccessor(spriteProto, "batchGroupId",
+  (this SpriteComponent self) => self._batchGroupId,
+  (this SpriteComponent self, int value) => { setBatchGroupId(self, value); });
+defAccessor(spriteProto, "autoPlayClip",
+  (this SpriteComponent self) => self._autoPlayClip,
+  (this SpriteComponent self, JsValue value) => { setAutoPlayClip(self, value); });
+defAccessor(spriteProto, "drawOrder",
+  (this SpriteComponent self) => self._drawOrder,
+  (this SpriteComponent self, float value) => { setDrawOrder(self, value); });
+defAccessor(spriteProto, "layers",
+  (this SpriteComponent self) => self._layers,
+  (this SpriteComponent self, int[] value) => { setLayers(self, value); });
+defAccessor(spriteProto, "aabb", (this SpriteComponent self) => {
+  MeshInstanceHost? meshInstance = self._meshInstance;
+  if (meshInstance != null) return meshInstance.aabb as JsValue;
+  return null;
+});

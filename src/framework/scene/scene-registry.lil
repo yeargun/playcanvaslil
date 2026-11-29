@@ -1,0 +1,235 @@
+// Port of src/framework/scene-registry.js: the application's scenes by name and url, and loading their data,
+// hierarchy and settings through the app's "hierarchy" and "scene" handlers. The application is a host value
+// until app-base is native.
+import { pathJoin } from "../../core/path.lil";
+import { warn } from "../debug.lil";
+import { ABSOLUTE_URL } from "../../constants/asset.lil";
+
+import { SceneRegistryItem } from "./scene-registry-item.lil";
+
+export class SceneRegistry {
+    JsValue _app;
+    SceneRegistryItem[] _list;
+    Map<string, int> _index;            // name -> position in _list
+    Map<string, int> _urlIndex;         // url -> position in _list
+
+    init(JsValue app) {
+        this._app = app;
+        this._list = [];
+        this._index = new Map<string, int>();
+        this._urlIndex = new Map<string, int>();
+    }
+
+    void destroy() {
+        this._app = null;
+    }
+
+    SceneRegistryItem[] list() {
+        return this._list;
+    }
+
+    bool add(string name, string url) {
+        if (this._index.has(name)) {
+            warn(`SceneRegistry: trying to add more than one scene called: ${name}`);
+            return false;
+        }
+        SceneRegistryItem item = new SceneRegistryItem(name, url);
+        int i = this._list.length;
+        this._list.push(item);
+        this._index.set(item.name, i);
+        this._urlIndex.set(item.url, i);
+        return true;
+    }
+
+    SceneRegistryItem? find(string name) {
+        int? i = this._index.get(name);
+        if (i == null) {
+            return null;
+        }
+        return this._list[i];
+    }
+
+    SceneRegistryItem? findByUrl(string url) {
+        int? i = this._urlIndex.get(url);
+        if (i == null) {
+            return null;
+        }
+        return this._list[i];
+    }
+
+    void remove(string name) {
+        int? idx = this._index.get(name);
+        if (idx == null) {
+            return;
+        }
+        SceneRegistryItem removed = this._list[idx];
+        this._urlIndex.delete(removed.url);
+        this._index.delete(name);
+        this._list.splice(idx, 1);
+        // reindex
+        for (int i = 0; i < this._list.length; i++) {
+            SceneRegistryItem item = this._list[i];
+            this._index.set(item.name, i);
+            this._urlIndex.set(item.url, i);
+        }
+    }
+
+    // `sceneItem` is a SceneRegistryItem or a url (or name) string.
+    void loadSceneData(JsValue sceneItem, JsValue callback) {
+        loadData(this, sceneItem, true, callback);
+    }
+
+    void unloadSceneData(JsValue sceneItem) {
+        if (typeof sceneItem === "string") {
+            SceneRegistryItem? item = this.findByUrl(sceneItem as string);
+            if (item != null) {
+                item.data = null;
+            }
+        } else if (sceneItem.truthy()) {
+            sceneItem.data = null;
+        }
+    }
+
+    void loadSceneHierarchy(JsValue sceneItem, JsValue callback) {
+        loadHierarchy(this, sceneItem, null, callback);
+    }
+
+    void loadSceneSettings(JsValue sceneItem, JsValue callback) {
+        loadData(this, sceneItem, false, ((JsValue err, JsValue loaded) => {
+            if (!err.truthy()) {
+                this._app.applySceneSettings(loaded.data.settings);
+                if (callback.truthy()) {
+                    callback(null);
+                }
+            } else if (callback.truthy()) {
+                callback(err);
+            }
+        }) as JsValue);
+    }
+
+    void changeScene(JsValue sceneItem, JsValue callback) {
+        JsValue app = this._app;
+        JsValue onBeforeAddHierarchy = ((SceneRegistryItem item) => {
+            JsValue children = app.root.children;
+            while (children.length != 0.0) {
+                children[0].destroy();
+            }
+            app.applySceneSettings(item.data.settings);
+        }) as JsValue;
+        loadHierarchy(this, sceneItem, onBeforeAddHierarchy, callback);
+    }
+
+    void loadScene(string url, JsValue callback) {
+        JsValue app = this._app;
+        JsValue handler = app.loader.getHandler("scene");
+        string sceneUrl = prefixedUrl(app, url);
+        handler.load(sceneUrl, ((JsValue err, JsValue data) => {
+            if (err.truthy()) {
+                if (callback.truthy()) {
+                    callback(err);
+                }
+                return;
+            }
+            func()->void loaded = () => {
+                app.systems.script.preloading = true;
+                JsValue scene = handler.open(sceneUrl, data);
+                SceneRegistryItem? item = this.findByUrl(sceneUrl);
+                if (item != null && !item.data.truthy()) {
+                    item.data = data;
+                }
+                app.systems.script.preloading = false;
+                app.loader.clearCache(sceneUrl, "scene");
+                app.loader.patch(object { resource: scene, type: "scene" }, app.assets);
+                app.root.addChild(scene.root);
+                if (app.systems.rigidbody.truthy()) {
+                    JsValue gravity = scene._gravity;
+                    app.systems.rigidbody.gravity.set(gravity.x, gravity.y, gravity.z);
+                }
+                if (callback.truthy()) {
+                    callback(null, scene);
+                }
+            };
+            app._preloadScripts(data, loaded as JsValue);
+        }) as JsValue);
+    }
+}
+export constructor SceneRegistry;
+
+// The url with the asset registry's prefix, unless it is absolute.
+string prefixedUrl(JsValue app, string url) {
+    JsValue assets = app.assets;
+    if (assets.truthy() && assets.prefix.truthy() && !ABSOLUTE_URL.test(url)) {
+        return pathJoin(assets.prefix, url);
+    }
+    return url;
+}
+
+// The registry item a url or name refers to (a new "Untitled" item when none does), or the item itself.
+SceneRegistryItem sceneItemOf(SceneRegistry registry, JsValue sceneItem) {
+    if (typeof sceneItem === "string") {
+        string key = sceneItem as string;
+        return registry.findByUrl(key) ?? registry.find(key) ?? new SceneRegistryItem("Untitled", key);
+    }
+    return sceneItem as SceneRegistryItem;
+}
+
+// Loads the scene's json once, answering every caller waiting for it; keeps it on the item when `storeInCache`.
+void loadData(SceneRegistry registry, JsValue sceneItem, bool storeInCache, JsValue callback) {
+    JsValue app = registry._app;
+    SceneRegistryItem item = sceneItemOf(registry, sceneItem);
+    if (!(item.url as JsValue).truthy()) {
+        callback("Cannot find scene to load");
+        return;
+    }
+    if (item.data.truthy()) {
+        callback(null, item as JsValue);
+        return;
+    }
+    string url = prefixedUrl(app, item.url);
+    item._onLoadedCallbacks.push(callback);
+    if (!item._loading) {
+        JsValue handler = app.loader.getHandler("hierarchy");
+        handler.load(url, ((JsValue err, JsValue data) => {
+            item.data = data;
+            item._loading = false;
+            for (int i = 0; i < item._onLoadedCallbacks.length; i++) {
+                item._onLoadedCallbacks[i](err, item as JsValue);
+            }
+            if (!storeInCache) {
+                item.data = null;
+            }
+            item._onLoadedCallbacks.splice(0, item._onLoadedCallbacks.length);
+        }) as JsValue);
+    }
+    item._loading = true;
+}
+
+void loadHierarchy(SceneRegistry registry, JsValue sceneItem, JsValue onBeforeAddHierarchy, JsValue callback) {
+    loadData(registry, sceneItem, false, ((JsValue err, JsValue loaded) => {
+        if (err.truthy()) {
+            if (callback.truthy()) {
+                callback(err);
+            }
+            return;
+        }
+        if (onBeforeAddHierarchy.truthy()) {
+            onBeforeAddHierarchy(loaded);
+        }
+        JsValue app = registry._app;
+        func()->void added = () => {
+            JsValue handler = app.loader.getHandler("hierarchy");
+            app.systems.script.preloading = true;
+            JsValue entity = handler.open(loaded.url, loaded.data);
+            app.systems.script.preloading = false;
+            app.loader.clearCache(loaded.url, "hierarchy");
+            app.root.addChild(entity);
+            app.systems.fire("initialize", entity);
+            app.systems.fire("postInitialize", entity);
+            app.systems.fire("postPostInitialize", entity);
+            if (callback.truthy()) {
+                callback(null, entity);
+            }
+        };
+        app._preloadScripts(loaded.data, added as JsValue);
+    }) as JsValue);
+}

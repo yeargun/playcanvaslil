@@ -1,0 +1,191 @@
+// Port of upstream scene/materials/material-debug.js.
+import { Error } from "../host";
+import { Debug } from "../core/debug";
+import { Tracing } from "../core/tracing";
+import { TRACEID_MATERIAL_UPDATE } from "../constants/core";
+
+extern JsValue WeakMap;
+
+export void initMaterialDebug(JsValue material) {
+  material._debugCreationStack = if (bool((Tracing as JsValue).get(TRACEID_MATERIAL_UPDATE))) { new Error("Material created at") } else { null };
+  material._debugChangeStack = null;
+  material._debugWarnedUnapplied = false;
+}
+
+export void recordMaterialChange(JsValue material) {
+  if (bool((Tracing as JsValue).get(TRACEID_MATERIAL_UPDATE))) {
+    material._debugChangeStack = new Error("Material last changed at");
+  }
+}
+
+export string[] getUnappliedMaterialProperties(JsValue material) {
+  string[] names = [];
+  JsValue modified = material._modifiedProperties;
+  if (bool(modified)) {
+    modified.forEach((JsValue property) => {
+      string n = property.name as string;
+      if (names.indexOf(n) < 0) names.push(n);
+    });
+  }
+  JsValue mutable = material._mutableProperties;
+  if (bool(mutable)) {
+    mutable.forEach((JsValue snapshot, JsValue property) => {
+      string n = property.name as string;
+      if (names.indexOf(n) < 0 && !bool(snapshot.equals(material[property.backingName]))) {
+        names.push(n);
+      }
+    });
+  }
+  if (typeof material._collectUnappliedChanges === "function") {
+    material._collectUnappliedChanges(names);
+  }
+  return names;
+}
+
+export void warnUnappliedMaterialProperties(JsValue material, string[] names) {
+  string[] paths = [];
+  JsValue meshInstances = material.meshInstances;
+  meshInstances.forEach((JsValue meshInstance) => {
+    JsValue node = meshInstance.node;
+    if (bool(node)) {
+      string p = if (bool(node.path)) { node.path as string } else { node.name as string };
+      if (paths.indexOf(p) < 0) paths.push(p);
+    }
+  });
+  int total = meshInstances.size as int;
+  string usage = "";
+  if (total > 0) {
+    string plural = if (total == 1) { "" } else { "s" };
+    usage = `, used by ${total} mesh instance${plural}`;
+    int shownCount = if (paths.length > 3) { 3 } else { paths.length };
+    if (shownCount > 0) {
+      string shown = "";
+      for (int i = 0; i < shownCount; i++) {
+        if (i > 0) shown += ", ";
+        shown += `'${paths[i]}'`;
+      }
+      int more = paths.length - shownCount;
+      string moreStr = "";
+      if (more > 0) moreStr = ` and ${more} more node${if (more == 1) { "" } else { "s" }}`;
+      usage += ` on ${shown}${moreStr}`;
+    }
+  }
+  bool tracing = bool((Tracing as JsValue).get(TRACEID_MATERIAL_UPDATE));
+  string hint = if (tracing) { "" } else { " Enable Tracing.set(TRACEID_MATERIAL_UPDATE, true) to record where the material was created and changed." };
+  string nameList = "";
+  for (int i = 0; i < names.length; i++) {
+    if (i > 0) nameList += ", ";
+    nameList += names[i];
+  }
+  string message = `Material '${material.name as string}' (id ${material.id as int}${usage}) changed ${nameList} without calling update(); the change is not applied until update() is called.${hint}`;
+  if (tracing) {
+    JsValue cStack = material._debugCreationStack;
+    JsValue mStack = material._debugChangeStack;
+    if (bool(cStack) && bool(mStack)) {
+      (Debug as JsValue).warnOnce(message, material, cStack, mStack);
+    } else if (bool(cStack)) {
+      (Debug as JsValue).warnOnce(message, material, cStack);
+    } else if (bool(mStack)) {
+      (Debug as JsValue).warnOnce(message, material, mStack);
+    } else {
+      (Debug as JsValue).warnOnce(message, material);
+    }
+  } else {
+    (Debug as JsValue).warnOnce(message, material);
+  }
+}
+
+export void initMeshInstanceDebug(JsValue meshInstance) {
+  meshInstance._debugWarnedOverridesVersion = -1;
+  meshInstance._debugOverrideSnapshots = new WeakMap();
+}
+
+export void recordAppliedOverrides(JsValue meshInstance, JsValue overrides) {
+  JsValue snapshots = meshInstance._debugOverrideSnapshots;
+  float count = overrides.length;
+  for (int i = 0; i < count; i++) {
+    JsValue ov = overrides[i];
+    JsValue data = ov.data;
+    if (typeof data === "number") {
+      snapshots.delete(ov);
+    } else {
+      JsValue format = ov.uniformFormat;
+      int fmtCount = format.count as int;
+      if (fmtCount < 1) fmtCount = 1;
+      int maxLen = (format.numComponents as int) * fmtCount;
+      int dataLen = data.length as JsValue as int;
+      int len = if (dataLen < maxLen) { dataLen } else { maxLen };
+      JsValue snapshot = snapshots.get(ov);
+      if (!bool(snapshot) || (snapshot.length as JsValue as int) != len) {
+        snapshot = [] as JsValue;
+        snapshot.length = len;
+        snapshots.set(ov, snapshot);
+      }
+      for (int j = 0; j < len; j++) {
+        snapshot[j] = data[j];
+      }
+    }
+  }
+}
+
+export string[] getMutatedOverrides(JsValue meshInstance, JsValue overrides) {
+  string[] names = [];
+  JsValue snapshots = meshInstance._debugOverrideSnapshots;
+  float count = overrides.length;
+  for (int i = 0; i < count; i++) {
+    JsValue ov = overrides[i];
+    JsValue snapshot = snapshots.get(ov);
+    if (bool(snapshot)) {
+      JsValue data = ov.data;
+      float sLen = snapshot.length;
+      for (int j = 0; j < sLen; j++) {
+        if (snapshot[j] !== data[j]) {
+          names.push(ov.name as string);
+          break;
+        }
+      }
+    }
+  }
+  return names;
+}
+
+export void warnMutatedOverrides(JsValue meshInstance, string[] names) {
+  JsValue node = meshInstance.node;
+  string where = "";
+  if (bool(node)) {
+    string np = if (bool(node.path)) { node.path as string } else { node.name as string };
+    where = ` on node '${np}'`;
+  }
+  JsValue material = meshInstance.material;
+  string list = "";
+  for (int i = 0; i < names.length; i++) {
+    if (i > 0) list += ", ";
+    list += `'${names[i]}'`;
+  }
+  string plural = if (names.length == 1) { "" } else { "s" };
+  (Debug as JsValue).warnOnce(`MeshInstance${where} (material '${material.name as string}', id ${material.id as int}) changed the array value of parameter${plural} ${list} in place after it was applied to the material uniform buffer; the change is not applied until setParameter() is called again with the value.`, meshInstance);
+}
+
+export void warnViewUniformMaterialParameters(JsValue material, JsValue viewUniformFormat) {
+  if (bool(viewUniformFormat)) {
+    JsValue params = material.parameters;
+    for (string name in params) {
+      if (bool(viewUniformFormat.get(name))) {
+        (Debug as JsValue).warnOnce(`Material#setParameter: '${name}' is a uniform the renderer supplies once per pass, and a value set per material is ignored.`, material);
+      }
+    }
+  }
+}
+
+export void warnViewUniformMeshInstanceParameters(JsValue meshInstance, JsValue viewUniformFormat) {
+  if (bool(viewUniformFormat)) {
+    JsValue parameters = meshInstance._scopeParameters;
+    float len = parameters.length;
+    for (int i = 0; i < len; i++) {
+      string name = parameters[i].name as string;
+      if (bool(viewUniformFormat.get(name))) {
+        (Debug as JsValue).warnOnce(`MeshInstance#setParameter: '${name}' is a uniform the renderer supplies once per pass, and a value set per mesh instance is ignored.`, meshInstance);
+      }
+    }
+  }
+}
