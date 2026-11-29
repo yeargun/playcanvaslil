@@ -1,0 +1,118 @@
+// Port of src/scene/renderer/mesh-instance-sorter.js (playcanvas v2.24.3).
+// Stable least significant digit radix sort over the 8-bit digits of unsigned 32-bit keys; the buffers grow
+// with the longest list sorted and are shared by every sort (the renderer keeps one sorter).
+
+export class MeshInstanceSorter {
+  // Key planes, the least significant key first; written by the caller between `_prepare` and `_sort`.
+  Uint32Array[] _keys = [];
+  // The permutation being built and the buffer each digit pass writes the new order to.
+  Int32Array _order = new Int32Array(0);
+  Int32Array _orderSwap = new Int32Array(0);
+  // The 256-entry histograms of the four digits of a key.
+  Int32Array _histograms = new Int32Array(1024);
+  // The items in sorted order before they are copied back; emptied after each sort.
+  JsValue[] _sorted = [];
+
+  init() {}
+
+  // Sorts by `_sortKeyForward`, then by `mesh.id`, both descending (SORTMODE_MATERIALMESH and shadow casters).
+  void sortMaterialMesh(JsValue[] meshInstances) {
+    int count = meshInstances.length;
+    if (count < 2) return;
+
+    Uint32Array[] keys = this._prepare(count, 2);
+    Uint32Array meshKeys = keys[0];
+    Uint32Array materialKeys = keys[1];
+    for (int i = 0; i < count; i++) {
+      JsValue meshInstance = meshInstances[i];
+      // inverted, as the radix sort orders the keys ascending
+      meshKeys[i] = ~(meshInstance.mesh.id as int);
+      materialKeys[i] = ~(meshInstance._sortKeyForward as int);
+    }
+    this._sort(meshInstances, count, 2);
+  }
+
+  Uint32Array[] _prepare(int count, int numKeys) {
+    Uint32Array[] keys = this._keys;
+    int capacity = this._order.length;
+    if (capacity < count) {
+      int size = capacity * 2;
+      if (size < count) size = count;
+      if (size < 64) size = 64;
+      this._order = new Int32Array(size);
+      this._orderSwap = new Int32Array(size);
+      keys.length = 0;
+    }
+
+    int size = this._order.length;
+    while (keys.length < numKeys) keys.push(new Uint32Array(size));
+    return keys;
+  }
+
+  void _sort(JsValue[] items, int count, int numKeys) {
+    Int32Array order = this._order;
+    for (int i = 0; i < count; i++) order[i] = i;
+
+    // least significant first, each pass keeping the previous order for equal digits
+    Uint32Array[] keys = this._keys;
+    for (int k = 0; k < numKeys; k++) sortByKey(this, keys[k], count);
+
+    JsValue[] sorted = this._sorted;
+    Int32Array result = this._order;
+    for (int i = 0; i < count; i++) {
+      JsValue item = items[result[i]];
+      if (i < sorted.length) sorted[i] = item;
+      else sorted.push(item);
+    }
+    for (int i = 0; i < count; i++) {
+      items[i] = sorted[i];
+      sorted[i] = null;
+    }
+  }
+}
+export constructor MeshInstanceSorter;
+
+// Orders the permutation in `_order` by one key plane, skipping digits every item shares.
+void sortByKey(MeshInstanceSorter sorter, Uint32Array keys, int count) {
+  Int32Array order = sorter._order;
+  Int32Array swap = sorter._orderSwap;
+
+  // the histograms of all four digits, which do not depend on the order
+  Int32Array histograms = sorter._histograms;
+  histograms.fill(0);
+  for (int i = 0; i < count; i++) {
+    int key = keys[i];
+    histograms[key & 0xff]++;
+    histograms[256 + ((key >>> 8) & 0xff)]++;
+    histograms[512 + ((key >>> 16) & 0xff)]++;
+    histograms[768 + (key >>> 24)]++;
+  }
+
+  for (int digit = 0; digit < 4; digit++) {
+    int base = digit * 256;
+    int shift = digit * 8;
+    if (histograms[base + ((keys[0] >>> shift) & 0xff)] == count) continue;
+
+    // the first position of each digit value
+    int offset = 0;
+    for (int v = 0; v < 256; v++) {
+      int n = histograms[base + v];
+      histograms[base + v] = offset;
+      offset += n;
+    }
+
+    for (int i = 0; i < count; i++) {
+      int index = order[i];
+      int slot = base + ((keys[index] >>> shift) & 0xff);
+      swap[histograms[slot]] = index;
+      histograms[slot]++;
+    }
+
+    Int32Array temp = order;
+    order = swap;
+    swap = temp;
+  }
+
+  sorter._order = order;
+  sorter._orderSwap = swap;
+}

@@ -42,15 +42,18 @@ export constructor MorphTarget;
 JsValue mtProto = (MorphTarget as JsValue).prototype;
 defAccessor(mtProto, "name", (this MorphTarget self) => self._name);
 defAccessor(mtProto, "defaultWeight", (this MorphTarget self) => self._defaultWeight);
-defAccessor(mtProto, "aabb", (this MorphTarget self) => {
-  BoundingBox? aabb = self._aabb;
+defAccessor(mtProto, "aabb", (this MorphTarget self) => morphTargetAabb(self));
+
+// Upstream `get aabb()`: computed from the position deltas on first use.
+export BoundingBox morphTargetAabb(MorphTarget target) {
+  BoundingBox? aabb = target._aabb;
   if (aabb == null) {
     BoundingBox bb = new BoundingBox();
-    if (self.deltaPositions.truthy()) {
-      bb.compute(self.deltaPositions);
+    if (target.deltaPositions.truthy()) {
+      bb.compute(target.deltaPositions);
     }
-    self._aabb = bb;
+    target._aabb = bb;
     return bb;
   }
   return aabb;
-});
+}

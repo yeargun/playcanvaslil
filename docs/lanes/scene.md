@@ -8,13 +8,29 @@ Upstream test baseline for the lane (`test/upstream-baseline.json`, files under 
 components), so "every test touching a file" means the **full suite** (311 files, 4,771 passed, 44 pending) with the lane
 redirected; the 51 scene files are the fast loop.
 
-Status (2026-11-29, round 4): lane scaffolding is on `main`; the lane exports through `src/scene/index.lil`.
-Converted: **28 / 103 files, 183,521 / 1,229,493 B**: `geometry/*` (13), `graph-node`, `animation/animation`,
-`animation/skeleton`, `morph-target`, `skin`, `fog-params`, `render-view`, `lighting/lighting-params`,
-`texture-atlas`, `picker-id`, `light-mask`, `clip-planes`, `compress/compress-utils`, `compress/decompress`,
-`immediate/line-writer`. `area-light-luts` is written but `todo`: it needs native graphics `Texture` and
-`DeviceCache` (an extern import of upstream `texture.js` makes the build pull an upstream module that imports
-redirected core, an evaluation-order error from the compiler).
+Status (2026-11-29, round 5): lane scaffolding is on `main`; the lane exports through `src/scene/index.lil`.
+Converted: **36 / 103 files, 260,338 / 1,229,493 B**: `geometry/*` (13), `graph-node`, `animation/animation`,
+`animation/skeleton`, `morph-target`, `morph`, `skin`, `camera`, `fog-params`, `render-view`,
+`lighting/lighting-params`, `texture-atlas`, `picker-id`, `light-mask`, `clip-planes`, `area-light-luts`,
+`batching/batch-group`, `renderer/mesh-instance-sorter`, `graphics/noise-textures`, `graphics/fisheye-projection`,
+`graphics/lightmap-cache`, `compress/compress-utils`, `compress/decompress`, `immediate/line-writer`.
+`npm run native-audit` (scene): 39 files, 3,949 lines, 301 `JsValue`, 5 string comparisons, 0 unions, 64 optionals.
+
+Round 5 (2026-11-29), finishing the interrupted round's WIP (camera, morph, batch-group, mesh-instance-sorter,
+noise-textures, fisheye-projection, lightmap-cache, area-light-luts) after merging `main` (upstream v2.24.3):
+- `Camera`, `Morph`, `BatchGroup` are public through the barrel; the internals go to the test barrel.
+- Upstream graphics classes (`Texture`, `DeviceCache`, `VertexBuffer`, `IndexBuffer`, `VertexFormat`,
+  `VertexIterator`, `SceneColorMapHandle`/`SceneDepthMapHandle`) and the two grab passes are extern imports in
+  `src/scene/upstream.lil`. The test entry imports `upstream.lil` before the package entry so the externals
+  evaluate first (compiler issue 18, as shaderlib does); that unblocked `area-light-luts`.
+- `Camera` reads `CameraShaderParams.clipPlanes` through its public accessor (`CameraFlags` is private to
+  shaderlib; request 5). `clippingPlanes` calls upstream `Debug.assert` (test `CameraComponent uses up to 8
+  planes` stubs it with sinon; our `debugAssert` is invisible to the stub; request 6).
+- Fixes found by the build: R3 field initialization in `BatchGroup` (lists built before `_obj`), `int.max` does
+  not exist (sorter grows with explicit compares, same as `Math.max(count, 2·len, 64)`), `GraphNode?` → node via
+  one trusted view `cameraNode()` (upstream reads `_node` unguarded).
+- Gate: full suite (v2.24.3, 312 files, 4,818 tests), 92 files redirected: 4,774 passed / 44 pending / 0
+  mismatches.
 
 Round 4 (2026-11-29), reviewing the interrupted Antigravity WIP:
 - **The package build hides internal modules from the tests.** `test/redirect-loader.mjs` serves a redirected
@@ -343,6 +359,10 @@ Found in round 3 (GraphNode):
    `DeviceCache`, `VertexBuffer`, `IndexBuffer`, `VertexFormat` for `area-light-luts`, `mesh`, `immediate/*`,
    `skybox`, and shaderlib `ShaderMaterial`/`StandardMaterial` for `mesh-instance`. An extern import of the upstream
    module does not build (evaluation order; see section 1 status).
+5. (round 5, for lane `shaderlib`) Export `CameraFlags` from `src/shaderlib/camera-shader-params.lil` so
+   `Camera._updateClipPlanes` calls `setFlag(CameraFlags.ClipPlanes, ...)` natively instead of the JS accessor.
+6. (round 5) Make the native `debugAssert` go through the public `Debug.assert` (or put `core/debug.js` in the
+   package) so upstream tests that stub `Debug.assert` see lane asserts; scene imports upstream `Debug` until then.
 4. Done, thanks: scaffolding, shared constants, `--lane` test option with one exit code.
 
 ## Upstream moves

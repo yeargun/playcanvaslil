@@ -1,0 +1,19 @@
+// Port of src/scene/graphics/lightmap-cache.js (playcanvas v2.24.3).
+// Reference counts of the lightmaps baked at runtime, released when the mesh instances using them are destroyed.
+import { defMethod } from "../../host.lil";
+import { RefCountedCache } from "../../core/ref-counted-cache.lil";
+
+RefCountedCache cache = new RefCountedCache();
+
+export class LightmapCache {}
+export constructor LightmapCache;
+
+void incRef(JsValue texture) { cache.incRef(texture); }
+void decRef(JsValue texture) { cache.decRef(texture); }
+void destroy() { cache.destroy(); }
+
+JsValue lightmapCacheCtor = LightmapCache as JsValue;
+lightmapCacheCtor.cache = cache;
+defMethod(lightmapCacheCtor, "incRef", incRef);
+defMethod(lightmapCacheCtor, "decRef", decRef);
+defMethod(lightmapCacheCtor, "destroy", destroy);

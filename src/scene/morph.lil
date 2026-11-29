@@ -1,0 +1,240 @@
+// Port of src/scene/morph.js (playcanvas v2.24.3).
+//
+// MorphInstance (upstream) reads `_targets`, `_renderTextureFormat`, `intRenderFormat`, `morphTextureWidth/Height`,
+// the target textures, `vertexBufferIds` and calls `_createTexture(name, format)`; those keep upstream's names.
+import { defAccessor } from "../host.lil";
+import { debugAssert, debugDeprecated, debugWarnOnce } from "../core/debug.lil";
+import { RefCountedObject } from "../core/ref-counted-object.lil";
+import { Vec3 } from "../core/math/vec3.lil";
+import { float2Half } from "../core/math/float-packing.lil";
+import { BoundingBox } from "../core/shape/bounding-box.lil";
+import {
+  ADDRESS_CLAMP_TO_EDGE, FILTER_NEAREST, PIXELFORMAT_RGBA16F, PIXELFORMAT_RGBA16U, PIXELFORMAT_RGBA32F,
+  SEMANTIC_ATTR15, TYPE_UINT32, isIntegerPixelFormat
+} from "../constants/graphics.lil";
+import { MorphTarget, morphTargetAabb } from "./morph-target.lil";
+import { Texture, VertexBuffer, VertexFormat } from "./upstream.lil";
+
+export class Morph extends RefCountedObject {
+  BoundingBox? _aabb = null;
+  bool preferHighPrecision;
+  JsValue device;
+  MorphTarget[] _targets;
+  int _renderTextureFormat;
+  bool intRenderFormat;
+  int _textureFormat;
+  int morphTextureWidth = 0;
+  int morphTextureHeight = 0;
+  JsValue targetsTexturePositions = null;
+  JsValue targetsTextureNormals = null;
+  JsValue vertexBufferIds = null;
+  bool _morphPositions = false;
+  bool _morphNormals = false;
+
+  init(MorphTarget[] targets, JsValue graphicsDevice, JsValue options = undefined) {
+    super();
+    debugAssert(graphicsDevice, "Morph constructor takes a GraphicsDevice as a parameter, and it was not provided.");
+    this.device = graphicsDevice;
+    bool preferHighPrecision = options !== undefined && options.preferHighPrecision.truthy();
+    this.preferHighPrecision = preferHighPrecision;
+
+    bool anyUsed = false;
+    for (int i = 0; i < targets.length; i++) {
+      if (targets[i].used) anyUsed = true;
+    }
+    debugAssert(!anyUsed, "A specified target has already been used to create a Morph, use its clone instead.");
+    this._targets = targets.slice();
+
+    // renderable format by precision preference, falling back to the more limited int format
+    bool renderableHalf = graphicsDevice.textureHalfFloatRenderable.truthy();
+    bool renderableFloat = graphicsDevice.textureFloatRenderable.truthy();
+    int format = PIXELFORMAT_RGBA16U;
+    if (preferHighPrecision) {
+      if (renderableFloat) format = PIXELFORMAT_RGBA32F;
+      else if (renderableHalf) format = PIXELFORMAT_RGBA16F;
+    } else {
+      if (renderableHalf) format = PIXELFORMAT_RGBA16F;
+      else if (renderableFloat) format = PIXELFORMAT_RGBA32F;
+    }
+    this._renderTextureFormat = format;
+    this.intRenderFormat = isIntegerPixelFormat(format);
+
+    // source texture format - both are always supported
+    this._textureFormat = if (preferHighPrecision) { PIXELFORMAT_RGBA32F } else { PIXELFORMAT_RGBA16F };
+
+    this._initTextureBased();
+    for (int i = 0; i < this._targets.length; i++) {
+      this._targets[i]._postInit();
+    }
+    this._updateMorphFlags();
+  }
+
+  void destroy() {
+    if (this.vertexBufferIds.truthy()) this.vertexBufferIds.destroy();
+    this.vertexBufferIds = null;
+    if (this.targetsTexturePositions.truthy()) this.targetsTexturePositions.destroy();
+    this.targetsTexturePositions = null;
+    if (this.targetsTextureNormals.truthy()) this.targetsTextureNormals.destroy();
+    this.targetsTextureNormals = null;
+  }
+
+  void _initTextureBased() {
+    // every source delta array, to find the sparse set of morphed vertices
+    JsValue[] deltaArrays = [];
+    bool[] deltaIsPosition = [];
+    MorphTarget[] targets = this._targets;
+    for (int i = 0; i < targets.length; i++) {
+      JsValue options = targets[i].options;
+      if (options.deltaPositions.truthy()) {
+        deltaArrays.push(options.deltaPositions);
+        deltaIsPosition.push(true);
+      }
+      if (options.deltaNormals.truthy()) {
+        deltaArrays.push(options.deltaNormals);
+        deltaIsPosition.push(false);
+      }
+    }
+
+    // vertex ids: pixel 0 holds the zero delta every unmorphed vertex maps to, morphed vertices get 1, 2, ...
+    int dataCount = deltaArrays[0]["length"] as int;
+    Uint32Array ids = new Uint32Array(dataCount / 3);
+    int[] usedDataIndices = [];
+    int freeIndex = 1;
+    for (int v = 0; v < dataCount; v += 3) {
+      bool vertexUsed = false;
+      for (int i = 0; i < deltaArrays.length; i++) {
+        JsValue data = deltaArrays[i];
+        if ((data[v] as float) != 0.0 || (data[v + 1] as float) != 0.0 || (data[v + 2] as float) != 0.0) {
+          vertexUsed = true;
+          break;
+        }
+      }
+      if (vertexUsed) {
+        ids[v / 3] = freeIndex;
+        usedDataIndices.push(v / 3);
+        freeIndex++;
+      }
+    }
+
+    // texture size for freeIndex pixels - roughly square
+    int maxTextureSize = this.device.maxTextureSize as int;
+    int morphTextureWidth = float(freeIndex).sqrt().ceil().toInt();
+    if (morphTextureWidth > maxTextureSize) morphTextureWidth = maxTextureSize;
+    int morphTextureHeight = (float(freeIndex) / float(morphTextureWidth)).ceil().toInt();
+
+    if (morphTextureHeight > maxTextureSize) {
+      debugWarnOnce("Morph target data is too large to fit into a texture array. Required texture size: " +
+        morphTextureWidth + "x" + morphTextureHeight + ", max texture size: " + maxTextureSize + "x" +
+        maxTextureSize + ".");
+      return;
+    }
+
+    this.morphTextureWidth = morphTextureWidth;
+    this.morphTextureHeight = morphTextureHeight;
+
+    // one texture array layer per delta array; the first pixel stays zero
+    JsValue[] texturesDataPositions = [];
+    JsValue[] texturesDataNormals = [];
+    int textureDataSize = morphTextureWidth * morphTextureHeight * 4;
+    bool halfFloat = this._textureFormat == PIXELFORMAT_RGBA16F;
+    int usedCount = usedDataIndices.length;
+    for (int i = 0; i < deltaArrays.length; i++) {
+      JsValue data = deltaArrays[i];
+      JsValue textureData = null;
+      if (halfFloat) {
+        Uint16Array halfData = new Uint16Array(textureDataSize);
+        for (int v = 0; v < usedCount; v++) {
+          int index = usedDataIndices[v] * 3;
+          int dstIndex = v * 4 + 4;
+          halfData[dstIndex] = float2Half(data[index] as float);
+          halfData[dstIndex + 1] = float2Half(data[index + 1] as float);
+          halfData[dstIndex + 2] = float2Half(data[index + 2] as float);
+        }
+        textureData = halfData;
+      } else {
+        Float32Array floatData = new Float32Array(textureDataSize);
+        for (int v = 0; v < usedCount; v++) {
+          int index = usedDataIndices[v] * 3;
+          int dstIndex = v * 4 + 4;
+          floatData[dstIndex] = data[index] as float;
+          floatData[dstIndex + 1] = data[index + 1] as float;
+          floatData[dstIndex + 2] = data[index + 2] as float;
+        }
+        textureData = floatData;
+      }
+      if (deltaIsPosition[i]) texturesDataPositions.push(textureData);
+      else texturesDataNormals.push(textureData);
+    }
+
+    if (texturesDataPositions.length > 0) {
+      this.targetsTexturePositions = this._createTexture("MorphPositionsTexture", this._textureFormat,
+        targets.length, [texturesDataPositions]);
+    }
+    if (texturesDataNormals.length > 0) {
+      this.targetsTextureNormals = this._createTexture("MorphNormalsTexture", this._textureFormat,
+        targets.length, [texturesDataNormals]);
+    }
+
+    // vertex stream with the vertex id that maps a vertex to its texture pixel
+    JsValue formatDesc = [object { semantic: SEMANTIC_ATTR15, components: 1, type: TYPE_UINT32, asInt: true }];
+    int numIds = ids.length;
+    this.vertexBufferIds = new VertexBuffer(this.device, new VertexFormat(this.device, formatDesc, numIds), numIds,
+      object { data: ids });
+  }
+
+  MorphTarget getTarget(int index) {
+    debugDeprecated("Morph#getTarget is deprecated. Use Morph#targets instead.");
+    return this._targets[index];
+  }
+
+  void _updateMorphFlags() {
+    this._morphPositions = false;
+    this._morphNormals = false;
+    for (int i = 0; i < this._targets.length; i++) {
+      MorphTarget target = this._targets[i];
+      if (target.morphPositions) this._morphPositions = true;
+      if (target.morphNormals) this._morphNormals = true;
+    }
+  }
+
+  JsValue _createTexture(string name, int format, JsValue arrayLength = undefined, JsValue levels = undefined) {
+    return new Texture(this.device, object {
+      levels: levels,
+      arrayLength: arrayLength,
+      width: this.morphTextureWidth,
+      height: this.morphTextureHeight,
+      format: format,
+      cubemap: false,
+      mipmaps: false,
+      minFilter: FILTER_NEAREST,
+      magFilter: FILTER_NEAREST,
+      addressU: ADDRESS_CLAMP_TO_EDGE,
+      addressV: ADDRESS_CLAMP_TO_EDGE,
+      name: name
+    });
+  }
+}
+export constructor Morph;
+
+// Upstream `get aabb()`: the union of the target bounds, computed on first use (skipped when a custom aabb is set).
+BoundingBox morphAabb(Morph morph) {
+  BoundingBox? aabb = morph._aabb;
+  if (aabb != null) return aabb;
+  Vec3 min = new Vec3();
+  Vec3 max = new Vec3();
+  for (int i = 0; i < morph._targets.length; i++) {
+    BoundingBox targetAabb = morphTargetAabb(morph._targets[i]);
+    min.min(targetAabb.getMin());
+    max.max(targetAabb.getMax());
+  }
+  BoundingBox bb = new BoundingBox();
+  bb.setMinMax(min, max);
+  morph._aabb = bb;
+  return bb;
+}
+
+JsValue morphProto = (Morph as JsValue).prototype;
+defAccessor(morphProto, "aabb", (this Morph self) => morphAabb(self));
+defAccessor(morphProto, "morphPositions", (this Morph self) => self._morphPositions);
+defAccessor(morphProto, "morphNormals", (this Morph self) => self._morphNormals);
+defAccessor(morphProto, "targets", (this Morph self) => self._targets);
