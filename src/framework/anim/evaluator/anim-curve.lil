@@ -1,15 +1,15 @@
 // Port of src/framework/anim/evaluator/anim-curve.js: links an input (key times) and an output (values)
 // of an AnimTrack with an interpolation scheme. Paths are host data handed to the binder unchanged.
 import { getter } from "../../host.lil";
-import { AnimInterpolation } from "../constants.lil";
+import { Interpolation } from "../../../constants/anim.lil";
 
 export class AnimCurve {
     JsValue[] _paths;
     int _input;
     int _output;
-    AnimInterpolation _interpolation;
+    Interpolation _interpolation;
 
-    init(JsValue[] paths, int input, int output, AnimInterpolation interpolation) {
+    init(JsValue[] paths, int input, int output, Interpolation interpolation) {
         this._paths = paths;
         this._input = input;
         this._output = output;

@@ -8,12 +8,45 @@ Upstream test baseline for the lane (`test/upstream-baseline.json`, files under 
 components), so "every test touching a file" means the **full suite** (311 files, 4,771 passed, 44 pending) with the lane
 redirected; the 51 scene files are the fast loop.
 
-Status: round 3 (2026-11-28): `main` (local `d82d8e6`) has native core math, `EventHandler` and `Tags` but still no
-lane scaffolding, so the lane builds through its own entry `src/scene/lane.lil` (the integrator's core surface plus
-the lane's modules, one copy of every class) and nothing is wired into the package entry. Converted: `geometry/*`
-and `graph-node` (14 / 104 files, 129,038 / 1,264,725 B). Geometry now uses the shared `src/host.lil` `Math` and
-float methods (`x.sqrt()`, `x.sin()`); the lane's own `math-host.lil` is gone (two extern contracts for one global
-are a compile error).
+Status (2026-11-29, round 5): lane scaffolding is on `main`; the lane exports through `src/scene/index.lil`.
+Converted: **36 / 103 files, 260,338 / 1,229,493 B**: `geometry/*` (13), `graph-node`, `animation/animation`,
+`animation/skeleton`, `morph-target`, `morph`, `skin`, `camera`, `fog-params`, `render-view`,
+`lighting/lighting-params`, `texture-atlas`, `picker-id`, `light-mask`, `clip-planes`, `area-light-luts`,
+`batching/batch-group`, `renderer/mesh-instance-sorter`, `graphics/noise-textures`, `graphics/fisheye-projection`,
+`graphics/lightmap-cache`, `compress/compress-utils`, `compress/decompress`, `immediate/line-writer`.
+`npm run native-audit` (scene): 39 files, 3,949 lines, 301 `JsValue`, 5 string comparisons, 0 unions, 64 optionals.
+
+Round 5 (2026-11-29), finishing the interrupted round's WIP (camera, morph, batch-group, mesh-instance-sorter,
+noise-textures, fisheye-projection, lightmap-cache, area-light-luts) after merging `main` (upstream v2.24.3):
+- `Camera`, `Morph`, `BatchGroup` are public through the barrel; the internals go to the test barrel.
+- Upstream graphics classes (`Texture`, `DeviceCache`, `VertexBuffer`, `IndexBuffer`, `VertexFormat`,
+  `VertexIterator`, `SceneColorMapHandle`/`SceneDepthMapHandle`) and the two grab passes are extern imports in
+  `src/scene/upstream.lil`. The test entry imports `upstream.lil` before the package entry so the externals
+  evaluate first (compiler issue 18, as shaderlib does); that unblocked `area-light-luts`.
+- `Camera` reads `CameraShaderParams.clipPlanes` through its public accessor (`CameraFlags` is private to
+  shaderlib; request 5). `clippingPlanes` calls upstream `Debug.assert` (test `CameraComponent uses up to 8
+  planes` stubs it with sinon; our `debugAssert` is invisible to the stub; request 6).
+- Fixes found by the build: R3 field initialization in `BatchGroup` (lists built before `_obj`), `int.max` does
+  not exist (sorter grows with explicit compares, same as `Math.max(count, 2·len, 64)`), `GraphNode?` → node via
+  one trusted view `cameraNode()` (upstream reads `_node` unguarded).
+- Gate: full suite (v2.24.3, 312 files, 4,818 tests), 92 files redirected: 4,774 passed / 44 pending / 0
+  mismatches.
+
+Round 4 (2026-11-29), reviewing the interrupted Antigravity WIP:
+- **The package build hides internal modules from the tests.** `test/redirect-loader.mjs` serves a redirected
+  file's names that the build does not export from upstream, so `picker-id`, `light-mask`, `line-writer`,
+  `clip-planes` and `compress/*` (not public) were "green" while upstream code ran. The gate is now the lane test
+  build `scripts/lanes/scene/test-entry.mjs`: the package entry plus `test/lanes/scene/all-entry.lil` (internal
+  exports) in one build. With it, two real bugs showed up and were fixed:
+  - `PickerId.get is not a function` (597 failures): `PickerId` is an instance of core `NumericIds`, which is not
+    public, so its methods were not emitted. The test entry exports `NumericIds`; the native MeshInstance will
+    call it statically.
+  - `FogParams.type` dropped values that are no `FOG_*` constant (`DynamicSkyEffect` sets a `'haze'` fog). The
+    enum stays internal and any other value is kept as given (`_customType`).
+- Gate: full suite, 85 files redirected: 4,774 passed / 44 pending / 0 mismatches.
+- Known waste, next: `Skeleton.addTime` still writes the `_currKeyIndices` string dictionary next to the typed
+  `_currKeys`; `Animation._nodeDict` and `LightingParams.applySettings` go through `JsValue`. No upstream test
+  covers `Skeleton`/`Animation`/`ClipPlanes`/`light-mask`: they need differential tests before `verified`.
 
 GraphNode (round 3, 2026-11-28):
 - native on the integrator's `Vec3`/`Quat`/`Mat3`/`Mat4`/`EventHandler`/`Tags`; every pinned field keeps its
@@ -54,7 +87,11 @@ indicative only):
   shape is built by `buildCone(...)`, so each subclass reads its option bag once into locals instead of once per
   `super` argument.
 
-Lane tooling (until the integrator's `--lane` option and `config/lanes/scene.toml` land):
+Lane tooling:
+- **gate**: `LILSCRIPT_COMPILER=~/eddocu-work/playcanvaslil/lilc node scripts/lanes/scene/test-entry.mjs`, then
+  `node scripts/test-upstream.mjs --lane scene --build .tmp/lanes/scene-test.mjs` (exit 0 = baseline pass list);
+  the plain `npm run build:lane -- scene` build leaves internal modules upstream in the tests;
+Older (round 2–3) tooling:
 - build: `~/eddocu-work/playcanvaslil/lilc --config scripts/lanes/scene/lane.toml --target js-module
   src/scene/lane.lil -o .tmp/lane-scene/lane.mjs` (effort 4, iteration only); measured builds use the integrator's
   `lilscript.toml` settings without `[delivery]` (effort 16, mangling, pooled strings);
@@ -311,20 +348,22 @@ Found in round 3 (GraphNode):
 
 ## 7. Requests to the integrator
 
-1. Lane scaffolding (brief, integrator job 1): `src/scene/index.lil`, `docs/lanes/scene.status.json` folded into
-   `PORT_STATUS.md`, `scripts/test-upstream.mjs --lane scene`, `config/lanes/scene.toml`.
-2. Shared constants: `src/scene/constants` public names come from upstream `scene/constants.js` (14 string families
-   above must stay strings at the export; internal enums live in this lane). Please generate the public `const`s so
-   the lane can add its `enum`s next to them without duplicating values, or tell this lane to own
-   `scene/constants.js` conversion.
-3. External-import mechanism for unconverted upstream modules (core math, EventHandler, graphics, shaderlib): one
-   documented way (extern module declarations) all lanes use.
-4. A per-test filter for `scripts/test-upstream.mjs` output: the lane needs "same pass list as baseline for these
-   files" as a single exit code.
-5. When `src/scene/index.lil` exists: export `GraphNode` (`export constructor GraphNode;`) and the geometry classes
-   from it, add `publishNames((GraphNode as JsValue).prototype)` to the entry (accessor names), and the lane drops
-   `src/scene/lane.lil`. Until then the lane entry repeats the entry's core export list; tell the lane when that
-   list changes.
+1. (round 4) **Internal modules are untested by `--lane` runs.** `test/redirect-loader.mjs` silently serves a
+   redirected file's non-public names from upstream, so a converted internal module (`picker-id`, `line-writer`,
+   ...) passes while upstream code runs. Please let `scripts/build.mjs --lane <lane>` append an optional lane test
+   barrel (scene uses `test/lanes/scene/all-entry.lil`; `scripts/lanes/scene/test-entry.mjs` does it lane-side
+   now), and make `test-upstream.mjs` list redirected files whose names fell back to upstream.
+2. (round 4) Export `NumericIds` (or give `PickerId` a native home) once MeshInstance is native; until then only
+   the lane test entry exports it.
+3. Shared upstream-class bridge (README "Unconverted dependencies"): scene needs graphics `Texture`,
+   `DeviceCache`, `VertexBuffer`, `IndexBuffer`, `VertexFormat` for `area-light-luts`, `mesh`, `immediate/*`,
+   `skybox`, and shaderlib `ShaderMaterial`/`StandardMaterial` for `mesh-instance`. An extern import of the upstream
+   module does not build (evaluation order; see section 1 status).
+5. (round 5, for lane `shaderlib`) Export `CameraFlags` from `src/shaderlib/camera-shader-params.lil` so
+   `Camera._updateClipPlanes` calls `setFlag(CameraFlags.ClipPlanes, ...)` natively instead of the JS accessor.
+6. (round 5) Make the native `debugAssert` go through the public `Debug.assert` (or put `core/debug.js` in the
+   package) so upstream tests that stub `Debug.assert` see lane asserts; scene imports upstream `Debug` until then.
+4. Done, thanks: scaffolding, shared constants, `--lane` test option with one exit code.
 
 ## Upstream moves
 
@@ -333,4 +372,15 @@ Found in round 3 (GraphNode):
 
 ## Integrator notes
 
-(none yet)
+- **29 Nov, round 4.** Size attribution (`reports/size-groups.json`, increment over core/math, 24 public
+  names): ours +54,170 / 16,683 / 14,001 vs best original +38,455 / 11,205 / 9,685 (ratio 1.409 / 1.489 / 1.446): the second worst row of the package. Fix it before converting more:
+  `node scripts/size-groups.mjs lane-scene` rebuilds the row; look for accessor installs, statics kept alive and
+  object bags.
+- **29 Nov, round 4: merged `bf143c6`.** Integration fixes on `main`: `src/scene/upstream.lil` imported upstream
+  `Debug`, `DeviceCache` and `VertexFormat`, which are native on `main` (core, graphics); they now come from
+  `src/core/debug.lil` and `src/graphics/*.lil`. Two copies of `DeviceCache` would have kept two caches. The
+  package no longer built: externs from two lane modules plus native imports between them hit compiler issue 18. The
+  entry now imports `src/externs.lil` (generated by `scripts/lane-entry.mjs` from every lane's `import extern`
+  lines) first, so keep your externs in `upstream.lil` and the order takes care of itself. Merge `main` before your
+  next commit to `upstream.lil`. Lane builds are now `.tmp/lane-scene.mjs` and use the test entry (internals
+  included).

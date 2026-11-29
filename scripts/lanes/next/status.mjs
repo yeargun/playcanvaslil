@@ -2,6 +2,7 @@
 // keeping the status and evidence already recorded for each file.
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 const root = new URL('../../..', import.meta.url).pathname;
 const src = join(root, 'upstream/engine/src');
@@ -26,6 +27,7 @@ let bytes = 0;
 for (const dir of scope) {
   for (const p of walk(join(src, dir), [])) {
     const key = 'src/' + relative(src, p);
+    if (key === 'src/framework/xr/constants.js') continue; // the integrator's (src/constants/xr.lil)
     const size = statSync(p).size;
     bytes += size;
     files[key] = { bytes: size, status: previous[key]?.status ?? 'todo', evidence: previous[key]?.evidence ?? [] };
@@ -33,5 +35,5 @@ for (const dir of scope) {
 }
 const counts = { todo: 0, converted: 0, verified: 0 };
 for (const f of Object.values(files)) counts[f.status]++;
-writeFileSync(out, JSON.stringify({ lane: 'next', upstream: 'v2.24.2', totalFiles: Object.keys(files).length, totalBytes: bytes, counts, files }, null, 2) + '\n');
+writeFileSync(out, JSON.stringify({ lane: 'next', upstream: execFileSync('git', ['-C', join(root, 'upstream/engine'), 'describe', '--tags'], { encoding: 'utf8' }).trim(), totalFiles: Object.keys(files).length, totalBytes: bytes, counts, files }, null, 2) + '\n');
 console.log(`next: ${Object.keys(files).length} files, ${bytes} bytes`, counts);

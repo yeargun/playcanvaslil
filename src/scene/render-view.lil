@@ -1,0 +1,64 @@
+// Port of src/scene/render-view.js (playcanvas v2.24.3).
+import { defAccessor } from "../host.lil";
+import { EventHandler } from "../core/event-handler.lil";
+import { Vec4 } from "../core/math/vec4.lil";
+import { Mat3 } from "../core/math/mat3.lil";
+import { Mat4 } from "../core/math/mat4.lil";
+
+export class RenderView extends EventHandler {
+  Float32Array _positionData = new Float32Array(3);
+  Vec4 _viewport = new Vec4();
+  Mat4 _projMat = new Mat4();
+  Mat4 _projViewOffMat = new Mat4();
+  Mat4 _viewMat = new Mat4();
+  Mat4 _viewOffMat = new Mat4();
+  Mat3 _viewMat3 = new Mat3();
+  Mat4 _viewInvMat = new Mat4();
+  Mat4 _viewInvOffMat = new Mat4();
+
+  init() {
+    super();
+  }
+
+  void setView(JsValue projMat, JsValue viewInvMat, JsValue viewMat = undefined) {
+    this._projMat.set(projMat);
+    this._viewInvMat.set(viewInvMat);
+    if (viewMat.truthy()) {
+      this._viewMat.set(viewMat);
+    } else {
+      this._viewMat.copy(this._viewInvMat).invert(null);
+    }
+  }
+
+  void setViewport(float x, float y, float width, float height) {
+    this._viewport.set(x, y, width, height);
+  }
+
+  void updateTransforms(Mat4? parentWorldTransform) {
+    if (parentWorldTransform != null) {
+      this._viewInvOffMat.mul2(parentWorldTransform, this._viewInvMat);
+      this._viewOffMat.copy(this._viewInvOffMat).invert(null);
+    } else {
+      this._viewInvOffMat.copy(this._viewInvMat);
+      this._viewOffMat.copy(this._viewMat);
+    }
+
+    this._viewMat3.setFromMat4(this._viewOffMat);
+    this._projViewOffMat.mul2(this._projMat, this._viewOffMat);
+
+    Float32Array d = this._viewInvOffMat.data;
+    this._positionData[0] = d[12];
+    this._positionData[1] = d[13];
+    this._positionData[2] = d[14];
+  }
+}
+export constructor RenderView;
+
+JsValue rvProto = (RenderView as JsValue).prototype;
+defAccessor(rvProto, "viewport", (this RenderView self) => self._viewport);
+defAccessor(rvProto, "projMat", (this RenderView self) => self._projMat);
+defAccessor(rvProto, "projViewOffMat", (this RenderView self) => self._projViewOffMat);
+defAccessor(rvProto, "viewOffMat", (this RenderView self) => self._viewOffMat);
+defAccessor(rvProto, "viewInvOffMat", (this RenderView self) => self._viewInvOffMat);
+defAccessor(rvProto, "viewMat3", (this RenderView self) => self._viewMat3);
+defAccessor(rvProto, "positionData", (this RenderView self) => self._positionData);

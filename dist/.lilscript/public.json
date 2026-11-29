@@ -13,8 +13,8 @@
           "closure": [
             "playcanvaslil.mjs"
           ],
-          "row": 44379,
-          "raw_row": 161907
+          "row": 87460,
+          "raw_row": 354019
         }
       ],
       "files": [
@@ -63,14 +63,39 @@
             "core/tracing.lil",
             "core/uri.lil",
             "core/wasm-module.lil",
+            "core/debug.lil",
+            "graphics/versioned-object.lil",
+            "graphics/gpu-profiler.lil",
+            "constants/core.lil",
+            "graphics/blend-state.lil",
+            "core/math/bit-packing.lil",
+            "core/string-ids.lil",
+            "constants/graphics.lil",
+            "graphics/depth-state.lil",
+            "graphics/stencil-parameters.lil",
+            "graphics/blend-state-utils.lil",
+            "graphics/device-cache.lil",
+            "graphics/draw-commands.lil",
+            "graphics/debug-graphics.lil",
+            "graphics/shader-definition-utils.lil",
+            "graphics/shader-chunks.lil",
+            "graphics/storage-buffer.lil",
+            "graphics/texture-utils.lil",
+            "graphics/texture-view.lil",
+            "graphics/scope-id.lil",
+            "graphics/vertex-format.lil",
+            "core/hash.lil",
+            "graphics/render-target.lil",
+            "graphics/multi-sampled-texture-cache.lil",
+            "core/ref-counted-object.lil",
+            "graphics/null/null-leaves.lil",
+            "graphics/webgl/webgl-buffer.lil",
             "shaderlib/chunk-utils.lil",
             "shaderlib/shader-chunks.lil",
+            "shaderlib/upstream.lil",
             "shaderlib/shader-chunk-map.lil",
-            "core/debug.lil",
-            "core/hash.lil",
             "shaderlib/shader-pass.lil",
             "constants/scene.lil",
-            "constants/graphics.lil",
             "shaderlib/scene-constants.lil",
             "shaderlib/lit-shader-options.lil",
             "scene/geometry/geometry-utils.lil",
@@ -87,9 +112,23 @@
             "scene/geometry/cylinder-geometry.lil",
             "scene/geometry/capsule-geometry.lil",
             "scene/graph-node.lil",
+            "scene/animation/animation.lil",
+            "scene/animation/skeleton.lil",
+            "scene/morph-target.lil",
+            "scene/skin.lil",
+            "scene/fog-params.lil",
+            "scene/render-view.lil",
+            "scene/lighting/lighting-params.lil",
+            "scene/texture-atlas.lil",
+            "scene/batching/batch-group.lil",
+            "scene/camera.lil",
+            "shaderlib/camera-shader-params.lil",
+            "shaderlib/hash.lil",
+            "scene/clip-planes.lil",
+            "scene/upstream.lil",
+            "scene/morph.lil",
             "components/component.lil",
             "components/system.lil",
-            "components/upstream.lil",
             "components/registry.lil",
             "components/zone/component.lil",
             "components/zone/system.lil",
@@ -108,44 +147,101 @@
             "components/layout-group/layout-solver.lil",
             "components/element/markup.lil",
             "components/sprite/sprite-animation-clip.lil",
-            "extras/input/keyboard-event.lil",
-            "extras/input/keyboard.lil",
+            "components/upstream.lil",
+            "components/sound/slot.lil",
+            "components/sound/upstream-sound.lil",
+            "components/camera/post-effect-queue.lil",
+            "components/camera/upstream-camera.lil",
+            "components/anim/component-layer.lil",
+            "components/anim/upstream-anim.lil",
+            "framework/anim/binder/anim-binder.lil",
+            "framework/host.lil",
+            "framework/anim/controller/anim-transition.lil",
             "constants/anim-controller.lil",
+            "framework/anim/evaluator/anim-target.lil",
+            "framework/anim/evaluator/anim-track.lil",
+            "framework/anim/evaluator/anim-cache.lil",
             "constants/anim.lil",
-            "constants/asset.lil",
+            "framework/anim/evaluator/anim-data.lil",
+            "framework/anim/evaluator/anim-curve.lil",
+            "framework/anim/evaluator/anim-events.lil",
+            "framework/anim/evaluator/anim-snapshot.lil",
+            "components/screen/component.lil",
+            "constants/components/screen.lil",
+            "components/screen/upstream-ui.lil",
+            "components/screen/system.lil",
+            "components/layout-group/component.lil",
+            "components/layout-group/system.lil",
+            "components/button/component.lil",
             "constants/components/button.lil",
             "constants/components/element.lil",
+            "components/button/system.lil",
+            "framework/anim/evaluator/anim-clip.lil",
+            "framework/anim/evaluator/anim-target-value.lil",
+            "framework/anim/evaluator/anim-blend.lil",
+            "framework/anim/evaluator/anim-evaluator.lil",
+            "framework/anim/state-graph/anim-state-graph.lil",
+            "framework/anim/controller/anim-state.lil",
+            "framework/anim/controller/anim-node.lil",
+            "framework/anim/controller/anim-blend-tree-1d.lil",
+            "framework/anim/controller/anim-blend-tree-2d-cartesian.lil",
+            "framework/anim/controller/anim-blend-tree-2d-directional.lil",
+            "framework/anim/controller/anim-blend-tree-direct.lil",
+            "extras/input/keyboard-event.lil",
+            "extras/input/keyboard.lil",
+            "next/xr/xr-plane.lil",
+            "next/xr/xr-plane-detection.lil",
+            "next/xr/xr-mesh.lil",
+            "next/xr/xr-mesh-detection.lil",
+            "next/xr/xr-tracked-image.lil",
+            "next/xr/xr-image-tracking.lil",
+            "next/xr/xr-joint.lil",
+            "next/xr/xr-hand.lil",
+            "constants/xr.lil",
+            "next/xr/xr-finger.lil",
+            "next/xr/xr-input-source.lil",
+            "next/xr/xr-input.lil",
+            "next/xr/xr-hit-test-source.lil",
+            "next/xr/xr-hit-test.lil",
+            "next/xr/xr-anchor.lil",
+            "next/xr/xr-anchors.lil",
+            "next/xr/xr-dom-overlay.lil",
+            "next/xr/xr-light-estimation.lil",
+            "constants/asset.lil",
             "constants/components/joint.lil",
-            "constants/components/screen.lil",
             "constants/components/scroll-view.lil",
             "constants/components/sprite.lil",
-            "constants/core.lil",
             "constants/font.lil",
             "constants/framework.lil",
             "constants/gizmo.lil",
             "constants/input.lil",
             "constants/render-passes.lil",
             "constants/sound.lil",
-            "constants/xr.lil",
-            "module-111",
-            "module-112",
-            "module-113",
-            "module-114",
-            "module-115"
+            "module-219",
+            "module-220",
+            "module-221",
+            "module-222",
+            "module-223",
+            "module-224",
+            "module-225",
+            "module-226",
+            "module-227",
+            "module-228",
+            "module-229"
           ],
           "anchored": true,
           "imports": [],
           "dynamic_imports": [],
-          "bytes": 161907,
-          "codec_bytes": 44379,
-          "sha256": "b275226fa2fc8995191613e3ce48d11753284ce35f211d3d3337bbea6aa58a16"
+          "bytes": 354019,
+          "codec_bytes": 87460,
+          "sha256": "d36140600360bcbf2a838c250e6ca53deabfc69c23b33d0273d9e5a8a328a74f"
         }
       ],
       "side_effects": [
         "playcanvaslil.mjs"
       ],
-      "codec_total": 44379,
-      "rows_total": 44379,
+      "codec_total": 87460,
+      "rows_total": 87460,
       "setters": 0,
       "output": "primary",
       "codec": "brotli",
@@ -161,42 +257,42 @@
         }
       },
       "policy_fingerprint": [
-        254,
-        123,
-        107,
-        11,
-        243,
-        123,
-        240,
-        228,
-        97,
-        115,
-        33,
-        66,
-        66,
-        19,
-        32,
-        31,
-        45,
-        152,
-        127,
-        197,
+        163,
+        212,
+        251,
+        220,
+        104,
+        103,
+        101,
+        141,
+        189,
+        180,
+        186,
+        239,
+        38,
+        147,
+        105,
+        218,
+        103,
+        155,
+        99,
+        149,
+        180,
+        26,
+        251,
         63,
-        32,
-        47,
-        1,
-        68,
-        148,
-        127,
-        88,
-        243,
-        145,
-        207,
-        112
+        222,
+        67,
+        231,
+        191,
+        192,
+        59,
+        212,
+        223
       ]
     }
   ],
-  "source_sha256": "5d8ee868fb2faa6b4676a9c5c5ab4e129a23ef913b5b0d1d98d15a93b2d3b32a",
+  "source_sha256": "6fc602234423a3fae22d07ffc8c9a4b3aa5d899269cbb8553fef36e60a53a48d",
   "inputs": {
     "root": 0,
     "entries": [
@@ -208,8 +304,8 @@
     "modules": [
       {
         "path": "/Users/yeargun/playcanvaslil/src/playcanvaslil.lil",
-        "bytes": 41675,
-        "sha256": "6f353fcfbc06963ecb0abdae79fc5ccac68998db16701cca1159c0654671d2c7",
+        "bytes": 46048,
+        "sha256": "ea154616c0146b10adca45e974e9629c9a1ec77f5bd5c89aa6ad08f5eb6415d5",
         "dependencies": [
           1,
           2,
@@ -248,37 +344,40 @@
           37,
           3,
           38,
-          50,
-          66,
-          88,
-          94,
-          95,
-          96,
-          97,
-          98,
-          99,
+          77,
+          87,
+          118,
+          169,
+          183,
+          189,
+          149,
+          153,
+          209,
+          166,
+          167,
+          210,
+          135,
+          129,
+          159,
+          211,
+          212,
+          44,
+          213,
+          214,
+          215,
+          48,
+          216,
+          217,
           84,
-          78,
-          100,
-          101,
-          102,
-          103,
-          104,
-          105,
-          106,
-          47,
-          107,
-          108,
-          46,
-          109,
-          110
+          218,
+          198
         ],
         "dynamic_dependencies": []
       },
       {
-        "path": "/Users/yeargun/playcanvaslil/src/shaderlib/upstream.lil",
-        "bytes": 1307,
-        "sha256": "7ddd44c99e54015dbe844b538fd2f6c07c5e5e64a85db27d9ee9d64c5b797409",
+        "path": "/Users/yeargun/playcanvaslil/src/externs.lil",
+        "bytes": 1959,
+        "sha256": "5ed0490ac24f53535c46368276a5adf2e0b25dc09efdf98aa291e942181c66a6",
         "dependencies": [],
         "dynamic_dependencies": []
       },
@@ -635,14 +734,417 @@
         "dynamic_dependencies": []
       },
       {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/index.lil",
+        "bytes": 4113,
+        "sha256": "b944c5d352a520fdb370e7001efd5eb9b3206336dedc5c8dc6352ac1cbb32188",
+        "dependencies": [
+          39,
+          40,
+          41,
+          42,
+          43,
+          45,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          56,
+          58,
+          59,
+          60,
+          61,
+          62,
+          64,
+          65,
+          66,
+          69,
+          70,
+          71,
+          72,
+          73,
+          74,
+          75,
+          76
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/preprocessor.lil",
+        "bytes": 38247,
+        "sha256": "9c2237d8152b86b81a91231a2fcb6d77550c3781466347f2fe1b52c73e1cb7d8",
+        "dependencies": [
+          3
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/core/debug.lil",
+        "bytes": 3707,
+        "sha256": "a339cba985be8d3c7e293cdd5bd229baa268b0978da4ce081cf48b0560d92905",
+        "dependencies": [
+          3,
+          35
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/version.lil",
+        "bytes": 461,
+        "sha256": "7b5b15d85538abde69485b3cd7268c9466bbf9547b5f72d35e6f6b0f0c02079d",
+        "dependencies": [],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/versioned-object.lil",
+        "bytes": 394,
+        "sha256": "31e931b3dab7f6d0fe0680ab2447d54922a3dba556d22fc3ae2e0ba3feeb27fa",
+        "dependencies": [
+          41
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/gpu-profiler.lil",
+        "bytes": 4813,
+        "sha256": "fa28f4f6f181fe54347f2e9d30aa25dcac41c0ab6bc04d27ff5d2e938f1414b4",
+        "dependencies": [
+          3,
+          44,
+          40,
+          35
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/constants/core.lil",
+        "bytes": 3134,
+        "sha256": "64ecc9c747928d56e204b9de2952b21988109887b69cc0cd408802dd88d2cb6e",
+        "dependencies": [],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/blend-state.lil",
+        "bytes": 11263,
+        "sha256": "9591fbbf05a59958b8b4194bf5c08376ed67f17b680d1d3d3ac3cc5aebf7f806",
+        "dependencies": [
+          3,
+          40,
+          46,
+          47,
+          48
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/core/math/bit-packing.lil",
+        "bytes": 745,
+        "sha256": "8c92354a06111ad556b347a6ab0767460259d73ae0ad478899c797f8d5cefef0",
+        "dependencies": [],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/core/string-ids.lil",
+        "bytes": 425,
+        "sha256": "98f2d3f68b1569d55dc0966febea5beaad798393b37932fd7a8b4499b7a2f1f6",
+        "dependencies": [],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/constants/graphics.lil",
+        "bytes": 42292,
+        "sha256": "888a6daae3e310e92a2e29a77e83c67c376abfd00122785e632f8696b4d88e21",
+        "dependencies": [
+          3
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/depth-state.lil",
+        "bytes": 2936,
+        "sha256": "0b5f4ad0aaae0cd22e22a094e5ab6fe93fa5329f6b23d1b74fd741737bd0808a",
+        "dependencies": [
+          3,
+          46,
+          47,
+          48
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/stencil-parameters.lil",
+        "bytes": 3674,
+        "sha256": "6ed2ca11e04ce9e59ce2322a4b110ab7ac02a7f76ae7dcaba11e23bb9739d5db",
+        "dependencies": [
+          3,
+          47,
+          48
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/blend-state-utils.lil",
+        "bytes": 962,
+        "sha256": "716b4f952f5764e0e63784172554db15998fcb201b07fe61d85970c8d1d68d17",
+        "dependencies": [
+          45
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/device-cache.lil",
+        "bytes": 877,
+        "sha256": "00ebae7cb96dec896d1a1e107e97910c04144221bcedab456aa4de47f9c9f39b",
+        "dependencies": [],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/draw-commands.lil",
+        "bytes": 2206,
+        "sha256": "a4fd4bfa2593a73c97d007e6c400a183c19983b37e03b0ac3d5a9e6ab1b14d1f",
+        "dependencies": [
+          3,
+          40
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/primitive-utils.lil",
+        "bytes": 743,
+        "sha256": "b4da7aa0223e9c9e9d55221460d752d385ca7b64e9f1763ced260bb28404aff6",
+        "dependencies": [
+          48
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/debug-graphics.lil",
+        "bytes": 840,
+        "sha256": "9666e5be14b64454d28f78544291d66045f3bda454676ea363e3236387441f77",
+        "dependencies": [
+          3
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/shader-definition-utils.lil",
+        "bytes": 12387,
+        "sha256": "4777e4949bd3a4adbd325dc76703a4e5f80f6a842779118979288dbaf0450f51",
+        "dependencies": [
+          3,
+          40,
+          48,
+          57
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/shader-chunks.lil",
+        "bytes": 24117,
+        "sha256": "3401596dc4b3d5cfdcf61455b83b534b13cfb815fb732ed17086285cc1d1d31c",
+        "dependencies": [],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/storage-buffer.lil",
+        "bytes": 4547,
+        "sha256": "0b148af0afde11f40791612c8b7550f1a66e9754e3fae97fdd4bf8da25c1073c",
+        "dependencies": [
+          40,
+          44,
+          48
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/texture-utils.lil",
+        "bytes": 2633,
+        "sha256": "987d21722d53804287e56a73172d1e21b2ae75a9964f1d4a89591cd1265b6e76",
+        "dependencies": [
+          3,
+          40,
+          2,
+          48
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/texture-view.lil",
+        "bytes": 776,
+        "sha256": "9edecc9c1d595a1aaee0bbaa84daa8071c2cbe5be6e633b71d276df4e3cbe9c0",
+        "dependencies": [
+          47
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/scope-id.lil",
+        "bytes": 556,
+        "sha256": "6c769039a3765a949010134ce7967ef5e5baea7458e3cc4f37981511853d750d",
+        "dependencies": [
+          42
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/vertex-format.lil",
+        "bytes": 8293,
+        "sha256": "f7cca43497e73c41280bdde0458d8f7dc6927c33a3ca2f9187124fd9ad4d75b0",
+        "dependencies": [
+          3,
+          40,
+          63,
+          46,
+          2,
+          47,
+          48,
+          52
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/core/hash.lil",
+        "bytes": 665,
+        "sha256": "3b0b11b1d1f71c0a807fd40b92cc631956059360cddc83e72e5ee65ed63eb39e",
+        "dependencies": [
+          3
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/render-target.lil",
+        "bytes": 28990,
+        "sha256": "8386f02ecd9e28a1230ee039ea4b0ab68337b8bd8b5dee5d958d43fc0fc579e0",
+        "dependencies": [
+          3,
+          40,
+          44,
+          48,
+          55,
+          59
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/mesh-instance-storage.lil",
+        "bytes": 5068,
+        "sha256": "c6b25abb89da6a08fd6333f8a3616fa546578615de626112814ba0f8ce2af0f4",
+        "dependencies": [
+          3,
+          40,
+          48,
+          58
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/multi-sampled-texture-cache.lil",
+        "bytes": 1145,
+        "sha256": "e439876e1cce0a83195b3bb5b465be3ec81ff6705d0f5f6756cbde4298986527",
+        "dependencies": [
+          67,
+          52
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/core/ref-counted-key-cache.lil",
+        "bytes": 1289,
+        "sha256": "b0c9f430bcbabfea813bb8247402114988f6125f46fef0dad68d703749453fb6",
+        "dependencies": [
+          68
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/core/ref-counted-object.lil",
+        "bytes": 440,
+        "sha256": "04b71317bc028311af2f71faa2dee5c9629f6306b7255b719219e65390fe3980",
+        "dependencies": [
+          3
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/null/null-leaves.lil",
+        "bytes": 2151,
+        "sha256": "b23fc7d87161719ef98b5150e7f65475e76e1a9d1770a65f68057ab5407a9ebf",
+        "dependencies": [],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/webgl/webgl-buffer.lil",
+        "bytes": 2877,
+        "sha256": "3b8fda167e8a616cf30aa8ca0637d85a93137863ecb7f97a2b8f695f120e49ca",
+        "dependencies": [
+          3,
+          48
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/webgl/webgl-gpu-profiler.lil",
+        "bytes": 4645,
+        "sha256": "f431b6883d2571aaba86dd8f06e2e0aef76ccccfa56d9390386804963cf6fa14",
+        "dependencies": [
+          43
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/webgl/webgl-bind-group.lil",
+        "bytes": 591,
+        "sha256": "c09a96153da1ce8fa86939deaea561d189c1fa010978b3fafc23b61f849a1096",
+        "dependencies": [],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/webgl/webgl-bind-group-format.lil",
+        "bytes": 199,
+        "sha256": "c2af4a05fba34810f067f3eff2b4a2c6cc3de53ee44983f93f1f756177957670",
+        "dependencies": [],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/webgl/webgl-draw-commands.lil",
+        "bytes": 1637,
+        "sha256": "34cec9f9a3e372c54436e12dc7abe3c1744d1eec900c38e6601686849e510983",
+        "dependencies": [
+          54
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/webgl/webgl-index-buffer.lil",
+        "bytes": 1051,
+        "sha256": "61a2bdd0b23b7652e10cb55d5a2644416694a04e614fcd78f3f93be2807ebc9e",
+        "dependencies": [
+          48,
+          70
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/graphics/webgl/webgl-uniform-buffer.lil",
+        "bytes": 517,
+        "sha256": "9b9445469c3ff1d854688d3bc59ab4632eb5240cdf3d6d5560e0a69d37fc93b0",
+        "dependencies": [
+          48,
+          70
+        ],
+        "dynamic_dependencies": []
+      },
+      {
         "path": "/Users/yeargun/playcanvaslil/src/shaderlib/index.lil",
         "bytes": 922,
         "sha256": "833b697e2138f7effd6569ff0313463eff2aa4e3f142ec0e84e14b2e7cfec03c",
         "dependencies": [
-          39,
-          40,
-          45,
-          49
+          78,
+          79,
+          83,
+          86
         ],
         "dynamic_dependencies": []
       },
@@ -659,8 +1161,18 @@
         "sha256": "71a7043e38c87aedf81b7df28e3656f06a3120368a7d99e542f2a5f306fc99a1",
         "dependencies": [
           3,
-          1,
-          41
+          80,
+          81
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/shaderlib/upstream.lil",
+        "bytes": 1456,
+        "sha256": "e4676304de190f8021fce630ad00ba451e4dd2d6f3df5e012869b81c78c25726",
+        "dependencies": [
+          52,
+          56
         ],
         "dynamic_dependencies": []
       },
@@ -670,28 +1182,9 @@
         "sha256": "3d43f5272f8b1d4f6400cc5d2f34017e439cf7e4657b21ef1a06443d6bcfd88c",
         "dependencies": [
           3,
-          42,
-          43,
-          44
-        ],
-        "dynamic_dependencies": []
-      },
-      {
-        "path": "/Users/yeargun/playcanvaslil/src/core/debug.lil",
-        "bytes": 3707,
-        "sha256": "a339cba985be8d3c7e293cdd5bd229baa268b0978da4ce081cf48b0560d92905",
-        "dependencies": [
-          3,
-          35
-        ],
-        "dynamic_dependencies": []
-      },
-      {
-        "path": "/Users/yeargun/playcanvaslil/src/core/hash.lil",
-        "bytes": 665,
-        "sha256": "3b0b11b1d1f71c0a807fd40b92cc631956059360cddc83e72e5ee65ed63eb39e",
-        "dependencies": [
-          3
+          40,
+          63,
+          82
         ],
         "dynamic_dependencies": []
       },
@@ -707,10 +1200,10 @@
         "bytes": 4498,
         "sha256": "c391750be865d789b996398772a2220ddc9ff5956f54a53e8b6d55eb06e3d0aa",
         "dependencies": [
-          1,
+          80,
           3,
-          46,
-          48
+          84,
+          85
         ],
         "dynamic_dependencies": []
       },
@@ -719,16 +1212,7 @@
         "bytes": 23763,
         "sha256": "730719b450541327cc8f20c555990ea9476977921f26faed50a5f72d193a4e20",
         "dependencies": [
-          47
-        ],
-        "dynamic_dependencies": []
-      },
-      {
-        "path": "/Users/yeargun/playcanvaslil/src/constants/graphics.lil",
-        "bytes": 42292,
-        "sha256": "888a6daae3e310e92a2e29a77e83c67c376abfd00122785e632f8696b4d88e21",
-        "dependencies": [
-          3
+          48
         ],
         "dynamic_dependencies": []
       },
@@ -737,7 +1221,7 @@
         "bytes": 1903,
         "sha256": "472335ee92b53a030d84258ccf04c03e5ee7cc7e8b6efcfa6d88d13e56a8533a",
         "dependencies": [
-          46
+          84
         ],
         "dynamic_dependencies": []
       },
@@ -746,17 +1230,28 @@
         "bytes": 3754,
         "sha256": "dc0ea5cce35f463e3efe5918cd92320fedd137946e35488e244cd1de701e6113",
         "dependencies": [
-          46
+          84
         ],
         "dynamic_dependencies": []
       },
       {
         "path": "/Users/yeargun/playcanvaslil/src/scene/index.lil",
-        "bytes": 1233,
-        "sha256": "c20eefc8a98b90e435f033a0438a89befe5cd625d4158b083876c71aabe1543e",
+        "bytes": 2348,
+        "sha256": "5b98bb69575b4c642650345d8f109bafb567148dd3311ace3540104841e203bd",
         "dependencies": [
-          51,
-          65
+          88,
+          102,
+          103,
+          104,
+          105,
+          106,
+          107,
+          108,
+          109,
+          110,
+          111,
+          112,
+          117
         ],
         "dynamic_dependencies": []
       },
@@ -765,19 +1260,19 @@
         "bytes": 1437,
         "sha256": "bce23456f158b858b5221693cf3f4f896838a741b30bed8721487896f08221a9",
         "dependencies": [
-          52,
-          53,
-          54,
-          55,
-          56,
-          57,
-          58,
-          59,
-          60,
-          61,
-          62,
-          63,
-          64
+          89,
+          90,
+          91,
+          92,
+          93,
+          94,
+          95,
+          96,
+          97,
+          98,
+          99,
+          100,
+          101
         ],
         "dynamic_dependencies": []
       },
@@ -794,7 +1289,7 @@
         "sha256": "6f828de6c04a8d8edf967cdb678d52bca385c6e838dc2d3a2cffd05194a87024",
         "dependencies": [
           3,
-          52
+          89
         ],
         "dynamic_dependencies": []
       },
@@ -803,7 +1298,7 @@
         "bytes": 4334,
         "sha256": "d3b8f6f5ce64d184fda67797b5a18a79e7b94a57ef0de81fccc18954e10fef9c",
         "dependencies": [
-          53
+          90
         ],
         "dynamic_dependencies": []
       },
@@ -812,7 +1307,7 @@
         "bytes": 1814,
         "sha256": "38ea9bbf143cf194e17e8f87f5c3ff0e3d1ec6ae0191c36f090e5333bed34d4e",
         "dependencies": [
-          53
+          90
         ],
         "dynamic_dependencies": []
       },
@@ -821,7 +1316,7 @@
         "bytes": 2996,
         "sha256": "ce26211d4ce19c9232a19bb12283009b11c9c1abf2e1266045a054a6d2be4460",
         "dependencies": [
-          53,
+          90,
           3
         ],
         "dynamic_dependencies": []
@@ -831,7 +1326,7 @@
         "bytes": 2857,
         "sha256": "fdef0b5837f2572a99805b45b6f3230660aef9a702b3d4d05755f34d10c5a661",
         "dependencies": [
-          53
+          90
         ],
         "dynamic_dependencies": []
       },
@@ -840,8 +1335,8 @@
         "bytes": 1741,
         "sha256": "7ba8e88760f0db2b1cc402627713fd93cd3c1eb2a7c02dad8b3eb8724e754e17",
         "dependencies": [
-          57,
-          53
+          94,
+          90
         ],
         "dynamic_dependencies": []
       },
@@ -850,7 +1345,7 @@
         "bytes": 2476,
         "sha256": "3c13cdcebf27aab1adb0d2e0779c1047f4b1d7e7cac507b526cf243d7bfd2398",
         "dependencies": [
-          53
+          90
         ],
         "dynamic_dependencies": []
       },
@@ -859,7 +1354,7 @@
         "bytes": 6839,
         "sha256": "f0d4e930162aa13f2d348cb4c09c8d4742a49b29a2039d10ef5701cd412b3b7e",
         "dependencies": [
-          53
+          90
         ],
         "dynamic_dependencies": []
       },
@@ -868,7 +1363,7 @@
         "bytes": 9107,
         "sha256": "aa8fe043f99939f4641a86dc5e33a015f73f27827f0551b6f95efb84c892553b",
         "dependencies": [
-          53
+          90
         ],
         "dynamic_dependencies": []
       },
@@ -877,8 +1372,8 @@
         "bytes": 995,
         "sha256": "21ba8955e54091d8c29e0c3f9833f55843d078ef5b25ec5c85d68ea2954257e2",
         "dependencies": [
-          53,
-          61
+          90,
+          98
         ],
         "dynamic_dependencies": []
       },
@@ -887,8 +1382,8 @@
         "bytes": 941,
         "sha256": "973fb9b37c2f34bb175aec404682b3f26312a17b42e0dde703933d78cd81fc88",
         "dependencies": [
-          53,
-          61
+          90,
+          98
         ],
         "dynamic_dependencies": []
       },
@@ -897,8 +1392,8 @@
         "bytes": 1002,
         "sha256": "7b58b414587c0f15705aea44226c16a6de57c94e9b9b8fcf7d17e1dfb3519ce0",
         "dependencies": [
-          53,
-          61
+          90,
+          98
         ],
         "dynamic_dependencies": []
       },
@@ -918,27 +1413,218 @@
         "dynamic_dependencies": []
       },
       {
-        "path": "/Users/yeargun/playcanvaslil/src/components/index.lil",
-        "bytes": 2357,
-        "sha256": "07a25bc311bfa220618f94be9e8d3866814d1063e8ead377aa0a2c4488ab0b25",
+        "path": "/Users/yeargun/playcanvaslil/src/scene/animation/animation.lil",
+        "bytes": 1104,
+        "sha256": "577a427d9d0e00cf7854cce6c7c21ea4ae245619d1567be4cc5ef90e7af5a000",
         "dependencies": [
-          67,
+          3,
+          7,
+          4
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/scene/animation/skeleton.lil",
+        "bytes": 8369,
+        "sha256": "7b21ce273e9576365da18b338a2e9217c52a79592d3fefa54586a372b6c91849",
+        "dependencies": [
+          3,
+          40,
+          7,
+          4,
+          102,
+          103
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/scene/morph-target.lil",
+        "bytes": 1932,
+        "sha256": "62dd0758c28150383431f24dcf8cda9ef65a263d366f9550c831e79fee34248d",
+        "dependencies": [
+          3,
+          40,
+          22
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/scene/skin.lil",
+        "bytes": 379,
+        "sha256": "5bafb702d2c1aca3707af60d7a589bb383790a1e99413d26113458566f6f0c50",
+        "dependencies": [
+          8
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/scene/fog-params.lil",
+        "bytes": 1204,
+        "sha256": "d89ecfbc183f7634cbe7d5779b1f06ca42e2a7f20631d3f9c34b00afd844cb84",
+        "dependencies": [
+          3,
+          11,
+          84
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/scene/render-view.lil",
+        "bytes": 2365,
+        "sha256": "d920444e66bd3513b6ba8a168b9f4c99a99d202daa2b4cf6667e959e70624dd4",
+        "dependencies": [
+          3,
+          17,
+          6,
+          9,
+          8
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/scene/lighting/lighting-params.lil",
+        "bytes": 6139,
+        "sha256": "757e3a179e80bdf5b2ea01107b78f267c63017724a9953b55fb9d2732c90a75a",
+        "dependencies": [
+          3,
+          2,
+          4,
+          84
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/scene/texture-atlas.lil",
+        "bytes": 1534,
+        "sha256": "fbe9416a427999deeea1c5bab148df59a9d2215219cb4c00b74c62e0d18982ec",
+        "dependencies": [
+          3,
+          17
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/scene/batching/batch-group.lil",
+        "bytes": 1463,
+        "sha256": "41e75a0bca8f516dd4cca32bb7400e9071358d437d78cb2a22e358b0350bfd92",
+        "dependencies": [
+          84
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/scene/camera.lil",
+        "bytes": 34425,
+        "sha256": "812bca90811e4249676d523fe41813c749a5f65c98205260cef19a19707b6f73",
+        "dependencies": [
+          3,
+          11,
+          8,
+          5,
+          4,
+          6,
+          2,
+          23,
+          21,
+          48,
+          84,
+          113,
+          115,
+          107,
+          102,
+          108,
+          116
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/shaderlib/camera-shader-params.lil",
+        "bytes": 8102,
+        "sha256": "5e84c9046b03d2ddc4dd06705808e986b58a4272e7c89a711211b1de410a940b",
+        "dependencies": [
+          3,
+          114,
+          84,
+          85
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/shaderlib/hash.lil",
+        "bytes": 704,
+        "sha256": "ffb76f37c6bfa48bfb8b8b54cf1a8affd9e9015c1d5fa078cbd0053bf2ce95fb",
+        "dependencies": [],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/scene/clip-planes.lil",
+        "bytes": 2797,
+        "sha256": "112eaac9fa0608df1acfba95912ff5b882ffed3ce9e95742345f407fb54557a4",
+        "dependencies": [
+          20,
+          4
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/scene/upstream.lil",
+        "bytes": 1951,
+        "sha256": "7f030cd13353c386ad61677e6eae3508cb6ff8b1d93f438219ae5f7c13f29472",
+        "dependencies": [
+          40,
+          52,
+          62
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/scene/morph.lil",
+        "bytes": 9803,
+        "sha256": "d69d1d95a046a45888b30af22d0329c97859e3904555334cc135893e92acebb9",
+        "dependencies": [
+          3,
+          40,
           68,
-          70,
-          71,
-          72,
-          73,
-          74,
-          75,
-          76,
-          77,
-          79,
-          80,
-          81,
-          82,
-          83,
-          86,
-          87
+          4,
+          15,
+          22,
+          48,
+          105,
+          116
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/components/index.lil",
+        "bytes": 3626,
+        "sha256": "238c89fb24131f79205dbaf245ce3cde1e358fb67932ec8a15651c3def5107bb",
+        "dependencies": [
+          119,
+          120,
+          121,
+          122,
+          123,
+          124,
+          125,
+          126,
+          127,
+          128,
+          130,
+          131,
+          132,
+          133,
+          134,
+          137,
+          138,
+          140,
+          142,
+          144,
+          158,
+          161,
+          162,
+          163,
+          164,
+          168
         ],
         "dynamic_dependencies": []
       },
@@ -954,8 +1640,8 @@
       },
       {
         "path": "/Users/yeargun/playcanvaslil/src/components/system.lil",
-        "bytes": 9398,
-        "sha256": "2ab04ed925d52411bdaf07a92e25f7c0668ee8174ebe6c5c1fa5287b41ee7ff6",
+        "bytes": 9357,
+        "sha256": "bb67180767eb9234a00773d017107a8b5fb2ebd78050359fb89581210f4cc722",
         "dependencies": [
           3,
           17,
@@ -963,17 +1649,8 @@
           5,
           4,
           6,
-          67,
-          69
-        ],
-        "dynamic_dependencies": []
-      },
-      {
-        "path": "/Users/yeargun/playcanvaslil/src/components/upstream.lil",
-        "bytes": 1610,
-        "sha256": "adeb6a7d7340f0917d422e11e9c2ead8e2ffb3806e46b1607dc681668f205800",
-        "dependencies": [
-          3
+          119,
+          40
         ],
         "dynamic_dependencies": []
       },
@@ -995,7 +1672,7 @@
           3,
           17,
           4,
-          67
+          119
         ],
         "dynamic_dependencies": []
       },
@@ -1006,8 +1683,8 @@
         "dependencies": [
           3,
           4,
-          68,
-          71
+          120,
+          122
         ],
         "dynamic_dependencies": []
       },
@@ -1016,18 +1693,18 @@
         "bytes": 788,
         "sha256": "4e9977f3236c3bf61a309a9f82a9be178d24ae8402d7ab7a0dccc92d880680d3",
         "dependencies": [
-          67
+          119
         ],
         "dynamic_dependencies": []
       },
       {
         "path": "/Users/yeargun/playcanvaslil/src/components/audio-listener/system.lil",
-        "bytes": 1384,
-        "sha256": "144f1899d5afdbd14a4850598c068f2bfaf9b4a9ae6a3a72df17c959438d7b90",
+        "bytes": 1376,
+        "sha256": "8a3c969b3d16ac2da8028343d1533c6c7016d82bfe992dd1cdec805188168e74",
         "dependencies": [
-          69,
-          68,
-          73
+          40,
+          120,
+          124
         ],
         "dynamic_dependencies": []
       },
@@ -1038,7 +1715,7 @@
         "dependencies": [
           3,
           17,
-          67
+          119
         ],
         "dynamic_dependencies": []
       },
@@ -1047,8 +1724,8 @@
         "bytes": 1926,
         "sha256": "59df7428a3ba20b55af7644cab8c6cf10721486b3c1703dbde715a797252553b",
         "dependencies": [
-          68,
-          75
+          120,
+          126
         ],
         "dynamic_dependencies": []
       },
@@ -1059,7 +1736,7 @@
         "dependencies": [
           7,
           4,
-          78
+          129
         ],
         "dynamic_dependencies": []
       },
@@ -1104,14 +1781,15 @@
       },
       {
         "path": "/Users/yeargun/playcanvaslil/src/components/layout-group/layout-calculator.lil",
-        "bytes": 8628,
-        "sha256": "3463d7f320ff6e4c5b47de9f2c909fe3835707177b2586d82c50b0e598ab283f",
+        "bytes": 10920,
+        "sha256": "ad068385225e887aef4737fe2796649181aa6af290aed115697460d0a116f0e4",
         "dependencies": [
           3,
+          5,
           6,
+          135,
           84,
-          46,
-          85
+          136
         ],
         "dynamic_dependencies": []
       },
@@ -1127,8 +1805,8 @@
         "bytes": 21963,
         "sha256": "f53b3e1bccf6b8b2c1e28b4a84065ac3dd5c9e5ff6f2b9d63ecadbf57199715f",
         "dependencies": [
-          84,
-          46
+          135,
+          84
         ],
         "dynamic_dependencies": []
       },
@@ -1146,10 +1824,498 @@
         "bytes": 13759,
         "sha256": "f49b059ead8ab0720989111385896cc1f2076ba65fbfdcd3ad7ff535d8228eb0",
         "dependencies": [
-          69,
+          139,
           3,
           17,
-          46
+          84
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/components/upstream.lil",
+        "bytes": 1610,
+        "sha256": "adeb6a7d7340f0917d422e11e9c2ead8e2ffb3806e46b1607dc681668f205800",
+        "dependencies": [
+          3
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/components/sound/slot.lil",
+        "bytes": 18056,
+        "sha256": "df7c1f5069384c48aa275e204d73b6352995858ced289b74226f73f404928634",
+        "dependencies": [
+          139,
+          141,
+          3,
+          17,
+          40,
+          2,
+          4
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/components/sound/upstream-sound.lil",
+        "bytes": 676,
+        "sha256": "9dce0df1cf0ecf48803165be657e038983db6d06c2aa85a8eed2f6f023c73a4d",
+        "dependencies": [
+          139
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/components/camera/post-effect-queue.lil",
+        "bytes": 12763,
+        "sha256": "9f6ae4132b07125ea954d4f4ede1837f712326afcf3c97337ec089f1c6e973ad",
+        "dependencies": [
+          143,
+          3,
+          40,
+          6,
+          48,
+          84
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/components/camera/upstream-camera.lil",
+        "bytes": 784,
+        "sha256": "b8b2fad07088aa99bc476d60f056bb9bfb080afd8de402f82c7516423be1591b",
+        "dependencies": [
+          139,
+          55,
+          64
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/components/anim/component-layer.lil",
+        "bytes": 8213,
+        "sha256": "b464215af2faeba118fc71c88d044cf6e78f49252f1ba347b5301eaa08e79d62",
+        "dependencies": [
+          145,
+          3,
+          40,
+          2,
+          149
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/components/anim/upstream-anim.lil",
+        "bytes": 828,
+        "sha256": "7533aef6f3eec91ded74e8c0f7225096882025ebe976fd9649b1f520493317e1",
+        "dependencies": [
+          146,
+          148,
+          150,
+          151
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/framework/anim/binder/anim-binder.lil",
+        "bytes": 3123,
+        "sha256": "4876d1674958d14dc199fc2dff53a25941caffad4aacb55d18be2d350c9d3072",
+        "dependencies": [
+          3,
+          147
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/framework/host.lil",
+        "bytes": 1397,
+        "sha256": "53e02e1353f0743d8badae08824a44939c22645f260206421bd34084e97477e2",
+        "dependencies": [],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/framework/anim/controller/anim-transition.lil",
+        "bytes": 4135,
+        "sha256": "048e9c62ef7f57a2dfa309669e338a276a8f7e090aaa8b5517acb53fbd25495d",
+        "dependencies": [
+          147,
+          149
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/constants/anim-controller.lil",
+        "bytes": 3919,
+        "sha256": "1aa5312ab4fd4f3fd6dca4a1479bc7609556304ffb204e6254dacb52d28b3903",
+        "dependencies": [],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/framework/anim/evaluator/anim-target.lil",
+        "bytes": 1708,
+        "sha256": "c2c0454a7c66eb2fbf2eb739523aef8c1f5887678ff072d20b9a29390f750899",
+        "dependencies": [
+          147
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/framework/anim/evaluator/anim-track.lil",
+        "bytes": 2412,
+        "sha256": "e5f32b34ed42492d9a0db803ae9c2d1cdce84d7c81ebdf88a6277374500bca7d",
+        "dependencies": [
+          147,
+          152,
+          155,
+          154,
+          156,
+          157
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/framework/anim/evaluator/anim-cache.lil",
+        "bytes": 4879,
+        "sha256": "09244105c991e72f1651649f091d5de325e13ef16aaab7c78cf3bb5a875b8382",
+        "dependencies": [
+          147,
+          153,
+          154
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/constants/anim.lil",
+        "bytes": 509,
+        "sha256": "e957be611c8162f06ffd8f65ff6f9f420aed8fcc6e1cf82b54245b44b8f236e0",
+        "dependencies": [],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/framework/anim/evaluator/anim-data.lil",
+        "bytes": 552,
+        "sha256": "b3af00520fe2a7d4fb14221db1535661e55ebf0ff7605cbe0415c406f5d8a3a1",
+        "dependencies": [
+          147
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/framework/anim/evaluator/anim-curve.lil",
+        "bytes": 1003,
+        "sha256": "5ea10df9b65a27ed3248fa84570dabb2e56a8236d847b75133137abc5d3835dd",
+        "dependencies": [
+          147,
+          153
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/framework/anim/evaluator/anim-events.lil",
+        "bytes": 610,
+        "sha256": "2fe3c6a9c260788e0bca7073e65e57cf8a924e288c71c876809e42cd9ae6ed92",
+        "dependencies": [
+          147
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/framework/anim/evaluator/anim-snapshot.lil",
+        "bytes": 1081,
+        "sha256": "dd8209e94eaa9148271cde025604953b01d3efa2165f0e963d2e11fb53ed88a2",
+        "dependencies": [
+          152,
+          155,
+          151
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/components/screen/component.lil",
+        "bytes": 9034,
+        "sha256": "234744c5bf1038d3bfc2c54c17b477d461091fb5fd6e4dd5afd5a999af83353d",
+        "dependencies": [
+          3,
+          17,
+          40,
+          2,
+          8,
+          5,
+          159,
+          119,
+          160
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/constants/components/screen.lil",
+        "bytes": 639,
+        "sha256": "e185faae764115987ec1bb902369ffd28e923438ce38504bcf2b9263c3fa9e10",
+        "dependencies": [],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/components/screen/upstream-ui.lil",
+        "bytes": 431,
+        "sha256": "61a3ff005de2453e03bd88cd5fe1dd5b2b36fff9f05461a5d82bfb5f9e750a83",
+        "dependencies": [
+          139
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/components/screen/system.lil",
+        "bytes": 5603,
+        "sha256": "41cab3a059e92eacf4ce713ce5ee1501ec3952e5f47c03373045196176274df3",
+        "dependencies": [
+          5,
+          159,
+          119,
+          120,
+          158
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/components/layout-group/component.lil",
+        "bytes": 12373,
+        "sha256": "6a19bb301b136820f2952c96a7a5fbb70d7d3c2ed2ab34e827748d3a8331d8d6",
+        "dependencies": [
+          3,
+          17,
+          40,
+          5,
+          6,
+          84,
+          135,
+          119,
+          134
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/components/layout-group/system.lil",
+        "bytes": 5078,
+        "sha256": "ba1b4a3f240584f26bbdb9f3561d480f98eda9f71e64e45fdcf3883696447442",
+        "dependencies": [
+          3,
+          5,
+          6,
+          120,
+          162
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/components/button/component.lil",
+        "bytes": 28642,
+        "sha256": "9036878b6d298c739847e9f1c52129a7b9199601f3470001f4bfad3b4936d270",
+        "dependencies": [
+          165,
+          3,
+          17,
+          34,
+          2,
+          11,
+          6,
+          166,
+          167,
+          119
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/components/button/upstream-button.lil",
+        "bytes": 302,
+        "sha256": "57cc24a1c62553d3b469561fca26cee88253d9726e144dfced43f81d33c03858",
+        "dependencies": [
+          102
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/constants/components/button.lil",
+        "bytes": 542,
+        "sha256": "1d1c088d20ef7d94a3138eefb41e884448c92f3a679d533881335bb2e6846c7a",
+        "dependencies": [],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/constants/components/element.lil",
+        "bytes": 1206,
+        "sha256": "47551a87437bb2793ee575612d2c6f96386337da98e7ba3a56164c959bcb6684",
+        "dependencies": [],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/components/button/system.lil",
+        "bytes": 4217,
+        "sha256": "4a026eba3a48b69778afd0cda57a9671b861df59db6955b283b9d162f0a31baa",
+        "dependencies": [
+          120,
+          164
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/framework/index.lil",
+        "bytes": 3352,
+        "sha256": "65d079c064207fff406edaad2060cce82a8f25cb7549d131e0d1d855d656b582",
+        "dependencies": [
+          154,
+          155,
+          152,
+          156,
+          157,
+          151,
+          170,
+          150,
+          171,
+          173,
+          174,
+          176,
+          146,
+          177,
+          178,
+          179,
+          180,
+          181,
+          182,
+          148
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/framework/anim/evaluator/anim-clip.lil",
+        "bytes": 9081,
+        "sha256": "4e2faea773c0da2eb6dc752aede777f357a761e95fc48715faaea3b67c55c5e5",
+        "dependencies": [
+          147,
+          157,
+          151
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/framework/anim/evaluator/anim-target-value.lil",
+        "bytes": 7284,
+        "sha256": "25b269668cdf453788fc5654822b027eefadfc59ad7b8c471a64e9ce9fc44bf4",
+        "dependencies": [
+          147,
+          172
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/framework/anim/evaluator/anim-blend.lil",
+        "bytes": 1497,
+        "sha256": "42b5ac4fa95794d4c80a80d8aef5f5e325621be9a13f24aaca8a09ee9e74a42f",
+        "dependencies": [],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/framework/anim/evaluator/anim-evaluator.lil",
+        "bytes": 10385,
+        "sha256": "7cc0d6e4b31653df94ebb40c0c15e1377ecceac2364774a09d990d16bb4823a9",
+        "dependencies": [
+          147,
+          170,
+          155,
+          151,
+          171,
+          172
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/framework/i18n/utils.lil",
+        "bytes": 6315,
+        "sha256": "a91ec2671a7ba7981a2e3b656e7f4b344cf7d9a4e9a0a36a4a642bae91e52790",
+        "dependencies": [
+          175
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/constants/i18n.lil",
+        "bytes": 526,
+        "sha256": "b7d02bf1845eea326c401141966f4048f560e844d4b3015953928eab9c59c39c",
+        "dependencies": [],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/framework/anim/state-graph/anim-state-graph.lil",
+        "bytes": 2903,
+        "sha256": "4486026036ddae244b7e3a2f10ec1f0951ebb6e024b506bd9cfd799f96e7db2a",
+        "dependencies": [
+          147
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/framework/anim/controller/anim-state.lil",
+        "bytes": 8174,
+        "sha256": "f8bdbe3bae680b21ea60613e0adf7a6f7c4d33ec3c887d9ad014557cd02c3b0b",
+        "dependencies": [
+          147,
+          149,
+          151,
+          178,
+          179,
+          180,
+          181,
+          182
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/framework/anim/controller/anim-node.lil",
+        "bytes": 15908,
+        "sha256": "dcfb9c98600b9dc5a41d9d4bb8656ab2c09785c2def2edb31beac7ba538bd306",
+        "dependencies": [
+          147,
+          2,
+          5,
+          151,
+          177
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/framework/anim/controller/anim-blend-tree-1d.lil",
+        "bytes": 991,
+        "sha256": "b22fae0c8e4b863780480c80eed36615724b5a10730c0d822d11ccb028b6cfd7",
+        "dependencies": [
+          178,
+          177
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/framework/anim/controller/anim-blend-tree-2d-cartesian.lil",
+        "bytes": 760,
+        "sha256": "e16cc9122dd5b8db18f1ae667b6612db24d9f8dc7a6c615c569307a596acd5c5",
+        "dependencies": [
+          178,
+          177
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/framework/anim/controller/anim-blend-tree-2d-directional.lil",
+        "bytes": 780,
+        "sha256": "ab3bdb7dbb2501c9f15cf27d6331e6a0cc682fe724ffba6903939dbff9f9cdd6",
+        "dependencies": [
+          178,
+          177
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/framework/anim/controller/anim-blend-tree-direct.lil",
+        "bytes": 731,
+        "sha256": "c162b1be0f4927e7abd587596376d996603522dc7eec3d20d13066201b20725e",
+        "dependencies": [
+          178,
+          177
         ],
         "dynamic_dependencies": []
       },
@@ -1158,7 +2324,7 @@
         "bytes": 273,
         "sha256": "f353b68dd07a1f36054d8fa4deea0ae8b2215b38008524174d42fc7417c59ba7",
         "dependencies": [
-          89
+          184
         ],
         "dynamic_dependencies": []
       },
@@ -1167,8 +2333,8 @@
         "bytes": 196,
         "sha256": "2e3ecfa43d7ec09f01b0218dfec19517c5a298b41955900e6348afdc5bc6c3e3",
         "dependencies": [
-          90,
-          91
+          185,
+          186
         ],
         "dynamic_dependencies": []
       },
@@ -1184,9 +2350,9 @@
         "bytes": 5281,
         "sha256": "8f85b60aaccc5953a53b7253eb66a92a239546d9b4f01a7f5e3e0b339d8ed68d",
         "dependencies": [
-          92,
-          93,
-          90
+          187,
+          188,
+          185
         ],
         "dynamic_dependencies": []
       },
@@ -1211,16 +2377,262 @@
         "dynamic_dependencies": []
       },
       {
-        "path": "/Users/yeargun/playcanvaslil/src/constants/anim-controller.lil",
-        "bytes": 3919,
-        "sha256": "1aa5312ab4fd4f3fd6dca4a1479bc7609556304ffb204e6254dacb52d28b3903",
+        "path": "/Users/yeargun/playcanvaslil/src/next/index.lil",
+        "bytes": 2357,
+        "sha256": "6a8d24aa6e90e5f1eda4c6efdbd1eb3032f748bc9edaad648d2da2ca5c4f9026",
+        "dependencies": [
+          190,
+          191,
+          192,
+          193,
+          194,
+          195,
+          196,
+          199,
+          200,
+          201,
+          202,
+          203,
+          204,
+          205,
+          206,
+          207,
+          208
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/next/xr/xr-plane.lil",
+        "bytes": 3326,
+        "sha256": "3cae55368416abc50a644a9536380be7e5a1a5899b2b42659035a381c7976e2d",
+        "dependencies": [
+          17,
+          4,
+          7,
+          3
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/next/xr/xr-plane-detection.lil",
+        "bytes": 3938,
+        "sha256": "2f46f943452050e1dc6201f14f8655c68d929fc3d10992a5a90ba797e655d184",
+        "dependencies": [
+          17,
+          30,
+          3,
+          190
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/next/xr/xr-mesh.lil",
+        "bytes": 3129,
+        "sha256": "d5362b5c9fc6d25cc6eaf3d7b29b4d02d3c2597272fec85a2137612a81bcc79a",
+        "dependencies": [
+          17,
+          4,
+          7,
+          3
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/next/xr/xr-mesh-detection.lil",
+        "bytes": 3751,
+        "sha256": "adfa484f415f584c2fed23233ba4f7e233614a669dab455a77b5ffe597dbc1a4",
+        "dependencies": [
+          17,
+          30,
+          3,
+          192
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/next/xr/xr-tracked-image.lil",
+        "bytes": 2951,
+        "sha256": "bc8a15f784c5b11bcfbbbaa75532bfe6e0efd87081c541d7ee7339f86d79fc65",
+        "dependencies": [
+          17,
+          4,
+          7,
+          3
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/next/xr/xr-image-tracking.lil",
+        "bytes": 4963,
+        "sha256": "26dd21f54cb163bb4c016d98f20546f78f5850b1b90e59f7af21363e79508fef",
+        "dependencies": [
+          17,
+          30,
+          3,
+          194
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/next/xr/xr-joint.lil",
+        "bytes": 9015,
+        "sha256": "d57e2bddce2fda5a80d51e0a5a724e567c41bf3bdbe7276013ce0855137623b8",
+        "dependencies": [
+          4,
+          7,
+          8,
+          30,
+          40,
+          3,
+          197,
+          199
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/next/xr/xr-hand.lil",
+        "bytes": 7835,
+        "sha256": "e3116b834e066cd2baa38b94a4c08a76047922a225b0b4bf89931fa943893af2",
+        "dependencies": [
+          17,
+          4,
+          198,
+          3,
+          199,
+          196,
+          200
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/constants/xr.lil",
+        "bytes": 4424,
+        "sha256": "1a19a5d80de55fae5f5b03751e80ced6609ead1905f8310a0c54a41ffa0ac0e8",
         "dependencies": [],
         "dynamic_dependencies": []
       },
       {
-        "path": "/Users/yeargun/playcanvaslil/src/constants/anim.lil",
-        "bytes": 509,
-        "sha256": "e957be611c8162f06ffd8f65ff6f9f420aed8fcc6e1cf82b54245b44b8f236e0",
+        "path": "/Users/yeargun/playcanvaslil/src/next/xr/xr-finger.lil",
+        "bytes": 974,
+        "sha256": "c9699f075aefc849a8d5c24a6b1347f6943fe928890586f6ffea657698144641",
+        "dependencies": [
+          3,
+          197,
+          196
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/next/xr/xr-input-source.lil",
+        "bytes": 10983,
+        "sha256": "32bbea995e0927674d744926c7f957ae7ec6ec6798559a2d946083d5fa85f255",
+        "dependencies": [
+          17,
+          4,
+          7,
+          8,
+          19,
+          34,
+          40,
+          3,
+          197,
+          196
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/next/xr/xr-input.lil",
+        "bytes": 6203,
+        "sha256": "ff568d897b6aac98f78d6031174fe498c030cb45d8b2494d3fd884a8df047992",
+        "dependencies": [
+          17,
+          30,
+          3,
+          200,
+          196
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/next/xr/xr-hit-test-source.lil",
+        "bytes": 5357,
+        "sha256": "acff727ef6c1d48e81479891f1bfee2aad05a686a7c4d2b476c561475669d375",
+        "dependencies": [
+          17,
+          4,
+          7,
+          203
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/next/xr/xr-hit-test.lil",
+        "bytes": 6324,
+        "sha256": "71bcd5a795a330b5cbc1c5608aef389400f2749f3234565253bcc82572410cc6",
+        "dependencies": [
+          17,
+          30,
+          3,
+          19,
+          198,
+          202
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/next/xr/xr-anchor.lil",
+        "bytes": 4703,
+        "sha256": "8082a4b6ed0f1ff35202a9ddbe4a79998a086049e4edc7810a337516ca448c39",
+        "dependencies": [
+          17,
+          4,
+          7,
+          3,
+          205
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/next/xr/xr-anchors.lil",
+        "bytes": 10515,
+        "sha256": "6ee0725aedcfb2c366ae1dc1e42300ae514c77c4d16ef8c3e4656c08cb5da912",
+        "dependencies": [
+          17,
+          30,
+          3,
+          204
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/next/xr/xr-dom-overlay.lil",
+        "bytes": 1753,
+        "sha256": "c71f9fd8f07bf4930f8deeaec769b398c68234daf8fbc7e424cab8c281587834",
+        "dependencies": [
+          30,
+          3
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/next/xr/xr-light-estimation.lil",
+        "bytes": 6228,
+        "sha256": "cb61d82470ad2a99285e8d084d887f8d1b8b8e7c2ef2bcc5e6915ee25525c5ac",
+        "dependencies": [
+          17,
+          11,
+          8,
+          7,
+          4,
+          3,
+          198
+        ],
+        "dynamic_dependencies": []
+      },
+      {
+        "path": "/Users/yeargun/playcanvaslil/src/next/gsplat/budget-balancer.lil",
+        "bytes": 7559,
+        "sha256": "0aeeeef9941787279e0497f29dd33392a51b3896aefe1d97cea0ede1d8c7ceb9",
         "dependencies": [],
         "dynamic_dependencies": []
       },
@@ -1232,30 +2644,9 @@
         "dynamic_dependencies": []
       },
       {
-        "path": "/Users/yeargun/playcanvaslil/src/constants/components/button.lil",
-        "bytes": 542,
-        "sha256": "1d1c088d20ef7d94a3138eefb41e884448c92f3a679d533881335bb2e6846c7a",
-        "dependencies": [],
-        "dynamic_dependencies": []
-      },
-      {
-        "path": "/Users/yeargun/playcanvaslil/src/constants/components/element.lil",
-        "bytes": 1206,
-        "sha256": "47551a87437bb2793ee575612d2c6f96386337da98e7ba3a56164c959bcb6684",
-        "dependencies": [],
-        "dynamic_dependencies": []
-      },
-      {
         "path": "/Users/yeargun/playcanvaslil/src/constants/components/joint.lil",
         "bytes": 1345,
         "sha256": "e0c0c807a9bde25559d9c4800a317aeb81697d8358e1487bc146916e5aa50d46",
-        "dependencies": [],
-        "dynamic_dependencies": []
-      },
-      {
-        "path": "/Users/yeargun/playcanvaslil/src/constants/components/screen.lil",
-        "bytes": 639,
-        "sha256": "e185faae764115987ec1bb902369ffd28e923438ce38504bcf2b9263c3fa9e10",
         "dependencies": [],
         "dynamic_dependencies": []
       },
@@ -1270,13 +2661,6 @@
         "path": "/Users/yeargun/playcanvaslil/src/constants/components/sprite.lil",
         "bytes": 673,
         "sha256": "784180847b8b8ea2583a2e2d211a7254a96c439071674690702abd4ed2a88f97",
-        "dependencies": [],
-        "dynamic_dependencies": []
-      },
-      {
-        "path": "/Users/yeargun/playcanvaslil/src/constants/core.lil",
-        "bytes": 3134,
-        "sha256": "64ecc9c747928d56e204b9de2952b21988109887b69cc0cd408802dd88d2cb6e",
         "dependencies": [],
         "dynamic_dependencies": []
       },
@@ -1319,13 +2703,6 @@
         "path": "/Users/yeargun/playcanvaslil/src/constants/sound.lil",
         "bytes": 770,
         "sha256": "7256a7a33e23de890fb70d4f6afc2e04db6abd3023a922bf95f8f89b9bc7f983",
-        "dependencies": [],
-        "dynamic_dependencies": []
-      },
-      {
-        "path": "/Users/yeargun/playcanvaslil/src/constants/xr.lil",
-        "bytes": 4370,
-        "sha256": "fcfbde5c52a921196ce8efe5a5ef98ce14e573e4c5978de94aff22a71ef21fef",
         "dependencies": [],
         "dynamic_dependencies": []
       }

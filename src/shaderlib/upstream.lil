@@ -3,19 +3,20 @@
 // `import extern` cannot back an `extern class` yet (extras lane issue C1), so constructors are
 // dynamic values.
 
-import extern { DeviceCache } from "../../upstream/engine/src/platform/graphics/device-cache.js";
-export extern JsValue DeviceCache;
-
 // Graphics lane, not converted yet (switched to native src/graphics/* during Wave A merge).
 import extern { Shader } from "../../upstream/engine/src/platform/graphics/shader.js";
-import extern { ShaderDefinitionUtils } from "../../upstream/engine/src/platform/graphics/shader-definition-utils.js";
 import extern { UniformBufferFormat, UniformFormat } from "../../upstream/engine/src/platform/graphics/uniform-buffer-format.js";
 import extern { BindGroupFormat, BindTextureFormat, BindUniformBufferFormat } from "../../upstream/engine/src/platform/graphics/bind-group-format.js";
 
 export extern JsValue Shader;
-export extern JsValue ShaderDefinitionUtils;
 export extern JsValue UniformBufferFormat;
 export extern JsValue UniformFormat;
 export extern JsValue BindGroupFormat;
 export extern JsValue BindTextureFormat;
 export extern JsValue BindUniformBufferFormat;
+
+// Converted by the graphics lane (round 4): the native classes, as the dynamic values the lane's code still uses.
+import { DeviceCache as NativeDeviceCache } from "../graphics/device-cache.lil";
+import { ShaderDefinitionUtils as NativeShaderDefinitionUtils } from "../graphics/shader-definition-utils.lil";
+export JsValue DeviceCache = NativeDeviceCache as JsValue;
+export JsValue ShaderDefinitionUtils = NativeShaderDefinitionUtils as JsValue;

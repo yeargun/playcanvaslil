@@ -3,9 +3,11 @@
 // `calculateLayout(elements, options)` is public API: any JS code may call it with element-like objects, so this
 // is a JsValue edge. It reads every element's properties once, in upstream's precedence (enabled layout child,
 // then element, then defaults), hands flat numbers to LayoutSolver, and writes the results back in upstream's
-// order. LayoutGroupComponent calls the solver natively and does not go through this edge.
+// order. LayoutGroupComponent calls the typed layoutGroup() entry with its own option fields instead of building an
+// options object (it falls back to this edge only for out-of-range orientation or fitting values).
 
 import { Error } from "../../host.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
 import { Vec4 } from "../../core/math/vec4.lil";
 import { Fitting } from "../../constants/components/layout-group.lil";
 import { Orientation } from "../../constants/scene.lil";
@@ -53,6 +55,24 @@ bool included(JsValue element) {
   return !child.truthy() || !child.enabled.truthy() || !child.excludeFromLayout.truthy();
 }
 
+// Upstream's first two steps: drop the elements excluded by an enabled layout child, then reset non-zero anchors
+// to Vec4.ZERO, before anything else is read.
+JsValue[] collect(JsValue allElements) {
+  JsValue[] elements = [];
+  int total = float(allElements.length).toInt();
+  for (int i = 0; i < total; i++) {
+    JsValue element = allElements[i];
+    if (included(element)) elements.push(element);
+  }
+  int count = elements.length;
+  for (int i = 0; i < count; i++) {
+    JsValue element = elements[i];
+    JsValue anchor = element.anchor;
+    if (anchor.x !== 0 || anchor.y !== 0 || anchor.z !== 0 || anchor.w !== 0) element.anchor = (Vec4 as JsValue).ZERO;
+  }
+  return elements;
+}
+
 export class LayoutCalculator {
   LayoutSolver solver;
 
@@ -76,20 +96,7 @@ export class LayoutCalculator {
     bool strictHorizontal = orientationValue === 0;
     bool strictVertical = orientationValue === 1;
 
-    JsValue[] elements = [];
-    int total = float(allElements.length).toInt();
-    for (int i = 0; i < total; i++) {
-      JsValue element = allElements[i];
-      if (included(element)) elements.push(element);
-    }
-    int count = elements.length;
-
-    // Children with non-zero anchors are reset to Vec4.ZERO, before anything else is read.
-    for (int i = 0; i < count; i++) {
-      JsValue element = elements[i];
-      JsValue anchor = element.anchor;
-      if (anchor.x !== 0 || anchor.y !== 0 || anchor.z !== 0 || anchor.w !== 0) element.anchor = (Vec4 as JsValue).ZERO;
-    }
+    JsValue[] elements = collect(allElements);
 
     // Upstream checks the fitting mode of axis A (along a line) first, then axis B.
     JsValue widthMode = options.widthFitting;
@@ -106,6 +113,56 @@ export class LayoutCalculator {
       throw new Error(`Unrecognized fitting mode: ${string(unrecognized)}`);
     }
 
+    this.readElements(elements);
+
+    Float64Array p = this.solver.params;
+    JsValue containerSize = options.containerSize;
+    JsValue padding = options.padding;
+    JsValue spacing = options.spacing;
+    JsValue alignment = options.alignment;
+    p[P_CONTAINER_X] = float(containerSize.x);
+    p[P_CONTAINER_Y] = float(containerSize.y);
+    p[P_PADDING_X] = float(padding.x);
+    p[P_PADDING_Y] = float(padding.y);
+    p[P_PADDING_Z] = float(padding.z);
+    p[P_PADDING_W] = float(padding.w);
+    p[P_SPACING_X] = float(spacing.x);
+    p[P_SPACING_Y] = float(spacing.y);
+    p[P_ALIGNMENT_X] = float(alignment.x);
+    p[P_ALIGNMENT_Y] = float(alignment.y);
+
+    bool reverseX = options.reverseX.truthy();
+    bool reverseY = options.reverseY.truthy();
+    return this.solveAndApply(elements, orientation, strictHorizontal, strictVertical, widthFitting, heightFitting,
+                              options.wrap.truthy(), reverseX, reverseY);
+  }
+
+  // LayoutGroupComponent's entry: the same steps as calculateLayout() for options that are already typed (the
+  // component holds valid orientation and fitting modes, its own Vec2/Vec4 values and the container size).
+  LayoutInfo layoutGroup(JsValue allElements, Orientation orientation, Fitting widthFitting, Fitting heightFitting,
+                         bool wrap, bool reverseX, bool reverseY, Vec2 alignment, Vec4 padding, Vec2 spacing,
+                         float containerWidth, float containerHeight) {
+    JsValue[] elements = collect(allElements);
+    this.readElements(elements);
+    Float64Array p = this.solver.params;
+    p[P_CONTAINER_X] = containerWidth;
+    p[P_CONTAINER_Y] = containerHeight;
+    p[P_PADDING_X] = padding.x;
+    p[P_PADDING_Y] = padding.y;
+    p[P_PADDING_Z] = padding.z;
+    p[P_PADDING_W] = padding.w;
+    p[P_SPACING_X] = spacing.x;
+    p[P_SPACING_Y] = spacing.y;
+    p[P_ALIGNMENT_X] = alignment.x;
+    p[P_ALIGNMENT_Y] = alignment.y;
+    bool horizontal = orientation == Orientation.Horizontal;
+    return this.solveAndApply(elements, orientation, horizontal, !horizontal, widthFitting, heightFitting, wrap,
+                              reverseX, reverseY);
+  }
+
+  // Upstream's per-element reads (getProperty() for every size field, then the pivot) into the solver input.
+  void readElements(JsValue[] elements) {
+    int count = elements.length;
     LayoutSolver solver = this.solver;
     solver.reserve(count);
     Float64Array input = solver.input;
@@ -137,32 +194,20 @@ export class LayoutCalculator {
       input[at + IN_PIVOT_X] = float(pivot.x);
       input[at + IN_PIVOT_Y] = float(pivot.y);
     }
+  }
 
-    Float64Array p = solver.params;
-    JsValue containerSize = options.containerSize;
-    JsValue padding = options.padding;
-    JsValue spacing = options.spacing;
-    JsValue alignment = options.alignment;
-    p[P_CONTAINER_X] = float(containerSize.x);
-    p[P_CONTAINER_Y] = float(containerSize.y);
-    p[P_PADDING_X] = float(padding.x);
-    p[P_PADDING_Y] = float(padding.y);
-    p[P_PADDING_Z] = float(padding.z);
-    p[P_PADDING_W] = float(padding.w);
-    p[P_SPACING_X] = float(spacing.x);
-    p[P_SPACING_Y] = float(spacing.y);
-    p[P_ALIGNMENT_X] = float(alignment.x);
-    p[P_ALIGNMENT_Y] = float(alignment.y);
-
-    bool reverseX = options.reverseX.truthy();
-    bool reverseY = options.reverseY.truthy();
+  LayoutInfo solveAndApply(JsValue[] elements, Orientation orientation, bool strictHorizontal, bool strictVertical,
+                           Fitting widthFitting, Fitting heightFitting, bool wrap, bool reverseX, bool reverseY) {
+    int count = elements.length;
+    LayoutSolver solver = this.solver;
+    bool horizontal = orientation == Orientation.Horizontal;
     bool reverseAlong = (strictHorizontal && reverseX) || (strictVertical && reverseY);
     bool reverseAcross = (strictHorizontal && reverseY) || (strictVertical && reverseX);
     // The solver takes the flags per screen axis; along a line is x for a horizontal layout.
     if (horizontal) {
-      solver.solve(count, orientation, widthFitting, heightFitting, options.wrap.truthy(), reverseAlong, reverseAcross);
+      solver.solve(count, orientation, widthFitting, heightFitting, wrap, reverseAlong, reverseAcross);
     } else {
-      solver.solve(count, orientation, widthFitting, heightFitting, options.wrap.truthy(), reverseAcross, reverseAlong);
+      solver.solve(count, orientation, widthFitting, heightFitting, wrap, reverseAcross, reverseAlong);
     }
     bool swapPosition = horizontal && !strictHorizontal;
 

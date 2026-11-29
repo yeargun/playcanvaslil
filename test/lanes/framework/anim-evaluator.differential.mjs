@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 
 const root = resolve(new URL('../../..', import.meta.url).pathname);
 const arg = (n, d) => { const i = process.argv.indexOf(n); return i >= 0 ? process.argv[i + 1] : d; };
-const lane = await import(pathToFileURL(resolve(root, arg('--build', '.tmp/lanes/framework/framework.mjs'))).href);
+const lane = await import(pathToFileURL(resolve(root, arg('--build', '.tmp/lanes/framework.mjs'))).href);
 const up = `${pathToFileURL(resolve(root, 'upstream/engine/src/framework/anim/evaluator')).href}/`;
 const upstream = {};
 for (const [file, name] of [['anim-data', 'AnimData'], ['anim-curve', 'AnimCurve'], ['anim-cache', 'AnimCache'],

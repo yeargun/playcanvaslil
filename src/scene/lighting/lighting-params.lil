@@ -1,0 +1,139 @@
+// Port of src/scene/lighting/lighting-params.js (playcanvas v2.24.3).
+import { defAccessor } from "../../host.lil";
+import { math } from "../../core/math/math.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { LIGHTSHAPE_DISK, LIGHTSHAPE_RECT, LIGHTSHAPE_SPHERE, SHADOW_PCF3_32F } from "../../constants/scene.lil";
+
+float clampFloat(float v, float lo, float hi) {
+  if (v < lo) return lo;
+  if (v > hi) return hi;
+  return v;
+}
+
+export class LightingParams {
+  bool _areaLightsEnabled = false;
+  bool _areaLightRectEnabled = true;
+  bool _areaLightDiskEnabled = true;
+  bool _areaLightSphereEnabled = true;
+  Vec3 _cells = new Vec3(10.0, 3.0, 10.0);
+  float _maxLightsPerCell = 255.0;
+  float _maxLights = 255.0;
+  bool _shadowsEnabled = true;
+  int _shadowType = SHADOW_PCF3_32F;
+  float _shadowAtlasResolution = 2048.0;
+  bool _cookiesEnabled = false;
+  float _cookieAtlasResolution = 2048.0;
+  JsValue debugLayer = undefined;
+  JsValue atlasSplit = null;
+  bool _supportsAreaLights;
+  float _maxTextureSize;
+  JsValue _dirtyLightsFnc;
+
+  init(bool supportsAreaLights, float maxTextureSize, JsValue dirtyLightsFnc) {
+    this._supportsAreaLights = supportsAreaLights;
+    this._maxTextureSize = maxTextureSize;
+    this._dirtyLightsFnc = dirtyLightsFnc;
+  }
+
+  void applySettings(JsValue render) {
+    JsValue s = this as JsValue;
+    if (render.lightingShadowsEnabled !== undefined && render.lightingShadowsEnabled !== null) s.shadowsEnabled = render.lightingShadowsEnabled;
+    if (render.lightingCookiesEnabled !== undefined && render.lightingCookiesEnabled !== null) s.cookiesEnabled = render.lightingCookiesEnabled;
+    if (render.lightingAreaLightsEnabled !== undefined && render.lightingAreaLightsEnabled !== null) s.areaLightsEnabled = render.lightingAreaLightsEnabled;
+    if (render.lightingShadowAtlasResolution !== undefined && render.lightingShadowAtlasResolution !== null) s.shadowAtlasResolution = render.lightingShadowAtlasResolution;
+    if (render.lightingCookieAtlasResolution !== undefined && render.lightingCookieAtlasResolution !== null) s.cookieAtlasResolution = render.lightingCookieAtlasResolution;
+    if (render.lightingMaxLightsPerCell !== undefined && render.lightingMaxLightsPerCell !== null) s.maxLightsPerCell = render.lightingMaxLightsPerCell;
+    if (render.lightingMaxLights !== undefined && render.lightingMaxLights !== null) s.maxLights = render.lightingMaxLights;
+    if (render.lightingShadowType !== undefined && render.lightingShadowType !== null) s.shadowType = render.lightingShadowType;
+    if (render.lightingCells.truthy()) {
+      s.cells = new Vec3(render.lightingCells);
+    }
+  }
+}
+export constructor LightingParams;
+
+JsValue lpProto = (LightingParams as JsValue).prototype;
+defAccessor(lpProto, "cells",
+  (this LightingParams self) => self._cells,
+  (this LightingParams self, Vec3 value) => { self._cells.copy(value); });
+defAccessor(lpProto, "maxLightsPerCell",
+  (this LightingParams self) => self._maxLightsPerCell,
+  (this LightingParams self, float value) => { self._maxLightsPerCell = clampFloat(value, 1.0, 255.0); });
+defAccessor(lpProto, "maxLights",
+  (this LightingParams self) => self._maxLights,
+  (this LightingParams self, float value) => {
+    float hi = if (self._maxTextureSize - 1.0 < 65535.0) { self._maxTextureSize - 1.0 } else { 65535.0 };
+    self._maxLights = clampFloat(value, 1.0, hi);
+  });
+defAccessor(lpProto, "cookieAtlasResolution",
+  (this LightingParams self) => self._cookieAtlasResolution,
+  (this LightingParams self, float value) => { self._cookieAtlasResolution = clampFloat(value, 32.0, self._maxTextureSize); });
+defAccessor(lpProto, "shadowAtlasResolution",
+  (this LightingParams self) => self._shadowAtlasResolution,
+  (this LightingParams self, float value) => { self._shadowAtlasResolution = clampFloat(value, 32.0, self._maxTextureSize); });
+defAccessor(lpProto, "shadowType",
+  (this LightingParams self) => self._shadowType,
+  (this LightingParams self, int value) => {
+    if (self._shadowType != value) {
+      self._shadowType = value;
+      self._dirtyLightsFnc();
+    }
+  });
+defAccessor(lpProto, "cookiesEnabled",
+  (this LightingParams self) => self._cookiesEnabled,
+  (this LightingParams self, bool value) => {
+    if (self._cookiesEnabled != value) {
+      self._cookiesEnabled = value;
+      self._dirtyLightsFnc();
+    }
+  });
+defAccessor(lpProto, "areaLightsEnabled",
+  (this LightingParams self) => self._areaLightsEnabled,
+  (this LightingParams self, bool value) => {
+    if (self._supportsAreaLights) {
+      if (self._areaLightsEnabled != value) {
+        self._areaLightsEnabled = value;
+        self._dirtyLightsFnc();
+      }
+    }
+  });
+defAccessor(lpProto, "areaLightRectEnabled",
+  (this LightingParams self) => self._areaLightRectEnabled,
+  (this LightingParams self, bool value) => {
+    if (self._areaLightRectEnabled != value) {
+      self._areaLightRectEnabled = value;
+      self._dirtyLightsFnc();
+    }
+  });
+defAccessor(lpProto, "areaLightDiskEnabled",
+  (this LightingParams self) => self._areaLightDiskEnabled,
+  (this LightingParams self, bool value) => {
+    if (self._areaLightDiskEnabled != value) {
+      self._areaLightDiskEnabled = value;
+      self._dirtyLightsFnc();
+    }
+  });
+defAccessor(lpProto, "areaLightSphereEnabled",
+  (this LightingParams self) => self._areaLightSphereEnabled,
+  (this LightingParams self, bool value) => {
+    if (self._areaLightSphereEnabled != value) {
+      self._areaLightSphereEnabled = value;
+      self._dirtyLightsFnc();
+    }
+  });
+defAccessor(lpProto, "areaLightShapes", (this LightingParams self) => {
+  if (!self._areaLightsEnabled) return 0;
+  int mask = 0;
+  if (self._areaLightRectEnabled) mask |= (1 << LIGHTSHAPE_RECT);
+  if (self._areaLightDiskEnabled) mask |= (1 << LIGHTSHAPE_DISK);
+  if (self._areaLightSphereEnabled) mask |= (1 << LIGHTSHAPE_SPHERE);
+  return mask;
+});
+defAccessor(lpProto, "shadowsEnabled",
+  (this LightingParams self) => self._shadowsEnabled,
+  (this LightingParams self, bool value) => {
+    if (self._shadowsEnabled != value) {
+      self._shadowsEnabled = value;
+      self._dirtyLightsFnc();
+    }
+  });

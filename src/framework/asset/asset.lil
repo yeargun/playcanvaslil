@@ -1,0 +1,340 @@
+// Port of src/framework/asset/asset.js. The registry, its loader and the application are host values until
+// their files are converted; `type` stays the public string (asset types are an open set: 'bundle', 'font',
+// 'template' ... have no ASSET_* constant) and is classified once per use by `assetTypeTraits`.
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { Tags } from "../../core/tags.lil";
+import { pathGetDirectory, pathJoin } from "../../core/path.lil";
+import { defMethod } from "../../host.lil";
+import { ABSOLUTE_URL } from "../../constants/asset.lil";
+import { http } from "../../extras/net/http.lil";
+import { accessor, truthy, isNullish } from "../host.lil";
+import { findAvailableLocale } from "../i18n/utils.lil";
+import { getApplication } from "../globals.lil";
+import { AssetFile } from "./asset-file.lil";
+
+extern JsValue URL;
+extern void setTimeout(func()->void callback, float delay);
+
+// Compressed texture variants in upstream's priority order, with the device flag that enables each.
+enum Variant: int { Pvr = 0, Dxt = 1, Etc2 = 2, Etc1 = 3, Basis = 4 }
+
+string variantName(Variant v) {
+    return match(v) {
+        Variant.Pvr => "pvr",
+        Variant.Dxt => "dxt",
+        Variant.Etc2 => "etc2",
+        Variant.Etc1 => "etc1",
+        Variant.Basis => "basis"
+    };
+}
+
+string variantDeviceFlag(Variant v) {
+    return match(v) {
+        Variant.Pvr => "extCompressedTexturePVRTC",
+        Variant.Dxt => "extCompressedTextureS3TC",
+        Variant.Etc2 => "extCompressedTextureETC",
+        Variant.Etc1 => "extCompressedTextureETC1",
+        Variant.Basis => "canvas"   // dummy: basis is always supported
+    };
+}
+
+// Whether an asset type picks a compressed variant of its file.
+bool hasVariants(string type) {
+    return match(type) {
+        "texture" => true,
+        "textureatlas" => true,
+        "bundle" => true,
+        _ => false
+    };
+}
+
+// auto incrementing number for asset ids
+int assetIdCounter = -1;
+
+export class Asset extends EventHandler {
+    AssetFile? _file;
+    JsValue _i18n;          // locale -> asset id; a host dictionary (I18n and LocalizedAsset read it)
+    bool _preload;
+    JsValue[] _resources;
+    int id;
+    bool loaded;
+    bool loading;
+    JsValue loadFromUrlError;
+    JsValue options;
+    JsValue registry;
+    Tags tags;
+    string type;
+    JsValue urlObject;
+    string _name;
+    JsValue _data;
+
+    init(JsValue name, string type, JsValue file = undefined, JsValue data = undefined, JsValue options = undefined) {
+        super();
+        this._file = null;
+        this._i18n = object {};
+        this._preload = false;
+        this._resources = [];
+        this.id = assetIdCounter--;
+        this.loaded = false;
+        this.loading = false;
+        this.loadFromUrlError = null;
+        this.options = if (truthy(options)) { options } else { object {} };
+        this.registry = null;
+        this.tags = new Tags(null);
+        this.type = type;
+        this.urlObject = null;
+        this._name = if (truthy(name)) { name as string } else { "" };
+        this._data = if (truthy(data)) { data } else { object {} };
+        this.tags._parent = this as JsValue;
+        if (truthy(file)) {
+            (this as JsValue).file = file;
+        }
+    }
+
+    string? getFileUrl() {
+        AssetFile? file = (this as JsValue).file as AssetFile?;
+        if (file == null || file.url == null || file.url == "") {
+            return null;
+        }
+        string url = file.url ?? "";
+        JsValue registry = this.registry;
+        if (truthy(registry) && truthy(registry.prefix) && !ABSOLUTE_URL.test(url)) {
+            url = (registry.prefix as string) + url;
+        }
+        // add file hash to avoid hard-caching problems
+        if (this.type != "script" && truthy(file.hash)) {
+            string separator = if (url.indexOf("?") != -1) { "&" } else { "?" };
+            url = url + separator + "t=" + (file.hash as string);
+        }
+        return url;
+    }
+
+    string getAbsoluteUrl(string relativePath) {
+        if (relativePath.startsWith("blob:") || relativePath.startsWith("data:")) {
+            return relativePath;
+        }
+        AssetFile file = (this as JsValue).file as AssetFile;
+        string base = pathGetDirectory(file.url ?? "");
+        return pathJoin(base, relativePath);
+    }
+
+    JsValue getLocalizedAssetId(string locale) {
+        // tries to find either the desired locale or a fallback locale
+        string found = findAvailableLocale(locale, this._i18n);
+        JsValue id = this._i18n[found];
+        return if (truthy(id)) { id } else { null };
+    }
+
+    void addLocalizedAssetId(string locale, JsValue assetId) {
+        this._i18n[locale] = assetId;
+        emit(this, "add:localized", locale, assetId);
+    }
+
+    void removeLocalizedAssetId(string locale) {
+        JsValue assetId = this._i18n[locale];
+        if (truthy(assetId)) {
+            delete this._i18n[locale];
+            emit(this, "remove:localized", locale, assetId);
+        }
+    }
+
+    void ready(JsValue callback, JsValue scope = undefined) {
+        JsValue target = if (truthy(scope)) { scope } else { this as JsValue };
+        if (this.loaded) {
+            callback.call(target, this);
+        } else {
+            this.once("load", ((JsValue asset) => {
+                callback.call(target, asset);
+            }) as JsValue);
+        }
+    }
+
+    void reload() {
+        // no need to be reloaded
+        if (this.loaded) {
+            this.loaded = false;
+            this.registry.load(this);
+        }
+    }
+
+    void unload() {
+        if (!this.loaded && !this.loading && this._resources.length == 0) {
+            return;
+        }
+
+        emit(this, "unload", this);
+        if (!isNullish(this.registry)) {
+            this.registry.fire("unload:" + this.id, this);
+        }
+
+        JsValue[] old = this._resources;
+
+        if (truthy(this.urlObject)) {
+            URL.revokeObjectURL(this.urlObject);
+            this.urlObject = null;
+        }
+
+        // clear resources on the asset
+        (this as JsValue).resources = [] as JsValue[];
+        this.loaded = false;
+        this.loadFromUrlError = null;
+
+        // remove resource from loader cache
+        if (truthy((this as JsValue).file) && !isNullish(this.registry)) {
+            this.registry._loader.clearCache(this.getFileUrl(), this.type);
+        }
+
+        // destroy resources
+        for (int i = 0; i < old.length; ++i) {
+            JsValue resource = old[i];
+            if (!isNullish(resource) && !isNullish(resource.destroy)) {
+                resource.destroy();
+            }
+        }
+    }
+}
+export constructor Asset;
+
+// The variant of `value` the current device supports, or `value` itself.
+JsValue chooseVariant(Asset asset, JsValue value) {
+    JsValue registry = asset.registry;
+    JsValue loaderApp = if (isNullish(registry) || isNullish(registry._loader)) { undefined } else { registry._loader._app };
+    JsValue app = if (truthy(loaderApp)) { loaderApp } else { getApplication() };
+    JsValue device = if (isNullish(app)) { undefined } else { app.graphicsDevice };
+    if (!truthy(device)) {
+        return value;
+    }
+    for (int i = 0; i <= Variant.Basis.abi; i++) {
+        Variant variant = Variant.from(i) ?? Variant.Basis;
+        string name = variantName(variant);
+        // the device supports the variant
+        if (truthy(value.variants[name]) && truthy(device[variantDeviceFlag(variant)])) {
+            return value.variants[name];
+        }
+        // the variant does not exist but the asset is in a bundle and the bundle contains assets with this
+        // variant: use the asset's default file
+        if (truthy(app.enableBundles)) {
+            JsValue bundles = app.bundles.listBundlesForAsset(asset);
+            if (truthy(bundles) && truthy(bundles.find(((JsValue b) => {
+                return !isNullish(b) && !isNullish(b.file) && truthy(b.file.variants[name]);
+            }) as JsValue))) {
+                return value;
+            }
+        }
+    }
+    return value;
+}
+
+void setFile(Asset self, JsValue value) {
+    // if value contains variants, choose the correct variant first
+    if (truthy(value) && truthy(value.variants) && hasVariants(self.type)) {
+        value = chooseVariant(self, value);
+    }
+
+    AssetFile? oldFile = self._file;
+    AssetFile? newFile = if (truthy(value)) {
+        new AssetFile(value.url, value.filename, value.hash, value.size, value.opt, value.contents)
+    } else { null };
+
+    bool changed = if (newFile != null && oldFile != null) { !newFile.equals(oldFile) } else { (newFile != null) != (oldFile != null) };
+    if (changed) {
+        // drop the loader's cached resource of the old file: the asset no longer owns it and can destroy it (a
+        // cubemap does on reload), and setting that file again later would reuse the destroyed resource
+        string? oldUrl = self.getFileUrl();
+        if (oldUrl != null && oldUrl != "" && !isNullish(self.registry)) {
+            self.registry._loader.clearCache(oldUrl, self.type);
+        }
+        self._file = newFile;
+        emit(self, "change", self, "file", newFile as JsValue, oldFile as JsValue);
+        self.reload();
+    }
+}
+
+void setData(Asset self, JsValue value) {
+    // the asset might need reloading when its data changes
+    JsValue old = self._data;
+    self._data = value;
+    if (value !== old) {
+        emit(self, "change", self, "data", value, old);
+        if (self.loaded) {
+            self.registry._loader.patch(self, self.registry);
+        }
+    }
+}
+
+void setPreload(Asset self, JsValue value) {
+    bool preload = truthy(value);
+    if (self._preload == preload) {
+        return;
+    }
+    self._preload = preload;
+    if (preload && !self.loaded && !self.loading && truthy(self.registry)) {
+        self.registry.load(self);
+    }
+}
+
+// `_loadFaces` is an own property only once set (upstream tests `hasOwnProperty('_loadFaces')`).
+void setLoadFaces(Asset self, JsValue value) {
+    JsValue host = self as JsValue;
+    bool faces = truthy(value);
+    if (!truthy(host.hasOwnProperty("_loadFaces")) || faces !== host._loadFaces) {
+        host._loadFaces = faces;
+        // loadFaces belongs to the asset data block: changing it must patch the asset, done here by hand
+        if (self.loaded) {
+            self.registry._loader.patch(self, self.registry);
+        }
+    }
+}
+
+void fetchArrayBuffer(string loadUrl, JsValue callback, JsValue asset, int maxRetries = 0) {
+    if (!isNullish(asset) && !isNullish(asset.file) && truthy(asset.file.contents)) {
+        // asset file contents were provided
+        setTimeout(() => {
+            callback(null, asset.file.contents);
+        }, 0.0);
+    } else {
+        // asset contents must be downloaded
+        http.get(loadUrl, object {
+            cache: true,
+            responseType: "arraybuffer",
+            retry: maxRetries > 0,
+            maxRetries: maxRetries,
+            progress: asset
+        }, callback);
+    }
+}
+
+JsValue assetCtor = Asset as JsValue;
+assetCtor.EVENT_LOAD = "load";
+assetCtor.EVENT_UNLOAD = "unload";
+assetCtor.EVENT_REMOVE = "remove";
+assetCtor.EVENT_ERROR = "error";
+assetCtor.EVENT_CHANGE = "change";
+assetCtor.EVENT_PROGRESS = "progress";
+assetCtor.EVENT_ADDLOCALIZED = "add:localized";
+assetCtor.EVENT_REMOVELOCALIZED = "remove:localized";
+defMethod(assetCtor, "fetchArrayBuffer", fetchArrayBuffer as JsValue);
+
+accessor(assetCtor, "name", (this Asset self) => self._name, (this Asset self, JsValue value) => {
+    if (self._name as JsValue === value) {
+        return;
+    }
+    string old = self._name;
+    self._name = value as string;
+    emit(self, "name", self, value, old);
+});
+accessor(assetCtor, "file", (this Asset self) => self._file, (this Asset self, JsValue value) => setFile(self, value));
+accessor(assetCtor, "data", (this Asset self) => self._data, (this Asset self, JsValue value) => setData(self, value));
+accessor(assetCtor, "resource", (this Asset self) => self._resources[0], (this Asset self, JsValue value) => {
+    JsValue old = self._resources[0];
+    self._resources[0] = value;
+    emit(self, "change", self, "resource", value, old);
+});
+accessor(assetCtor, "resources", (this Asset self) => self._resources, (this Asset self, JsValue[] value) => {
+    JsValue[] old = self._resources;
+    self._resources = value;
+    emit(self, "change", self, "resources", value, old);
+});
+accessor(assetCtor, "preload", (this Asset self) => self._preload, (this Asset self, JsValue value) => setPreload(self, value));
+accessor(assetCtor, "loadFaces", (this Asset self) => (self as JsValue)._loadFaces,
+    (this Asset self, JsValue value) => setLoadFaces(self, value));

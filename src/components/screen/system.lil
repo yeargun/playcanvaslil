@@ -1,0 +1,153 @@
+// Port of src/framework/components/screen/system.js (playcanvas v2.24.3).
+//
+// Upstream's IndexedList of `{ callback, scope }` draw order syncs becomes a typed list plus the set of queued
+// entity guids.
+import { Vec2 } from "../../core/math/vec2.lil";
+import { scaleModeAbi } from "../../constants/components/screen.lil";
+import { Component } from "../component.lil";
+import { ComponentSystem, baseInitComponentData, baseDestroySystem } from "../system.lil";
+import { ScreenComponent } from "./component.lil";
+
+shape DrawOrderSync {
+  data JsValue callback;
+  data JsValue scope;
+}
+
+void readVec2(Vec2 target, JsValue value) {
+  if (value instanceof Vec2) {
+    target.copy(value as Vec2);
+  } else {
+    target.set(value[0] as float, value[1] as float);
+  }
+}
+
+export class ScreenComponentSystem extends ComponentSystem {
+  Vec2 windowResolution = new Vec2();
+  // Queue of callbacks, in push order, and the guids they were queued under.
+  DrawOrderSync[] _drawOrderSyncs = [];
+  Set<string> _drawOrderSyncIds = new Set();
+
+  init(JsValue app) {
+    super(app);
+    this.id = "screen";
+    this.ComponentType = ScreenComponent as JsValue;
+
+    JsValue self = this as JsValue;
+    this.app.graphicsDevice.on("resizecanvas", self._onResize, self);
+    this.app.systems.on("update", self._onUpdate, self);
+    this.on("beforeremove", self.onBeforeRemove, self);
+  }
+
+  override void initializeComponentData(JsValue component, JsValue data = undefined, JsValue properties = undefined) {
+    if (data === undefined) data = object {};
+    ScreenComponent screen = component as ScreenComponent;
+    if (data.priority !== undefined) component.priority = data.priority;
+    if (data.screenSpace !== undefined) component.screenSpace = data.screenSpace;
+    screen.cull = screen._screenSpace;
+    if (data.scaleMode !== undefined) component.scaleMode = data.scaleMode;
+    if (data.scaleBlend !== undefined) component.scaleBlend = data.scaleBlend;
+    JsValue resolution = data.resolution;
+    if (resolution !== undefined) {
+      readVec2(screen._resolution, resolution);
+      screen.setResolution(screen._resolution.x, screen._resolution.y);
+    }
+    JsValue referenceResolution = data.referenceResolution;
+    if (referenceResolution !== undefined) {
+      readVec2(screen._referenceResolution, referenceResolution);
+      screen.setReferenceResolution(screen._referenceResolution.x, screen._referenceResolution.y);
+    }
+
+    // Update any existing element components in the hierarchy that don't have a screen yet. This handles cases
+    // where element components were added before the screen component.
+    this._updateDescendantElements(screen.entity, screen.entity);
+
+    // queue up a draw order sync
+    screen.syncDrawOrder();
+    baseInitComponentData(this, component, data);
+  }
+
+  void _updateDescendantElements(JsValue entity, JsValue screenEntity) {
+    JsValue children = entity.children;
+    for (int i = 0; i < float(children.length).toInt(); i++) {
+      JsValue child = children[i];
+      JsValue element = child.element;
+      if (element.truthy() && !element.screen.truthy()) {
+        element._updateScreen(screenEntity);
+      }
+      // Continue traversing unless this child has its own screen component
+      if (!child.screen.truthy()) {
+        this._updateDescendantElements(child, screenEntity);
+      }
+    }
+  }
+
+  override void destroy() {
+    baseDestroySystem(this);
+
+    JsValue self = this as JsValue;
+    this.app.graphicsDevice.off("resizecanvas", self._onResize, self);
+    this.app.systems.off("update", self._onUpdate, self);
+  }
+
+  void _onUpdate(JsValue dt) {
+    this._beginIteration();
+    int count = this.componentCount();
+    for (int i = 0; i < count; i++) {
+      Component? component = this.componentAt(i);
+      if (component != null) {
+        // `update` is not an engine method; user code may add one to a screen.
+        JsValue screen = component.entity.screen;
+        if (screen.update.truthy()) screen.update(dt);
+      }
+    }
+    this._endIteration();
+  }
+
+  void _onResize(float width, float height) {
+    this.windowResolution.x = width;
+    this.windowResolution.y = height;
+  }
+
+  override JsValue cloneComponent(JsValue entity, JsValue clone) {
+    ScreenComponent screen = entity.screen as ScreenComponent;
+
+    return this.addComponent(clone, object {
+      enabled: screen._enabled,
+      screenSpace: screen._screenSpace,
+      scaleMode: scaleModeAbi(screen._scaleMode),
+      scaleBlend: screen._scaleBlend,
+      priority: screen._priority,
+      resolution: screen._resolution.clone(),
+      referenceResolution: screen.referenceResolutionValue().clone()
+    });
+  }
+
+  void onBeforeRemove(JsValue entity, JsValue component) {
+    component.onBeforeRemove();
+  }
+
+  void processDrawOrderSyncQueue() {
+    DrawOrderSync[] list = this._drawOrderSyncs;
+
+    // A callback may queue another sync; it joins this pass, as in upstream's IndexedList.
+    for (int i = 0; i < list.length; i++) {
+      DrawOrderSync item = list[i];
+      item.callback.call(item.scope);
+    }
+    (list as JsValue).length = 0;
+    this._drawOrderSyncIds.clear();
+  }
+
+  void queueDrawOrderSync(string id, JsValue fn, JsValue scope) {
+    // first queued sync this frame: attach an event listener
+    if (this._drawOrderSyncs.length == 0) {
+      this.app.once("prerender", (this as JsValue).processDrawOrderSyncQueue, this as JsValue);
+    }
+
+    if (!this._drawOrderSyncIds.has(id)) {
+      this._drawOrderSyncIds.add(id);
+      this._drawOrderSyncs.push(DrawOrderSync{callback: fn, scope: scope});
+    }
+  }
+}
+export constructor ScreenComponentSystem;
