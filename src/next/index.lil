@@ -110,3 +110,72 @@ export constructor WebgpuUploadStream;
 export constructor WebgpuVertexBufferLayout;
 export constructor WebgpuBindGroupFormat;
 // webgpu leaves end
+
+// webgpu buffers and pipelines begin
+import { WebgpuBuffer } from "./webgpu/buffer.lil";
+import { WebgpuUniformBuffer } from "./webgpu/uniform-buffer.lil";
+import { WebgpuVertexBuffer } from "./webgpu/vertex-buffer.lil";
+import { WebgpuIndexBuffer } from "./webgpu/index-buffer.lil";
+import { WebgpuDynamicBuffer } from "./webgpu/dynamic-buffer.lil";
+import { WebgpuDynamicBuffers } from "./webgpu/dynamic-buffers.lil";
+import { WebgpuPipeline } from "./webgpu/pipeline.lil";
+import { WebgpuComputePipeline } from "./webgpu/compute-pipeline.lil";
+import { WebgpuGpuProfiler } from "./webgpu/gpu-profiler.lil";
+import { WebgpuBindGroup } from "./webgpu/bind-group.lil";
+import { WebgpuClearRenderer } from "./webgpu/clear-renderer.lil";
+import { WebgpuResolver } from "./webgpu/resolver.lil";
+export { WebgpuBuffer, WebgpuUniformBuffer, WebgpuVertexBuffer, WebgpuIndexBuffer, WebgpuDynamicBuffer, WebgpuDynamicBuffers, WebgpuPipeline, WebgpuComputePipeline, WebgpuGpuProfiler, WebgpuBindGroup, WebgpuClearRenderer, WebgpuResolver };
+export constructor WebgpuBuffer;
+export constructor WebgpuUniformBuffer;
+export constructor WebgpuVertexBuffer;
+export constructor WebgpuIndexBuffer;
+export constructor WebgpuDynamicBuffer;
+export constructor WebgpuDynamicBuffers;
+export constructor WebgpuPipeline;
+export constructor WebgpuComputePipeline;
+export constructor WebgpuGpuProfiler;
+export constructor WebgpuBindGroup;
+export constructor WebgpuClearRenderer;
+export constructor WebgpuResolver;
+// webgpu buffers and pipelines end
+
+// gsplat octree and sog begin
+import { GSplatOctree } from "./gsplat/octree.lil";
+import { GSplatOctreeResource } from "./gsplat/octree-resource.lil";
+import { GSplatWorldState } from "./gsplat/world-state.lil";
+import { GSplatAssetLoaderBase } from "./gsplat/asset-loader-base.lil";
+import { GSplatHybridRendererScratch } from "./gsplat/hybrid-renderer-scratch.lil";
+import { GSplatSorter } from "./gsplat/gsplat-sorter.lil";
+import { GSplatSogData } from "./gsplat/gsplat-sog-data.lil";
+import { CACHE_STRIDE } from "./gsplat/projector-constants.lil";
+export { GSplatOctree, GSplatOctreeResource, GSplatWorldState, GSplatAssetLoaderBase, GSplatHybridRendererScratch, GSplatSorter, GSplatSogData, CACHE_STRIDE };
+export constructor GSplatOctree;
+export constructor GSplatOctreeResource;
+export constructor GSplatWorldState;
+export constructor GSplatAssetLoaderBase;
+export constructor GSplatHybridRendererScratch;
+export constructor GSplatSorter;
+export constructor GSplatSogData;
+// gsplat octree and sog end
+
+// gsplat resources begin
+import { GSplatFormat } from "./gsplat/gsplat-format.lil";
+import { GSplatStreams } from "./gsplat/gsplat-streams.lil";
+import { GSplatResourceCleanup } from "./gsplat/gsplat-resource-cleanup.lil";
+import { GSplatResourceBase } from "./gsplat/gsplat-resource-base.lil";
+import { GSplatResource } from "./gsplat/gsplat-resource.lil";
+import { GSplatCompressedResource } from "./gsplat/gsplat-compressed-resource.lil";
+import { GSplatSogResource } from "./gsplat/gsplat-sog-resource.lil";
+import { GSplatContainer } from "./gsplat/gsplat-container.lil";
+import { parseBlindFields, blindAccessors } from "./gsplat/gsplat-sog-blind.lil";
+export { GSplatFormat, GSplatStreams, GSplatResourceCleanup, GSplatResourceBase, GSplatResource,
+  GSplatCompressedResource, GSplatSogResource, GSplatContainer, parseBlindFields, blindAccessors };
+export constructor GSplatFormat;
+export constructor GSplatStreams;
+export constructor GSplatResourceCleanup;
+export constructor GSplatResourceBase;
+export constructor GSplatResource;
+export constructor GSplatCompressedResource;
+export constructor GSplatSogResource;
+export constructor GSplatContainer;
+// gsplat resources end

@@ -18,9 +18,9 @@ Public symbols from this scope (`src/index.js`):
 
 | Area | Files | Converted | Verified | Notes |
 | --- | --- | --- | --- | --- |
-| WebGPU | 30 | 0 | 0 | design below |
-| gsplat (scene, unified, framework, component) | 53 | 12 | 0 | both sort workers, the budget balancer, GSplatData/GSplatCompressedData and 7 unified leaves (round 6, below) |
-| XR | 20 | 17 | 0 | every file but `xr-manager`, `xr-view(s)`, `webgpu-xr-bridge` (round 5, below); `xr-view(s)` written, not wired (request 9) |
+| WebGPU | 30 | 21 | 17 | round 8: 8 leaves, constants, buffers (base/vertex/index/uniform/dynamic), pipelines, profiler, bind group, clear renderer, resolver (below) |
+| gsplat (scene, unified, framework, component) | 53 | 29 | 19 | sort workers, budget balancer, GSplatData/GSplatCompressedData, unified leaves; round 8: octree, octree resource, world state, sorter, SOG data, loader base, hybrid scratch, the resource family (format, streams, cleanup, base, resource, compressed, SOG, blind, container) |
+| XR | 20 | 19 | 0 | every file but `xr-manager`, `webgpu-xr-bridge`; `xr-view(s)` wired round 8 (extend native RenderView) |
 
 Main has the lane scaffolding since round 5 (upstream v2.24.3; no diff in this lane's scope from v2.24.2). Public
 names go through `src/next/index.lil`; builds are `node scripts/build.mjs --lane next` and tests
@@ -36,6 +36,42 @@ through a slice entry: `node scripts/lanes/next/build-internals.mjs --entry test
 
     LILSCRIPT_COMPILER=~/eddocu-work/playcanvaslil/lilc node scripts/build.mjs --lane next
     node scripts/test-upstream.mjs --lane next [--also <wip files>]
+
+### Round 8 (`src/next/webgpu/`, `src/next/gsplat/`)
+
+Evidence (dev lane build `.tmp/lane-next.mjs`). Upstream suite in the merged configuration (every lane's converted
+files plus `--also` the lane's 39 new files: `node scripts/test-upstream.mjs --also <files> --build
+.tmp/lane-next.mjs`): 4774 passed, 0 failed, 44 pending, same list as upstream, 336 redirected. Lane-only mode
+(`--lane next`) differs in 1 test, "GSplatSogData ... destroys the temporary centers texture when its readback fails":
+it stubs `ShaderUtils.createShader` and spies on `Texture.prototype`, which lane-only mode keeps upstream while the
+native SOG data calls main's native classes. It passes once those are redirected, as on main.
+
+| Slice | Differential | Entries | Perturbations |
+| --- | --- | --- | --- |
+| 8 WebGPU leaves (utils, navigator-gpu, debug, query-set, draw-commands, upload-stream, vertex-buffer-layout, bind-group-format) | `webgpu-leaves.differential.mjs` | 75,671 | 8/8 |
+| WebGPU buffers, dynamic buffers, pipelines, profiler, bind group, clear renderer, resolver | `webgpu-b.differential.mjs` (slice `slice-webgpu-b`) | 158,204 | 7/7 |
+| gsplat octree, octree resource, world state, projector constants, loader base, hybrid scratch, sorter, SOG data | `gsplat-oct.differential.mjs` (slice `slice-gsplat-oct`) | 776,163 | 7/7 |
+| gsplat resource family (9 files; no bridge left, base uses native `Mesh`) | `gsplat-res.differential.mjs` (slice `slice-gsplat-res`) | 3,350 | 7/7 |
+
+- Dynamic buffers extend graphics' native `DynamicBuffer(s)`; only upstream `Shader` stays bridged (shaderlib's).
+  The sorter keeps `SortWorker`, `QuadRender` and `UploadStream` bridged (`upstream-octree.lil`).
+- Deviation, documented in the harness: a v2 SOG codebook's null entry 0, read through `createIter` before
+  `prepareCodebook` patches it, is 0 in the lane's float fields where upstream stores `null` (arithmetic reads
+  both as 0). Real loads patch it first.
+- Bench (`benchmarks/lanes/next/gsplat-oct.bench.mjs`, dev build, lane/upstream time): octree build 5461 nodes
+  0.63, submit+flush 0.31, world state 0.91, SOG decompress 0.87, **SOG iterator 1.39** (to fix: per-read
+  codebook lookups).
+- Harness fix: `webgpu-b` encoded its logs after both runs while the tag map was reset per run, so upstream objects
+  lost their tags; the buffers perturbation was "caught" only by that. Tags are now never cleared and the buffers
+  perturbation changes the first upload.
+- Slice builds: `build-internals.mjs --entry` writes a copy of `internals.toml` with the `public` entry replaced (a
+  second `--entry public=` is refused), the toml now declares `[host.javascript] HostMap`, and upstream imports are
+  rebased onto `test-output/`. A slice entry imports `src/externs.lil` first (compiler issue 18).
+- `GSplatOctree.getFileResource` returns `undefined` for an absent file, as upstream's `Map.get` (a typed map's
+  `get` reads `null`; caught by gsplat-octree-streaming.test.mjs).
+- Open: `GSplatResourceBase` is not sealed (issue 20 workaround below: `ResourceKind` + `match`). Upstream asserts
+  are not compared by `gsplat-res`. Native Texture's height for 0 elements is 0 where upstream computes NaN
+  (graphics lane; 0 dropped from the harness pools).
 
 ### XR, converted in round 5 (`src/next/xr/`)
 
@@ -553,7 +589,13 @@ Nothing is wired yet. Planned, so other lanes can design against it:
    `RenderView` (converted on `lane/scene`) and graphics `Texture`, after which XrView needs no foreign module.
    Until then `xr-view.lil`/`xr-views.lil` stay unwired.
 10. **Publish `NumericIds`** (core, integrator) or give it a `defMethod`'d `get`: the lane's `GsplatAllocId`
-    instance loses `get` to property mangling.
+    instance loses `get` to property mangling. Round 8: an entry that re-exports `NumericIds` with `export constructor`
+    keeps `get` (the slice does); the barrel does it in `alloc-id.lil`, which the entry must also re-export.
+11. **Graphics: `getPrimitiveCount` is int** and wraps above 2^31 for uint32 indirect counts;
+    `src/next/webgpu/draw-commands.lil` counts in float locally. Tell the graphics lane.
+12. **Text element test in dev builds (round 8, resolved):** "TextElement never computes a NaN text mesh bounding
+    box" failed on the merged dev lane build before the latest merge and passes now; noting it in case it returns
+    (it patches `BoundingBox.prototype.compute`, which a direct native call bypasses).
 
 ## Compiler issues
 
@@ -626,6 +668,19 @@ Nothing is wired yet. Planned, so other lanes can design against it:
 - **Hex literals above `0x7fffffff` are refused** for `int` ("integer literal is outside the signed 32-bit
   range"): `x & 0xff0000ff` (Morton bit spreading). Worked around with an equivalent mask (`0x030000ff`, the high
   bits are 0 there); upstream's spelling should be accepted as the int32 bit pattern.
+
+- **`x >>> 0` is typed `int` and emits `x>>>0|0`**, which wraps back to signed: unsigned 32-bit values need
+  `float(x) + 4294967296.0` for negatives (`unsigned()` in `query-set.lil`, `draw-commands.lil`). Repro:
+  `float f(int x) { return float(x >>> 0); }` returns -1 for `-1`. Uint32Array elements read as `int` the same way.
+- **`int[]` has no `sort`** ("array has no member `sort`"); `(a as JsValue).sort(cmp)` works.
+- **R3 counts a lambda capturing `this` as an observation**: a field assigned after `device.on("x", () =>
+  this.f())` in `init` needs an explicit initializer.
+- **Issue 20, smaller repro (round 8, gsplat resources):** a `sealed` base with one `virtual` method
+  (`export sealed class Base { int n = 0; init() {} virtual int value() { return 1; } void destroy() { queue(this); } }`),
+  a subclass in another file overriding it, a third file importing the base (`queue`/`total` over `Base[]`), and
+  any one `import extern { Mesh } from "./mesh.js";` in the entry: the dispatch tag's `let a` is emitted at the end
+  of the bundle and loading throws `ReferenceError: Cannot access 'a' before initialization`. Without the extern
+  the program loads. Workaround in `gsplat-resource-base.lil`: not sealed, a `ResourceKind` int enum and `match`.
 
 ## Integrator notes
 

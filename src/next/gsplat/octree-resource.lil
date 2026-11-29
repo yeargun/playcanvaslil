@@ -1,0 +1,81 @@
+// Port of src/scene/gsplat-unified/gsplat-octree.resource.js (playcanvas v2.24.3): the resource of a streamed
+// gsplat asset, its octree streamed through the asset loader.
+import { Vec3 } from "../../core/math/vec3.lil";
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+import { defAccessor } from "../../host.lil";
+import { GSplatOctree } from "./octree.lil";
+import { GSplatOctreeNode } from "./octree-node.lil";
+
+class GSplatOctreeResource {
+  BoundingBox bounds = new BoundingBox();
+  int centersVersion = 0;
+  GSplatOctree? octree = null;
+  // LOD 0 splat count, computed on first use
+  float splatCount = 0.0;
+  bool splatCountKnown = false;
+  bool antiAliasEnabled = false;
+  JsValue data = null;
+
+  init(string assetFileUrl, JsValue data, JsValue assetLoader) {
+    GSplatOctree octree = new GSplatOctree(assetFileUrl, data);
+    (octree as JsValue).assetLoader = assetLoader;
+    this.octree = octree;
+    JsValue bound = data.tree.bound;
+    JsValue min = bound.min;
+    JsValue max = bound.max;
+    this.bounds.setMinMax(new Vec3(min[0] as float, min[1] as float, min[2] as float),
+      new Vec3(max[0] as float, max[1] as float, max[2] as float));
+    this.data = data;
+    // the octree has consumed the (typically large) tree; do not keep it alive
+    data.tree = null;
+    // the training mode is recorded once for the whole tree, as SOG files record it
+    this.setAntiAlias(data.model === "antialiased");
+  }
+
+  void setAntiAlias(bool value) {
+    this.antiAliasEnabled = value;
+    GSplatOctree? octree = this.octree;
+    if (octree != null) octree.setAntiAlias(value);
+  }
+
+  float countSplats() {
+    if (!this.splatCountKnown) {
+      float total = 0.0;
+      GSplatOctree? octree = this.octree;
+      if (octree != null) {
+        GSplatOctreeNode[] nodes = octree.nodes;
+        for (int i = 0; i < nodes.length; i++) {
+          // LOD 0 is the highest resolution; missing entries have count 0
+          JsValue lod = nodes[i].lods[0];
+          if (lod != null) {
+            JsValue count = lod.count;
+            if (count != null) total += count as float;
+          }
+        }
+      }
+      this.splatCount = total;
+      this.splatCountKnown = true;
+    }
+    return this.splatCount;
+  }
+
+  void destroy() {
+    GSplatOctree? octree = this.octree;
+    if (octree != null) octree.destroy();
+    this.octree = null;
+  }
+}
+
+JsValue resourceProto = (GSplatOctreeResource as JsValue).prototype;
+defAccessor(resourceProto, "aabb", (this GSplatOctreeResource self) => self.bounds);
+defAccessor(resourceProto, "antiAlias",
+  (this GSplatOctreeResource self) => self.antiAliasEnabled,
+  (this GSplatOctreeResource self, bool value) => self.setAntiAlias(value));
+defAccessor(resourceProto, "extras", (this GSplatOctreeResource self) => {
+  JsValue data = self.data;
+  return if (data != null) { data.extras } else { undefined };
+});
+defAccessor(resourceProto, "numSplats", (this GSplatOctreeResource self) => self.countSplats());
+
+export { GSplatOctreeResource };
+export constructor GSplatOctreeResource;

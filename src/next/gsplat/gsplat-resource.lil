@@ -1,0 +1,242 @@
+// Port of src/scene/gsplat/gsplat-resource.js (playcanvas v2.24.3).
+//
+// The resource of uncompressed splat data: color (RGBA16F), transform (center as f32 bits plus half-float
+// rotation and scale) and the spherical harmonics quantized to 11/10/11 bits per coefficient against the
+// splat's largest coefficient, written straight from the data's Float32Array columns.
+import { defAccessor } from "../../host.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { float2Half } from "../../core/math/float-packing.lil";
+import { PIXELFORMAT_RGBA16F, PIXELFORMAT_R32U, PIXELFORMAT_RGBA32U } from "../../constants/graphics.lil";
+import { GSplatData, SplatIterator, SH_C0 } from "./gsplat-data.lil";
+import { GSplatFormat, streamDesc } from "./gsplat-format.lil";
+import { GSplatResourceBase, ResourceKind } from "./gsplat-resource-base.lil";
+
+const string READ_CODE = "#include \"gsplatUncompressedVS\"";
+const float T11 = 2047.0;   // (1 << 11) - 1
+const float T10 = 1023.0;   // (1 << 10) - 1
+
+// Per-splat SH scratch: the coefficients, interleaved rgb per coefficient, then their quantized codes.
+Float64Array coeffs = new Float64Array(72);
+ArrayBuffer maxBuffer = new ArrayBuffer(4);
+Float32Array maxFloat = new Float32Array(maxBuffer);
+Uint32Array maxBits = new Uint32Array(maxBuffer);
+Uint32Array noTexels = new Uint32Array(0);
+
+// The stream layout for the data's SH bands.
+JsValue[] resourceStreams(int shBands) {
+  JsValue[] streams = [
+    streamDesc("splatColor", PIXELFORMAT_RGBA16F),
+    streamDesc("transformA", PIXELFORMAT_RGBA32U),
+    streamDesc("transformB", PIXELFORMAT_RGBA16F)
+  ];
+  if (shBands > 0) {
+    streams.push(streamDesc("splatSH_1to3", PIXELFORMAT_RGBA32U));
+    if (shBands > 1) {
+      streams.push(streamDesc("splatSH_4to7", PIXELFORMAT_RGBA32U));
+      if (shBands > 2) {
+        streams.push(streamDesc("splatSH_8to11", PIXELFORMAT_RGBA32U));
+        streams.push(streamDesc("splatSH_12to15", PIXELFORMAT_RGBA32U));
+        if (shBands > 3) {
+          streams.push(streamDesc("splatSH_16to19", PIXELFORMAT_RGBA32U));
+          streams.push(streamDesc("splatSH_20to23", PIXELFORMAT_RGBA32U));
+          streams.push(streamDesc("splatSH_24", PIXELFORMAT_R32U));
+        }
+      } else {
+        streams.push(streamDesc("splatSH_8to11", PIXELFORMAT_R32U));
+      }
+    }
+  }
+  return streams;
+}
+
+// SH coefficients per color channel for 1 to 4 bands.
+int shCoeffCount(int shBands) {
+  return match (shBands) {
+    1 => 3,
+    2 => 8,
+    3 => 15,
+    _ => 24
+  };
+}
+
+// The quantized codes of coefficient triple `j` packed 11/10/11 bits.
+int packTriple(int j) {
+  return coeffs[j].toInt() << 21 | coeffs[j + 1].toInt() << 11 | coeffs[j + 2].toInt();
+}
+
+// Four packed triples from triple `j` into texel `i` of an RGBA32U texture.
+void putTexel(Uint32Array data, int i, int j) {
+  data[i * 4] = packTriple(j);
+  data[i * 4 + 1] = packTriple(j + 3);
+  data[i * 4 + 2] = packTriple(j + 6);
+  data[i * 4 + 3] = packTriple(j + 9);
+}
+
+Uint32Array lockTexels(JsValue texture) {
+  return if (texture.truthy()) { texture.lock() as Uint32Array } else { noTexels };
+}
+
+void unlockTexels(JsValue texture) {
+  if (texture.truthy()) texture.unlock();
+}
+
+// A coefficient in [-max, max] as a code in [0, steps].
+float quantize(float value, float max, float steps) {
+  return (0.0).max(steps.min(((value / max * 0.5 + 0.5) * steps + 0.5).floor()));
+}
+
+export class GSplatResource extends GSplatResourceBase {
+  init(JsValue device, GSplatData gsplatData, JsValue options = undefined) {
+    super(device, gsplatData as JsValue, options);
+    this.kind = ResourceKind.Plain;
+    int shBands = (gsplatData as JsValue).shBands as int;
+    this.shBands = shBands;
+    GSplatFormat format = new GSplatFormat(device, resourceStreams(shBands),
+      object { readGLSL: READ_CODE, readWGSL: READ_CODE });
+    this.splatFormat = format;
+    this.streams.setup(format, gsplatData.numSplats);
+    this.updateColorData(gsplatData);
+    this.updateTransformData(gsplatData);
+    if (shBands > 0) {
+      this.updateSHData(gsplatData);
+    }
+  }
+
+  void updateColorData(GSplatData gsplatData) {
+    JsValue texture = this.streams.getTexture("splatColor");
+    if (!texture.truthy()) return;
+    Uint16Array data = texture.lock() as Uint16Array;
+    Float32Array cr = gsplatData.getProp("f_dc_0") as Float32Array;
+    Float32Array cg = gsplatData.getProp("f_dc_1") as Float32Array;
+    Float32Array cb = gsplatData.getProp("f_dc_2") as Float32Array;
+    JsValue opacity = gsplatData.getProp("opacity");
+    JsValue linear = gsplatData.getProp("opacity_linear");
+    int n = gsplatData.numSplats;
+    for (int i = 0; i < n; ++i) {
+      data[i * 4] = float2Half(cr[i] * SH_C0 + 0.5);
+      data[i * 4 + 1] = float2Half(cg[i] * SH_C0 + 0.5);
+      data[i * 4 + 2] = float2Half(cb[i] * SH_C0 + 0.5);
+    }
+    if (linear.truthy()) {
+      Float32Array alpha = linear as Float32Array;
+      for (int i = 0; i < n; ++i) {
+        data[i * 4 + 3] = float2Half(alpha[i].min(1.5625));
+      }
+    } else if (gsplatData.activated) {
+      Float32Array alpha = opacity as Float32Array;
+      for (int i = 0; i < n; ++i) {
+        data[i * 4 + 3] = float2Half(alpha[i]);
+      }
+    } else {
+      Float32Array logit = opacity as Float32Array;
+      for (int i = 0; i < n; ++i) {
+        data[i * 4 + 3] = float2Half(1.0 / (1.0 + (-logit[i]).exp()));
+      }
+    }
+    texture.unlock();
+  }
+
+  void updateTransformData(GSplatData gsplatData) {
+    JsValue transformA = this.streams.getTexture("transformA");
+    JsValue transformB = this.streams.getTexture("transformB");
+    if (!transformA.truthy()) return;
+    Uint32Array dataA = transformA.lock() as Uint32Array;
+    Float32Array dataAFloat = new Float32Array(dataA.buffer as JsValue as ArrayBuffer);
+    Uint16Array dataB = transformB.lock() as Uint16Array;
+    Vec3 p = new Vec3();
+    Quat r = new Quat();
+    Vec3 s = new Vec3();
+    SplatIterator iter = gsplatData.createIter(p, r, s, null);
+    int n = gsplatData.numSplats;
+    for (int i = 0; i < n; i++) {
+      iter.readSplat(i);
+      r.normalize();
+      if (r.w < 0.0) {
+        r.mulScalar(-1.0);
+      }
+      dataAFloat[i * 4] = p.x;
+      dataAFloat[i * 4 + 1] = p.y;
+      dataAFloat[i * 4 + 2] = p.z;
+      dataA[i * 4 + 3] = float2Half(r.x) | (float2Half(r.y) << 16);
+      dataB[i * 4] = float2Half(s.x);
+      dataB[i * 4 + 1] = float2Half(s.y);
+      dataB[i * 4 + 2] = float2Half(s.z);
+      dataB[i * 4 + 3] = float2Half(r.z);
+    }
+    transformA.unlock();
+    transformB.unlock();
+  }
+
+  void updateSHData(GSplatData gsplatData) {
+    JsValue[] textures = [
+      this.streams.getTexture("splatSH_1to3"),
+      this.streams.getTexture("splatSH_4to7"),
+      this.streams.getTexture("splatSH_8to11"),
+      this.streams.getTexture("splatSH_12to15"),
+      this.streams.getTexture("splatSH_16to19"),
+      this.streams.getTexture("splatSH_20to23"),
+      this.streams.getTexture("splatSH_24")
+    ];
+    Uint32Array sh1to3 = textures[0].lock() as Uint32Array;
+    Uint32Array sh4to7 = lockTexels(textures[1]);
+    Uint32Array sh8to11 = lockTexels(textures[2]);
+    Uint32Array sh12to15 = lockTexels(textures[3]);
+    Uint32Array sh16to19 = lockTexels(textures[4]);
+    Uint32Array sh20to23 = lockTexels(textures[5]);
+    Uint32Array sh24 = lockTexels(textures[6]);
+
+    int bands = this.shBands;
+    int numCoeffs = shCoeffCount(bands);
+    int numValues = numCoeffs * 3;
+    Float32Array[] src = [];
+    for (int k = 0; k < numValues; ++k) {
+      src.push(gsplatData.getProp("f_rest_" + k) as Float32Array);
+    }
+
+    int n = gsplatData.numSplats;
+    for (int i = 0; i < n; ++i) {
+      for (int j = 0; j < numCoeffs; ++j) {
+        coeffs[j * 3] = src[j][i];
+        coeffs[j * 3 + 1] = src[j + numCoeffs][i];
+        coeffs[j * 3 + 2] = src[j + numCoeffs * 2][i];
+      }
+      float max = coeffs[0];
+      for (int j = 1; j < numValues; ++j) {
+        max = max.max(coeffs[j].abs());
+      }
+      if (max == 0.0) continue;
+      for (int j = 0; j < numCoeffs; ++j) {
+        coeffs[j * 3] = quantize(coeffs[j * 3], max, T11);
+        coeffs[j * 3 + 1] = quantize(coeffs[j * 3 + 1], max, T10);
+        coeffs[j * 3 + 2] = quantize(coeffs[j * 3 + 2], max, T11);
+      }
+      maxFloat[0] = max;
+      sh1to3[i * 4] = maxBits[0];
+      sh1to3[i * 4 + 1] = packTriple(0);
+      sh1to3[i * 4 + 2] = packTriple(3);
+      sh1to3[i * 4 + 3] = packTriple(6);
+      if (bands > 1) {
+        putTexel(sh4to7, i, 9);
+        if (bands > 2) {
+          putTexel(sh8to11, i, 21);
+          putTexel(sh12to15, i, 33);
+          if (bands > 3) {
+            putTexel(sh16to19, i, 45);
+            putTexel(sh20to23, i, 57);
+            sh24[i] = packTriple(69);
+          }
+        } else {
+          sh8to11[i] = packTriple(21);
+        }
+      }
+    }
+
+    for (JsValue texture of textures) {
+      unlockTexels(texture);
+    }
+  }
+}
+export constructor GSplatResource;
+
+defAccessor((GSplatResource as JsValue).prototype, "extras", (this GSplatResource self) => self.gsplatData.extras);
