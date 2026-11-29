@@ -147,9 +147,9 @@ export class WebgpuUploadStream {
       "WebGPU upload size in bytes (" + byteSize + ") must be a multiple of 4 for copyBufferToBuffer");
 
     // Every available buffer is large enough after update().
-    GpuBuffer buffer = this.availableStagingBuffers.pop() ?? this.createStagingBuffer(byteSize);
+    GpuBuffer buffer = if (this.availableStagingBuffers.length > 0) { this.availableStagingBuffers.pop() } else { this.createStagingBuffer(byteSize) };
 
-    new Uint8Array(buffer.getMappedRange()).set(new Uint8Array(data.buffer, data.byteOffset, byteSize));
+    new Uint8Array(buffer.getMappedRange()).set(new Uint8Array(data.buffer).subarray(data.byteOffset, data.byteOffset + byteSize));
     buffer.unmap();
 
     device.getCommandEncoder().copyBufferToBuffer(buffer, 0, target.impl.buffer, byteOffset, byteSize);

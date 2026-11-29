@@ -4,7 +4,10 @@
 // for context recovery until the owning DrawCommands destroys it.
 import { BUFFERUSAGE_COPY_DST, BUFFERUSAGE_INDIRECT } from "../../constants/graphics.lil";
 import { StorageBuffer } from "../../graphics/storage-buffer.lil";
-import { getPrimitiveCount } from "../../graphics/primitive-utils.lil";
+import {
+  PRIMITIVE_POINTS, PRIMITIVE_LINES, PRIMITIVE_LINELOOP, PRIMITIVE_LINESTRIP,
+  PRIMITIVE_TRIANGLES, PRIMITIVE_TRISTRIP, PRIMITIVE_TRIFAN
+} from "../../constants/graphics.lil";
 import { WebgpuDeviceHost } from "./gpu-host.lil";
 
 // Words per indirect draw record.
@@ -17,8 +20,26 @@ extern class IndirectStorage {
   void destroy();
 }
 
+// The uint32 value of a record word (Uint32Array elements are read as int).
+float unsigned(int word) {
+  return if (word < 0) { float(word) + 4294967296.0 } else { float(word) };
+}
+
+// Primitives of one instance with `count` vertices or indices. The records are uint32, so the count is a float:
+// graphics' int getPrimitiveCount wraps above 2^31.
+float primitiveCount(int type, float count) {
+  if (type == PRIMITIVE_POINTS) return count;
+  if (type == PRIMITIVE_LINES) return (count / 2.0).floor();
+  if (type == PRIMITIVE_LINELOOP) return if (count > 1.0) { count } else { 0.0 };
+  if (type == PRIMITIVE_LINESTRIP) return (count - 1.0).max(0.0);
+  if (type == PRIMITIVE_TRIANGLES) return (count / 3.0).floor();
+  if (type == PRIMITIVE_TRISTRIP || type == PRIMITIVE_TRIFAN) return (count - 2.0).max(0.0);
+  return 0.0;
+}
+
 export class WebgpuDrawCommands {
   WebgpuDeviceHost device;
+  // null until allocate()
   Uint32Array? gpuIndirect = null;
   // Signed view of gpuIndirect, for the base vertex.
   Int32Array? gpuIndirectSigned = null;
@@ -34,11 +55,13 @@ export class WebgpuDrawCommands {
   void allocate(int maxCount) {
     Uint32Array? current = this.gpuIndirect;
     if (current != null && current.length == RECORD_WORDS * maxCount) return;
-    this.storage?.destroy();
+    IndirectStorage? previous = this.storage;
+    if (previous != null) previous.destroy();
     this.count = 0;
-    Uint32Array records = new Uint32Array(RECORD_WORDS * maxCount);
+    ArrayBuffer words = new ArrayBuffer(4 * RECORD_WORDS * maxCount);
+    Uint32Array records = new Uint32Array(words);
     this.gpuIndirect = records;
-    this.gpuIndirectSigned = new Int32Array(records.buffer);
+    this.gpuIndirectSigned = new Int32Array(words);
     StorageBuffer buffer = new StorageBuffer(this.device as JsValue, records.byteLength, BUFFERUSAGE_INDIRECT | BUFFERUSAGE_COPY_DST);
     IndirectStorage storage = buffer as JsValue as IndirectStorage;
     storage.name = "WebgpuDrawCommands.indirectStorage";
@@ -48,12 +71,14 @@ export class WebgpuDrawCommands {
   // Writes the record of draw `i`.
   void add(int i, int indexOrVertexCount, int instanceCount, int firstIndexOrVertex, int baseVertex = 0,
            int firstInstance = 0) {
-    Uint32Array records = this.gpuIndirect as Uint32Array;
+    Uint32Array? records = this.gpuIndirect;
+    Int32Array? signed = this.gpuIndirectSigned;
+    if (records == null || signed == null) return;
     int o = i * RECORD_WORDS;
     records[o] = indexOrVertexCount;
     records[o + 1] = instanceCount;
     records[o + 2] = firstIndexOrVertex;
-    (this.gpuIndirectSigned as Int32Array)[o + 3] = baseVertex;
+    signed[o + 3] = baseVertex;
     records[o + 4] = firstInstance;
   }
 
@@ -61,7 +86,8 @@ export class WebgpuDrawCommands {
   void update(int count) {
     this.count = count;
     IndirectStorage? storage = this.storage;
-    if (storage != null && count > 0) storage.write(0, this.gpuIndirect as Uint32Array, 0, count * RECORD_WORDS);
+    Uint32Array? records = this.gpuIndirect;
+    if (storage != null && records != null && count > 0) storage.write(0, records, 0, count * RECORD_WORDS);
   }
 
   // Total primitives of the first `count` draws, each sub-draw counted on its own so strip overhead and incomplete
@@ -72,7 +98,7 @@ export class WebgpuDrawCommands {
     if (records != null && count > 0) {
       for (int d = 0; d < count; d++) {
         int offset = d * RECORD_WORDS;
-        totalPrimitives += float(getPrimitiveCount(type, records[offset])) * float(records[offset + 1]);
+        totalPrimitives += primitiveCount(type, unsigned(records[offset])) * unsigned(records[offset + 1]);
       }
     }
     return totalPrimitives;
@@ -85,7 +111,8 @@ export class WebgpuDrawCommands {
 
   void destroy() {
     this.device._drawCommands.delete(this as JsValue);
-    this.storage?.destroy();
+    IndirectStorage? storage = this.storage;
+    if (storage != null) storage.destroy();
     this.storage = null;
   }
 }

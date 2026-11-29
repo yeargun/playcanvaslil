@@ -20,10 +20,11 @@ export constructor XrImageTracking;
 // xr group A begin
 import { XrJoint } from "./xr/xr-joint.lil";
 import { XrFinger } from "./xr/xr-finger.lil";
-// XrHand (xr-hand.lil) stays internal until src/constants/xr.lil renames its enum `XrHand` (lane doc, request 6).
+import { XrHand } from "./xr/xr-hand.lil";
 import { XrInputSource } from "./xr/xr-input-source.lil";
 import { XrInput } from "./xr/xr-input.lil";
-export { XrJoint, XrFinger, XrInputSource, XrInput };
+export { XrJoint, XrFinger, XrHand, XrInputSource, XrInput };
+export constructor XrHand;
 export constructor XrJoint;
 export constructor XrFinger;
 export constructor XrInputSource;
@@ -81,9 +82,13 @@ export constructor GSplatPlacementStateTracker;
 // gsplat unified leaves end
 
 // xr views begin
-// XrView/XrViews (xr/xr-view.lil, xr/xr-views.lil) extend the native RenderView but still create upstream Textures
-// through src/scene/upstream.lil, a foreign module the package entry must import first (compiler issue 18; lane
-// doc, request 9). Until then they are built and tested through the lane's internals build only.
+// XrView extends the native RenderView; its upstream Texture comes through src/scene/upstream.lil, whose extern the
+// generated src/externs.lil orders first (compiler issue 18).
+import { XrView } from "./xr/xr-view.lil";
+import { XrViews } from "./xr/xr-views.lil";
+export { XrView, XrViews };
+export constructor XrView;
+export constructor XrViews;
 // xr views end
 
 // webgpu leaves begin

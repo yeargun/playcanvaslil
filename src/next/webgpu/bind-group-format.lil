@@ -106,7 +106,7 @@ JsValue describe(BindGroupFormatHost format) {
     key += "#" + texture.slot + "ST:" + texture.format + "-" + texture.textureDimension + "-" +
       (if (read) { "r1" } else { "r0" }) + "-" + (if (write) { "w1" } else { "w0" });
     // 'write-only' is always supported, 'read-write' and 'read-only' optionally
-    string access = if (!read) { "write-only" } else if (write) { "read-write" } else { "read-only" };
+    string access = if (!read) { "write-only" } else { if (write) { "read-write" } else { "read-only" } };
     entries.push(object {
       binding: texture.slot,
       visibility: GPU_SHADER_STAGE_COMPUTE,

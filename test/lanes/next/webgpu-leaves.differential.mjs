@@ -208,7 +208,9 @@ async function debugScenario(m, seed, perturb) {
     const source = Array.from({ length: 1 + Math.floor(r() * 12) }, (_, i) => `line ${i} ${pick('a', 'b', 'c')}`).join('\n');
     const shaderModule = () => {
         const k = r();
-        const info = k < 0.2 ? Promise.reject(new Error('lost')) : k < 0.35 ? Promise.resolve(null) :
+        // a rejected promise is created only when asked for, so an unread one is never an unhandled rejection
+        const lost = k < 0.2;
+        const info = lost ? null : k < 0.35 ? Promise.resolve(null) :
             Promise.resolve({
                 messages: Array.from({ length: Math.floor(r() * 4) }, () => ({
                     type: pick('error', 'warning', 'info'),
@@ -217,7 +219,7 @@ async function debugScenario(m, seed, perturb) {
                     message: pick('unexpected token', 'unknown identifier', 'unused variable')
                 }))
             });
-        return { getCompilationInfo: () => info };
+        return { getCompilationInfo: () => lost ? Promise.reject(new Error('lost')) : info };
     };
     await run(log, async () => {
         m.WebgpuDebug.skipValidation = false;
@@ -346,7 +348,7 @@ function drawCommandsScenario(m, seed, perturb) {
         }
     };
     const u32 = () => pick(0, 1, 3, 36, 65535, 2 ** 31 - 1, 2 ** 31, 2 ** 32 - 1, Math.floor(r() * 1e6));
-    const i32 = () => pick(0, -1, -2 ** 31, 2 ** 31 - 1, Math.floor((r() - 0.5) * 1e6));
+    const i32 = () => pick(0, -1, -(2 ** 31), 2 ** 31 - 1, Math.floor((r() - 0.5) * 1e6));
     const commands = new m.WebgpuDrawCommands(device);
     log.push(['registered', device._drawCommands.has(commands), commands.gpuIndirect, commands.storage, commands.count]);
     let maxCount = 0;
@@ -360,7 +362,7 @@ function drawCommandsScenario(m, seed, perturb) {
             const args = [Math.floor(r() * maxCount), u32(), u32(), u32()];
             if (r() < 0.7) args.push(i32());
             if (r() < 0.5 && args.length === 5) args.push(u32());
-            if (perturb && step === 10) args[1] ^= 1;
+            if (perturb) { args[1] ^= 1; args[2] ^= 1; perturb = false; } // first add of the run
             commands.add(...args);
         } else if (k < 0.75 && commands.gpuIndirect) {
             commands.update(Math.floor(r() * (maxCount + 1)));
@@ -429,7 +431,7 @@ async function uploadStreamScenario(m, seed, perturb) {
                 const size = unit * (1 + Math.floor(r() * 8));
                 const data = new Type(size + unit * 2);
                 for (let i = 0; i < data.length; i++) data[i] = Type === Float32Array ? r() * 100 - 50 : Math.floor(r() * 256);
-                if (perturb && step === 3) data[0] += 1;
+                if (perturb) { data[unit] += 1; perturb = false; } // in every view, first upload of the run
                 const view = r() < 0.3 ? data.subarray(unit) : data;
                 stream.upload(view, target, unit * Math.floor(r() * 4), size);
                 device.submitVersion++;

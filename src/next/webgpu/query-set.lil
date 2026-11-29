@@ -22,29 +22,36 @@ int bytesPerQuery(QueryKind kind) {
   };
 }
 
+// The unsigned value of a 32-bit word (`x >>> 0` is an int again, so it would wrap back).
+float unsigned(int x) {
+  return if (x < 0) { float(x) + 4294967296.0 } else { float(x) };
+}
+
 // Whether the 64-bit value (hiA, loA) is less than (hiB, loB): signed high words, unsigned low words.
 bool lessThan(int hiA, int loA, int hiB, int loB) {
-  return hiA < hiB || (hiA == hiB && (loA >>> 0) < (loB >>> 0));
+  return hiA < hiB || (hiA == hiB && unsigned(loA) < unsigned(loB));
 }
 
 // The 64-bit difference (hiA, loA) - (hiB, loB) as the nearest double, as Number(a - b) of the BigInts. Both terms
 // are exact doubles, so the one rounding of their sum is the correct one.
 float difference(int hiA, int loA, int hiB, int loB) {
-  return (float(hiA) - float(hiB)) * 4294967296.0 + (float(loA >>> 0) - float(loB >>> 0));
+  return (float(hiA) - float(hiB)) * 4294967296.0 + (unsigned(loA) - unsigned(loB));
 }
 
 export class WebgpuQuerySet {
   WebgpuDeviceHost device;
   int capacity;
   int bytesPerSlot;
-  GpuQuerySet? querySet;
+  GpuQuerySet? querySet = null;
   // GPU buffer the query results are resolved to.
-  GpuBuffer? queryBuffer;
-  GpuBuffer[]? stagingBuffers = [];
+  GpuBuffer? queryBuffer = null;
+  GpuBuffer[]? stagingBuffers = null;
   GpuBuffer? activeStagingBuffer = null;
 
   init(WebgpuDeviceHost device, bool isTimestamp, int capacity) {
     QueryKind kind = if (isTimestamp) { QueryKind.Timestamp } else { QueryKind.Occlusion };
+    GpuBuffer[] pool = [];
+    this.stagingBuffers = pool;
     this.device = device;
     this.capacity = capacity;
     this.bytesPerSlot = bytesPerQuery(kind);
@@ -75,10 +82,11 @@ export class WebgpuQuerySet {
   }
 
   GpuBuffer getStagingBuffer() {
-    GpuBuffer? pooled = (this.stagingBuffers as GpuBuffer[]).pop();
-    if (pooled != null) return pooled;
+    GpuBuffer[]? staging = this.stagingBuffers;
+    if (staging != null && staging.length > 0) return staging.pop();
+    GpuBuffer? queryBuffer = this.queryBuffer;
     GpuBuffer stagingBuffer = this.device.wgpu.createBuffer(object {
-      size: (this.queryBuffer as GpuBuffer).size,
+      size: if (queryBuffer == null) { 0 } else { queryBuffer.size },
       usage: GPU_BUFFER_USAGE_COPY_DST | GPU_BUFFER_USAGE_MAP_READ
     });
     setGpuLabel(stagingBuffer as JsValue, "QueryStagingBuffer");
@@ -87,9 +95,10 @@ export class WebgpuQuerySet {
 
   // Resolves `count` queries to the GPU buffer and copies them to a staging buffer.
   void resolve(int count) {
+    GpuQuerySet? querySet = this.querySet;
+    GpuBuffer? queryBuffer = this.queryBuffer;
+    if (querySet == null || queryBuffer == null) return;
     auto commandEncoder = this.device.getCommandEncoder();
-    GpuQuerySet querySet = this.querySet as GpuQuerySet;
-    GpuBuffer queryBuffer = this.queryBuffer as GpuBuffer;
     commandEncoder.resolveQuerySet(querySet, 0, count, queryBuffer, 0);
 
     GpuBuffer activeStagingBuffer = this.getStagingBuffer();
@@ -100,8 +109,9 @@ export class WebgpuQuerySet {
   // The per-pass durations and the frame time in ms of the last resolved `count` timestamp pairs, or null when
   // the staging buffer cannot be mapped (the device was lost).
   async JsValue request(int count, int renderVersion) {
-    GpuBuffer stagingBuffer = this.activeStagingBuffer as GpuBuffer;
+    GpuBuffer? stagingBuffer = this.activeStagingBuffer;
     this.activeStagingBuffer = null;
+    if (stagingBuffer == null) return null;
 
     bool mapped = await this.device.mapBufferAsync(stagingBuffer, GPU_MAP_MODE_READ);
     if (!mapped) {

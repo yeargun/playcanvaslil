@@ -38,14 +38,14 @@ export void memory(WebgpuDeviceHost device) { push(device, ErrorScope.OutOfMemor
 export void internal(WebgpuDeviceHost device) { push(device, ErrorScope.Internal); }
 
 // The filter name of the innermost scope, removed from the stack with its marker; "undefined" for an unmatched end.
-string popScope() {
-  ErrorScope? scope = scopes.pop();
-  debugAssert(scope != null, "Non matching end.");
-  return if (scope == null) { "undefined" } else { errorFilters[scope.abi] };
+string popScope(string mismatch) {
+  debugAssert(scopes.length > 0, mismatch);
+  return if (scopes.length == 0) { "undefined" } else { errorFilters[scopes.pop().abi] };
 }
 
-string popMarker() {
-  return markers.pop() ?? "undefined";
+// The marker of the innermost scope; undefined for an unmatched end, as upstream logs it.
+JsValue popMarker() {
+  return if (markers.length == 0) { undefined } else { markers.pop() as JsValue };
 }
 
 // The pop rejects when the device is lost, which is not an error to report.
@@ -56,8 +56,8 @@ Task<GpuError?> popError(WebgpuDeviceHost device) {
 // Ends the innermost error scope and logs its error, if any.
 export async void end(WebgpuDeviceHost device, string label, JsValue... args) {
   if (skipValidation) return;
-  string header = popScope();
-  string marker = popMarker();
+  string header = popScope("Non matching end.");
+  JsValue marker = popMarker();
 
   GpuError? error = await popError(device);
   if (error != null) {
@@ -97,8 +97,8 @@ string compilationReport(GpuCompilationInfo info, string source, int contextLine
 export async void endShader(WebgpuDeviceHost device, GpuShaderModule shaderModule, string source, int contextLines = 2,
                             JsValue... args) {
   if (skipValidation) return;
-  string header = popScope();
-  string marker = popMarker();
+  string header = popScope("Non-matching error scope end.");
+  JsValue marker = popMarker();
 
   GpuError? error = await popError(device);
   string errorMessage = "";

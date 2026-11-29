@@ -27,14 +27,15 @@ names go through `src/next/index.lil`; builds are `node scripts/build.mjs --lane
 `node scripts/test-upstream.mjs --lane next`. `framework/xr/constants.js` is the integrator's
 (`src/constants/xr.lil`) and is no longer in this lane's ledger (103 files, 1,408,932 bytes).
 
-**Lane build path.** Build with `--out test-output/lane-next.mjs` and test with `--build test-output/lane-next.mjs`.
-The default `.tmp/lanes/next.mjs` sits two directories deep, so its `../upstream/...` externals resolve to
-`.tmp/upstream` (missing). A `.tmp/upstream` symlink does not help: Node realpaths the external, the redirect
-loader's external closure misses it, and the run dies on a TDZ cycle (`SEMANTIC_POSITION`) before any test
-(request 8).
+**Lane build (round 8).** Main's lane build now writes the test entry (package plus every barrel name, internals
+included) to `.tmp/lane-next.mjs`, one level deep, so externals resolve (request 8 done). Differentials take
+`--build .tmp/lane-next.mjs` (or `PLAYCANVASLIL_LANE_NEXT_BUILD=.tmp/lane-next.mjs`). Work in progress builds alone
+through a slice entry: `node scripts/lanes/next/build-internals.mjs --entry test/lanes/next/<slice>.lil --name
+<slice>` → `test-output/<slice>.mjs`, so parallel agents never break each other's builds. A fast full type check:
+`~/eddocu-work/playcanvaslil/lilc --check --target js-module --entry internal=src/playcanvaslil-internal.lil`.
 
-    LILSCRIPT_COMPILER=~/eddocu-work/playcanvaslil/lilc node scripts/build.mjs --lane next --out test-output/lane-next.mjs
-    node scripts/test-upstream.mjs --lane next --build test-output/lane-next.mjs
+    LILSCRIPT_COMPILER=~/eddocu-work/playcanvaslil/lilc node scripts/build.mjs --lane next
+    node scripts/test-upstream.mjs --lane next [--also <wip files>]
 
 ### XR, converted in round 5 (`src/next/xr/`)
 
@@ -532,18 +533,19 @@ Nothing is wired yet. Planned, so other lanes can design against it:
    mocha held the port, mocha wrote no report and the lane runner read the previous run's stale report. The
    lane runner now deletes each report first, waits for the port to be free, and fails without a report;
    `scripts/test-upstream.mjs` should do the same.
-6. **`XrHand` name clash.** `src/constants/xr.lil` exports an enum named `XrHand`; upstream's public
+6. *(Done in main round 4: the enum is `XrHandedness`; `XrHand` is public from round 8.)* **`XrHand` name clash.** `src/constants/xr.lil` exports an enum named `XrHand`; upstream's public
    `XrHand` is the class (`framework/xr/xr-hand.js`). Rename the enum (e.g. `XrHandedness`) so the lane can
    export the class.
 7. **Internal names for the redirect.** `GSplatBudgetBalancer`, `XrMesh` (and soon `XrHand`) are internal; the
    lane exports them from its barrel, `lane-entry.mjs` drops them from the package, so the redirect serves the
    upstream originals for them. That is fine for tests; just noting the converted modules are dead in the
    package until a converted caller imports them natively.
-8. **Lane build output depth.** `node scripts/build.mjs --lane <l>` writes `.tmp/lanes/<l>.mjs`, whose
+8. *(Done: lane builds are `.tmp/lane-<l>.mjs`.)* **Lane build output depth.** `node scripts/build.mjs --lane <l>` writes `.tmp/lanes/<l>.mjs`, whose
    `../upstream/engine/...` externals do not resolve (they point at `.tmp/upstream`). Write lane builds one
    directory below the root (e.g. `test-output/lanes-<l>.mjs`) or rewrite the external paths on copy.
 
-9. **XrView needs its foreign imports first in the entry.** `xr-view.lil` extends upstream `RenderView` (through
+9. *(Done: `src/externs.lil` orders every extern first; XrView/XrViews extend the native RenderView and are wired
+   since round 8.)* **XrView needs its foreign imports first in the entry.** `xr-view.lil` extends upstream `RenderView` (through
    `xr-view.host.js`, issue 10's global workaround) and creates upstream `Texture`s (`import extern`). Wired into
    the barrel, the package build fails with "a foreign module must evaluate after a source initializer"
    (compiler issue 18), as shaderlib's did. Either import a `src/next/upstream.lil` (this lane would write it)
