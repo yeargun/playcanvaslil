@@ -6,18 +6,19 @@
 // buffer once per buffer, not once per frame.
 //
 // Edges this lane does not own: RenderView (scene lane) is the upstream class, extended through the global
-// set by xr-view.host.js (docs/compiler-issues.md, issue 10), and Texture (graphics lane) is the upstream
-// constructor. The manager is upstream's XrManager or a record standing in for it (upstream tests pass
+// set by xr-view.host.js (docs/compiler-issues.md, issue 10), and Texture is graphics' native class (integrator, round 6),
+// used as a dynamic constructor. The manager is upstream's XrManager or a record standing in for it (upstream tests pass
 // `{ app, views: { supportedColor, ... } }`), so it and its `views` are read as host objects.
 import extern "./xr-view.host.js";
-import extern { Texture } from "../../../upstream/engine/src/platform/graphics/texture.js";
+import { Texture as NativeTexture } from "../../graphics/texture.lil";
 import { Mat4 } from "../../core/math/mat4.lil";
 import { Object, defAccessor } from "../../host.lil";
 import {
   ADDRESS_CLAMP_TO_EDGE, FILTER_LINEAR, FILTER_NEAREST, PIXELFORMAT_RGB8, PIXELFORMAT_R32F
 } from "../../constants/graphics.lil";
 
-extern JsValue Texture;
+// The constructor stays dynamic until this file types its texture use against the native class.
+JsValue Texture = NativeTexture as JsValue;
 
 // Upstream RenderView, as far as XrView uses it (the viewport, matrices and its EventHandler `fire`).
 extern class PcUpstreamRenderView {

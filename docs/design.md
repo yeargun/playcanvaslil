@@ -160,3 +160,22 @@ Each decision with the measurement behind it. Newest last.
   core-shapes 1.19/1.23/1.18, framework 1.12/1.24/1.18, core-math (base) 1.10/1.15/1.13, core-events
   1.09/1.17/1.16, extras 0.96/1.13/1.09, runtime utilities 1.09/1.07/1.03. Winning: constants 0.50/0.55/0.52,
   components 0.99/1.01/0.98.
+
+## 2026-11-30 · Round 6: v2.24.3 throughout, fair package row, per-codec engine builds
+
+- **npm `playcanvas` 2.24.3** (published 2026-11-23, 7 days old today) replaces 2.24.2 for the shipped lane and the
+  JS twins; the original lanes now embed the submodule's revision `2e89103f4` (they had a pinned `c46a3cf73`, the
+  v2.24.2 commit). Shipped `playcanvas.min.mjs` 2.24.3: 2,895,086 / 752,629 / 583,571.
+- **Fair package row.** `build-original.mjs --externals-of <build>` keeps external, in every original lane, the
+  upstream modules our build imports, so both sides count the same code. Same 1,096 names, 7 shared externals:
+  ours 659,634 (raw objective) / 192,033 (gzip objective) / 157,867 (Brotli objective) vs best original 685,290
+  (Oxc) / 180,805 (Rolldown) / 150,495 (Rolldown): 0.963 / 1.062 / 1.049.
+- **Per-codec engine builds**: `node scripts/build.mjs --engine --codec raw|gzip` → `dist/playcanvaslil.<codec>.mjs`
+  (`npm run build:raw`). The gzip objective gains only 322 B gzip over the Brotli objective (192,033 vs 192,355).
+  The raw build fails at load (compiler issue 21), so `benchmarks/core.mjs` (now the minimum of alternating runs,
+  default `--build dist/playcanvaslil.raw.mjs`) ran on the Brotli build this round: Quat 1.15 and Vec3 add/cross 1.02
+  lose, the other seven rows win (0.80–1.00).
+- **Bridges switched to native graphics** (graphics G7): scene's and shaderlib's `Texture`, `IndexBuffer`,
+  `VertexBuffer`, `VertexIterator`, scene color/depth map handles, `UniformBuffer(Format)`, `UniformFormat`,
+  `BindGroup`, and next's `xr-view` `Texture`. The package now imports 7 upstream modules; the
+  camera-handle tests that the scene merge broke pass again.
