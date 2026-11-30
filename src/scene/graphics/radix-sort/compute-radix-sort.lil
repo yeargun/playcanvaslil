@@ -1,0 +1,130 @@
+// Port of src/scene/graphics/radix-sort/compute-radix-sort.js (playcanvas v2.24.3).
+// WebGPU compute radix sort for 32-bit unsigned integer keys. The facade picks the backend once, from the device's
+// capabilities or the `kind` option, and calls it directly. `sortedIndices`, `sortedKeys`, `radixBits`
+// and `capacity` stay accessors of the public class.
+import { defAccessor } from "../../../host.lil";
+import { debugAssert, debugError, debugWarnOnce } from "../../../core/debug.lil";
+import { RADIX_SORT_AUTO, RADIX_SORT_ONESWEEP, RADIX_SORT_PORTABLE } from "../../../constants/scene.lil";
+import { StorageBuffer } from "../../../graphics/storage-buffer.lil";
+import { ComputeRadixSortBase } from "./compute-radix-sort-base.lil";
+import { ComputeRadixSortMultipass } from "./compute-radix-sort-multipass.lil";
+import { ComputeRadixSortOneSweep } from "./compute-radix-sort-onesweep.lil";
+
+// Whether the device is a good fit for the OneSweep backend. OneSweep relies on forward-thread-progress guarantees
+// for its chained-scan lookback and on 32-lane subgroup masks in the binning shader. Only NVIDIA is enabled for now
+// (validated on Turing+ and Ampere): other vendors lack the guarantees (Apple) or showed lookback correctness issues
+// (Mali, Imagination, some Adreno). The adapter may report a wider maximum subgroup size (Dawn / D3D12 surface a
+// spec ceiling of 128) or none; only a minimum above 32 refuses, as it would deliver more than 32 lanes.
+bool canUseOneSweep(JsValue device) {
+  if (!device.supportsCompute.truthy() || !device.supportsSubgroups.truthy()) return false;
+  JsValue adapter = device.gpuAdapter;
+  if (!adapter.truthy() || !adapter.info.truthy() || !adapter.info.vendor.truthy()) return false;
+  if (string(adapter.info.vendor.toLowerCase()) != "nvidia") return false;
+  if ((device.minSubgroupSize as float) > 32.0) return false;
+  return true;
+}
+
+export class ComputeRadixSort {
+  // the state of the active backend, which is exactly one of the two below
+  ComputeRadixSortBase _impl;
+  ComputeRadixSortMultipass? _multipass = null;
+  ComputeRadixSortOneSweep? _oneSweep = null;
+
+  init(JsValue device, JsValue options = undefined) {
+    int kind = RADIX_SORT_AUTO;
+    bool indirect = false;
+    if (options.truthy()) {
+      if (options.kind !== undefined && options.kind !== null) kind = options.kind as int;
+      indirect = options.indirect.truthy();
+    }
+
+    int chosen = kind;
+    if (kind == RADIX_SORT_AUTO) {
+      chosen = if (canUseOneSweep(device)) { RADIX_SORT_ONESWEEP } else { RADIX_SORT_PORTABLE };
+    }
+
+    if (chosen == RADIX_SORT_ONESWEEP) {
+      // The hard prerequisites (compute, subgroups, subgroup size <= 32) are asserted by the OneSweep constructor;
+      // only the soft policy mismatch (a non-NVIDIA vendor) warns, so callers can opt in for experiments.
+      if (!canUseOneSweep(device)) {
+        debugWarnOnce("ComputeRadixSort: RADIX_SORT_ONESWEEP requested on a device that is not a validated OneSweep target (non-NVIDIA, or minSubgroupSize > 32). OneSweep may hang or produce incorrect results. Consider RADIX_SORT_PORTABLE or RADIX_SORT_AUTO.");
+      }
+      ComputeRadixSortOneSweep oneSweep = new ComputeRadixSortOneSweep(device, indirect);
+      this._impl = oneSweep;
+      this._oneSweep = oneSweep;
+    } else {
+      ComputeRadixSortMultipass multipass = new ComputeRadixSortMultipass(device, indirect);
+      this._impl = multipass;
+      this._multipass = multipass;
+    }
+  }
+
+  // Sorts `elementCount` u32 keys. Without initialValues pass 0 synthesizes sequential indices, so the result
+  // is the sorted indices. With destructiveKeys the sort may overwrite keysBuffer after the first pass reads it,
+  // saving an internal N*4 key buffer; the caller must not read keysBuffer afterwards.
+  StorageBuffer? sort(JsValue keysBuffer, int elementCount, int numBits = 16, JsValue initialValues = undefined,
+      bool skipLastPassKeyWrite = false, bool destructiveKeys = false) {
+    ComputeRadixSortBase impl = this._impl;
+    debugAssert(!impl.indirect, "ComputeRadixSort.sort: this instance was created with indirect:true and only supports sortIndirect");
+    debugAssert(keysBuffer, "ComputeRadixSort.sort: keysBuffer is required");
+    debugAssert(elementCount > 0, "ComputeRadixSort.sort: elementCount must be > 0");
+    debugAssert(numBits % impl.radixBits == 0, "ComputeRadixSort.sort: numBits must be a multiple of radixBits (" + impl.radixBits + "), got " + numBits);
+    StorageBuffer keys = keysBuffer as StorageBuffer;
+    StorageBuffer? initial = initialValuesOf(initialValues);
+    ComputeRadixSortOneSweep? oneSweep = this._oneSweep;
+    if (oneSweep != null) {
+      return oneSweep.sort(keys, elementCount, numBits, initial, skipLastPassKeyWrite, destructiveKeys);
+    }
+    return (this._multipass as JsValue as ComputeRadixSortMultipass).sort(keys, elementCount, numBits, initial, skipLastPassKeyWrite, destructiveKeys);
+  }
+
+  // Sorts with the workgroup counts pre-written into device.indirectDispatchBuffer, by a compute shader that
+  // included the sortIndirectArgsCS chunk. sortElementCountBuffer[0] holds the actual number of keys, at most
+  // maxElementCount.
+  StorageBuffer? sortIndirect(JsValue keysBuffer, int maxElementCount, int numBits, int sortSlotBase,
+      JsValue sortElementCountBuffer, JsValue initialValues = undefined, bool skipLastPassKeyWrite = false,
+      bool destructiveKeys = false) {
+    ComputeRadixSortBase impl = this._impl;
+    debugAssert(impl.indirect, "ComputeRadixSort.sortIndirect: this instance was created without indirect:true");
+    debugAssert(keysBuffer, "ComputeRadixSort.sortIndirect: keysBuffer is required");
+    debugAssert(maxElementCount > 0, "ComputeRadixSort.sortIndirect: maxElementCount must be > 0");
+    debugAssert(numBits % impl.radixBits == 0, "ComputeRadixSort.sortIndirect: numBits must be a multiple of radixBits (" + impl.radixBits + "), got " + numBits);
+    debugAssert(sortElementCountBuffer, "ComputeRadixSort.sortIndirect: sortElementCountBuffer is required");
+    StorageBuffer keys = keysBuffer as StorageBuffer;
+    StorageBuffer countBuffer = sortElementCountBuffer as StorageBuffer;
+    StorageBuffer? initial = initialValuesOf(initialValues);
+    ComputeRadixSortOneSweep? oneSweep = this._oneSweep;
+    if (oneSweep != null) {
+      return oneSweep.sortIndirect(keys, maxElementCount, numBits, sortSlotBase, countBuffer, initial, skipLastPassKeyWrite, destructiveKeys);
+    }
+    return (this._multipass as JsValue as ComputeRadixSortMultipass).sortIndirect(keys, maxElementCount, numBits, sortSlotBase, countBuffer, initial, skipLastPassKeyWrite, destructiveKeys);
+  }
+
+  // The sorter-owned, stable [slotCount, g0, g1, g2] metadata: how many indirect dispatch slots the backend needs
+  // and the elements per workgroup of each slot, to upload as a vec4<u32> uniform.
+  Uint32Array prepareIndirect() {
+    debugAssert(this._impl.indirect, "ComputeRadixSort.prepareIndirect: this instance was created without indirect:true");
+    return this._impl.prepareIndirect();
+  }
+
+  void destroy() {
+    ComputeRadixSortOneSweep? oneSweep = this._oneSweep;
+    if (oneSweep != null) {
+      oneSweep.destroy();
+    } else {
+      (this._multipass as JsValue as ComputeRadixSortMultipass).destroy();
+    }
+  }
+}
+export constructor ComputeRadixSort;
+
+StorageBuffer? initialValuesOf(JsValue initialValues) {
+  return if (initialValues.truthy()) { initialValues as StorageBuffer } else { null };
+}
+
+JsValue sorterProto = (ComputeRadixSort as JsValue).prototype;
+defAccessor(sorterProto, "sortedIndices", (this ComputeRadixSort self) => self._impl.sortedIndices());
+defAccessor(sorterProto, "sortedKeys", (this ComputeRadixSort self) => self._impl.sortedKeys());
+defAccessor(sorterProto, "radixBits", (this ComputeRadixSort self) => self._impl.radixBits);
+defAccessor(sorterProto, "capacity", (this ComputeRadixSort self) => self._impl.capacity,
+  (this ComputeRadixSort self, int value) => { self._impl.setCapacity(value); });

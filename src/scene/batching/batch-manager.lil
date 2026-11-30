@@ -1,0 +1,947 @@
+// Port of src/scene/batching/batch-manager.js (playcanvas v2.24.3).
+// The groups live in an int-keyed Map (`_batchGroups` builds upstream's id-keyed object on read) and the component
+// kind strings of `insert` / `remove` become BatchGroupType once. `prepare` splits the mesh instances with two
+// reused work lists and a reused bounds box instead of per-pass arrays and closures. `create` describes the vertex
+// streams with a small class, identifies semantics by the Semantic enum and transforms the vertices in a typed
+// scratch copy. The entities, components, vertex and index buffers are JavaScript objects read through extern views.
+import { defAccessor, globalThis } from "../../host.lil";
+import { debugAssert, debugError, debugRemoved, debugWarnOnce } from "../../core/debug.lil";
+import { now } from "../../core/time.lil";
+import { Mat3 } from "../../core/math/mat3.lil";
+import { Mat4 } from "../../core/math/mat4.lil";
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+import {
+  PRIMITIVE_TRIANGLES, PRIMITIVE_TRIFAN, PRIMITIVE_TRISTRIP, SEMANTIC_BLENDINDICES, Semantic, TYPE_FLOAT32,
+  semanticFrom, typedArrayIndexFormats, typedArrayTypes, typedArrayTypesByteSize
+} from "../../constants/graphics.lil";
+import { StencilParameters } from "../../graphics/stencil-parameters.lil";
+import { SHADERDEF_CLIP, SPRITE_RENDERMODE_SIMPLE } from "../../constants/scene.lil";
+import { GraphNode } from "../graph-node.lil";
+import { Mesh } from "../mesh.lil";
+import { MeshInstance, MeshInstanceParameter, meshInstanceWorldAabb } from "../mesh-instance.lil";
+import { Batch, BatchMeshInstance } from "./batch.lil";
+import { BatchGroup, BatchGroupType } from "./batch-group.lil";
+import { SkinBatchInstance } from "./skin-batch-instance.lil";
+
+// What batching reads of the vertex and index buffers.
+extern class BatchVertexElement {
+  string name;
+  int numComponents;
+  int dataType;
+  bool normalize;
+}
+
+extern class BatchVertexFormat {
+  int batchingHash;
+  BatchVertexElement[] elements;
+}
+
+extern class BatchVertexBuffer {
+  int numVertices;
+  BatchVertexFormat format;
+}
+
+extern class BatchIndexBuffer {
+  JsValue storage;
+  int getFormat();
+}
+
+// What batching reads of the entities and their components.
+extern class BatchModelComponent {
+  int batchGroupId;
+  JsValue model;
+  MeshInstance[] meshInstances;
+  void removeModelFromLayers();
+  void addModelToLayers();
+}
+
+extern class BatchRenderComponent {
+  int batchGroupId;
+  MeshInstance[] meshInstances;
+  void removeFromLayers();
+  void addToLayers();
+}
+
+extern class BatchMeshInstances {
+  MeshInstance[] meshInstances;
+}
+
+extern class BatchElementText {
+  BatchMeshInstances _model;
+}
+
+extern class BatchImageRenderable {
+  MeshInstance meshInstance;
+  JsValue model;
+  MeshInstance? unmaskMeshInstance;
+}
+
+extern class BatchElementImage {
+  BatchImageRenderable _renderable;
+}
+
+extern class BatchElementComponent {
+  int batchGroupId;
+  BatchElementText? _text;
+  BatchElementImage? _image;
+  void removeModelFromLayers(JsValue model);
+  void _dirtifyMask();
+  void _onPrerender();
+}
+
+extern class BatchSpriteAsset {
+  int _renderMode;
+}
+
+extern class BatchSpriteComponent {
+  int batchGroupId;
+  MeshInstance? _meshInstance;
+  BatchSpriteAsset sprite;
+  void removeFromLayers();
+}
+
+extern class BatchEntity {
+  bool enabled;
+  string name;
+  BatchModelComponent? model;
+  BatchRenderComponent? render;
+  BatchElementComponent? element;
+  BatchSpriteComponent? sprite;
+  BatchEntity[] _children;
+}
+
+// the public component kind names, indexed by BatchGroupType (BatchGroup.MODEL, ...)
+const string[] batchGroupTypeNames = ["model", "element", "sprite", "render"];
+
+// the instances a dynamic batch can hold, one bone each
+const int MAX_INSTANCE_COUNT = 1024;
+
+const float INFINITY = 1.0 / 0.0;
+
+// the vertices a batch can hold (also for non-indexed sources, as UI quads are batched into indexed geometry)
+const float MAX_BATCH_VERTICES = 4294967295.0;
+
+// the two triangles of a non-indexed quad drawn as a fan or a strip
+Uint32Array triFanIndices = uint32Array([0, 1, 3, 2, 3, 1]);
+Uint32Array triStripIndices = uint32Array([0, 1, 3, 0, 3, 2]);
+
+Uint32Array uint32Array(int[] values) {
+  Uint32Array result = new Uint32Array(values.length);
+  for (int i = 0; i < values.length; i++) result[i] = values[i];
+  return result;
+}
+
+// prepare's work: the instances left to place, and those a list passed over
+MeshInstance[] pending = [];
+MeshInstance[] deferred = [];
+BoundingBox listAabb = new BoundingBox();
+BoundingBox testAabb = new BoundingBox();
+BoundingBox skippedAabb = new BoundingBox();
+
+// create's work: the normal matrix, a vertex stream as doubles and the source indices of a mesh
+Mat3 normalMatrix = new Mat3();
+Float64Array streamValues = new Float64Array(0);
+Uint32Array sourceIndices = new Uint32Array(0);
+
+BatchGroupType? batchGroupTypeFrom(string type) { return BatchGroupType.from(batchGroupTypeNames.indexOf(type)); }
+
+Mesh meshOf(MeshInstance mi) { return mi._mesh as JsValue as Mesh; }
+
+BatchVertexBuffer vertexBufferOf(MeshInstance mi) { return meshOf(mi).vertexBuffer as BatchVertexBuffer; }
+
+float scaleSignOf(MeshInstance mi) {
+  return ((mi._node as JsValue as GraphNode).worldTransform as JsValue).scaleSign as float;
+}
+
+bool sameParameter(MeshInstanceParameter a, MeshInstanceParameter? b) {
+  if (b == null) return false;
+  JsValue dataA = a.data;
+  JsValue dataB = b.data;
+  if (dataA === dataB) return true;
+  JsValue float32 = globalThis.Float32Array;
+  if (dataA instanceof float32 && dataB instanceof float32) {
+    Float32Array arrayA = dataA as Float32Array;
+    Float32Array arrayB = dataB as Float32Array;
+    if (arrayA.length != arrayB.length) return false;
+    for (int i = 0; i < arrayA.length; i++) {
+      if (arrayA[i] != arrayB[i]) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+bool sameParameters(MeshInstance a, MeshInstance b) {
+  if (a.parameters.size != b.parameters.size) return false;
+  for (string name, MeshInstanceParameter parameter of a.parameters) {
+    if (!sameParameter(parameter, b.parameters.get(name))) return false;
+  }
+  return true;
+}
+
+// Insertion sort: group id lists are short.
+void sortAscending(int[] ids) {
+  for (int i = 1; i < ids.length; i++) {
+    int id = ids[i];
+    int j = i - 1;
+    while (j >= 0 && ids[j] > id) {
+      ids[j + 1] = ids[j];
+      j--;
+    }
+    ids[j + 1] = id;
+  }
+}
+
+// Stable insertion sort by draw order, the order upstream's stable `sort` by `drawOrder` difference gives.
+void sortByDrawOrder(MeshInstance[] list) {
+  for (int i = 1; i < list.length; i++) {
+    MeshInstance mi = list[i];
+    float order = mi.drawOrder;
+    int j = i - 1;
+    while (j >= 0 && list[j].drawOrder > order) {
+      list[j + 1] = list[j];
+      j--;
+    }
+    list[j + 1] = mi;
+  }
+}
+
+// Whether every instance can be batched: skinned, morphed and clipped ones cannot, and take their entity with them.
+bool allBatchable(MeshInstance[] meshInstances, string nodeName) {
+  bool hasUnsupported = false;
+  bool hasSupported = false;
+  for (int i = 0; i < meshInstances.length; i++) {
+    MeshInstance mi = meshInstances[i];
+    if (mi._skinInstance != null || mi._morphInstance != null || (mi._shaderDefs & SHADERDEF_CLIP) != 0) {
+      hasUnsupported = true;
+    } else {
+      hasSupported = true;
+    }
+  }
+
+  if (hasUnsupported && hasSupported) {
+    debugWarnOnce(`BatchManager: Some mesh instances on entity "${nodeName}" have skin, morph or clipping planes and the whole entity will be excluded from batching.`);
+  }
+  return !hasUnsupported;
+}
+
+void appendAll(MeshInstance[] dest, MeshInstance[] src) {
+  for (int i = 0; i < src.length; i++) dest.push(src[i]);
+}
+
+// Clears the batch group id from the model, render, element and sprite components of the enabled hierarchy.
+void removeFromBatchGroup(BatchEntity node, int id) {
+  if (!node.enabled) return;
+
+  BatchModelComponent? model = node.model;
+  if (model != null && model.batchGroupId == id) model.batchGroupId = -1;
+  BatchRenderComponent? render = node.render;
+  if (render != null && render.batchGroupId == id) render.batchGroupId = -1;
+  BatchElementComponent? element = node.element;
+  if (element != null && element.batchGroupId == id) element.batchGroupId = -1;
+  BatchSpriteComponent? sprite = node.sprite;
+  if (sprite != null && sprite.batchGroupId == id) sprite.batchGroupId = -1;
+
+  BatchEntity[] children = node._children;
+  for (int i = 0; i < children.length; i++) removeFromBatchGroup(children[i], id);
+}
+
+// A vertex stream of the batched mesh.
+class BatchStream {
+  string name;
+  Semantic? semantic;
+  int numComponents;
+  int dataType;
+  bool normalize;
+  // components written so far
+  int count = 0;
+  JsValue buffer = null;
+
+  init(string name, int numComponents, int dataType, bool normalize) {
+    this.name = name;
+    this.semantic = semanticFrom(name);
+    this.numComponents = numComponents;
+    this.dataType = dataType;
+    this.normalize = normalize;
+  }
+}
+
+// Positions to world space; `values` holds `total` components, `stride` per vertex.
+void transformPositions(Float64Array values, int total, int stride, Float32Array m) {
+  float m0 = m[0];
+  float m1 = m[1];
+  float m2 = m[2];
+  float m4 = m[4];
+  float m5 = m[5];
+  float m6 = m[6];
+  float m8 = m[8];
+  float m9 = m[9];
+  float m10 = m[10];
+  float m12 = m[12];
+  float m13 = m[13];
+  float m14 = m[14];
+  for (int j = 0; j < total; j += stride) {
+    float x = values[j];
+    float y = values[j + 1];
+    float z = values[j + 2];
+    values[j] = x * m0 + y * m4 + z * m8 + m12;
+    values[j + 1] = x * m1 + y * m5 + z * m9 + m13;
+    values[j + 2] = x * m2 + y * m6 + z * m10 + m14;
+  }
+}
+
+// Normals or tangents to world space by the 3x3 matrix `m`.
+void transformVectors(Float64Array values, int total, int stride, Float32Array m) {
+  float m0 = m[0];
+  float m1 = m[1];
+  float m2 = m[2];
+  float m3 = m[3];
+  float m4 = m[4];
+  float m5 = m[5];
+  float m6 = m[6];
+  float m7 = m[7];
+  float m8 = m[8];
+  for (int j = 0; j < total; j += stride) {
+    float x = values[j];
+    float y = values[j + 1];
+    float z = values[j + 2];
+    values[j] = x * m0 + y * m3 + z * m6;
+    values[j + 1] = x * m1 + y * m4 + z * m7;
+    values[j + 2] = x * m2 + y * m5 + z * m8;
+  }
+}
+
+// Transforms the first `total` components of the stream view `data` (of any vertex type) to world space. The
+// values go through doubles, so storing them back converts them exactly as upstream's direct writes do.
+void transformStream(JsValue data, Semantic semantic, int total, int stride, Mat4 transform) {
+  if (streamValues.length < total) streamValues = new Float64Array(total);
+  Float64Array values = streamValues;
+  for (int i = 0; i < total; i++) values[i] = data[i] as float;
+  if (semantic == Semantic.Position) {
+    transformPositions(values, total, stride, transform.data);
+  } else {
+    // non-uniform scale: vectors go through the transposed inverse
+    normalMatrix.invertMat4(transform).transpose();
+    transformVectors(values, total, stride, normalMatrix.data);
+  }
+  for (int i = 0; i < total; i++) data[i] = values[i];
+}
+
+export class BatchManager {
+  JsValue device;
+  GraphNode? rootNode;
+  JsValue scene;
+  Map<int, BatchGroup> groups = new Map<int, BatchGroup>();
+  int _batchGroupCounter = 0;
+  Batch[] _batchList = [];
+  int[] _dirtyGroups = [];
+  // the profiler's batching times, read by the application stats
+  JsValue _stats = object { createTime: 0, updateLastFrameTime: 0 };
+
+  init(JsValue device, GraphNode? root, JsValue scene) {
+    this.device = device;
+    this.rootNode = root;
+    this.scene = scene;
+  }
+
+  void destroy() {
+    this.device = null;
+    this.rootNode = null;
+    this.scene = null;
+    this.groups = new Map<int, BatchGroup>();
+    this._batchList = [];
+    this._dirtyGroups = [];
+  }
+
+  // Adds a batch group; `id` defaults to the next free counter value, `layers` to [LAYERID_WORLD].
+  BatchGroup? addGroup(string name, bool dynamic, float maxAabbSize, int? id = null, JsValue layers = undefined) {
+    int groupId = if (id != null) { id } else { this._batchGroupCounter++ };
+
+    if (this.groups.has(groupId)) {
+      debugError(`Batch group with id ${groupId} already exists.`);
+      return null;
+    }
+
+    BatchGroup group = new BatchGroup(groupId, name, dynamic, maxAabbSize, layers);
+    this.groups.set(groupId, group);
+    return group;
+  }
+
+  // Removes a batch group, its batches and the group id from every component of the scene.
+  void removeGroup(int id) {
+    if (!this.groups.has(id)) {
+      debugError(`Batch group with id ${id} doesn't exist.`);
+      return;
+    }
+
+    Batch[] kept = [];
+    Batch[] batches = this._batchList;
+    for (int i = 0; i < batches.length; i++) {
+      Batch batch = batches[i];
+      if (batch.batchGroupId == id) this.destroyBatch(batch);
+      else kept.push(batch);
+    }
+    this._batchList = kept;
+    removeFromBatchGroup(this.rootNode as JsValue as BatchEntity, id);
+
+    this.groups.delete(id);
+  }
+
+  // Re-batches the group before the next frame renders.
+  void markGroupDirty(int id) {
+    if (this._dirtyGroups.indexOf(id) < 0) this._dirtyGroups.push(id);
+  }
+
+  // The group ids in ascending order, the order upstream's id-keyed object lists them in.
+  int[] sortedGroupIds() {
+    int[] ids = [];
+    for (int id, BatchGroup group of this.groups) ids.push(id);
+    sortAscending(ids);
+    return ids;
+  }
+
+  BatchGroup? getGroupByName(string name) {
+    int[] ids = this.sortedGroupIds();
+    for (int i = 0; i < ids.length; i++) {
+      BatchGroup group = this.groups.get(ids[i]) as JsValue as BatchGroup;
+      if (group.name == name) return group;
+    }
+    return null;
+  }
+
+  BatchGroup? getGroupById(int id) {
+    return this.groups.get(id);
+  }
+
+  Batch[] getBatches(int batchGroupId) {
+    Batch[] results = [];
+    Batch[] batches = this._batchList;
+    for (int i = 0; i < batches.length; i++) {
+      if (batches[i].batchGroupId == batchGroupId) results.push(batches[i]);
+    }
+    return results;
+  }
+
+  void insert(string type, int groupId, JsValue node) {
+    BatchGroup? group = this.groups.get(groupId);
+    debugAssert(group as JsValue, `Invalid batch ${groupId} insertion with node: "${node.name as string}"`);
+    BatchGroupType? kind = batchGroupTypeFrom(type);
+    debugAssert((kind != null) as JsValue, `Invalid batch group type "${type}"`);
+    if (group != null && kind != null) {
+      JsValue[] list = group._lists[kind.abi];
+      if (list.indexOf(node) < 0) {
+        list.push(node);
+        this.markGroupDirty(groupId);
+      }
+    }
+  }
+
+  void remove(string type, int groupId, JsValue node) {
+    BatchGroup? group = this.groups.get(groupId);
+    debugAssert(group as JsValue, `Invalid batch ${groupId} removal with node: "${node.name as string}"`);
+    BatchGroupType? kind = batchGroupTypeFrom(type);
+    debugAssert((kind != null) as JsValue, `Invalid batch group type "${type}"`);
+    if (group != null && kind != null) {
+      JsValue[] list = group._lists[kind.abi];
+      int index = list.indexOf(node);
+      if (index >= 0) {
+        list.splice(index, 1);
+        this.markGroupDirty(groupId);
+      }
+    }
+  }
+
+  // Adds the batchable mesh instances of a model component to `list`, keyed by the component's group.
+  void extractModel(BatchEntity node, MeshInstance[] list, Map<int, MeshInstance[]> groupMeshInstances) {
+    BatchModelComponent? model = node.model;
+    if (model == null || !model.model.truthy()) return;
+    MeshInstance[] meshInstances = model.meshInstances;
+    if (allBatchable(meshInstances, node.name)) {
+      appendAll(list, meshInstances);
+      groupMeshInstances.set(model.batchGroupId, list);
+      model.removeModelFromLayers();
+    } else {
+      // an excluded entity renders on its own, also when a previous batch included it
+      model.addModelToLayers();
+    }
+  }
+
+  void extractRender(BatchEntity node, MeshInstance[] list, Map<int, MeshInstance[]> groupMeshInstances) {
+    BatchRenderComponent? render = node.render;
+    if (render == null) return;
+    MeshInstance[] meshInstances = render.meshInstances;
+    if (allBatchable(meshInstances, node.name)) {
+      appendAll(list, meshInstances);
+      groupMeshInstances.set(render.batchGroupId, list);
+      render.removeFromLayers();
+    } else {
+      render.addToLayers();
+    }
+  }
+
+  void extractElement(BatchEntity node, MeshInstance[] list, BatchGroup group) {
+    BatchElementComponent? element = node.element;
+    if (element == null) return;
+
+    BatchElementText? text = element._text;
+    BatchElementImage? image = element._image;
+    if (text != null && text._model.meshInstances.length > 0) {
+      list.push(text._model.meshInstances[0]);
+      element.removeModelFromLayers(text._model as JsValue);
+      group._ui = true;
+    } else if (image != null) {
+      BatchImageRenderable renderable = image._renderable;
+      list.push(renderable.meshInstance);
+      element.removeModelFromLayers(renderable.model);
+
+      MeshInstance? unmask = renderable.unmaskMeshInstance;
+      if (unmask != null) {
+        list.push(unmask);
+        if (unmask.stencilFront == null || unmask.stencilBack == null) {
+          element._dirtifyMask();
+          element._onPrerender();
+        }
+      }
+      group._ui = true;
+    }
+  }
+
+  void extractSprite(BatchEntity node, MeshInstance[] list, BatchGroup group) {
+    BatchSpriteComponent? sprite = node.sprite;
+    if (sprite == null) return;
+    MeshInstance? meshInstance = sprite._meshInstance;
+    if (meshInstance != null && (group.dynamic || sprite.sprite._renderMode == SPRITE_RENDERMODE_SIMPLE)) {
+      list.push(meshInstance);
+      sprite.removeFromLayers();
+      group._sprite = true;
+    }
+  }
+
+  // Collects the mesh instances of the groups' components by group id, and removes them from their layers.
+  void collectAndRemoveMeshInstances(Map<int, MeshInstance[]> groupMeshInstances, int[] groupIds) {
+    for (int g = 0; g < groupIds.length; g++) {
+      int id = groupIds[g];
+      BatchGroup? found = this.groups.get(id);
+      if (found != null) {
+        BatchGroup group = found;
+
+        MeshInstance[]? existing = groupMeshInstances.get(id);
+        MeshInstance[] list = if (existing != null) { existing } else { [] };
+        groupMeshInstances.set(id, list);
+
+        JsValue[] models = group._lists[BatchGroupType.Model.abi];
+        for (int i = 0; i < models.length; i++) this.extractModel(models[i] as BatchEntity, list, groupMeshInstances);
+        JsValue[] renders = group._lists[BatchGroupType.Render.abi];
+        for (int i = 0; i < renders.length; i++) this.extractRender(renders[i] as BatchEntity, list, groupMeshInstances);
+        JsValue[] elements = group._lists[BatchGroupType.Element.abi];
+        for (int i = 0; i < elements.length; i++) this.extractElement(elements[i] as BatchEntity, list, group);
+        JsValue[] sprites = group._lists[BatchGroupType.Sprite.abi];
+        for (int i = 0; i < sprites.length; i++) this.extractSprite(sprites[i] as BatchEntity, list, group);
+      }
+    }
+  }
+
+  // Destroys the batches of the groups (all groups by default) and batches their components again, hiding the
+  // original mesh instances.
+  void generate(int[]? groupIds = null) {
+    int[] ids = if (groupIds != null) { groupIds } else { this.sortedGroupIds() };
+
+    Batch[] kept = [];
+    Batch[] batches = this._batchList;
+    for (int i = 0; i < batches.length; i++) {
+      Batch batch = batches[i];
+      if (ids.indexOf(batch.batchGroupId) < 0) kept.push(batch);
+      else this.destroyBatch(batch);
+    }
+    this._batchList = kept;
+
+    Map<int, MeshInstance[]> groupMeshInstances = new Map<int, MeshInstance[]>();
+    this.collectAndRemoveMeshInstances(groupMeshInstances, ids);
+
+    if (groupIds != null && groupIds == this._dirtyGroups) {
+      this._dirtyGroups.length = 0;
+    } else {
+      int[] stillDirty = [];
+      int[] dirty = this._dirtyGroups;
+      for (int i = 0; i < dirty.length; i++) {
+        if (ids.indexOf(dirty[i]) < 0) stillDirty.push(dirty[i]);
+      }
+      this._dirtyGroups = stillDirty;
+    }
+
+    int[] collected = [];
+    for (int id, MeshInstance[] list of groupMeshInstances) collected.push(id);
+    sortAscending(collected);
+    for (int g = 0; g < collected.length; g++) {
+      int groupId = collected[g];
+      BatchGroup? found = this.groups.get(groupId);
+      MeshInstance[]? list = groupMeshInstances.get(groupId);
+      if (found == null || list == null) {
+        debugError(`batch group ${groupId} not found`);
+      } else {
+        BatchGroup group = found;
+        MeshInstance[][] lists = this.prepare(list, group.dynamic, group.maxAabbSize, group._ui || group._sprite);
+        for (int i = 0; i < lists.length; i++) {
+          Batch? batch = this.create(lists[i], group.dynamic, groupId);
+          if (batch != null) batch.addToLayers(this.scene, group.layers);
+        }
+      }
+    }
+  }
+
+  // Splits mesh instances into lists that each render in one draw call: a list holds one material, vertex format
+  // and index kind, shader defines, stencil, scale sign, shadow setup and parameter set, and stays within the
+  // vertex limit, `maxAabbSize` and (when dynamic) the instance limit. Translucent (UI and sprite) instances are
+  // sorted by draw order, and one that overlaps a skipped instance of another draw order starts a new list.
+  MeshInstance[][] prepare(MeshInstance[] meshInstances, bool dynamic, float maxAabbSize = INFINITY,
+    bool translucent = false) {
+    MeshInstance[][] lists = [];
+    if (meshInstances.length == 0) return lists;
+    float halfMaxAabbSize = maxAabbSize * 0.5;
+
+    if (translucent) sortByDrawOrder(meshInstances);
+
+    MeshInstance[] left = pending;
+    MeshInstance[] skipped = deferred;
+    left.length = 0;
+    appendAll(left, meshInstances);
+
+    while (left.length > 0) {
+      MeshInstance first = left[0];
+      MeshInstance[] list = [first];
+      skipped.length = 0;
+
+      JsValue material = first._material;
+      int defs = first._shaderDefs;
+      StencilFields stencil = stencilOf(first);
+      Mesh firstMesh = meshOf(first);
+      BatchVertexBuffer firstBuffer = firstMesh.vertexBuffer as BatchVertexBuffer;
+      float vertCount = float(firstBuffer.numVertices);
+      float drawOrder = first.drawOrder;
+      listAabb.copy(meshInstanceWorldAabb(first));
+      float scaleSign = scaleSignOf(first);
+      int formatHash = firstBuffer.format.batchingHash;
+      bool? indexed = (firstMesh.primitive[0] as JsValue as MeshPrimitiveView).indexed;
+      bool castShadows = first.castShadows;
+      int shadowCascadeMask = first.shadowCascadeMask;
+      bool hasSkipped = false;
+
+      for (int i = 1; i < left.length; i++) {
+        MeshInstance mi = left[i];
+
+        // split by instance count
+        if (dynamic && list.length >= MAX_INSTANCE_COUNT) {
+          for (int k = i; k < left.length; k++) skipped.push(left[k]);
+          break;
+        }
+
+        Mesh mesh = meshOf(mi);
+        BatchVertexBuffer buffer = mesh.vertexBuffer as BatchVertexBuffer;
+        bool joins = material === mi._material &&
+          formatHash == buffer.format.batchingHash &&
+          indexed == (mesh.primitive[0] as JsValue as MeshPrimitiveView).indexed &&
+          defs == mi._shaderDefs &&
+          vertCount + float(buffer.numVertices) <= MAX_BATCH_VERTICES;
+
+        if (joins) {
+          testAabb.copy(listAabb);
+          testAabb.add(meshInstanceWorldAabb(mi));
+          joins = testAabb.halfExtents.x <= halfMaxAabbSize && testAabb.halfExtents.y <= halfMaxAabbSize &&
+            testAabb.halfExtents.z <= halfMaxAabbSize;
+        }
+        // UI stencil masks; front and back are expected to match
+        if (joins && stencil.present) {
+          StencilFields sf = stencilOf(mi);
+          joins = sf.present && stencil.func == sf.func && stencil.zpass == sf.zpass;
+        }
+        joins = joins && scaleSign == scaleSignOf(mi) &&
+          // the batched instance has a single shadow setup
+          castShadows == mi.castShadows && shadowCascadeMask == mi.shadowCascadeMask &&
+          sameParameters(first, mi);
+        if (joins && translucent && hasSkipped && skippedAabb.intersectsBoundingBox(meshInstanceWorldAabb(mi)) &&
+          mi.drawOrder != drawOrder) {
+          joins = false;
+        }
+
+        if (joins) {
+          listAabb.add(meshInstanceWorldAabb(mi));
+          vertCount += float(buffer.numVertices);
+          list.push(mi);
+        } else {
+          if (translucent) {
+            if (hasSkipped) skippedAabb.add(meshInstanceWorldAabb(mi));
+            else skippedAabb.copy(meshInstanceWorldAabb(mi));
+            hasSkipped = true;
+          }
+          skipped.push(mi);
+        }
+      }
+
+      lists.push(list);
+      MeshInstance[] next = skipped;
+      skipped = left;
+      left = next;
+    }
+
+    return lists;
+  }
+
+  // Builds the batch of mesh instances prepared to render in one draw call, or null when none is visible.
+  Batch? create(MeshInstance[] meshInstances, bool dynamic, int batchGroupId) {
+    float time = now() as float;
+
+    // vertex and index counts, the material and the streams of the first visible instance
+    BatchStream[] streams = [];
+    int batchNumVerts = 0;
+    int batchNumIndices = 0;
+    JsValue material = null;
+    bool found = false;
+    for (int i = 0; i < meshInstances.length; i++) {
+      MeshInstance mi = meshInstances[i];
+      if (!mi.visible) continue;
+
+      Mesh mesh = meshOf(mi);
+      BatchVertexBuffer vertexBuffer = mesh.vertexBuffer as BatchVertexBuffer;
+      batchNumVerts += vertexBuffer.numVertices;
+      MeshPrimitiveView primitive = mesh.primitive[0] as JsValue as MeshPrimitiveView;
+      if (primitive.indexed == true) {
+        batchNumIndices += primitive.count;
+      } else if ((primitive.type == PRIMITIVE_TRIFAN || primitive.type == PRIMITIVE_TRISTRIP) && primitive.count == 4) {
+        // non-indexed quads (UI) become two indexed triangles
+        batchNumIndices += 6;
+      }
+
+      if (!found) {
+        found = true;
+        material = mi._material;
+        BatchVertexElement[] elements = vertexBuffer.format.elements;
+        for (int j = 0; j < elements.length; j++) {
+          BatchVertexElement element = elements[j];
+          streams.push(new BatchStream(element.name, element.numComponents, element.dataType, element.normalize));
+        }
+        // dynamic batches carry the instance index as the bone index
+        if (dynamic) setBlendIndicesStream(streams);
+      }
+    }
+
+    Batch? result = null;
+    if (found) result = this.buildBatch(meshInstances, dynamic, batchGroupId, streams, batchNumVerts, batchNumIndices, material);
+
+    this._stats.createTime = (this._stats.createTime as float) + ((now() as float) - time);
+    return result;
+  }
+
+  Batch buildBatch(MeshInstance[] meshInstances, bool dynamic, int batchGroupId, BatchStream[] streams,
+    int batchNumVerts, int batchNumIndices, JsValue sourceMaterial) {
+    Batch batch = new Batch(meshInstances as JsValue as BatchMeshInstance[], dynamic, batchGroupId);
+    this._batchList.push(batch);
+
+    Uint32Array indices = new Uint32Array(batchNumIndices);
+    for (int s = 0; s < streams.length; s++) {
+      BatchStream stream = streams[s];
+      JsValue arrayType = typedArrayTypes[stream.dataType];
+      stream.buffer = new arrayType(batchNumVerts * stream.numComponents);
+    }
+
+    int verticesOffset = 0;
+    int indexOffset = 0;
+    for (int i = 0; i < meshInstances.length; i++) {
+      MeshInstance mi = meshInstances[i];
+      if (!mi.visible) continue;
+
+      Mesh mesh = meshOf(mi);
+      int numVerts = (mesh.vertexBuffer as BatchVertexBuffer).numVertices;
+      // static batches are baked in world space
+      Mat4? transform = if (dynamic) { null } else { (mi._node as JsValue as GraphNode).getWorldTransform() };
+
+      for (int s = 0; s < streams.length; s++) {
+        BatchStream stream = streams[s];
+        if (stream.semantic == Semantic.Blendindices) continue;
+
+        JsValue arrayType = typedArrayTypes[stream.dataType];
+        JsValue view = new arrayType(stream.buffer.buffer, typedArrayTypesByteSize[stream.dataType] * stream.count);
+        int totalComponents = mesh.getVertexStream(stream.name, view) * stream.numComponents;
+        stream.count += totalComponents;
+
+        Semantic? semantic = stream.semantic;
+        if (transform != null && stream.numComponents >= 3 && semantic != null &&
+          (semantic == Semantic.Position || semantic == Semantic.Normal || semantic == Semantic.Tangent)) {
+          transformStream(view, semantic, totalComponents, stream.numComponents, transform);
+        }
+      }
+
+      // the bone index of a vertex is the index of its mesh instance
+      if (dynamic) {
+        BatchStream boneStream = blendIndicesStream(streams);
+        JsValue bones = boneStream.buffer;
+        for (int j = 0; j < numVerts; j++) {
+          bones[boneStream.count] = i;
+          boneStream.count++;
+        }
+      }
+
+      MeshPrimitiveView primitive = mesh.primitive[0] as JsValue as MeshPrimitiveView;
+      Uint32Array source = sourceIndices;
+      int indexBase = 0;
+      int indexBaseVertex = 0;
+      int numIndices = 0;
+      if (primitive.indexed == true) {
+        indexBase = primitive.base;
+        indexBaseVertex = primitive.baseVertex ?? 0;
+        numIndices = primitive.count;
+        source = indexData(mesh.indexBuffer[0] as BatchIndexBuffer, indexBase, numIndices);
+        indexBase = 0;
+      } else if (primitive.type == PRIMITIVE_TRIFAN || primitive.type == PRIMITIVE_TRISTRIP) {
+        // upstream skips the vertices of a fan or strip that is not a quad as well
+        if (primitive.count != 4) continue;
+        numIndices = 6;
+        source = if (primitive.type == PRIMITIVE_TRIFAN) { triFanIndices } else { triStripIndices };
+      }
+
+      int offset = indexBaseVertex + verticesOffset;
+      for (int j = 0; j < numIndices; j++) indices[j + indexOffset] = source[indexBase + j] + offset;
+
+      indexOffset += numIndices;
+      verticesOffset += numVerts;
+    }
+
+    Mesh mesh = new Mesh(this.device);
+    for (int s = 0; s < streams.length; s++) {
+      BatchStream stream = streams[s];
+      mesh.setVertexStream(stream.name, stream.buffer, stream.numComponents, 0, stream.dataType, stream.normalize);
+    }
+    if (indices.length > 0) mesh.setIndices(indices as JsValue);
+    mesh.update(PRIMITIVE_TRIANGLES, false);
+
+    JsValue material = sourceMaterial;
+    if (dynamic) {
+      material = material.clone();
+      material.update();
+    }
+
+    batch.meshInstance = this.createBatchedInstance(meshInstances, mesh, material, dynamic, batchGroupId)
+      as JsValue as BatchMeshInstance;
+    batch.updateBoundingBox();
+    return batch;
+  }
+
+  // The mesh instance drawing a batch, set up like its first source instance.
+  MeshInstance createBatchedInstance(MeshInstance[] meshInstances, Mesh mesh, JsValue material, bool dynamic,
+    int batchGroupId) {
+    GraphNode root = this.rootNode as JsValue as GraphNode;
+    MeshInstance batched = new MeshInstance(mesh, material, root);
+    JsValue view = batched as JsValue;
+    MeshInstance source = meshInstances[0];
+
+    batched.castShadows = source.castShadows;
+    batched.shadowCascadeMask = source.shadowCascadeMask;
+
+    // setParameter splits the parameters between the scope and the uniform buffer of the batch's material
+    for (string name, MeshInstanceParameter parameter of source.parameters) batched.setParameter(name, parameter.data);
+    batched._shaderDefs = source._shaderDefs;
+    view.batching = true;
+
+    // UI elements are not culled: they use the custom culling of Component.isVisibleForCamera
+    batched.cull = source.cull;
+    BatchGroup? group = this.groups.get(batchGroupId);
+    if (group != null && group._ui) batched.cull = false;
+
+    if (dynamic) {
+      GraphNode[] nodes = [];
+      for (int i = 0; i < meshInstances.length; i++) nodes.push(meshInstances[i]._node as JsValue as GraphNode);
+      view.skinInstance = new SkinBatchInstance(this.device, nodes, root);
+    }
+
+    // the batcher updates the bounds itself
+    batched._updateAabb = false;
+
+    batched.drawOrder = source.drawOrder;
+    batched.stencilFront = source.stencilFront;
+    batched.stencilBack = source.stencilBack;
+    batched.flipFacesFactor = scaleSignOf(source);
+
+    // prepares the batched mesh for the render style (wireframe indices or a points primitive)
+    view.renderStyle = source._renderStyle;
+    return batched;
+  }
+
+  // Regenerates the dirty groups and updates the bounds of the dynamic batches; called every frame.
+  void updateAll() {
+    if (this._dirtyGroups.length > 0) this.generate(this._dirtyGroups);
+
+    float time = now() as float;
+    Batch[] batches = this._batchList;
+    for (int i = 0; i < batches.length; i++) {
+      if (batches[i].dynamic) batches[i].updateBoundingBox();
+    }
+    this._stats.updateLastFrameTime = (now() as float) - time;
+  }
+
+  void clone(JsValue batch, JsValue clonedMeshInstances) {
+    debugRemoved("BatchManager#clone was removed. There is no replacement, as the method was unused and had no supported use case.");
+  }
+
+  // Removes the batch from the layers of its group and destroys it.
+  void destroyBatch(Batch batch) {
+    BatchGroup group = this.groups.get(batch.batchGroupId) as JsValue as BatchGroup;
+    batch.destroy(this.scene, group.layers);
+  }
+}
+export constructor BatchManager;
+
+// upstream's id-keyed object of the groups, built for code that reads it
+defAccessor((BatchManager as JsValue).prototype, "_batchGroups", (this BatchManager self) => {
+  JsValue byId = object {};
+  for (int id, BatchGroup group of self.groups) byId[id] = group;
+  return byId;
+});
+
+// A mesh's first primitive as batching reads it (`indexed` is absent on primitives that never set it).
+extern class MeshPrimitiveView {
+  int type;
+  int base;
+  int? baseVertex;
+  int count;
+  bool? indexed;
+}
+
+// The stencil fields a list compares: its function and depth-pass operation.
+struct StencilFields {
+  bool present;
+  int func;
+  int zpass;
+}
+
+StencilFields stencilOf(MeshInstance mi) {
+  StencilParameters? stencil = mi.stencilFront;
+  if (stencil == null) return StencilFields{false, 0, 0};
+  return StencilFields{true, stencil._func, stencil._zpass};
+}
+
+// Adds the bone index stream, or replaces a source stream of the same semantic in place.
+void setBlendIndicesStream(BatchStream[] streams) {
+  BatchStream stream = new BatchStream(SEMANTIC_BLENDINDICES, 1, TYPE_FLOAT32, false);
+  for (int i = 0; i < streams.length; i++) {
+    if (streams[i].semantic == Semantic.Blendindices) {
+      streams[i] = stream;
+      return;
+    }
+  }
+  streams.push(stream);
+}
+
+BatchStream blendIndicesStream(BatchStream[] streams) {
+  for (int i = 0; i < streams.length; i++) {
+    if (streams[i].semantic == Semantic.Blendindices) return streams[i];
+  }
+  return streams[0];
+}
+
+// `count` indices from `base` of an index buffer, copied out of its storage.
+Uint32Array indexData(BatchIndexBuffer indexBuffer, int base, int count) {
+  if (sourceIndices.length < count) sourceIndices = new Uint32Array(count);
+  JsValue arrayType = typedArrayIndexFormats[indexBuffer.getFormat()];
+  JsValue all = new arrayType(indexBuffer.storage);
+  for (int i = 0; i < count; i++) sourceIndices[i] = all[base + i] as int;
+  return sourceIndices;
+}

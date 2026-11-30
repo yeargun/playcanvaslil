@@ -1,0 +1,25 @@
+// Port of src/scene/renderer/frame-pass-postprocessing.js (playcanvas v2.24.3).
+// A native FramePass triggering the camera's postprocessing callback. The renderer (upstream ForwardRenderer) and
+// the camera component of the render action stay host values.
+import { debugAssert } from "../../core/debug.lil";
+import { FramePass } from "../../graphics/frame-pass.lil";
+import { RenderAction } from "../composition/render-action.lil";
+
+export class FramePassPostprocessing extends FramePass {
+  JsValue renderer;
+  RenderAction renderAction;
+
+  init(JsValue device, JsValue renderer, RenderAction renderAction) {
+    super(device);
+    this.renderer = renderer;
+    this.renderAction = renderAction;
+  }
+
+  override void execute() {
+    RenderAction renderAction = this.renderAction;
+    JsValue camera = renderAction.camera;
+    debugAssert(renderAction.triggerPostprocess && camera.onPostprocessing.truthy());
+    camera.onPostprocessing();
+  }
+}
+export constructor FramePassPostprocessing;

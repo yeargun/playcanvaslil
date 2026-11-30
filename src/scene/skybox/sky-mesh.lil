@@ -1,0 +1,110 @@
+// Port of src/scene/skybox/sky-mesh.js (playcanvas v2.24.3).
+// The sky type arrives as the SkyType enum (Sky converts the public string once) and picks the geometry
+// directly. The scene and the texture are upstream JavaScript objects; the material and mesh instance are native.
+import { defAccessor } from "../../host.lil";
+import { CULLFACE_FRONT, SEMANTIC_POSITION, SHADERLANGUAGE_GLSL, SHADERLANGUAGE_WGSL } from "../../constants/graphics.lil";
+import { LAYERID_SKYBOX, SkyType } from "../../constants/scene.lil";
+import { decodeFunc } from "../../shaderlib/chunk-utils.lil";
+import { ShaderMaterial } from "../../shaderlib/shader-material.lil";
+import { chunksOf } from "../../shaderlib/shader-chunks.lil";
+import { Camera } from "../camera.lil";
+import { LayerComposition } from "../composition/layer-composition.lil";
+import { GraphNode } from "../graph-node.lil";
+import { Layer } from "../layer.lil";
+import { Mesh } from "../mesh.lil";
+import { MeshInstance } from "../mesh-instance.lil";
+import { skyGeometryBox, skyGeometryDome, skyGeometryInfinite } from "./sky-geometry.lil";
+
+// The visibility function of the sky mesh instance: each camera decides whether it renders the sky.
+JsValue isSkyVisible = (Camera camera) => camera.skyVisible;
+
+// The geometry of a sky type; an unsupported type (already reported by Sky) renders as the infinite box.
+Mesh skyMeshGeometry(JsValue device, SkyType? type) {
+  if (type == SkyType.Box) return skyGeometryBox(device);
+  if (type == SkyType.Dome) return skyGeometryDome(device);
+  return skyGeometryInfinite(device);
+}
+
+export class SkyMesh {
+  // the visuals of the sky, null when the scene has no sky layer or once destroyed
+  MeshInstance? meshInstance = null;
+  Layer? skyLayer = null;
+  bool _depthWrite = false;
+
+  init(JsValue device, JsValue scene, GraphNode node, JsValue texture, SkyType? type) {
+    JsValue glsl = chunksOf(device, SHADERLANGUAGE_GLSL);
+    JsValue wgsl = chunksOf(device, SHADERLANGUAGE_WGSL);
+    ShaderMaterial material = new ShaderMaterial(object {
+      uniqueName: "SkyMaterial",
+      vertexGLSL: glsl.get("skyboxVS"),
+      fragmentGLSL: glsl.get("skyboxPS"),
+      vertexWGSL: wgsl.get("skyboxVS"),
+      fragmentWGSL: wgsl.get("skyboxPS"),
+      attributes: object {
+        aPosition: SEMANTIC_POSITION
+      }
+    });
+
+    bool cubemap = texture.cubemap.truthy();
+    material.setDefine("{SKYBOX_DECODE_FNC}", decodeFunc(texture.encoding as string) as JsValue);
+    if (type != SkyType.Infinite) material.setDefine("SKYMESH", "" as JsValue);
+    if (cubemap) material.setDefine("SKY_CUBEMAP", "" as JsValue);
+
+    material.setParameter("skyboxHighlightMultiplier" as JsValue, scene.skyboxHighlightMultiplier);
+
+    if (cubemap) {
+      material.setParameter("texture_cubeMap" as JsValue, texture);
+    } else {
+      material.setParameter("texture_envAtlas" as JsValue, texture);
+      material.setParameter("mipLevel" as JsValue, scene.skyboxMip);
+    }
+
+    // render the inside of the geometry
+    material.cull = CULLFACE_FRONT;
+    (material as JsValue).depthWrite = this._depthWrite;
+
+    Layer? skyLayer = (scene.layers as LayerComposition).getLayerById(LAYERID_SKYBOX);
+    if (skyLayer != null) {
+      MeshInstance meshInstance = new MeshInstance(skyMeshGeometry(device, type), material as JsValue, node);
+      this.meshInstance = meshInstance;
+
+      // the sky is not frustum culled, but a camera can opt out of rendering it: the culler only evaluates the
+      // visibility function of mesh instances with culling enabled
+      meshInstance.cull = true;
+      meshInstance.isVisibleFunc = isSkyVisible;
+
+      // no picking: the material has a custom shader without a picker variant
+      meshInstance.pick = false;
+
+      (skyLayer as JsValue).addMeshInstances([meshInstance]);
+      this.skyLayer = skyLayer;
+    }
+  }
+
+  void destroy() {
+    MeshInstance? meshInstance = this.meshInstance;
+    if (meshInstance != null) {
+      Layer? skyLayer = this.skyLayer;
+      if (skyLayer != null) (skyLayer as JsValue).removeMeshInstances([meshInstance]);
+      meshInstance.destroy();
+      this.meshInstance = null;
+    }
+  }
+
+  void setDepthWrite(bool value) {
+    this._depthWrite = value;
+    MeshInstance? meshInstance = this.meshInstance;
+    if (meshInstance != null) {
+      JsValue material = meshInstance._material;
+      material.depthWrite = value;
+
+      // post-processing can consume depth from the scene pass instead of a prepass
+      material.sceneTexturesWrite = value && material.getDefine("SKYMESH").truthy();
+    }
+  }
+}
+export constructor SkyMesh;
+
+defAccessor((SkyMesh as JsValue).prototype, "depthWrite",
+  (this SkyMesh self) => self._depthWrite,
+  (this SkyMesh self, bool value) => self.setDepthWrite(value));

@@ -1,0 +1,34 @@
+// Port of src/scene/renderer/layer-render-step.js (playcanvas v2.24.3).
+// One layer (its opaque or transparent sublayer) rendered with one camera to one render target. The layer, the
+// clusters and the clear flags are native; the camera component (framework) and the render target (undefined until
+// set, null for the back buffer) stay host values.
+import { Layer } from "../layer.lil";
+import { WorldClusters } from "../lighting/world-clusters.lil";
+
+export class LayerRenderStep {
+  JsValue cameraComponent;
+  Layer? layer;
+  // true if this uses the transparent sublayer, opaque otherwise
+  bool transparent;
+  JsValue renderTarget;
+  // assigned later by the WorldClustersAllocator
+  WorldClusters? lightClusters = null;
+  bool clearColor = false;
+  bool clearDepth = false;
+  bool clearStencil = false;
+
+  init(JsValue cameraComponent, Layer? layer, bool transparent, JsValue renderTarget) {
+    this.cameraComponent = cameraComponent;
+    this.layer = layer;
+    this.transparent = transparent;
+    this.renderTarget = renderTarget;
+  }
+
+  void setupClears(JsValue cameraComponent, Layer layer) {
+    bool hasCamera = cameraComponent != null;
+    this.clearColor = (hasCamera && cameraComponent.clearColorBuffer.truthy()) || layer._clearColorBuffer;
+    this.clearDepth = (hasCamera && cameraComponent.clearDepthBuffer.truthy()) || layer._clearDepthBuffer;
+    this.clearStencil = (hasCamera && cameraComponent.clearStencilBuffer.truthy()) || layer._clearStencilBuffer;
+  }
+}
+export constructor LayerRenderStep;

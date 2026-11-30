@@ -1,0 +1,201 @@
+// Port of src/scene/immediate/immediate.js (playcanvas v2.24.3).
+// Immediate-mode line rendering. Upstream's `Map<Layer, ImmediateBatches>` and `Set` of the batches used this
+// frame are a list of layers with their batches at the same index (scenes draw lines to one or two layers) and a
+// list of the batches used this frame. The wire box and sphere are generated into reused Float32Arrays instead of
+// a growing array of numbers; a float32 copy of a value rounds it once, as the batch store does.
+import { Math, defAccessor } from "../../host.lil";
+import { debugAssert } from "../../core/debug.lil";
+import { Color } from "../../core/math/color.lil";
+import { Mat4 } from "../../core/math/mat4.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { SEMANTIC_COLOR, SEMANTIC_POSITION, SHADERLANGUAGE_GLSL, SHADERLANGUAGE_WGSL } from "../../constants/graphics.lil";
+import { BLEND_NORMAL } from "../../constants/scene.lil";
+import { ShaderMaterial } from "../../shaderlib/shader-material.lil";
+import { chunksOf } from "../../shaderlib/shader-chunks.lil";
+import { Layer } from "../layer.lil";
+import { MeshInstance } from "../mesh-instance.lil";
+import { ImmediateBatch } from "./immediate-batch.lil";
+import { ImmediateBatches } from "./immediate-batches.lil";
+import { LineWriter } from "./line-writer.lil";
+
+// the 12 edges of a box, two corners each, as indices into the 8 corners (bit 0: max x, bit 1: max y, bit 2: max z)
+int[] boxEdgeCorners = [0, 2, 2, 3, 3, 1, 1, 0, 4, 6, 6, 7, 7, 5, 5, 4, 0, 4, 2, 6, 3, 7, 1, 5];
+
+Float32Array boxPoints = new Float32Array(72);
+Float32Array spherePoints = new Float32Array(0);
+Vec3 vec = new Vec3();
+
+export class Immediate {
+  JsValue device;
+  // the layers lines were drawn to, and the batches of each at the same index
+  Layer[] _layers = [];
+  ImmediateBatches[] _layerBatches = [];
+  // the batches requested since the last render
+  ImmediateBatches[] _usedBatches = [];
+  // the single cursor handed out by allocateLines, so allocating costs no garbage
+  LineWriter lineWriter = new LineWriter();
+  ShaderMaterial? _materialDepth = null;
+  ShaderMaterial? _materialNoDepth = null;
+
+  init(JsValue device) {
+    this.device = device;
+  }
+
+  ShaderMaterial createMaterial(bool depthTest) {
+    JsValue device = this.device;
+    JsValue glsl = chunksOf(device, SHADERLANGUAGE_GLSL);
+    JsValue wgsl = chunksOf(device, SHADERLANGUAGE_WGSL);
+    ShaderMaterial material = new ShaderMaterial(object {
+      uniqueName: "ImmediateLine",
+      vertexGLSL: glsl.get("immediateLineVS"),
+      fragmentGLSL: glsl.get("immediateLinePS"),
+      vertexWGSL: wgsl.get("immediateLineVS"),
+      fragmentWGSL: wgsl.get("immediateLinePS"),
+      attributes: object {
+        vertex_position: SEMANTIC_POSITION,
+        vertex_color: SEMANTIC_COLOR
+      }
+    });
+    JsValue view = material as JsValue;
+    view.blendType = BLEND_NORMAL;
+    view.depthTest = depthTest;
+    material.update();
+    return material;
+  }
+
+  ShaderMaterial materialFor(bool depthTest) {
+    if (depthTest) {
+      ShaderMaterial? existing = this._materialDepth;
+      if (existing != null) return existing;
+      ShaderMaterial created = this.createMaterial(true);
+      this._materialDepth = created;
+      return created;
+    }
+    ShaderMaterial? existing = this._materialNoDepth;
+    if (existing != null) return existing;
+    ShaderMaterial created = this.createMaterial(false);
+    this._materialNoDepth = created;
+    return created;
+  }
+
+  // The batch rendering lines to `layer` with the given depth testing; it is cleared after the next render.
+  ImmediateBatch getBatch(Layer layer, bool depthTest) {
+    int index = this._layers.indexOf(layer);
+    ImmediateBatches batches = if (index >= 0) { this._layerBatches[index] } else { this.addLayer(layer) };
+
+    if (!batches.usedThisFrame) {
+      batches.usedThisFrame = true;
+      this._usedBatches.push(batches);
+    }
+
+    return batches.getBatch(depthTest, this.materialFor(depthTest) as JsValue, layer);
+  }
+
+  ImmediateBatches addLayer(Layer layer) {
+    ImmediateBatches batches = new ImmediateBatches(this.device);
+    this._layers.push(layer);
+    this._layerBatches.push(batches);
+    return batches;
+  }
+
+  // Claims exactly `vertexCount` line vertices and returns the shared cursor positioned at the first one. The
+  // caller must fill all of them before the next allocation.
+  LineWriter allocateLines(int vertexCount, Color color, bool depthTest, Layer layer) {
+    LineWriter writer = this.lineWriter;
+    debugAssert((writer._cursor == writer._end) as JsValue,
+      "Immediate#allocateLines was called while a previous allocation was still unfilled. A cursor must be filled by the function that allocated it.");
+
+    ImmediateBatch batch = this.getBatch(layer, depthTest);
+    int first = batch.allocate(vertexCount);
+    writer.reset(batch._positions, batch._colors, first, vertexCount, color);
+    return writer;
+  }
+
+  void drawWireAlignedBox(Vec3 min, Vec3 max, JsValue color, bool depthTest, Layer layer, Mat4? mat = null) {
+    Float32Array points = boxPoints;
+    for (int i = 0; i < 24; i++) {
+      int corner = boxEdgeCorners[i];
+      float x = if ((corner & 1) != 0) { max.x } else { min.x };
+      float y = if ((corner & 2) != 0) { max.y } else { min.y };
+      float z = if ((corner & 4) != 0) { max.z } else { min.z };
+      int p = i * 3;
+      if (mat != null) {
+        vec.set(x, y, z);
+        mat.transformPoint(vec, vec);
+        points[p] = vec.x;
+        points[p + 1] = vec.y;
+        points[p + 2] = vec.z;
+      } else {
+        points[p] = x;
+        points[p + 1] = y;
+        points[p + 2] = z;
+      }
+    }
+
+    this.getBatch(layer, depthTest).addLinesArrays(points as JsValue, color);
+  }
+
+  void drawWireSphere(Vec3 center, float radius, JsValue color, int numSegments, bool depthTest, Layer layer) {
+    int floats = numSegments * 18;
+    if (spherePoints.length != floats) spherePoints = new Float32Array(floats);
+    Float32Array points = spherePoints;
+
+    float cx = center.x;
+    float cy = center.y;
+    float cz = center.z;
+    float step = 2.0 * Math.PI / float(numSegments);
+    float angle = 0.0;
+    int p = 0;
+    for (int i = 0; i < numSegments; i++) {
+      float sin0 = Math.sin(angle);
+      float cos0 = Math.cos(angle);
+      angle += step;
+      float sin1 = Math.sin(angle);
+      float cos1 = Math.cos(angle);
+
+      points[p] = cx + radius * sin0;
+      points[p + 1] = cy;
+      points[p + 2] = cz + radius * cos0;
+      points[p + 3] = cx + radius * sin1;
+      points[p + 4] = cy;
+      points[p + 5] = cz + radius * cos1;
+      points[p + 6] = cx + radius * sin0;
+      points[p + 7] = cy + radius * cos0;
+      points[p + 8] = cz;
+      points[p + 9] = cx + radius * sin1;
+      points[p + 10] = cy + radius * cos1;
+      points[p + 11] = cz;
+      points[p + 12] = cx;
+      points[p + 13] = cy + radius * sin0;
+      points[p + 14] = cz + radius * cos0;
+      points[p + 15] = cx;
+      points[p + 16] = cy + radius * sin1;
+      points[p + 17] = cz + radius * cos1;
+      p += 18;
+    }
+
+    this.getBatch(layer, depthTest).addLinesArrays(points as JsValue, color);
+  }
+
+  // Called just before `layer` renders, so lines drawn during the frame still make it in.
+  void onPreRenderLayer(Layer layer, MeshInstance[] visibleList, bool transparent) {
+    int index = this._layers.indexOf(layer);
+    if (index >= 0) this._layerBatches[index].onPreRender(visibleList, transparent);
+  }
+
+  // Called after the frame was rendered: drops this frame's lines.
+  void onPostRender() {
+    ImmediateBatches[] used = this._usedBatches;
+    for (int i = 0; i < used.length; i++) {
+      ImmediateBatches batches = used[i];
+      batches.clear();
+      batches.usedThisFrame = false;
+    }
+    used.length = 0;
+  }
+}
+export constructor Immediate;
+
+JsValue immediateProto = (Immediate as JsValue).prototype;
+defAccessor(immediateProto, "materialDepth", (this Immediate self) => self.materialFor(true));
+defAccessor(immediateProto, "materialNoDepth", (this Immediate self) => self.materialFor(false));

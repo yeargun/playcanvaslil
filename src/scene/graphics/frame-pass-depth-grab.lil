@@ -1,0 +1,157 @@
+// Port of src/scene/graphics/frame-pass-depth-grab.js (playcanvas v2.24.3).
+// A native subclass of the graphics lane's FramePass, on the native Camera, RenderTarget and Texture. The render
+// target the camera draws into stays a host value, as it is the device's back buffer when the camera has none.
+import { defMethod } from "../../host.lil";
+import { PIXELFORMAT_DEPTH, PIXELFORMAT_DEPTHSTENCIL, PIXELFORMAT_R32F } from "../../constants/graphics.lil";
+import { popGpuMarker, pushGpuMarker } from "../../graphics/debug-graphics.lil";
+import { FramePass } from "../../graphics/frame-pass.lil";
+import { RenderTarget } from "../../graphics/render-target.lil";
+import { SceneDepthMapHandle } from "../../graphics/scene-depth-map-handle.lil";
+import { Texture, createDataTexture2D } from "../../graphics/texture.lil";
+import { Camera } from "../camera.lil";
+
+// The grab texture needs reallocating when its size differs from the source.
+bool shouldReallocate(JsValue device, RenderTarget? target, JsValue sourceTexture) {
+  if (target == null) return true;
+  JsValue width = if (sourceTexture.truthy()) { sourceTexture.width } else { undefined };
+  JsValue height = if (sourceTexture.truthy()) { sourceTexture.height } else { undefined };
+  int w = if (width.truthy()) { width as int } else { device.width as int };
+  int h = if (height.truthy()) { height as int } else { device.height as int };
+  return w != target.getWidth() || h != target.getHeight();
+}
+
+// Allocates the grab texture, as the depth buffer or the color buffer of the given render target or a new one.
+RenderTarget allocateRenderTarget(RenderTarget? target, JsValue source, JsValue device, int format, bool isDepth) {
+  bool hasSource = source.truthy();
+  Texture texture = createDataTexture2D(
+    device,
+    (SceneDepthMapHandle as JsValue).uniformName as string,
+    if (hasSource) { source.colorBuffer.width as int } else { device.width as int },
+    if (hasSource) { source.colorBuffer.height as int } else { device.height as int },
+    format,
+    undefined
+  );
+
+  if (target != null) {
+    // a resized texture: release the framebuffer of the previous one
+    target.destroyFrameBuffers();
+    if (isDepth) {
+      target._depthBuffer = texture;
+    } else {
+      target._colorBuffer = texture;
+      target._colorBuffers = [texture];
+    }
+    target.evaluateDimensions();
+    return target;
+  }
+
+  return new RenderTarget(object {
+    name: "DepthGrabRT",
+    colorBuffer: if (isDepth) { null } else { texture },
+    depthBuffer: if (isDepth) { texture } else { null },
+    depth: !isDepth,
+    stencil: device.supportsStencil,
+    autoResolve: false
+  });
+}
+
+void releaseRenderTarget(RenderTarget? target) {
+  if (target != null) {
+    target.destroyTextureBuffers();
+    target.destroy();
+  }
+}
+
+// Grabs the depth buffer a camera renders into, published as the camera's scene depth map; used on WebGL 2 and
+// WebGPU devices.
+export class FramePassDepthGrab extends FramePass {
+  RenderTarget? depthRenderTarget = null;
+  Camera camera;
+
+  init(JsValue graphicsDevice, Camera camera) {
+    super(graphicsDevice);
+    this.camera = camera;
+  }
+
+  override void destroy() {
+    super.destroy();
+    releaseRenderTarget(this.depthRenderTarget);
+  }
+
+  void publish() {
+    Camera camera = this.camera;
+    JsValue device = this.device;
+    JsValue cameraTarget = camera._renderTarget;
+    JsValue destination = if (cameraTarget != null) { cameraTarget } else { device.backBuffer };
+
+    bool useDepthBuffer = true;
+    int format = if (destination.stencil.truthy()) { PIXELFORMAT_DEPTHSTENCIL } else { PIXELFORMAT_DEPTH };
+
+    // a multi-sampled depth buffer is not copied out, but resolved by a shader to a R32F color attachment
+    if (device.isWebGPU.truthy() && (destination.samples as int) > 1) {
+      format = PIXELFORMAT_R32F;
+      useDepthBuffer = false;
+    }
+
+    JsValue sourceTexture = undefined;
+    if (cameraTarget != null) {
+      JsValue depthBuffer = cameraTarget.depthBuffer;
+      sourceTexture = if (depthBuffer != null) { depthBuffer } else { cameraTarget.colorBuffer };
+    }
+
+    RenderTarget? target = this.depthRenderTarget;
+    if (shouldReallocate(device, target, sourceTexture)) {
+      // the released render target is reused, with a new texture
+      releaseRenderTarget(target);
+      target = allocateRenderTarget(target, cameraTarget, device, format, useDepthBuffer);
+      this.depthRenderTarget = target;
+    }
+
+    // the grab copies (or resolves) the depth buffer values as they are, which are not linear
+    if (target != null) {
+      JsValue texture = if (useDepthBuffer) { target._depthBuffer } else { target._colorBuffer };
+      camera.publishSceneDepthMap(texture, device.renderVersion as int, false, false, false,
+        destination.flipY.truthy());
+    }
+  }
+
+  override void execute() {
+    JsValue device = this.device;
+    pushGpuMarker(device, "GRAB-DEPTH");
+
+    RenderTarget? target = this.depthRenderTarget;
+    if (target != null) {
+      JsValue current = device.renderTarget;
+      if (device.isWebGL2.truthy() && (current.samples as int) > 1) {
+        // resolve the multi-sampled depth buffer straight into the single-sampled grab, skipping a copy
+        JsValue source = current.impl._glFrameBuffer;
+        device.renderTarget = target;
+        device.updateBegin();
+        target.impl.internalResolve(device, source, target.impl._glFrameBuffer, target, device.gl.DEPTH_BUFFER_BIT);
+      } else {
+        device.copyRenderTarget(current, target, false, true);
+      }
+    }
+
+    popGpuMarker(device);
+  }
+}
+export constructor FramePassDepthGrab;
+
+// the frame pass calls `before` through the prototype
+defMethod((FramePassDepthGrab as JsValue).prototype, "before", (this FramePassDepthGrab self) => { self.publish(); });
+
+// Camera#_enableRenderPassDepthGrab, which the camera component calls; defined here, as this module imports Camera.
+export void enableDepthGrab(Camera camera, JsValue device, bool enable) {
+  if (enable) {
+    if (!camera.renderPassDepthGrab.truthy()) {
+      camera.renderPassDepthGrab = new FramePassDepthGrab(device, camera) as JsValue;
+    }
+  } else {
+    JsValue grab = camera.renderPassDepthGrab;
+    if (grab != null) grab.destroy();
+    camera.renderPassDepthGrab = null;
+  }
+}
+defMethod((Camera as JsValue).prototype, "_enableRenderPassDepthGrab",
+  (this Camera self, JsValue device, JsValue renderer, bool enable) => { enableDepthGrab(self, device, enable); });

@@ -67,3 +67,44 @@ export constructor LightTextureAtlas;
 export constructor WorldClustersAllocator;
 export constructor LightCube;
 export constructor LightSlotUniforms;
+
+// slice D internals
+import { Culler } from "../../../src/scene/renderer/culler.lil";
+import { LayerRenderStep } from "../../../src/scene/renderer/layer-render-step.lil";
+import { FrameGraph } from "../../../src/scene/frame-graph.lil";
+import { FramePassMultiView } from "../../../src/scene/renderer/frame-pass-multi-view.lil";
+import { FramePassPostprocessing } from "../../../src/scene/renderer/frame-pass-postprocessing.lil";
+import { RenderPassShadowDirectional } from "../../../src/scene/renderer/render-pass-shadow-directional.lil";
+import { RenderPassShadowLocalClustered } from "../../../src/scene/renderer/render-pass-shadow-local-clustered.lil";
+import { RenderPassShadowLocalNonClustered } from "../../../src/scene/renderer/render-pass-shadow-local-non-clustered.lil";
+import { ShadowRendererDirectional } from "../../../src/scene/renderer/shadow-renderer-directional.lil";
+import { ShadowRendererLocal } from "../../../src/scene/renderer/shadow-renderer-local.lil";
+import { FramePassDepthGrab } from "../../../src/scene/graphics/frame-pass-depth-grab.lil";
+import { ImmediateBatch } from "../../../src/scene/immediate/immediate-batch.lil";
+import { ImmediateBatches } from "../../../src/scene/immediate/immediate-batches.lil";
+import { Immediate } from "../../../src/scene/immediate/immediate.lil";
+import { SkyMesh } from "../../../src/scene/skybox/sky-mesh.lil";
+import { WorldClustersDebug } from "../../../src/scene/lighting/world-clusters-debug.lil";
+import { PrefixSumKernel } from "../../../src/scene/graphics/prefix-sum-kernel.lil";
+export {
+  Culler, LayerRenderStep, FrameGraph, FramePassMultiView, FramePassPostprocessing, RenderPassShadowDirectional,
+  RenderPassShadowLocalClustered, RenderPassShadowLocalNonClustered, ShadowRendererDirectional, ShadowRendererLocal,
+  FramePassDepthGrab, ImmediateBatch, ImmediateBatches, Immediate, SkyMesh, WorldClustersDebug, PrefixSumKernel
+};
+export constructor Culler;
+export constructor LayerRenderStep;
+export constructor FrameGraph;
+export constructor FramePassMultiView;
+export constructor FramePassPostprocessing;
+export constructor RenderPassShadowDirectional;
+export constructor RenderPassShadowLocalClustered;
+export constructor RenderPassShadowLocalNonClustered;
+export constructor ShadowRendererDirectional;
+export constructor ShadowRendererLocal;
+export constructor FramePassDepthGrab;
+export constructor ImmediateBatch;
+export constructor ImmediateBatches;
+export constructor Immediate;
+export constructor SkyMesh;
+export constructor WorldClustersDebug;
+export constructor PrefixSumKernel;

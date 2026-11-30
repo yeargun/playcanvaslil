@@ -1,0 +1,128 @@
+// Port of src/scene/graphics/radix-sort/compute-radix-sort-base.js (playcanvas v2.24.3).
+// The state the two radix sort backends share. The facade picks the backend once and calls it directly, so the
+// backends override nothing (a sealed override hits compiler issue 20); the radix width is a field the backend sets.
+import { DebugHelper, debugError } from "../../../core/debug.lil";
+import { BUFFERUSAGE_COPY_DST, BUFFERUSAGE_COPY_SRC } from "../../../constants/graphics.lil";
+import { StorageBuffer } from "../../../graphics/storage-buffer.lil";
+
+export int maxInt(int a, int b) {
+  return if (a > b) { a } else { b };
+}
+
+// A buffer field the sort has allocated by the time it reads it.
+export StorageBuffer allocated(StorageBuffer? buffer) {
+  return buffer as JsValue as StorageBuffer;
+}
+
+export void destroyBuffer(StorageBuffer? buffer) {
+  if (buffer != null) buffer.destroy();
+}
+
+void setName(StorageBuffer buffer, string name) {
+  (DebugHelper as JsValue).setName(buffer as JsValue, name);
+}
+
+export class ComputeRadixSortBase {
+  JsValue device;
+  // the radix width in bits, so callers can align key bit counts to it without knowing the backend
+  int radixBits;
+  // created for indirect-dispatch use only: only indirect-mode shaders are compiled and sort is unavailable
+  bool indirect = false;
+  // minimum element capacity of the internal buffers, a high-water mark (see setCapacity)
+  int capacity = 0;
+  // the element count the ping-pong buffers were last allocated for (0 when unallocated)
+  int _allocatedElementCount = 0;
+  int _elementCount = 0;
+  int _numBits = 0;
+  bool _hasInitialValues = false;
+  bool _skipLastPassKeyWrite = false;
+  // the caller permits the sort to overwrite the keys buffer after pass 0 reads it; _keys1 is then borrowed from
+  // the caller and not owned by the sorter
+  bool _destructiveKeys = false;
+  StorageBuffer? _keys0 = null;
+  StorageBuffer? _keys1 = null;
+  StorageBuffer? _values0 = null;
+  StorageBuffer? _values1 = null;
+  // [slotCount, g0, g1, g2], set by the backends; uploaded by the caller as a vec4<u32> uniform
+  Uint32Array _indirectInfo = new Uint32Array(4);
+
+  init(JsValue device, int radixBits, bool indirect = false) {
+    this.device = device;
+    this.radixBits = radixBits;
+    this.indirect = indirect;
+  }
+
+  // Raising the capacity above the allocation releases the undersized element buffers, so sortedIndices and
+  // sortedKeys are null until the next sort allocates at the new size. Lowering it keeps the existing, larger
+  // buffers until the next sort.
+  void setCapacity(int value) {
+    this.capacity = value;
+    if (value > this._allocatedElementCount) {
+      this._destroyPingPongBuffers();
+    }
+  }
+
+  // The values buffer of the last completed sort: whichever ping-pong buffer was written last, by pass parity.
+  StorageBuffer? sortedIndices() {
+    if (this._values0 == null) return null;
+    int numPasses = this._numBits / this.radixBits;
+    return if (numPasses % 2 == 1) { this._values1 } else { this._values0 };
+  }
+
+  StorageBuffer? sortedKeys() {
+    if (this._keys0 == null) return null;
+    int numPasses = this._numBits / this.radixBits;
+    return if (numPasses % 2 == 0) { this._keys1 } else { this._keys0 };
+  }
+
+  Uint32Array prepareIndirect() {
+    return this._indirectInfo;
+  }
+
+  // Allocates the ping-pong key and value buffers (u32 per element). With destructive keys _keys1 stays null:
+  // the caller's keys buffer is borrowed into it before each pass loop.
+  void _allocatePingPongElementBuffers(int effectiveCount) {
+    int elementSize = effectiveCount * 4;
+    int usage = BUFFERUSAGE_COPY_SRC | BUFFERUSAGE_COPY_DST;
+    JsValue device = this.device;
+
+    StorageBuffer keys0 = new StorageBuffer(device, elementSize, usage);
+    setName(keys0, "ComputeRadixSort.keys0");
+    this._keys0 = keys0;
+    if (!this._destructiveKeys) {
+      StorageBuffer keys1 = new StorageBuffer(device, elementSize, usage);
+      setName(keys1, "ComputeRadixSort.keys1");
+      this._keys1 = keys1;
+    }
+    StorageBuffer values0 = new StorageBuffer(device, elementSize, usage);
+    StorageBuffer values1 = new StorageBuffer(device, elementSize, usage);
+    setName(values0, "ComputeRadixSort.values0");
+    setName(values1, "ComputeRadixSort.values1");
+    this._values0 = values0;
+    this._values1 = values1;
+    this._allocatedElementCount = effectiveCount;
+  }
+
+  // Destroys the ping-pong buffers the base owns; a borrowed _keys1 is not destroyed.
+  void _destroyPingPongBuffers() {
+    destroyBuffer(this._keys0);
+    if (!this._destructiveKeys) destroyBuffer(this._keys1);
+    destroyBuffer(this._values0);
+    destroyBuffer(this._values1);
+
+    this._keys0 = null;
+    this._keys1 = null;
+    this._values0 = null;
+    this._values1 = null;
+    this._allocatedElementCount = 0;
+  }
+
+  // The mode decides whether _keys1 is owned by the sorter, so on a change the ping-pong buffers are released
+  // under the old mode, and the next allocation recreates them for the new one.
+  void _setDestructiveKeys(bool destructiveKeys) {
+    if (destructiveKeys != this._destructiveKeys) {
+      this._destroyPingPongBuffers();
+      this._destructiveKeys = destructiveKeys;
+    }
+  }
+}

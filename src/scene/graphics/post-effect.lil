@@ -1,0 +1,50 @@
+// Port of src/scene/graphics/post-effect.js (playcanvas v2.24.3).
+// A native base class for the deprecated JavaScript post effects, which subclass it and override `render`; it
+// draws through the native drawQuadWithShader.
+import { Vec4 } from "../../core/math/vec4.lil";
+import { BlendState } from "../../graphics/blend-state.lil";
+import { RenderTarget } from "../../graphics/render-target.lil";
+import { Shader } from "../../graphics/shader.lil";
+import { drawQuadWithShader } from "./quad-render-utils.lil";
+
+Vec4 pixelViewport = new Vec4();
+
+export class PostEffect {
+  JsValue device;
+  // set by a post effect needing the depth map
+  bool needsDepthBuffer = false;
+
+  init(JsValue graphicsDevice) {
+    this.device = graphicsDevice;
+  }
+
+  // Renders the effect of the input target into the output target, or the screen when null; subclasses override
+  // it.
+  void render(JsValue inputTarget, JsValue outputTarget, JsValue rect = undefined) {}
+
+  // Draws a rectangle in normalized screen space (the whole target when absent) into a render target, with a
+  // shader.
+  void drawQuad(RenderTarget? target, Shader shader, Vec4? rect = null) {
+    JsValue device = this.device;
+    Vec4? viewport = null;
+    if (rect != null) {
+      float w = if (target != null) { float(target.getWidth()) } else { device.width as float };
+      float h = if (target != null) { float(target.getHeight()) } else { device.height as float };
+      viewport = pixelViewport.set(rect.x * w, rect.y * h, rect.z * w, rect.w * h);
+    }
+
+    device.setBlendState((BlendState as JsValue).NOBLEND);
+    drawQuadWithShader(device, target, shader, viewport, null, shader.name);
+  }
+}
+export constructor PostEffect;
+
+(PostEffect as JsValue).quadVertexShader = `
+        attribute vec2 aPosition;
+        varying vec2 vUv0;
+        void main(void)
+        {
+            gl_Position = vec4(aPosition, 0.0, 1.0);
+            vUv0 = getImageEffectUV((aPosition.xy + 1.0) * 0.5);
+        }
+    `;

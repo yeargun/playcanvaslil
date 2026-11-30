@@ -1,0 +1,231 @@
+// Port of src/scene/graphics/prefix-sum-kernel.js (playcanvas v2.24.3).
+// Recursive parallel prefix sum (Blelloch up-sweep and down-sweep). The levels are a typed class list, the
+// dispatch sizes are written into the level instead of returned as objects, and the compute instances of a level
+// live in typed arrays indexed by the dispatch index.
+import { DebugHelper } from "../../core/debug.lil";
+import { Compute } from "../../graphics/compute.lil";
+import { Shader } from "../../graphics/shader.lil";
+import { StorageBuffer } from "../../graphics/storage-buffer.lil";
+import { BindGroupFormat, BindStorageBufferFormat, BindUniformBufferFormat } from "../../graphics/bind-group-format.lil";
+import { UniformBufferFormat, UniformFormat } from "../../graphics/uniform-buffer-format.lil";
+import { SHADERLANGUAGE_WGSL, ShaderStage, UNIFORMTYPE_UINT } from "../../constants/graphics.lil";
+import { prefixSumSource } from "../../shaderlib/chunks/wgsl/radix-sort.lil";
+
+const int WORKGROUP_SIZE_X = 16;
+const int WORKGROUP_SIZE_Y = 16;
+const int THREADS_PER_WORKGROUP = WORKGROUP_SIZE_X * WORKGROUP_SIZE_Y;
+// 2 items per thread
+const int ITEMS_PER_WORKGROUP = 2 * THREADS_PER_WORKGROUP;
+
+export int ceilDiv(int a, int b) {
+  return (a + b - 1) / b;
+}
+
+export int maxDispatchDimension(JsValue device) {
+  JsValue limit = device.limits.maxComputeWorkgroupsPerDimension;
+  return if (limit.truthy()) { limit as int } else { 65535 };
+}
+
+// The number of rows (dispatch y) a workgroup count needs: one up to the per-dimension limit, then as few as fit.
+export int dispatchRows(int count, int maxDimension) {
+  return if (count <= maxDimension) { 1 } else { ceilDiv(count, maxDimension) };
+}
+
+void destroyComputes(Compute?[] computes) {
+  for (Compute? compute of computes) {
+    if (compute != null) compute.destroy();
+  }
+}
+
+// One level of the scan: the scan of `dataBuffer` and, when it spans several workgroups, the add of the scanned
+// block sums back to it. Each level holds the compute instances of each dispatch of the kernel in a frame,
+// indexed by the dispatch index, see PrefixSumKernel.dispatch.
+export class PrefixSumPass {
+  StorageBuffer dataBuffer;
+  Compute?[] scanComputes = [];
+  bool hasAddBlock;
+  Compute?[] addBlockComputes = [];
+  StorageBuffer blockSumBuffer;
+  int dispatchX = 1;
+  int dispatchY = 1;
+  int count;
+  int allocatedCount;
+
+  init(StorageBuffer dataBuffer, bool hasAddBlock, StorageBuffer blockSumBuffer, int count) {
+    this.dataBuffer = dataBuffer;
+    this.hasAddBlock = hasAddBlock;
+    this.blockSumBuffer = blockSumBuffer;
+    this.count = count;
+    this.allocatedCount = count;
+  }
+
+  // The dispatch dimensions that cover the workgroups with the fewest unused ones.
+  void setDispatchSize(JsValue device, int workgroupCount) {
+    int maxDimension = maxDispatchDimension(device);
+
+    if (workgroupCount <= maxDimension) {
+      this.dispatchX = workgroupCount;
+      this.dispatchY = 1;
+      return;
+    }
+    int x = float(workgroupCount).sqrt().floor().toInt();
+    this.dispatchX = x;
+    this.dispatchY = ceilDiv(workgroupCount, x);
+  }
+}
+
+Shader createShader(JsValue device, string name, string entryPoint, BindGroupFormat bindGroupFormat, UniformBufferFormat uniformBufferFormat) {
+  // {VARIABLE} keys the preprocessor injects
+  Map<string, string> cdefines = new Map<string, string>();
+  cdefines.set("{WORKGROUP_SIZE_X}", "" + WORKGROUP_SIZE_X);
+  cdefines.set("{WORKGROUP_SIZE_Y}", "" + WORKGROUP_SIZE_Y);
+  cdefines.set("{THREADS_PER_WORKGROUP}", "" + THREADS_PER_WORKGROUP);
+  cdefines.set("{ITEMS_PER_WORKGROUP}", "" + ITEMS_PER_WORKGROUP);
+
+  return new Shader(device, object {
+    name: name,
+    shaderLanguage: SHADERLANGUAGE_WGSL,
+    cshader: prefixSumSource,
+    cdefines: cdefines,
+    computeEntryPoint: entryPoint,
+    computeBindGroupFormat: bindGroupFormat,
+    computeUniformBufferFormats: object { uniforms: uniformBufferFormat }
+  });
+}
+
+export class PrefixSumKernel {
+  JsValue device;
+  PrefixSumPass[] passes = [];
+  UniformBufferFormat _uniformBufferFormat;
+  BindGroupFormat _bindGroupFormat;
+  Shader _scanShader;
+  Shader _addBlockShader;
+  // reused by every dispatch: the device only reads it during the call
+  Compute[] _dispatchList = [];
+
+  init(JsValue device) {
+    this.device = device;
+
+    UniformBufferFormat uniformBufferFormat = new UniformBufferFormat(device, [
+      new UniformFormat("elementCount", UNIFORMTYPE_UINT)
+    ]);
+    this._uniformBufferFormat = uniformBufferFormat;
+
+    BindGroupFormat bindGroupFormat = new BindGroupFormat(device, [
+      new BindStorageBufferFormat("items", ShaderStage.Compute, false),
+      new BindStorageBufferFormat("blockSums", ShaderStage.Compute, false),
+      new BindUniformBufferFormat("uniforms", ShaderStage.Compute)
+    ]);
+    this._bindGroupFormat = bindGroupFormat;
+
+    this._scanShader = createShader(device, "PrefixSumScan", "reduce_downsweep", bindGroupFormat, uniformBufferFormat);
+    this._addBlockShader = createShader(device, "PrefixSumAddBlock", "add_block_sums", bindGroupFormat, uniformBufferFormat);
+  }
+
+  void destroy() {
+    this.destroyPasses();
+
+    this._scanShader.destroy();
+    this._addBlockShader.destroy();
+    this._bindGroupFormat.destroy();
+  }
+
+  void createPassesRecursive(StorageBuffer dataBuffer, int count) {
+    int workgroupCount = ceilDiv(count, ITEMS_PER_WORKGROUP);
+
+    StorageBuffer blockSumBuffer = new StorageBuffer(this.device, workgroupCount * 4);
+    (DebugHelper as JsValue).setName(blockSumBuffer as JsValue, "PrefixSumKernel.blockSum");
+
+    PrefixSumPass pass = new PrefixSumPass(dataBuffer, workgroupCount > 1, blockSumBuffer, count);
+    pass.setDispatchSize(this.device, workgroupCount);
+    this.passes.push(pass);
+
+    if (workgroupCount > 1) {
+      // the scan of the block sums
+      this.createPassesRecursive(blockSumBuffer, workgroupCount);
+    }
+  }
+
+  Compute _getCompute(Compute?[] computes, int index, Shader shader, string name, PrefixSumPass pass) {
+    Compute? existing = if (index < computes.length) { computes[index] } else { null };
+    if (existing != null) return existing;
+
+    Compute compute = new Compute(this.device, shader, name);
+    compute.setParameter("items", pass.dataBuffer);
+    compute.setParameter("blockSums", pass.blockSumBuffer);
+    while (computes.length < index) computes.push(null);
+    if (index < computes.length) {
+      computes[index] = compute;
+    } else {
+      computes.push(compute);
+    }
+    return compute;
+  }
+
+  // Resizes the kernel for a new element count; growth past the allocation creates new passes.
+  void resize(StorageBuffer dataBuffer, int count) {
+    // The block sum buffers of every level are sized for the count the passes were created with, so any growth
+    // past it needs new passes, even when the number of levels stays the same.
+    int allocatedCount = if (this.passes.length > 0) { this.passes[0].allocatedCount } else { 0 };
+    if (count > allocatedCount) {
+      this.destroyPasses();
+      this.createPassesRecursive(dataBuffer, count);
+      return;
+    }
+
+    // shrinking or the same size
+    int levelCount = count;
+    for (int i = 0; i < this.passes.length; i++) {
+      int workgroupCount = ceilDiv(levelCount, ITEMS_PER_WORKGROUP);
+      PrefixSumPass pass = this.passes[i];
+      pass.count = levelCount;
+      pass.setDispatchSize(this.device, workgroupCount);
+
+      levelCount = workgroupCount;
+      if (workgroupCount <= 1) break;
+    }
+  }
+
+  // Destroys the passes but keeps the shaders and formats.
+  void destroyPasses() {
+    for (PrefixSumPass pass of this.passes) {
+      destroyComputes(pass.scanComputes);
+      destroyComputes(pass.addBlockComputes);
+      pass.blockSumBuffer.destroy();
+    }
+    this.passes.length = 0;
+  }
+
+  // Dispatches all passes. A compute instance is dispatched at most once in a frame, so each dispatch of the
+  // kernel in a frame uses its own index, for which the kernel creates its own compute instances. They share the
+  // shaders and the block sum buffers, as the dispatches execute in order.
+  void dispatch(JsValue device, int index = 0) {
+    Shader scanShader = this._scanShader;
+    Shader addBlockShader = this._addBlockShader;
+    Compute[] list = this._dispatchList;
+
+    for (int i = 0; i < this.passes.length; i++) {
+      PrefixSumPass pass = this.passes[i];
+      Compute scanCompute = this._getCompute(pass.scanComputes, index, scanShader, "PrefixSumScan", pass);
+      scanCompute.setParameter("elementCount", pass.count);
+      scanCompute.setupDispatch(pass.dispatchX, pass.dispatchY, 1);
+      list.push(scanCompute);
+      device.computeDispatch(list, "PrefixSumScan");
+      list.pop();
+    }
+
+    // the block sums are added in reverse order; the last level has no add_block
+    for (int i = this.passes.length - 1; i >= 0; i--) {
+      PrefixSumPass pass = this.passes[i];
+      if (pass.hasAddBlock) {
+        Compute addBlockCompute = this._getCompute(pass.addBlockComputes, index, addBlockShader, "PrefixSumAddBlock", pass);
+        addBlockCompute.setParameter("elementCount", pass.count);
+        addBlockCompute.setupDispatch(pass.dispatchX, pass.dispatchY, 1);
+        list.push(addBlockCompute);
+        device.computeDispatch(list, "PrefixSumAddBlock");
+        list.pop();
+      }
+    }
+  }
+}
+export constructor PrefixSumKernel;

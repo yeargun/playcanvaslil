@@ -1,0 +1,150 @@
+// Port of src/scene/graphics/frame-pass-color-grab.js (playcanvas v2.24.3).
+// A native subclass of the graphics lane's FramePass, on the native Camera, RenderTarget and Texture. Upstream's
+// reallocation helpers are module functions; the pass's JavaScript surface is unchanged.
+import { defMethod } from "../../host.lil";
+import { Texture } from "../../graphics/texture.lil";
+import { ADDRESS_CLAMP_TO_EDGE, FILTER_LINEAR, FILTER_LINEAR_MIPMAP_LINEAR } from "../../constants/graphics.lil";
+import { GAMMA_SRGB } from "../../constants/scene.lil";
+import { popGpuMarker, pushGpuMarker } from "../../graphics/debug-graphics.lil";
+import { FramePass } from "../../graphics/frame-pass.lil";
+import { RenderTarget } from "../../graphics/render-target.lil";
+import { SceneColorMapHandle } from "../../graphics/scene-color-map-handle.lil";
+import { Camera } from "../camera.lil";
+
+// The grab texture needs reallocating when its format, mipmaps or size differ from the source.
+bool shouldReallocate(JsValue device, RenderTarget? target, Texture? sourceTexture, int sourceFormat,
+                      bool mipmaps) {
+  if (target == null) return true;
+  Texture colorBuffer = target._colorBuffer as Texture;
+  if (colorBuffer._format != sourceFormat || colorBuffer._mipmaps != mipmaps) return true;
+
+  int width = if (sourceTexture != null && sourceTexture._width != 0) { sourceTexture._width } else { device.width as int };
+  int height = if (sourceTexture != null && sourceTexture._height != 0) { sourceTexture._height } else { device.height as int };
+  return width != target.getWidth() || height != target.getHeight();
+}
+
+// Allocates the grab texture, into the given render target or a new one.
+RenderTarget allocateRenderTarget(RenderTarget? target, RenderTarget? source, JsValue device, int format,
+                                  bool mipmaps) {
+  Texture? sourceColor = if (source != null) { source._colorBuffer as Texture } else { null };
+  Texture texture = new Texture(device, object {
+    name: (SceneColorMapHandle as JsValue).uniformName,
+    format: format,
+    width: if (sourceColor != null) { sourceColor._width } else { device.width as int },
+    height: if (sourceColor != null) { sourceColor._height } else { device.height as int },
+    mipmaps: mipmaps,
+    minFilter: if (mipmaps) { FILTER_LINEAR_MIPMAP_LINEAR } else { FILTER_LINEAR },
+    magFilter: FILTER_LINEAR,
+    addressU: ADDRESS_CLAMP_TO_EDGE,
+    addressV: ADDRESS_CLAMP_TO_EDGE
+  });
+
+  if (target != null) {
+    // a resized texture: release the framebuffer of the previous one
+    target.destroyFrameBuffers();
+    target._colorBuffer = texture;
+    target._colorBuffers = [texture];
+    target.evaluateDimensions();
+    return target;
+  }
+
+  return new RenderTarget(object {
+    name: "ColorGrabRT",
+    colorBuffer: texture,
+    depth: false,
+    stencil: false,
+    autoResolve: false
+  });
+}
+
+void releaseRenderTarget(RenderTarget? target) {
+  if (target != null) {
+    target.destroyTextureBuffers();
+    target.destroy();
+  }
+}
+
+// Copies the color buffer a camera renders into to a texture with mipmaps, published as the camera's scene
+// color map.
+export class FramePassColorGrab extends FramePass {
+  RenderTarget? colorRenderTarget = null;
+  // the render target to grab the color from, the back buffer when null
+  RenderTarget? source = null;
+  Camera camera;
+  // the gamma the grabbed color was rendered with, when the passes rendering it override the camera's
+  int? gammaCorrection = null;
+
+  init(JsValue graphicsDevice, Camera camera) {
+    super(graphicsDevice);
+    this.camera = camera;
+  }
+
+  override void destroy() {
+    super.destroy();
+    releaseRenderTarget(this.colorRenderTarget);
+  }
+
+  override void frameUpdate() {
+    JsValue device = this.device;
+    RenderTarget? source = this.source;
+    Texture? sourceColor = if (source != null) { source._colorBuffer as Texture } else { null };
+    int sourceFormat = if (sourceColor != null) { sourceColor._format } else { device.backBufferFormat as int };
+    bool mipmaps = this.camera.sceneColorMapMipmaps;
+
+    RenderTarget? target = this.colorRenderTarget;
+    if (shouldReallocate(device, target, sourceColor, sourceFormat, mipmaps)) {
+      // the released render target is reused, with a new texture
+      releaseRenderTarget(target);
+      this.colorRenderTarget = allocateRenderTarget(target, source, device, sourceFormat, mipmaps);
+    }
+  }
+
+  // Publishes the grabbed color when the grab executes: the frame graph is built for all cameras before any of
+  // them renders, so publishing then would leave the last camera's grab in the global uniform.
+  void publish() {
+    RenderTarget? target = this.colorRenderTarget;
+    if (target == null) return;
+    Camera camera = this.camera;
+    int? gammaCorrection = this.gammaCorrection;
+    int gamma = gammaCorrection ?? camera.shaderParams.outputGamma();
+    camera.publishSceneColorMap(target._colorBuffer, gamma == GAMMA_SRGB);
+  }
+
+  override void execute() {
+    JsValue device = this.device;
+    pushGpuMarker(device, "GRAB-COLOR");
+
+    RenderTarget? target = this.colorRenderTarget;
+    if (target != null) {
+      Texture colorBuffer = target._colorBuffer as Texture;
+      device.copyRenderTarget(this.source as JsValue, target, true, false);
+
+      // rough refraction samples the small mip levels, with the filter the camera specifies
+      if (colorBuffer._mipmaps) {
+        colorBuffer._mipmapFilter = this.camera._sceneColorMapMipmapFilter;
+        device.generateMipmaps(colorBuffer);
+      }
+    }
+
+    popGpuMarker(device);
+  }
+}
+export constructor FramePassColorGrab;
+
+// the frame pass calls `before` through the prototype
+defMethod((FramePassColorGrab as JsValue).prototype, "before", (this FramePassColorGrab self) => { self.publish(); });
+
+// Camera#_enableRenderPassColorGrab, which the camera component calls; defined here, as this module imports Camera.
+export void enableColorGrab(Camera camera, JsValue device, bool enable) {
+  if (enable) {
+    if (!camera.renderPassColorGrab.truthy()) {
+      camera.renderPassColorGrab = new FramePassColorGrab(device, camera) as JsValue;
+    }
+  } else {
+    JsValue grab = camera.renderPassColorGrab;
+    if (grab != null) grab.destroy();
+    camera.renderPassColorGrab = null;
+  }
+}
+defMethod((Camera as JsValue).prototype, "_enableRenderPassColorGrab",
+  (this Camera self, JsValue device, bool enable) => { enableColorGrab(self, device, enable); });

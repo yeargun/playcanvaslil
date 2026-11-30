@@ -1,0 +1,350 @@
+// Port of src/scene/graphics/radix-sort/compute-radix-sort-multipass.js (playcanvas v2.24.3).
+// The portable 4-bit radix sort: per pass a histogram dispatch, the prefix sum of the block sums and a ranked
+// scatter. The passes are a typed class list; the WGSL sources are the upstream chunks, byte for byte.
+import { DebugHelper, debugAssert } from "../../../core/debug.lil";
+import { Compute } from "../../../graphics/compute.lil";
+import { Shader } from "../../../graphics/shader.lil";
+import { StorageBuffer } from "../../../graphics/storage-buffer.lil";
+import { BindBaseFormat, BindGroupFormat, BindStorageBufferFormat, BindUniformBufferFormat } from "../../../graphics/bind-group-format.lil";
+import { UniformBufferFormat, UniformFormat } from "../../../graphics/uniform-buffer-format.lil";
+import {
+  BUFFERUSAGE_COPY_DST, BUFFERUSAGE_COPY_SRC, SHADERLANGUAGE_WGSL, ShaderStage, UNIFORMTYPE_UINT
+} from "../../../constants/graphics.lil";
+import { radixSort4bitSource, radixSortReorderSource } from "../../../shaderlib/chunks/wgsl/radix-sort.lil";
+import { PrefixSumKernel, ceilDiv, dispatchRows, maxDispatchDimension } from "../prefix-sum-kernel.lil";
+import { ComputeRadixSortBase, allocated, destroyBuffer, maxInt } from "./compute-radix-sort-base.lil";
+
+// The reorder shader processes ELEMENTS_PER_THREAD keys per thread to amortize shared-memory bitmask traffic.
+const int WORKGROUP_SIZE_X = 16;
+const int WORKGROUP_SIZE_Y = 16;
+const int THREADS_PER_WORKGROUP = WORKGROUP_SIZE_X * WORKGROUP_SIZE_Y;
+const int ELEMENTS_PER_THREAD = 8;
+const int ELEMENTS_PER_WORKGROUP = THREADS_PER_WORKGROUP * ELEMENTS_PER_THREAD;
+
+// 4-bit radix: 16 buckets per pass, 8 passes for 32-bit keys. The most consistent winner or close second across the
+// portable targets (Apple M1/M2/M4, NVIDIA, Mali/IMG) against wider radixes.
+const int BITS_PER_PASS = 4;
+const int BUCKET_COUNT = 16;
+
+// The compute instances of one pass, and their shaders.
+class RadixPass {
+  Compute histogramCompute;
+  Compute reorderCompute;
+  Shader histogramShader;
+  Shader reorderShader;
+
+  init(Compute histogramCompute, Compute reorderCompute, Shader histogramShader, Shader reorderShader) {
+    this.histogramCompute = histogramCompute;
+    this.reorderCompute = reorderCompute;
+    this.histogramShader = histogramShader;
+    this.reorderShader = reorderShader;
+  }
+}
+
+export class ComputeRadixSortMultipass extends ComputeRadixSortBase {
+  // the workgroups dispatched for the current sort, from its element count (not the capacity)
+  int _workgroupCount = 0;
+  // the workgroup capacity that sizes the block sums buffer, at least _workgroupCount
+  int _allocatedWorkgroupCount = 0;
+  StorageBuffer? _blockSums = null;
+  PrefixSumKernel? _prefixSumKernel = null;
+  int _dispatchX = 1;
+  int _dispatchY = 1;
+  BindGroupFormat _histogramBindGroupFormat;
+  BindGroupFormat _reorderBindGroupFormat;
+  UniformBufferFormat _uniformBufferFormat;
+  RadixPass[] _passes = [];
+  // reused by every dispatch: the device only reads it during the call
+  Compute[] _dispatchList = [];
+
+  init(JsValue device, bool indirect = false) {
+    super(device, BITS_PER_PASS, indirect);
+    debugAssert(device.supportsCompute, "ComputeRadixSortMultipass requires compute shader support (WebGPU)");
+
+    this._uniformBufferFormat = new UniformBufferFormat(device, [
+      new UniformFormat("workgroupCount", UNIFORMTYPE_UINT),
+      new UniformFormat("elementCount", UNIFORMTYPE_UINT)
+    ]);
+
+    BindBaseFormat[] histogramEntries = [
+      new BindStorageBufferFormat("input", ShaderStage.Compute, true),
+      new BindStorageBufferFormat("block_sums", ShaderStage.Compute, false),
+      new BindUniformBufferFormat("uniforms", ShaderStage.Compute)
+    ];
+    BindBaseFormat[] reorderEntries = [
+      new BindStorageBufferFormat("inputKeys", ShaderStage.Compute, true),
+      new BindStorageBufferFormat("outputKeys", ShaderStage.Compute, false),
+      new BindStorageBufferFormat("prefix_block_sum", ShaderStage.Compute, true),
+      new BindStorageBufferFormat("inputValues", ShaderStage.Compute, true),
+      new BindStorageBufferFormat("outputValues", ShaderStage.Compute, false),
+      new BindUniformBufferFormat("uniforms", ShaderStage.Compute)
+    ];
+
+    if (indirect) {
+      histogramEntries.push(new BindStorageBufferFormat("sortElementCount", ShaderStage.Compute, true));
+      reorderEntries.push(new BindStorageBufferFormat("sortElementCount", ShaderStage.Compute, true));
+    }
+
+    this._histogramBindGroupFormat = new BindGroupFormat(device, histogramEntries);
+    this._reorderBindGroupFormat = new BindGroupFormat(device, reorderEntries);
+
+    // prepareIndirect: one slot, the multipass reorder and histogram granularity
+    Uint32Array info = this._indirectInfo;
+    info[0] = 1;
+    info[1] = ELEMENTS_PER_WORKGROUP;
+  }
+
+  void destroy() {
+    this._destroyBuffers();
+    this._destroyPasses();
+
+    this._histogramBindGroupFormat.destroy();
+    this._reorderBindGroupFormat.destroy();
+  }
+
+  // Destroys the cached passes and their shaders.
+  void _destroyPasses() {
+    for (RadixPass pass of this._passes) {
+      pass.histogramCompute.destroy();
+      pass.reorderCompute.destroy();
+      pass.histogramShader.destroy();
+      pass.reorderShader.destroy();
+    }
+    this._passes.length = 0;
+    this._numBits = 0;
+  }
+
+  // Destroys the internal buffers (not the passes or the bind group formats).
+  void _destroyBuffers() {
+    this._destroyPingPongBuffers();
+    destroyBuffer(this._blockSums);
+    PrefixSumKernel? kernel = this._prefixSumKernel;
+    if (kernel != null) kernel.destroy();
+
+    this._blockSums = null;
+    this._prefixSumKernel = null;
+    this._workgroupCount = 0;
+    this._allocatedWorkgroupCount = 0;
+  }
+
+  // Creates the cached compute passes for all bit offsets.
+  void _createPasses(int numBits, bool hasInitialValues, bool skipLastPassKeyWrite) {
+    this._destroyPasses();
+    this._numBits = numBits;
+
+    this._hasInitialValues = hasInitialValues;
+    this._skipLastPassKeyWrite = skipLastPassKeyWrite;
+
+    int numPasses = numBits / BITS_PER_PASS;
+    string suffix = if (this.indirect) { "-Indirect" } else { "" };
+    BindGroupFormat histogramFormat = this._histogramBindGroupFormat;
+    BindGroupFormat reorderFormat = this._reorderBindGroupFormat;
+
+    for (int pass = 0; pass < numPasses; pass++) {
+      int bitOffset = pass * BITS_PER_PASS;
+      bool isFirstPass = pass == 0 && !hasInitialValues;
+      bool isLastPass = skipLastPassKeyWrite && pass == numPasses - 1;
+
+      string histogramName = "RadixSort4bit-Histogram" + suffix + "-" + bitOffset;
+      string reorderName = "RadixSort4bit-Reorder" + suffix + "-" + bitOffset;
+      Shader histogramShader = this._createShader(histogramName, radixSort4bitSource, bitOffset, false, false, histogramFormat);
+      Shader reorderShader = this._createShader(reorderName, radixSortReorderSource, bitOffset, isFirstPass, isLastPass, reorderFormat);
+
+      Compute histogramCompute = new Compute(this.device, histogramShader, histogramName);
+      Compute reorderCompute = new Compute(this.device, reorderShader, reorderName);
+
+      this._passes.push(new RadixPass(histogramCompute, reorderCompute, histogramShader, reorderShader));
+    }
+  }
+
+  // Allocates or resizes the internal buffers and creates the passes if needed.
+  void _allocateBuffers(int elementCount, int numBits, bool hasInitialValues, bool skipLastPassKeyWrite) {
+    // Buffer sizing is driven by the capacity (the high-water mark) to avoid realloc churn when the workload
+    // shrinks. Dispatch and scan sizes must track the current sort's elementCount, otherwise a small sort after a
+    // large one still dispatches and scans the large one's workgroups.
+    int effectiveCount = maxInt(elementCount, this.capacity);
+    int allocWorkgroupCount = ceilDiv(effectiveCount, ELEMENTS_PER_WORKGROUP);
+    int currentWorkgroupCount = maxInt(1, ceilDiv(elementCount, ELEMENTS_PER_WORKGROUP));
+
+    // The ping-pong buffers hold exactly _allocatedElementCount entries, so any growth of the effective count must
+    // reallocate, even within the same workgroup partition. Shrinking only reallocates when a lowered capacity
+    // drops the workgroup count, which releases memory without churning on frame-to-frame count changes.
+    bool buffersNeedRealloc = this._keys0 == null || effectiveCount > this._allocatedElementCount ||
+      allocWorkgroupCount < this._allocatedWorkgroupCount;
+
+    bool passesNeedRecreate = numBits != this._numBits || hasInitialValues != this._hasInitialValues ||
+      skipLastPassKeyWrite != this._skipLastPassKeyWrite;
+
+    if (buffersNeedRealloc) {
+      this._destroyBuffers();
+
+      this._allocatedWorkgroupCount = allocWorkgroupCount;
+      this.capacity = effectiveCount;
+
+      int blockSumSize = BUCKET_COUNT * allocWorkgroupCount * 4;
+
+      this._allocatePingPongElementBuffers(effectiveCount);
+
+      StorageBuffer blockSums = new StorageBuffer(this.device, blockSumSize, BUFFERUSAGE_COPY_SRC | BUFFERUSAGE_COPY_DST);
+      (DebugHelper as JsValue).setName(blockSums as JsValue, "ComputeRadixSortMultipass.blockSums");
+      this._blockSums = blockSums;
+
+      // The reorder shader requires an exclusive scan over the block sums.
+      this._prefixSumKernel = new PrefixSumKernel(this.device);
+    }
+
+    // after _destroyBuffers, which resets _workgroupCount
+    this._workgroupCount = currentWorkgroupCount;
+    this._dispatchY = dispatchRows(currentWorkgroupCount, maxDispatchDimension(this.device));
+    this._dispatchX = ceilDiv(currentWorkgroupCount, this._dispatchY);
+
+    // The scan operates over the compact range populated by the current sort, not the larger allocated buffer.
+    (this._prefixSumKernel as JsValue as PrefixSumKernel).resize(allocated(this._blockSums), BUCKET_COUNT * currentWorkgroupCount);
+
+    if (passesNeedRecreate) {
+      this._createPasses(numBits, hasInitialValues, skipLastPassKeyWrite);
+    }
+  }
+
+  Shader _createShader(string name, string source, int currentBit, bool isFirstPass, bool isLastPass,
+      BindGroupFormat bindGroupFormat) {
+    Map<string, string> cdefines = new Map<string, string>();
+    cdefines.set("{WORKGROUP_SIZE_X}", "" + WORKGROUP_SIZE_X);
+    cdefines.set("{WORKGROUP_SIZE_Y}", "" + WORKGROUP_SIZE_Y);
+    cdefines.set("{THREADS_PER_WORKGROUP}", "" + THREADS_PER_WORKGROUP);
+    cdefines.set("{ELEMENTS_PER_THREAD}", "" + ELEMENTS_PER_THREAD);
+    cdefines.set("{CURRENT_BIT}", "" + currentBit);
+    cdefines.set("{IS_FIRST_PASS}", if (isFirstPass) { "1" } else { "0" });
+    cdefines.set("{IS_LAST_PASS}", if (isLastPass) { "1" } else { "0" });
+    if (this.indirect) {
+      cdefines.set("USE_INDIRECT_SORT", "");
+    }
+
+    return new Shader(this.device, object {
+      name: name,
+      shaderLanguage: SHADERLANGUAGE_WGSL,
+      cshader: source,
+      cdefines: cdefines,
+      computeBindGroupFormat: bindGroupFormat,
+      computeUniformBufferFormats: object { uniforms: this._uniformBufferFormat }
+    });
+  }
+
+  StorageBuffer? sort(StorageBuffer keysBuffer, int elementCount, int numBits, StorageBuffer? initialValues,
+      bool skipLastPassKeyWrite, bool destructiveKeys) {
+    debugAssert(numBits % BITS_PER_PASS == 0, "ComputeRadixSortMultipass.sort: numBits must be a multiple of " + BITS_PER_PASS);
+
+    return this._execute(keysBuffer, elementCount, numBits, -1, null, initialValues, skipLastPassKeyWrite, destructiveKeys);
+  }
+
+  // Sorts the GPU-written element count of keys instead of the full buffer. Exactly one indirect dispatch slot
+  // is used, starting at sortSlotBase.
+  StorageBuffer? sortIndirect(StorageBuffer keysBuffer, int maxElementCount, int numBits, int sortSlotBase,
+      StorageBuffer sortElementCountBuffer, StorageBuffer? initialValues, bool skipLastPassKeyWrite,
+      bool destructiveKeys) {
+    debugAssert(numBits % BITS_PER_PASS == 0, "ComputeRadixSortMultipass.sortIndirect: numBits must be a multiple of " + BITS_PER_PASS);
+
+    return this._execute(keysBuffer, maxElementCount, numBits, sortSlotBase, sortElementCountBuffer, initialValues, skipLastPassKeyWrite, destructiveKeys);
+  }
+
+  // The direct and the indirect sort; sortSlotBase is -1 for direct and sortElementCountBuffer null.
+  StorageBuffer? _execute(StorageBuffer keysBuffer, int elementCount, int numBits, int sortSlotBase,
+      StorageBuffer? sortElementCountBuffer, StorageBuffer? initialValues, bool skipLastPassKeyWrite,
+      bool destructiveKeys) {
+    this._elementCount = elementCount;
+    bool hasInitialValues = initialValues != null;
+
+    this._setDestructiveKeys(destructiveKeys);
+    this._allocateBuffers(elementCount, numBits, hasInitialValues, skipLastPassKeyWrite);
+
+    // With destructive keys the caller's buffer is borrowed as _keys1 (not owned, not destroyed on realloc).
+    if (destructiveKeys) {
+      this._keys1 = keysBuffer;
+    }
+
+    JsValue device = this.device;
+    int numPasses = numBits / BITS_PER_PASS;
+    string suffix = if (this.indirect) { "-Indirect" } else { "" };
+    string histogramLabel = "RadixSort4bit-Histogram" + suffix;
+    string reorderLabel = "RadixSort4bit-Reorder" + suffix;
+    StorageBuffer blockSums = allocated(this._blockSums);
+    PrefixSumKernel prefixSumKernel = this._prefixSumKernel as JsValue as PrefixSumKernel;
+    StorageBuffer keys0 = allocated(this._keys0);
+    StorageBuffer values0 = allocated(this._values0);
+    StorageBuffer values1 = allocated(this._values1);
+    StorageBuffer keys1 = allocated(this._keys1);
+    Compute[] list = this._dispatchList;
+
+    // With initial values pass 0 reads them (IS_FIRST_PASS=0); otherwise pass 0 uses GID as the value
+    // (IS_FIRST_PASS=1) and ignores currentValues.
+    StorageBuffer currentKeys = keysBuffer;
+    StorageBuffer currentValues = initialValues ?? values0;
+    StorageBuffer nextKeys = keys0;
+    StorageBuffer nextValues = values1;
+
+    for (int pass = 0; pass < numPasses; pass++) {
+      RadixPass radixPass = this._passes[pass];
+      Compute histogramCompute = radixPass.histogramCompute;
+      Compute reorderCompute = radixPass.reorderCompute;
+      bool isLastPass = pass == numPasses - 1;
+
+      // For the indirect sort the block sums are cleared before each pass with clear(), which encodes a
+      // clearBuffer command in order within the command buffer. write() would execute before the whole command
+      // buffer, so every clear would run before any dispatch.
+      if (this.indirect) {
+        blockSums.clear();
+      }
+
+      // Phase 1: the per-workgroup histograms
+      histogramCompute.setParameter("input", currentKeys);
+      histogramCompute.setParameter("block_sums", blockSums);
+      histogramCompute.setParameter("workgroupCount", this._workgroupCount);
+      histogramCompute.setParameter("elementCount", elementCount);
+
+      if (this.indirect) {
+        histogramCompute.setParameter("sortElementCount", sortElementCountBuffer);
+        histogramCompute.setupIndirectDispatch(sortSlotBase);
+      } else {
+        histogramCompute.setupDispatch(this._dispatchX, this._dispatchY, 1);
+      }
+      list.push(histogramCompute);
+      device.computeDispatch(list, histogramLabel);
+      list.pop();
+
+      // Phase 2: the prefix sum of the block sums, dispatched once for each pass
+      prefixSumKernel.dispatch(device, pass);
+
+      // Phase 3: the ranked scatter recomputes the local ranks in shared memory and scatters
+      reorderCompute.setParameter("inputKeys", currentKeys);
+      reorderCompute.setParameter("outputKeys", nextKeys);
+      reorderCompute.setParameter("prefix_block_sum", blockSums);
+      reorderCompute.setParameter("inputValues", currentValues);
+      reorderCompute.setParameter("outputValues", nextValues);
+      reorderCompute.setParameter("workgroupCount", this._workgroupCount);
+      reorderCompute.setParameter("elementCount", elementCount);
+
+      if (this.indirect) {
+        reorderCompute.setParameter("sortElementCount", sortElementCountBuffer);
+        reorderCompute.setupIndirectDispatch(sortSlotBase);
+      } else {
+        reorderCompute.setupDispatch(this._dispatchX, this._dispatchY, 1);
+      }
+      list.push(reorderCompute);
+      device.computeDispatch(list, reorderLabel);
+      list.pop();
+
+      // Values mirror the keys ping-pong: after pass 0 the caller's initialValues buffer is dropped from the
+      // rotation (it is read-only), so the ping-pong continues between the two internal value buffers. A plain
+      // swap would leave an even-pass-count result in initialValues while sortedIndices returns a never-written
+      // buffer.
+      if (!isLastPass) {
+        currentKeys = nextKeys;
+        nextKeys = if (currentKeys === keys0) { keys1 } else { keys0 };
+        currentValues = nextValues;
+        nextValues = if (currentValues === values0) { values1 } else { values0 };
+      }
+    }
+
+    return this.sortedIndices();
+  }
+}

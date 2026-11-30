@@ -1,0 +1,53 @@
+// Port of src/scene/renderer/render-pass-shadow-local-clustered.js (playcanvas v2.24.3).
+// A native RenderPass rendering the shadows of the clustered local lights to the shadow atlas. The local shadow
+// renderer is native; the shadow renderer (upstream ShadowRenderer) and the culler it reaches stay host values.
+import { RenderPass } from "../../graphics/render-pass.lil";
+import { Camera } from "../camera.lil";
+import { Light } from "../light.lil";
+import { ShadowRendererLocal, shadowFaceCount } from "./shadow-renderer-local.lil";
+
+export class RenderPassShadowLocalClustered extends RenderPass {
+  JsValue shadowRenderer;
+  ShadowRendererLocal shadowRendererLocal;
+
+  init(JsValue device, JsValue shadowRenderer, ShadowRendererLocal shadowRendererLocal) {
+    super(device);
+    this.shadowRenderer = shadowRenderer;
+    this.shadowRendererLocal = shadowRendererLocal;
+  }
+
+  void update(Light[] localLights) {
+    // prepare render targets / shadow cameras for rendering
+    Light[] shadowLights = this.shadowRendererLocal.shadowLights;
+    Camera? shadowCamera = this.shadowRendererLocal.prepareLights(shadowLights, localLights);
+
+    int count = shadowLights.length;
+    (this as JsValue).enabled = count > 0;
+
+    // any of the cameras sets the pass up, they all have the same pass related properties. The pass does not
+    // clear the target, as the individual shadow maps clear their part of it
+    if (count > 0) this.shadowRenderer.setupRenderPass(this, shadowCamera, false);
+  }
+
+  override void frameUpdate() {
+    super.frameUpdate();
+    if (this._enabled && this.executeEnabled) {
+      Light[] lights = this.shadowRendererLocal.shadowLights;
+      JsValue culler = this.shadowRenderer.renderer.culler;
+      for (int i = 0; i < lights.length; i++) culler.requestLocalShadowCull(lights[i]);
+    }
+  }
+
+  override void execute() {
+    Light[] shadowLights = this.shadowRendererLocal.shadowLights;
+    JsValue shadowRenderer = this.shadowRenderer;
+    int count = shadowLights.length;
+    for (int i = 0; i < count; i++) {
+      Light light = shadowLights[i];
+      int faceCount = shadowFaceCount(light);
+      for (int face = 0; face < faceCount; face++) shadowRenderer.renderFace(light, null, face, true);
+    }
+    shadowLights.length = 0;
+  }
+}
+export constructor RenderPassShadowLocalClustered;

@@ -1,0 +1,42 @@
+// Port of src/scene/immediate/immediate-batches.js (playcanvas v2.24.3).
+// The line batches of one layer. Immediate draws with two materials only (depth tested or not), so the batches
+// sit in two slots indexed by the depth test flag instead of upstream's Material-keyed Map; `ordered` keeps
+// their creation order, which is the order upstream's Map hands them to the renderer.
+import { Layer } from "../layer.lil";
+import { MeshInstance } from "../mesh-instance.lil";
+import { ImmediateBatch } from "./immediate-batch.lil";
+
+export class ImmediateBatches {
+  JsValue device;
+  ImmediateBatch? depthBatch = null;
+  ImmediateBatch? noDepthBatch = null;
+  ImmediateBatch[] ordered = [];
+  // whether a batch was requested this frame (upstream's membership in Immediate#allBatches)
+  bool usedThisFrame = false;
+
+  init(JsValue device) {
+    this.device = device;
+  }
+
+  ImmediateBatch getBatch(bool depthTest, JsValue material, Layer layer) {
+    ImmediateBatch? existing = if (depthTest) { this.depthBatch } else { this.noDepthBatch };
+    if (existing != null) return existing;
+
+    ImmediateBatch batch = new ImmediateBatch(this.device, material, layer);
+    if (depthTest) this.depthBatch = batch;
+    else this.noDepthBatch = batch;
+    this.ordered.push(batch);
+    return batch;
+  }
+
+  void onPreRender(MeshInstance[] visibleList, bool transparent) {
+    ImmediateBatch[] batches = this.ordered;
+    for (int i = 0; i < batches.length; i++) batches[i].onPreRender(visibleList, transparent);
+  }
+
+  void clear() {
+    ImmediateBatch[] batches = this.ordered;
+    for (int i = 0; i < batches.length; i++) batches[i].clear();
+  }
+}
+export constructor ImmediateBatches;

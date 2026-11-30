@@ -1,0 +1,352 @@
+// Port of src/scene/renderer/culler.js (playcanvas v2.24.3).
+// Frustum culling of the mesh instances and lights, and the shadow cull requests of the frame. Cameras, layers,
+// lights, mesh instances and their cached world bounds are native, the per-camera light lists are reused, and
+// nothing is allocated per frame. The renderer and the scene (upstream ForwardRenderer / Scene) stay host values:
+// the shadow renderers' methods are called through them, as tests spy on them.
+import { now } from "../../core/time.lil";
+import { BoundingSphere } from "../../core/shape/bounding-sphere.lil";
+import { EVENT_CULL_END, EVENT_POSTCULL, EVENT_PRECULL, LightType, MASK_BAKE, ShadowUpdate } from "../../constants/scene.lil";
+import { Camera } from "../camera.lil";
+import { LayerComposition } from "../composition/layer-composition.lil";
+import { CulledInstances, Layer, LayerCameraComponent } from "../layer.lil";
+import { Light, LightRenderData } from "../light.lil";
+import { MeshInstance } from "../mesh-instance.lil";
+import { shadowFaceCount } from "./shadow-renderer-local.lil";
+
+BoundingSphere tempSphere = new BoundingSphere();
+
+// upstream Light#castShadows
+bool castsShadows(Light light) {
+  return light._castShadows && light._mask != MASK_BAKE && light._mask != 0;
+}
+
+// upstream Light#usePhysicalUnits setter
+void setUsePhysicalUnits(Light light, bool value) {
+  if (light._usePhysicalUnits != value) {
+    light._usePhysicalUnits = value;
+    light._updateLinearColor();
+  }
+}
+
+// the framework camera component owning the camera, or null for an internal camera, without the scene taking a
+// dependency on the framework
+JsValue cameraComponentOf(Camera camera) {
+  JsValue node = camera._node as JsValue;
+  if (node == null) return null;
+  JsValue component = node.camera;
+  return if (component == null) { null } else { component };
+}
+
+export class Culler {
+  // the visible mesh instances which need a GPU update this frame: skinned, morphed or splats
+  Set<MeshInstance> processingMeshInstances = new Set();
+  // the cameras with mesh instance cull requests this frame, each once
+  Camera[] _cullCameras = [];
+  // face 0 render data of the lights with shadow cull requests this frame
+  LightRenderData[] _directionalShadowCullRequests = [];
+  LightRenderData[] _localShadowCullRequests = [];
+  // the shadow casting directional lights of each camera
+  Map<Camera, Light[]> cameraDirShadowLights = new Map();
+  // the camera each directional light's shadow map was last rendered for, kept by the forward passes
+  Map<Light, Camera?> dirLightShadows = new Map();
+  // the lists of cameraDirShadowLights, reused every frame
+  Light[][] _dirShadowLightLists = [];
+  JsValue renderer;
+
+  init(JsValue renderer) {
+    this.renderer = renderer;
+  }
+
+  void cullMeshInstances(Camera camera, MeshInstance[] drawCalls, CulledInstances culledInstances) {
+    MeshInstance[] opaque = culledInstances.opaque as JsValue as MeshInstance[];
+    opaque.length = 0;
+    MeshInstance[] transparent = culledInstances.transparent as JsValue as MeshInstance[];
+    transparent.length = 0;
+
+    bool doCull = camera._frustumCulling;
+    int count = drawCalls.length;
+    for (int i = 0; i < count; i++) {
+      MeshInstance drawCall = drawCalls[i];
+      if (!drawCall.visible) continue;
+
+      // a custom visibility function is evaluated even when the camera does not frustum cull, as it can decide
+      // which cameras render the mesh instance at all
+      bool visible = (!doCull && !drawCall.isVisibleFunc.truthy()) || !drawCall.cull || drawCall._isVisible(camera);
+      if (!visible) continue;
+
+      drawCall.visibleThisFrame = true;
+      if (drawCall.transparent) {
+        transparent.push(drawCall);
+      } else {
+        opaque.push(drawCall);
+      }
+
+      JsValue gsplatInstance = drawCall.gsplatInstance;
+      if (drawCall._skinInstance != null || drawCall._morphInstance != null || gsplatInstance.truthy()) {
+        this.processingMeshInstances.add(drawCall);
+
+        // register visible cameras
+        if (gsplatInstance.truthy()) gsplatInstance.cameras.push(camera);
+      }
+    }
+
+    // cull time is measured by cullComposition, which covers this call
+    if (doCull) {
+      JsValue renderer = this.renderer;
+      renderer._numDrawCallsCulled = (renderer._numDrawCallsCulled as int) + count;
+    }
+  }
+
+  void cullLights(Camera camera, Light[] lights) {
+    JsValue scene = this.renderer.scene;
+    bool clusteredLightingEnabled = scene.clusteredLightingEnabled.truthy();
+    bool physicalUnits = scene.physicalUnits.truthy();
+    for (int i = 0; i < lights.length; i++) {
+      Light light = lights[i];
+      if (!light._enabled) continue;
+
+      // directional lights are marked visible at the start of the frame
+      if (light._type == LightType.Directional) {
+        setUsePhysicalUnits(light, physicalUnits);
+        continue;
+      }
+
+      light.getBoundingSphere(tempSphere);
+      if (camera.frustum.containsSphere(tempSphere) != 0) {
+        light.visibleThisFrame = true;
+        setUsePhysicalUnits(light, physicalUnits);
+
+        // maximum screen area taken by the light
+        light.maxScreenSize = light.maxScreenSize.max(camera.getScreenSize(tempSphere));
+      } else if (!clusteredLightingEnabled && castsShadows(light) && !light._shadowMap.truthy()) {
+        // a culled shadow casting light without a shadow map is marked visible to allocate one, as culled lights
+        // are still used for rendering without clustered lighting
+        light.visibleThisFrame = true;
+      }
+    }
+  }
+
+  void cullShadowmaps(LayerComposition comp) {
+    JsValue renderer = this.renderer;
+
+    // local passes share one cull per light, including the combined six-face omni cull
+    LightRenderData[] localRequests = this._localShadowCullRequests;
+    for (int i = 0; i < localRequests.length; i++) {
+      renderer._shadowRendererLocal.cull(localRequests[i].light, comp);
+    }
+
+    // only scheduled directional shadow passes need caster culling and cascade fitting. A light with shadow
+    // bounds requests a single cull for all cameras, without a camera
+    LightRenderData[] requests = this._directionalShadowCullRequests;
+    for (int i = 0; i < requests.length; i++) {
+      LightRenderData request = requests[i];
+      Camera? camera = request.camera;
+      if (camera != null) {
+        renderer._shadowRendererDirectional.cull(request.light, comp, camera, null, request.shadowCascadeMask);
+      } else {
+        renderer._shadowRendererDirectional.cullBounds(request.light, comp);
+      }
+    }
+  }
+
+  void consumeOneShotShadows() {
+    // an atlas slot can belong to a cookie even when shadows are disabled: only the shadow passes request updates,
+    // visibility and atlas allocation alone do not
+    int updates = 0;
+    LightRenderData[] localRequests = this._localShadowCullRequests;
+    for (int i = 0; i < localRequests.length; i++) {
+      Light light = localRequests[i].light;
+      updates += shadowFaceCount(light);
+      if (light.shadowUpdateMode == ShadowUpdate.Thisframe) light.shadowUpdateMode = ShadowUpdate.None;
+    }
+
+    // a camera with no scheduled shadow pass does not consume a pending one-shot update; all requested cameras
+    // count, even after the first has consumed the light-wide mode
+    LightRenderData[] requests = this._directionalShadowCullRequests;
+    for (int i = 0; i < requests.length; i++) {
+      LightRenderData request = requests[i];
+      for (int mask = request.shadowCascadeMask; mask != 0; mask &= mask - 1) updates++;
+      Light light = request.light;
+      if (light.shadowUpdateMode == ShadowUpdate.Thisframe) light.shadowUpdateMode = ShadowUpdate.None;
+    }
+
+    JsValue renderer = this.renderer;
+    renderer._shadowMapUpdates = (renderer._shadowMapUpdates as int) + updates;
+  }
+
+  void requestDirectionalShadowCull(Light light, Camera? camera, int cascadeMask) {
+    LightRenderData renderData = light.getRenderData(camera, 0);
+    if (!renderData.shadowCullRequested) {
+      renderData.shadowCullRequested = true;
+      this._directionalShadowCullRequests.push(renderData);
+    }
+    renderData.shadowCascadeMask |= cascadeMask;
+  }
+
+  void requestLocalShadowCull(Light light) {
+    LightRenderData renderData = light.getRenderData(null, 0);
+    if (!renderData.shadowCullRequested) {
+      renderData.shadowCullRequested = true;
+      this._localShadowCullRequests.push(renderData);
+    }
+  }
+
+  void collectDirectionalShadowLights(LayerComposition comp) {
+    JsValue shadowRendererDirectional = this.renderer._shadowRendererDirectional;
+    Map<Camera, Light[]> cameraDirShadowLights = this.cameraDirShadowLights;
+    Light[][] lists = this._dirShadowLightLists;
+    cameraDirShadowLights.clear();
+
+    int used = 0;
+    LayerCameraComponent[] cameras = comp.cameras;
+    for (int i = 0; i < cameras.length; i++) {
+      LayerCameraComponent cameraComponent = cameras[i];
+      if (!(cameraComponent as JsValue).enabled.truthy()) continue;
+      Camera camera = cameraComponent.camera;
+
+      if (used == lists.length) {
+        Light[] created = [];
+        lists.push(created);
+      }
+      Light[] lightList = lists[used];
+      lightList.length = 0;
+
+      // the unique shadow casting directional lights of all layers of the camera
+      int[] cameraLayers = camera._layers;
+      for (int l = 0; l < cameraLayers.length; l++) {
+        Layer? cameraLayer = comp.getLayerById(cameraLayers[l]);
+        if (cameraLayer != null) {
+          Light[] layerDirLights = cameraLayer.getLightList().directional as JsValue as Light[];
+          for (int j = 0; j < layerDirLights.length; j++) {
+            Light light = layerDirLights[j];
+            if (castsShadows(light) && lightList.indexOf(light) < 0) {
+              lightList.push(light);
+              shadowRendererDirectional.prepareShadowMap(light, camera);
+            }
+          }
+        }
+      }
+
+      if (lightList.length > 0) {
+        cameraDirShadowLights.set(camera, lightList);
+        used++;
+      }
+    }
+
+    // the lists not used this frame let go of their lights
+    for (int i = used; i < lists.length; i++) lists[i].length = 0;
+  }
+
+  void updateLightVisibility(LayerComposition comp) {
+    JsValue renderer = this.renderer;
+
+    // discard the requests even if the previous frame was interrupted before culling completed
+    LightRenderData[] requests = this._directionalShadowCullRequests;
+    for (int i = 0; i < requests.length; i++) {
+      requests[i].shadowCullRequested = false;
+      requests[i].shadowCascadeMask = 0;
+    }
+    requests.length = 0;
+
+    LightRenderData[] localRequests = this._localShadowCullRequests;
+    for (int i = 0; i < localRequests.length; i++) localRequests[i].shadowCullRequested = false;
+    localRequests.length = 0;
+
+    // directional lights start the frame visible, local lights hidden until cullLights finds them in a frustum
+    Light[] lights = renderer.lights as Light[];
+    for (int i = 0; i < lights.length; i++) lights[i].beginFrame();
+
+    // update each camera's frustum and cull the lights of its enabled layers with it; the lights are marked
+    // visible, not collected
+    LayerCameraComponent[] cameras = comp.cameras;
+    int numCameras = cameras.length;
+    for (int i = 0; i < numCameras; i++) {
+      LayerCameraComponent cameraComponent = cameras[i];
+      Camera camera = cameraComponent.camera;
+      camera.updateFrustum();
+
+      int[] layerIds = cameraComponent.layers;
+      for (int j = 0; j < layerIds.length; j++) {
+        Layer? layer = comp.getLayerById(layerIds[j]);
+        if (layer != null && layer._enabled) this.cullLights(camera, layer._lights);
+      }
+    }
+
+    // the shadow / cookie atlas is allocated for the visible lights after they are culled, and before the shadow
+    // maps are, as it can force some 'update once' shadows to cull
+    bool isClustered = renderer.scene.clusteredLightingEnabled.truthy();
+    if (isClustered) renderer.updateLightTextureAtlas();
+
+    // Force a shadow update of the local lights whose atlas slot was reassigned (clustered) or whose shadow map is
+    // not allocated yet (non-clustered), before the frame graph is built and the casters are culled, so both see
+    // the final update mode.
+    Light[] localLights = renderer.localLights as Light[];
+    for (int i = 0; i < localLights.length; i++) {
+      Light light = localLights[i];
+      if (light._type == LightType.Directional) continue;
+      if (isClustered) {
+        if (light.atlasSlotUpdated && light.shadowUpdateMode == ShadowUpdate.None) {
+          light.shadowUpdateMode = ShadowUpdate.Thisframe;
+        }
+      } else if (castsShadows(light) && light.visibleThisFrame && !light._shadowMap.truthy()) {
+        // the shadow map is allocated early, like the directional ones, and a new map renders once
+        renderer._shadowRendererLocal.prepareShadowMap(light);
+        if (light.shadowUpdateMode == ShadowUpdate.None) light.shadowUpdateMode = ShadowUpdate.Thisframe;
+      }
+    }
+
+    // collect the shadow casting directional lights per camera and allocate their shadow maps
+    this.collectDirectionalShadowLights(comp);
+  }
+
+  void requestMeshInstanceCull(Camera camera, Layer layer) {
+    // each requested camera is tracked once, when its first layer this frame is registered
+    if (camera.addCullLayer(layer as JsValue)) this._cullCameras.push(camera);
+  }
+
+  void executeMeshInstanceCull() {
+    JsValue scene = this.renderer.scene;
+    bool hasScene = scene != null;
+    Camera[] cameras = this._cullCameras;
+
+    for (int i = 0; i < cameras.length; i++) {
+      Camera camera = cameras[i];
+      JsValue cameraComponent = cameraComponentOf(camera);
+
+      // precull fires before the frustum is refreshed, so a listener may adjust the camera
+      if (hasScene) scene.fire(EVENT_PRECULL, cameraComponent);
+
+      camera.updateFrustum();
+      for (JsValue layer of camera._cullLayers) {
+        // `meshInstances` refreshes the layer's mesh instance caches
+        this.cullMeshInstances(camera, layer.meshInstances as MeshInstance[], (layer as Layer).getCulledInstances(camera as JsValue));
+      }
+
+      if (hasScene) scene.fire(EVENT_POSTCULL, cameraComponent);
+      camera.clearCullLayers();
+    }
+
+    // requests consumed - reset for the next frame
+    cameras.length = 0;
+  }
+
+  void cullComposition(LayerComposition comp) {
+    float cullTime = now() as float;
+    JsValue renderer = this.renderer;
+    JsValue scene = renderer.scene;
+
+    this.processingMeshInstances.clear();
+    renderer._camerasRendered = (renderer._camerasRendered as int) + comp.cameras.length;
+
+    // cull the mesh instances of the (camera, layer) pairs the frame graph's passes requested, which fires the
+    // per-camera precull / postcull events, then the shadow casters of the requested shadow updates
+    this.executeMeshInstanceCull();
+    this.cullShadowmaps(comp);
+
+    // event after the engine has finished culling all cameras
+    if (scene != null) scene.fire(EVENT_CULL_END);
+
+    renderer._cullTime = (renderer._cullTime as float) + ((now() as float) - cullTime);
+  }
+}
+export constructor Culler;

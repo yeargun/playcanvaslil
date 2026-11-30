@@ -28,6 +28,17 @@ import { MeshInstance } from "./mesh-instance.lil";
 import { Layer } from "./layer.lil";
 import { LayerComposition } from "./composition/layer-composition.lil";
 import { WorldClusters } from "./lighting/world-clusters.lil";
+import { Model } from "./model.lil";
+import { BatchManager } from "./batching/batch-manager.lil";
+import { Sky } from "./skybox/sky.lil";
+import { QuadRender } from "./graphics/quad-render.lil";
+import { drawQuadWithShader } from "./graphics/quad-render-utils.lil";
+import { RenderPassShaderQuad } from "./graphics/render-pass-shader-quad.lil";
+import { PostEffect } from "./graphics/post-effect.lil";
+import { FramePassColorGrab } from "./graphics/frame-pass-color-grab.lil";
+import { reprojectTexture } from "./graphics/reproject-texture.lil";
+import { EnvLighting } from "./graphics/env-lighting.lil";
+import { ComputeRadixSort } from "./graphics/radix-sort/compute-radix-sort.lil";
 
 export {
   calculateNormals, calculateTangents, Geometry, BoxGeometry, PlaneGeometry, CircleGeometry,
@@ -37,8 +48,19 @@ export {
   FogParams, RenderView, LightingParams, TextureAtlas, BatchGroup, Camera, Morph,
   SkinInstance, SkinBatchInstance, Batch, MorphInstance,
   Light,
-  Mesh, Sprite, MeshInstance, Layer, LayerComposition, WorldClusters
+  Mesh, Sprite, MeshInstance, Layer, LayerComposition, WorldClusters,
+  Model, BatchManager, Sky, QuadRender, drawQuadWithShader, RenderPassShaderQuad, PostEffect, FramePassColorGrab,
+  reprojectTexture, EnvLighting, ComputeRadixSort
 };
+export constructor Model;
+export constructor BatchManager;
+export constructor Sky;
+export constructor QuadRender;
+export constructor RenderPassShaderQuad;
+export constructor PostEffect;
+export constructor FramePassColorGrab;
+export constructor EnvLighting;
+export constructor ComputeRadixSort;
 export constructor MeshInstance;
 export constructor Layer;
 export constructor LayerComposition;

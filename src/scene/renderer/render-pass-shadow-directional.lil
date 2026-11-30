@@ -1,0 +1,78 @@
+// Port of src/scene/renderer/render-pass-shadow-directional.js (playcanvas v2.24.3).
+// A native RenderPass rendering the scheduled cascades of a directional light's shadow map. The light and the
+// camera are native; the shadow renderer (upstream ShadowRenderer, whose methods tests spy on) stays a host value.
+import { RenderPass } from "../../graphics/render-pass.lil";
+import { defMethod } from "../../host.lil";
+import { ShadowUpdate } from "../../constants/scene.lil";
+import { Camera } from "../camera.lil";
+import { Light } from "../light.lil";
+import { shadowFaceCount } from "./shadow-renderer-local.lil";
+
+export class RenderPassShadowDirectional extends RenderPass {
+  JsValue shadowRenderer;
+  Light light;
+  Camera? camera;
+  int cascadeMask;
+  bool allCascadesRendering;
+
+  init(JsValue device, JsValue shadowRenderer, Light light, Camera? camera, int cascadeMask) {
+    super(device);
+    // the shadow map does not depend on the XR view, so it is rendered once for all of them
+    this.perView = false;
+
+    // read through the object: the light's name and face count are its public accessors
+    JsValue lightValue = light as JsValue;
+    this._name = "RenderPassShadowDir-" + lightValue._node.name;
+
+    this.shadowRenderer = shadowRenderer;
+    this.light = light;
+    this.camera = camera;
+    this.cascadeMask = cascadeMask;
+    this.allCascadesRendering = cascadeMask == (1 << (lightValue.numShadowFaces as int)) - 1;
+  }
+
+  override void frameUpdate() {
+    super.frameUpdate();
+    if (this._enabled && this.executeEnabled) {
+      this.shadowRenderer.renderer.culler.requestDirectionalShadowCull(this.light, this.camera, this.cascadeMask);
+    }
+  }
+
+  override void execute() {
+    Light light = this.light;
+    Camera? camera = this.camera;
+    JsValue shadowRenderer = this.shadowRenderer;
+    bool allCascadesRendering = this.allCascadesRendering;
+    int cascadeMask = this.cascadeMask;
+    int faceCount = shadowFaceCount(light);
+    int[]? overrides = light.shadowUpdateOverrides;
+
+    // the shadow map is shared by the cameras, which are all culled before any of them renders, so the split
+    // distances this camera's cascades are fitted to are set as the map renders. A light with shadow bounds has
+    // no camera and no split distances
+    if (camera != null) {
+      Float32Array distances = light._shadowCascadeDistances as JsValue as Float32Array;
+      distances.set(light.getRenderData(camera, 0).shadowCascadeDistances as JsValue as Float32Array);
+    }
+
+    // the scheduled cascades render even if an earlier camera consumed their one-shot overrides
+    for (int face = 0; face < faceCount; face++) {
+      if ((cascadeMask & (1 << face)) != 0) {
+        shadowRenderer.renderFace(light, camera, face, !allCascadesRendering);
+        if (overrides != null && face < overrides.length && overrides[face] == ShadowUpdate.Thisframe.abi) {
+          overrides[face] = ShadowUpdate.None.abi;
+        }
+      }
+    }
+
+    if (allCascadesRendering) light._shadowCascadesInvalidated = false;
+  }
+}
+export constructor RenderPassShadowDirectional;
+
+// FramePass#render calls `after` through the object; it applies the VSM blur
+defMethod((RenderPassShadowDirectional as JsValue).prototype, "after", (this RenderPassShadowDirectional self) => {
+  if (self.executeEnabled) {
+    self.shadowRenderer.renderVsm(self.light, self.camera, self.cascadeMask);
+  }
+});

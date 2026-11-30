@@ -1,0 +1,86 @@
+// Port of src/scene/graphics/render-pass-shader-quad.js (playcanvas v2.24.3).
+// A native subclass of the graphics lane's RenderPass, with typed render states. The pass calls its quad through
+// the JavaScript object, as callers (and tests) replace the quad's `render` and `destroy`. `numInstances` is an
+// accessor over an `int?`, so it reads `undefined` while unset, as upstream's class field.
+import { defAccessor } from "../../host.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { CULLFACE_NONE, FRONTFACE_CCW } from "../../constants/graphics.lil";
+import { BlendState } from "../../graphics/blend-state.lil";
+import { popGpuMarker, pushGpuMarker } from "../../graphics/debug-graphics.lil";
+import { DepthState } from "../../graphics/depth-state.lil";
+import { passName } from "../../graphics/frame-pass.lil";
+import { RenderPass } from "../../graphics/render-pass.lil";
+import { Shader } from "../../graphics/shader.lil";
+import { StencilParameters } from "../../graphics/stencil-parameters.lil";
+import { QuadRender } from "./quad-render.lil";
+
+export class RenderPassShaderQuad extends RenderPass {
+  Shader? _shader = null;
+  // the quad rendering the shader, created when the shader is set
+  QuadRender? quadRender = null;
+  int cullMode = CULLFACE_NONE;
+  int frontFace = FRONTFACE_CCW;
+  BlendState blendState = (BlendState as JsValue).NOBLEND as BlendState;
+  DepthState depthState = (DepthState as JsValue).NODEPTH as DepthState;
+  StencilParameters? stencilFront = null;
+  StencilParameters? stencilBack = null;
+  // when set, the quad renders only to this rectangle, and the device's viewport is restored after it
+  Vec4? viewport = null;
+  // pixels outside are discarded; used only with a viewport, which it defaults to
+  Vec4? scissor = null;
+  // instanced drawing of this many quads; absent draws a single quad without instancing
+  int? instanceCount = null;
+
+  init(JsValue graphicsDevice) {
+    super(graphicsDevice);
+  }
+
+  void setShader(Shader? shader) {
+    // keep the quad of the shader, as a pass rendering repeatedly can set it each time
+    if (shader == this._shader) return;
+
+    QuadRender? previous = this.quadRender;
+    if (previous != null) (previous as JsValue).destroy();
+    this.quadRender = null;
+
+    this._shader = shader;
+    if (shader != null) {
+      this.quadRender = new QuadRender(shader);
+    }
+  }
+
+  // Releases the quad; the shader is shared, and not destroyed.
+  override void destroy() {
+    this.setShader(null);
+    super.destroy();
+  }
+
+  override void execute() {
+    JsValue device = this.device;
+    device.setDrawStates(this.blendState, this.depthState, this.cullMode, this.frontFace,
+      this.stencilFront as JsValue, this.stencilBack as JsValue);
+
+    // zero instances draws nothing - the device would draw a single quad without instancing
+    QuadRender? quadRender = this.quadRender;
+    int? instanceCount = this.instanceCount;
+    if (quadRender != null && instanceCount != 0) {
+      Shader? shader = this._shader;
+      pushGpuMarker(device, passName(this) + ":" + (if (shader != null) { shader.name } else { "undefined" }));
+      JsValue instances = if (instanceCount != null) { instanceCount as JsValue } else { undefined };
+      (quadRender as JsValue).render(this.viewport as JsValue, this.scissor as JsValue, instances);
+      popGpuMarker(device);
+    }
+  }
+}
+export constructor RenderPassShaderQuad;
+
+JsValue shaderQuadProto = (RenderPassShaderQuad as JsValue).prototype;
+defAccessor(shaderQuadProto, "shader",
+  (this RenderPassShaderQuad self) => self._shader,
+  (this RenderPassShaderQuad self, Shader? shader) => { self.setShader(shader); });
+defAccessor(shaderQuadProto, "numInstances",
+  (this RenderPassShaderQuad self) => {
+    int? count = self.instanceCount;
+    return if (count != null) { count as JsValue } else { undefined };
+  },
+  (this RenderPassShaderQuad self, int? count) => { self.instanceCount = count; });
