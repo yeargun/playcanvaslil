@@ -1,0 +1,48 @@
+// Port of src/extras/effects/vignette/vignette-effect.js (playcanvas v2.24.3): darkens the image edges (or the
+// center, with the outer distance below the inner one), applied in display space after tone mapping.
+import { defAccessor } from "../../../host.lil";
+import { Color } from "../../../core/math/color.lil";
+import { ComposeSlot } from "../../../constants/render-passes.lil";
+import { GraphicsDevice } from "../../../graphics/graphics-device.lil";
+import { glslComposeVignettePS, wgslComposeVignettePS } from "../../chunks/effect-vignette.lil";
+import { CameraFrameEffect, declareCompose } from "../../render-passes/camera-frame-effect.lil";
+
+export sealed class VignetteEffect extends CameraFrameEffect {
+  // 0-1 range; 0 disables the effect.
+  float intensity = 0.0;
+  // The distances from the center where the vignette starts and reaches full intensity, 0-3 range (above 1 is off
+  // screen).
+  float inner = 0.5;
+  float outer = 1.0;
+  // The curvature of the rounded rectangle, 0.01-10 range (1 is a circle).
+  float curvature = 0.5;
+  Color color = new Color(0.0, 0.0, 0.0);
+  Float32Array _params = new Float32Array(4);
+  Float32Array _color = new Float32Array(3);
+
+  init(GraphicsDevice? device) {
+    super(device, "vignette");
+    declareCompose(this, ComposeSlot.Ldr, glslComposeVignettePS, wgslComposeVignettePS);
+    this._debugViews = ["vignette"];
+  }
+
+  override void update() {
+    Float32Array params = this._params;
+    params[0] = this.inner;
+    params[1] = this.outer;
+    params[2] = this.curvature;
+    params[3] = this.intensity;
+    this.setUniform("vignetterParams", params);
+
+    Color color = this.color;
+    Float32Array rgb = this._color;
+    rgb[0] = color.r;
+    rgb[1] = color.g;
+    rgb[2] = color.b;
+    this.setUniform("vignetteColor", rgb);
+  }
+}
+export constructor VignetteEffect;
+
+defAccessor((VignetteEffect as JsValue).prototype, "active",
+  (this VignetteEffect self) => self.enabled && self.intensity > 0.0);

@@ -1,0 +1,36 @@
+// Port of src/extras/effects/color-enhance/color-enhance-effect.js (playcanvas v2.24.3): HDR-aware shadows,
+// highlights, midtones, vibrance and dehaze, applied in linear HDR space before tone mapping and the grading.
+import { ComposeSlot } from "../../../constants/render-passes.lil";
+import { GraphicsDevice } from "../../../graphics/graphics-device.lil";
+import { glslComposeColorEnhancePS, wgslComposeColorEnhancePS } from "../../chunks/effect-color-enhance.lil";
+import { CameraFrameEffect, declareCompose } from "../../render-passes/camera-frame-effect.lil";
+
+export sealed class ColorEnhanceEffect extends CameraFrameEffect {
+  // Exponential adjustments of the dark and the bright areas, -3 to 3 range (0.125x to 8x).
+  float shadows = 0.0;
+  float highlights = 0.0;
+  // Smart saturation, -1 to 1 range.
+  float vibrance = 0.0;
+  // Brightens (positive) or darkens the midtones, -1 to 1 range.
+  float midtones = 0.0;
+  // Removes (positive) or adds atmospheric haze, -1 to 1 range.
+  float dehaze = 0.0;
+  Float32Array _params = new Float32Array(4);
+
+  init(GraphicsDevice? device) {
+    super(device, "colorEnhance");
+    this.enabled = false;
+    declareCompose(this, ComposeSlot.Hdr, glslComposeColorEnhancePS, wgslComposeColorEnhancePS);
+  }
+
+  override void update() {
+    Float32Array params = this._params;
+    params[0] = this.shadows;
+    params[1] = this.highlights;
+    params[2] = this.vibrance;
+    params[3] = this.dehaze;
+    this.setUniform("colorEnhanceParams", params);
+    this.setUniform("colorEnhanceMidtones", this.midtones);
+  }
+}
+export constructor ColorEnhanceEffect;

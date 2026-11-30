@@ -1,0 +1,60 @@
+// Test-only entry for gizmo-leaves-diff.mjs: the gizmo leaf modules (colors, pool, glyphs, icon textures, tri data,
+// shaders) and the lane's core classes they take. Built by the test into .tmp/lanes/gizmo-leaves-internal/.
+import {
+  COLOR_RED, COLOR_GREEN, COLOR_BLUE, COLOR_YELLOW, COLOR_AMBER, COLOR_CYAN, COLOR_MAGENTA, COLOR_GRAY, COLOR_BACKDROP,
+  color4from3
+} from "../../../src/extras/gizmo/color.lil";
+import { Pool } from "../../../src/extras/gizmo/pool.lil";
+import { OverlayIcon, OVERLAY_ICONS, iconGlyph, iconName } from "../../../src/extras/gizmo/overlay/icon-glyphs.lil";
+import { getIconTextures } from "../../../src/extras/gizmo/overlay/icon-textures.lil";
+import { TriData } from "../../../src/extras/gizmo/shape/tri-data.lil";
+import { unlitShader, lineBatchShader } from "../../../src/extras/gizmo/shaders.lil";
+import { Color } from "../../../src/core/math/color.lil";
+import { Mat4 } from "../../../src/core/math/mat4.lil";
+import { Quat } from "../../../src/core/math/quat.lil";
+import { Vec3 } from "../../../src/core/math/vec3.lil";
+import { Geometry } from "../../../src/scene/geometry/geometry.lil";
+
+// A pooled record, and a pool preparing each record it hands out the way the shape pool does.
+class PoolRecord {
+  int id;
+  bool enabled = false;
+  init(int id) { this.id = id; }
+}
+
+class PoolRecordPool extends Pool<PoolRecord> {
+  init(func()->PoolRecord create) {
+    super(create);
+  }
+
+  override PoolRecord next() {
+    PoolRecord item = super.next();
+    item.enabled = true;
+    return item;
+  }
+
+  void hide() {
+    for (int i = this.count; i < this.items.length; i++) {
+      this.items[i].enabled = false;
+    }
+  }
+}
+
+export int ICON_COUNT = OVERLAY_ICONS.length;
+export string iconNameAt(int index) { return iconName(OVERLAY_ICONS[index]); }
+export string iconGlyphAt(int index) { return iconGlyph(OVERLAY_ICONS[index]); }
+export int iconAbiAt(int index) { return OVERLAY_ICONS[index].abi; }
+
+export {
+  COLOR_RED, COLOR_GREEN, COLOR_BLUE, COLOR_YELLOW, COLOR_AMBER, COLOR_CYAN, COLOR_MAGENTA, COLOR_GRAY, COLOR_BACKDROP,
+  color4from3, getIconTextures, unlitShader, lineBatchShader, PoolRecordPool, PoolRecord,
+  TriData, Color, Mat4, Quat, Vec3, Geometry
+};
+export constructor PoolRecordPool;
+export constructor PoolRecord;
+export constructor TriData;
+export constructor Color;
+export constructor Mat4;
+export constructor Quat;
+export constructor Vec3;
+export constructor Geometry;

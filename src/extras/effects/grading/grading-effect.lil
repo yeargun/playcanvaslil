@@ -1,0 +1,54 @@
+// Port of src/extras/effects/grading/grading-effect.js (playcanvas v2.24.3): brightness, contrast, saturation, tint
+// and a channel mixer, applied in linear HDR space before tone mapping.
+import { Color } from "../../../core/math/color.lil";
+import { Vec3 } from "../../../core/math/vec3.lil";
+import { ComposeSlot } from "../../../constants/render-passes.lil";
+import { GraphicsDevice } from "../../../graphics/graphics-device.lil";
+import { glslComposeGradingPS, wgslComposeGradingPS } from "../../chunks/effect-grading.lil";
+import { CameraFrameEffect, declareCompose } from "../../render-passes/camera-frame-effect.lil";
+
+export sealed class GradingEffect extends CameraFrameEffect {
+  // 0-3 range.
+  float brightness = 1.0;
+  // 0.5-1.5 range.
+  float contrast = 1.0;
+  // 0-2 range.
+  float saturation = 1.0;
+  Color tint = new Color(1.0, 1.0, 1.0, 1.0);
+  // The weights of the red, green and blue input channels making each output channel, -2 to 2 range.
+  Vec3 mixerRed = new Vec3(1.0, 0.0, 0.0);
+  Vec3 mixerGreen = new Vec3(0.0, 1.0, 0.0);
+  Vec3 mixerBlue = new Vec3(0.0, 0.0, 1.0);
+  Float32Array _bcs = new Float32Array(3);
+  Float32Array _mixerRed = new Float32Array(3);
+  Float32Array _mixerGreen = new Float32Array(3);
+  Float32Array _mixerBlue = new Float32Array(3);
+
+  init(GraphicsDevice? device) {
+    super(device, "grading");
+    this.enabled = false;
+    declareCompose(this, ComposeSlot.Hdr, glslComposeGradingPS, wgslComposeGradingPS);
+  }
+
+  override void update() {
+    Float32Array bcs = this._bcs;
+    bcs[0] = this.brightness;
+    bcs[1] = this.contrast;
+    bcs[2] = this.saturation;
+    this.setUniform("brightnessContrastSaturation", bcs);
+
+    // the tint scales each output channel of the mixer, so it is folded into its rows
+    Color tint = this.tint;
+    setMixerRow(this, "gradingMixerRed", this._mixerRed, this.mixerRed, tint.r);
+    setMixerRow(this, "gradingMixerGreen", this._mixerGreen, this.mixerGreen, tint.g);
+    setMixerRow(this, "gradingMixerBlue", this._mixerBlue, this.mixerBlue, tint.b);
+  }
+}
+export constructor GradingEffect;
+
+void setMixerRow(GradingEffect effect, string name, Float32Array dst, Vec3 row, float tint) {
+  dst[0] = row.x * tint;
+  dst[1] = row.y * tint;
+  dst[2] = row.z * tint;
+  effect.setUniform(name, dst);
+}
