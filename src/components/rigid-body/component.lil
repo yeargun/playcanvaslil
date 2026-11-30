@@ -1,0 +1,535 @@
+// The public RigidBodyComponent (upstream framework/components/rigid-body/component.js).
+//
+// State is typed: the body type is a `BodyType` (null when the user set a value that names no body type; that value
+// is kept in `_otherType` for the getter and the body descriptor, and behaves as upstream's switch fall-through:
+// static group and mask, on no simulation list), group and mask are ints, factors and velocity caches Vec3. `_body`
+// is the backend's PhysicsBody, reached through the extern view in system.lil. Setters are module functions shared
+// by the accessors and the system's initializeComponentData.
+
+import { defAccessor } from "../../host.lil";
+import { debugDeprecated } from "../../core/debug.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { GraphNode } from "../../scene/graph-node.lil";
+import {
+  BodyType, bodyTypeAbi, bodyTypeFrom,
+  BODYGROUP_DYNAMIC, BODYGROUP_KINEMATIC, BODYGROUP_STATIC, BODYMASK_ALL, BODYMASK_NOT_STATIC
+} from "../../constants/components/rigid-body.lil";
+import { Component } from "../component.lil";
+import { CollisionComponent, EntityHost, entityNode, removeTrigger, worldScaleSign } from "../collision/component.lil";
+import { PhysicsBodyHost, PhysicsShape, PhysicsWorldHost, RigidBodyComponentSystem } from "./system.lil";
+
+// Shared math scratch
+Quat _quat1 = new Quat();
+Quat _quat2 = new Quat();
+Quat _quat3 = new Quat();
+Vec3 _vec3 = new Vec3();
+Vec3 _position = new Vec3();
+Quat _rotation = new Quat();
+Vec3 _vecA = new Vec3();
+Vec3 _vecB = new Vec3();
+
+export class RigidBodyComponent extends Component {
+  float _angularDamping = 0.0;
+  Vec3 _angularFactor = new Vec3(1.0, 1.0, 1.0);
+  Vec3 _angularVelocity = new Vec3();
+  PhysicsBodyHost? _body = null;
+  float _friction = 0.5;
+  float _gravityScale = 1.0;
+  int _group = BODYGROUP_STATIC;
+  float _linearDamping = 0.0;
+  Vec3 _linearFactor = new Vec3(1.0, 1.0, 1.0);
+  Vec3 _linearVelocity = new Vec3();
+  int _mask = BODYMASK_NOT_STATIC;
+  float _mass = 1.0;
+  float _restitution = 0.0;
+  float _rollingFriction = 0.0;
+  bool _simulationEnabled = false;
+  BodyType? _type = BodyType.Static;
+  JsValue _otherType = undefined;
+
+  init(JsValue system, JsValue entity) {
+    super(system, entity);
+  }
+
+  RigidBodyComponentSystem rigidBodySystem() {
+    return this.system as RigidBodyComponentSystem;
+  }
+
+  EntityHost host() {
+    return this.entity as EntityHost;
+  }
+
+  bool isDynamicBody() {
+    return this._type == BodyType.Dynamic;
+  }
+
+  bool activeInHierarchy() {
+    return this._enabled && this.host().enabled;
+  }
+
+  void createBody() {
+    EntityHost entity = this.host();
+    PhysicsShape? shape = null;
+    CollisionComponent? collision = entity.collision;
+    if (collision != null) {
+      shape = collision._shape;
+      // a trigger created by the collision system is replaced by the body
+      removeTrigger(entity);
+    }
+
+    PhysicsWorldHost? world = this.rigidBodySystem()._world;
+    if (shape == null || world == null) return;
+
+    PhysicsBodyHost? previous = this._body;
+    if (previous != null) {
+      world.removeBody(previous);
+      world.destroyBody(previous);
+      this._body = null;
+    }
+
+    bool dynamic = this.isDynamicBody();
+    float mass = if (dynamic) { this._mass } else { 0.0 };
+    this._getEntityTransform(_position, _rotation);
+    PhysicsBodyHost body = world.createBody(object {
+      type: typeValue(this),
+      mass: mass,
+      shape: shape,
+      position: _position,
+      rotation: _rotation,
+      entity: entity
+    });
+
+    body.setRestitution(this._restitution);
+    body.setFriction(this._friction);
+    body.setRollingFriction(this._rollingFriction);
+    body.setDamping(this._linearDamping, this._angularDamping);
+    if (dynamic) {
+      body.setLinearFactor(this._linearFactor);
+      body.setAngularFactor(this._angularFactor);
+    }
+
+    setBody(this, body);
+
+    if (this.activeInHierarchy()) {
+      this.enableSimulation();
+    }
+  }
+
+  bool isActive() {
+    PhysicsBodyHost? body = this._body;
+    return if (body != null) { body.isActive() } else { false };
+  }
+
+  void activate() {
+    PhysicsBodyHost? body = this._body;
+    if (body != null) body.activate();
+  }
+
+  void enableSimulation() {
+    this.rigidBodySystem().enableSimulation(this);
+  }
+
+  void disableSimulation() {
+    this.rigidBodySystem().disableSimulation(this);
+  }
+
+  void applyForce(JsValue x, JsValue y = undefined, float z = 0.0, JsValue px = undefined, float py = 0.0, float pz = 0.0) {
+    PhysicsBodyHost? body = this._body;
+    if (body == null) return;
+    body.activate();
+    readVector(_vecA, x, y as float, z);
+    readPoint(_vecB, y, px, py, pz);
+    body.applyForce(_vecA, _vecB);
+  }
+
+  void applyTorque(JsValue x, float y = 0.0, float z = 0.0) {
+    PhysicsBodyHost? body = this._body;
+    if (body == null) return;
+    body.activate();
+    readVector(_vecA, x, y, z);
+    body.applyTorque(_vecA);
+  }
+
+  void applyImpulse(JsValue x, JsValue y = undefined, float z = 0.0, JsValue px = undefined, float py = 0.0, float pz = 0.0) {
+    PhysicsBodyHost? body = this._body;
+    if (body == null) return;
+    body.activate();
+    readVector(_vecA, x, y as float, z);
+    readPoint(_vecB, y, px, py, pz);
+    body.applyImpulse(_vecA, _vecB);
+  }
+
+  void applyTorqueImpulse(JsValue x, float y = 0.0, float z = 0.0) {
+    PhysicsBodyHost? body = this._body;
+    if (body == null) return;
+    body.activate();
+    readVector(_vecA, x, y, z);
+    body.applyTorqueImpulse(_vecA);
+  }
+
+  bool isStatic() {
+    return this._type == BodyType.Static;
+  }
+
+  bool isStaticOrKinematic() {
+    return this._type == BodyType.Static || this._type == BodyType.Kinematic;
+  }
+
+  bool isKinematic() {
+    return this._type == BodyType.Kinematic;
+  }
+
+  void _getEntityTransform(Vec3 position, Quat rotation) {
+    CollisionComponent? collision = this.host().collision;
+    if (collision != null) {
+      position.copy(collision.getShapePosition());
+      rotation.copy(collision.getShapeRotation());
+    } else {
+      GraphNode node = entityNode(this.entity);
+      position.copy(node.getPosition());
+      rotation.copy(node.getRotation());
+    }
+  }
+
+  void syncEntityToBody() {
+    PhysicsBodyHost? body = this._body;
+    if (body != null) {
+      this._getEntityTransform(_position, _rotation);
+      body.setTransform(_position, _rotation);
+    }
+  }
+
+  void _updateDynamic() {
+    PhysicsBodyHost? body = this._body;
+    // a frozen dynamic body's simulated transform is the entity world transform already
+    if (body == null || !body.isActive()) return;
+
+    body.getTransform(_position, _rotation);
+    Quat entityRot = _rotation;
+    CollisionComponent? collision = this.host().collision;
+    if (collision != null && collision._hasOffset) {
+      // un-rotate the angular offset, then un-translate the linear offset with the new rotation (in this order)
+      Quat invertedAo = _quat2.copy(collision._angularOffset).invert();
+      entityRot = _quat1.copy(_rotation).mul(invertedAo);
+      entityRot.transformVector(collision._linearOffset, _vec3);
+      _position.sub(_vec3);
+    }
+
+    GraphNode node = entityNode(this.entity);
+    Vec3 scale = node.getLocalScale();
+    if (scale.x < 0.0 || scale.y < 0.0 || scale.z < 0.0 || worldScaleSign(node) < 0.0) {
+      this._setMirroredTransform(_position, entityRot);
+    } else {
+      node.setPositionAndRotation(_position, entityRot);
+    }
+  }
+
+  void _setMirroredTransform(Vec3 position, Quat rotation) {
+    GraphNode node = entityNode(this.entity);
+    GraphNode? parent = node._parent;
+
+    // world space rotation from the entity's current rotation to the body's
+    Quat delta = _quat2.copy(node.getRotation()).invert();
+    delta.mul2(rotation, delta);
+
+    if (parent != null) {
+      // express it in the parent's space
+      Quat parentRot = parent.getRotation();
+      delta.mul2(_quat3.copy(parentRot).invert(), delta).mul(parentRot);
+
+      // a mirrored parent's rotation is read with its X axis negated, so the delta is reflected through YZ
+      if (worldScaleSign(parent) < 0.0) {
+        delta.y = -delta.y;
+        delta.z = -delta.z;
+      }
+    }
+
+    node.setPosition(position as JsValue, 0.0, 0.0);
+    Quat local = delta.mul(node.getLocalRotation()).normalize();
+    node.setLocalRotation(local as JsValue, 0.0, 0.0, 0.0);
+  }
+
+  void _updateKinematic() {
+    PhysicsBodyHost? body = this._body;
+    this._getEntityTransform(_position, _rotation);
+    if (body != null) body.setKinematicTarget(_position, _rotation);
+  }
+
+  void teleport(JsValue x, JsValue y = undefined, float z = 0.0, JsValue rx = undefined, float ry = 0.0, float rz = 0.0) {
+    GraphNode node = entityNode(this.entity);
+    if (x instanceof Vec3) {
+      node.setPosition(x, 0.0, 0.0);
+    } else {
+      node.setPosition(x, y as float, z);
+    }
+
+    if (y instanceof Quat) {
+      node.setRotation(y, 0.0, 0.0, 0.0);
+    } else if (y instanceof Vec3) {
+      node.setEulerAngles(y, 0.0, 0.0);
+    } else if (rx !== undefined) {
+      node.setEulerAngles(rx, ry, rz);
+    }
+
+    this.syncEntityToBody();
+  }
+
+  override void onEnable() {
+    if (this._body == null) {
+      this.createBody();
+    }
+    this.enableSimulation();
+  }
+
+  override void onDisable() {
+    this.disableSimulation();
+  }
+
+  void syncBodyToEntity() {
+    debugDeprecated("RigidBodyComponent#syncBodyToEntity is not public API and should not be used.");
+    this._updateDynamic();
+  }
+}
+export constructor RigidBodyComponent;
+
+// `out` = vector `x`, or (x, y, z)
+void readVector(Vec3 out, JsValue x, float y, float z) {
+  if (x instanceof Vec3) {
+    out.copy(x as Vec3);
+  } else {
+    out.set(x as float, y, z);
+  }
+}
+
+// `out` = the relative point of applyForce/applyImpulse: vector `y`, or (px, py, pz), or the origin
+void readPoint(Vec3 out, JsValue y, JsValue px, float py, float pz) {
+  if (y instanceof Vec3) {
+    out.copy(y as Vec3);
+  } else if (px !== undefined) {
+    out.set(px as float, py, pz);
+  } else {
+    out.set(0.0, 0.0, 0.0);
+  }
+}
+
+// The `type` value as the user set it
+export JsValue typeValue(RigidBodyComponent component) {
+  BodyType? type = component._type;
+  if (type != null) return bodyTypeAbi(type);
+  return component._otherType;
+}
+
+export void setAngularDamping(RigidBodyComponent component, float damping) {
+  if (component._angularDamping == damping) return;
+  component._angularDamping = damping;
+  PhysicsBodyHost? body = component._body;
+  if (body != null) body.setDamping(component._linearDamping, damping);
+}
+
+export void setLinearDamping(RigidBodyComponent component, float damping) {
+  if (component._linearDamping == damping) return;
+  component._linearDamping = damping;
+  PhysicsBodyHost? body = component._body;
+  if (body != null) body.setDamping(damping, component._angularDamping);
+}
+
+export void setAngularFactor(RigidBodyComponent component, Vec3 factor) {
+  if (component._angularFactor.equals(factor)) return;
+  component._angularFactor.copy(factor);
+  PhysicsBodyHost? body = component._body;
+  if (body != null && component.isDynamicBody()) body.setAngularFactor(factor);
+}
+
+export void setLinearFactor(RigidBodyComponent component, Vec3 factor) {
+  if (component._linearFactor.equals(factor)) return;
+  component._linearFactor.copy(factor);
+  PhysicsBodyHost? body = component._body;
+  if (body != null && component.isDynamicBody()) body.setLinearFactor(factor);
+}
+
+export void setAngularVelocity(RigidBodyComponent component, Vec3 velocity) {
+  PhysicsBodyHost? body = component._body;
+  if (body != null && component.isDynamicBody()) {
+    body.activate();
+    body.setAngularVelocity(velocity);
+    component._angularVelocity.copy(velocity);
+  }
+}
+
+export Vec3 getAngularVelocity(RigidBodyComponent component) {
+  PhysicsBodyHost? body = component._body;
+  if (body != null && component.isDynamicBody()) body.getAngularVelocity(component._angularVelocity);
+  return component._angularVelocity;
+}
+
+export void setLinearVelocity(RigidBodyComponent component, Vec3 velocity) {
+  PhysicsBodyHost? body = component._body;
+  if (body != null && component.isDynamicBody()) {
+    body.activate();
+    body.setLinearVelocity(velocity);
+    component._linearVelocity.copy(velocity);
+  }
+}
+
+export Vec3 getLinearVelocity(RigidBodyComponent component) {
+  PhysicsBodyHost? body = component._body;
+  if (body != null && component.isDynamicBody()) body.getLinearVelocity(component._linearVelocity);
+  return component._linearVelocity;
+}
+
+export void setBody(RigidBodyComponent component, PhysicsBodyHost? body) {
+  if (component._body === body) return;
+  component._body = body;
+  if (body != null && component._simulationEnabled) body.activate();
+}
+
+export void setFriction(RigidBodyComponent component, float friction) {
+  if (component._friction == friction) return;
+  component._friction = friction;
+  PhysicsBodyHost? body = component._body;
+  if (body != null) body.setFriction(friction);
+}
+
+export void setRollingFriction(RigidBodyComponent component, float friction) {
+  if (component._rollingFriction == friction) return;
+  component._rollingFriction = friction;
+  PhysicsBodyHost? body = component._body;
+  if (body != null) body.setRollingFriction(friction);
+}
+
+export void setRestitution(RigidBodyComponent component, float restitution) {
+  if (component._restitution == restitution) return;
+  component._restitution = restitution;
+  PhysicsBodyHost? body = component._body;
+  if (body != null) body.setRestitution(restitution);
+}
+
+export void setGravityScale(RigidBodyComponent component, float scale) {
+  if (component._gravityScale == scale) return;
+  component._gravityScale = scale;
+  PhysicsBodyHost? body = component._body;
+  if (body != null && component.isDynamicBody()) body.setGravityScale(scale);
+}
+
+// re-enabling the simulation adds the body back into the world with the new group and mask
+void refreshFiltering(RigidBodyComponent component) {
+  if (component.activeInHierarchy()) {
+    component.disableSimulation();
+    component.enableSimulation();
+  }
+}
+
+export void setGroup(RigidBodyComponent component, int group) {
+  if (component._group == group) return;
+  component._group = group;
+  refreshFiltering(component);
+}
+
+export void setMask(RigidBodyComponent component, int mask) {
+  if (component._mask == mask) return;
+  component._mask = mask;
+  refreshFiltering(component);
+}
+
+export void setMass(RigidBodyComponent component, float mass) {
+  if (component._mass == mass) return;
+  component._mass = mass;
+  PhysicsBodyHost? body = component._body;
+  if (body != null && component.isDynamicBody()) {
+    bool enabled = component.activeInHierarchy();
+    if (enabled) component.disableSimulation();
+    body.setMass(mass);
+    if (enabled) component.enableSimulation();
+  }
+}
+
+export void setType(RigidBodyComponent component, JsValue value) {
+  if (typeValue(component) === value) return;
+  BodyType? type = if (typeof value === "string") { bodyTypeFrom(value as string) } else { null };
+  component._type = type;
+  component._otherType = if (type == null) { value } else { undefined };
+
+  component.disableSimulation();
+
+  // group and mask defaults for the type
+  if (type == BodyType.Dynamic) {
+    component._group = BODYGROUP_DYNAMIC;
+    component._mask = BODYMASK_ALL;
+  } else if (type == BodyType.Kinematic) {
+    component._group = BODYGROUP_KINEMATIC;
+    component._mask = BODYMASK_ALL;
+  } else {
+    component._group = BODYGROUP_STATIC;
+    component._mask = BODYMASK_NOT_STATIC;
+  }
+
+  component.createBody();
+}
+
+JsValue rigidBodyCtor = RigidBodyComponent as JsValue;
+rigidBodyCtor.EVENT_CONTACT = "contact";
+rigidBodyCtor.EVENT_COLLISIONSTART = "collisionstart";
+rigidBodyCtor.EVENT_COLLISIONEND = "collisionend";
+rigidBodyCtor.EVENT_TRIGGERENTER = "triggerenter";
+rigidBodyCtor.EVENT_TRIGGERLEAVE = "triggerleave";
+rigidBodyCtor.order = -1;
+
+JsValue rigidBodyProto = rigidBodyCtor.prototype;
+defAccessor(rigidBodyProto, "angularDamping",
+  (this RigidBodyComponent self) => self._angularDamping,
+  (this RigidBodyComponent self, float value) => { setAngularDamping(self, value); });
+defAccessor(rigidBodyProto, "angularFactor",
+  (this RigidBodyComponent self) => self._angularFactor,
+  (this RigidBodyComponent self, Vec3 value) => { setAngularFactor(self, value); });
+defAccessor(rigidBodyProto, "angularVelocity",
+  (this RigidBodyComponent self) => getAngularVelocity(self),
+  (this RigidBodyComponent self, Vec3 value) => { setAngularVelocity(self, value); });
+defAccessor(rigidBodyProto, "body",
+  (this RigidBodyComponent self) => {
+    PhysicsBodyHost? body = self._body;
+    return if (body != null) { body.nativeBody } else { null };
+  },
+  (this RigidBodyComponent self, PhysicsBodyHost? value) => { setBody(self, value); });
+defAccessor(rigidBodyProto, "friction",
+  (this RigidBodyComponent self) => self._friction,
+  (this RigidBodyComponent self, float value) => { setFriction(self, value); });
+defAccessor(rigidBodyProto, "gravityScale",
+  (this RigidBodyComponent self) => self._gravityScale,
+  (this RigidBodyComponent self, float value) => { setGravityScale(self, value); });
+defAccessor(rigidBodyProto, "group",
+  (this RigidBodyComponent self) => self._group,
+  (this RigidBodyComponent self, int value) => { setGroup(self, value); });
+defAccessor(rigidBodyProto, "linearDamping",
+  (this RigidBodyComponent self) => self._linearDamping,
+  (this RigidBodyComponent self, float value) => { setLinearDamping(self, value); });
+defAccessor(rigidBodyProto, "linearFactor",
+  (this RigidBodyComponent self) => self._linearFactor,
+  (this RigidBodyComponent self, Vec3 value) => { setLinearFactor(self, value); });
+defAccessor(rigidBodyProto, "linearVelocity",
+  (this RigidBodyComponent self) => getLinearVelocity(self),
+  (this RigidBodyComponent self, Vec3 value) => { setLinearVelocity(self, value); });
+defAccessor(rigidBodyProto, "mask",
+  (this RigidBodyComponent self) => self._mask,
+  (this RigidBodyComponent self, int value) => { setMask(self, value); });
+defAccessor(rigidBodyProto, "mass",
+  (this RigidBodyComponent self) => self._mass,
+  (this RigidBodyComponent self, float value) => { setMass(self, value); });
+defAccessor(rigidBodyProto, "restitution",
+  (this RigidBodyComponent self) => self._restitution,
+  (this RigidBodyComponent self, float value) => { setRestitution(self, value); });
+defAccessor(rigidBodyProto, "rollingFriction",
+  (this RigidBodyComponent self) => self._rollingFriction,
+  (this RigidBodyComponent self, float value) => { setRollingFriction(self, value); });
+defAccessor(rigidBodyProto, "type",
+  (this RigidBodyComponent self) => typeValue(self),
+  (this RigidBodyComponent self, JsValue value) => { setType(self, value); });
+defAccessor(rigidBodyProto, "bodyType",
+  (this RigidBodyComponent self) => {
+    debugDeprecated("RigidBodyComponent#bodyType is deprecated. Use RigidBodyComponent#type instead.");
+    return typeValue(self);
+  },
+  (this RigidBodyComponent self, JsValue value) => {
+    debugDeprecated("RigidBodyComponent#bodyType is deprecated. Use RigidBodyComponent#type instead.");
+    setType(self, value);
+  });
