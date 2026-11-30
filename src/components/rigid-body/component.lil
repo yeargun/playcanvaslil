@@ -28,6 +28,8 @@ Vec3 _position = new Vec3();
 Quat _rotation = new Quat();
 Vec3 _vecA = new Vec3();
 Vec3 _vecB = new Vec3();
+// An omitted numeric argument: upstream forwards `undefined`, which becomes NaN in its math.
+const float OMITTED = 0.0 / 0.0;
 
 export class RigidBodyComponent extends Component {
   float _angularDamping = 0.0;
@@ -134,7 +136,7 @@ export class RigidBodyComponent extends Component {
     this.rigidBodySystem().disableSimulation(this);
   }
 
-  void applyForce(JsValue x, JsValue y = undefined, float z = 0.0, JsValue px = undefined, float py = 0.0, float pz = 0.0) {
+  void applyForce(JsValue x, JsValue y = undefined, float z = OMITTED, JsValue px = undefined, float py = OMITTED, float pz = OMITTED) {
     PhysicsBodyHost? body = this._body;
     if (body == null) return;
     body.activate();
@@ -143,7 +145,7 @@ export class RigidBodyComponent extends Component {
     body.applyForce(_vecA, _vecB);
   }
 
-  void applyTorque(JsValue x, float y = 0.0, float z = 0.0) {
+  void applyTorque(JsValue x, float y = OMITTED, float z = OMITTED) {
     PhysicsBodyHost? body = this._body;
     if (body == null) return;
     body.activate();
@@ -151,7 +153,7 @@ export class RigidBodyComponent extends Component {
     body.applyTorque(_vecA);
   }
 
-  void applyImpulse(JsValue x, JsValue y = undefined, float z = 0.0, JsValue px = undefined, float py = 0.0, float pz = 0.0) {
+  void applyImpulse(JsValue x, JsValue y = undefined, float z = OMITTED, JsValue px = undefined, float py = OMITTED, float pz = OMITTED) {
     PhysicsBodyHost? body = this._body;
     if (body == null) return;
     body.activate();
@@ -160,7 +162,7 @@ export class RigidBodyComponent extends Component {
     body.applyImpulse(_vecA, _vecB);
   }
 
-  void applyTorqueImpulse(JsValue x, float y = 0.0, float z = 0.0) {
+  void applyTorqueImpulse(JsValue x, float y = OMITTED, float z = OMITTED) {
     PhysicsBodyHost? body = this._body;
     if (body == null) return;
     body.activate();
@@ -256,7 +258,7 @@ export class RigidBodyComponent extends Component {
     if (body != null) body.setKinematicTarget(_position, _rotation);
   }
 
-  void teleport(JsValue x, JsValue y = undefined, float z = 0.0, JsValue rx = undefined, float ry = 0.0, float rz = 0.0) {
+  void teleport(JsValue x, JsValue y = undefined, float z = OMITTED, JsValue rx = undefined, float ry = OMITTED, float rz = OMITTED) {
     GraphNode node = entityNode(this.entity);
     if (x instanceof Vec3) {
       node.setPosition(x, 0.0, 0.0);
