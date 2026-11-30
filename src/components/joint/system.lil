@@ -1,0 +1,137 @@
+// The public JointComponentSystem (upstream framework/components/joint/system.js).
+//
+// Options are applied in upstream's `_properties` order through the component's setters, entity references last so
+// the constraint is created with its full configuration. Constraint creation is gated on `_initialized`, which is
+// only set once every option is in.
+
+import {
+  Dof, JointComponent, JointSide, JointSystemBase, motionValue, setBreakImpulse, setEnableCollision,
+  setEnableLimits, setJointEntity, setLimitPair, setMaxMotorForce, setMotion, setMotorSpeed, setSpringVector,
+  setSwingLimitY, setSwingLimitZ, setTwistLimit, setType
+} from "./component.lil";
+import { baseInitComponentData, baseDestroySystem } from "../system.lil";
+import { jointTypeAbi } from "../../constants/components/joint.lil";
+
+export class JointComponentSystem extends JointSystemBase {
+  init(JsValue app) {
+    super(app);
+    this.id = "joint";
+    this.ComponentType = JointComponent as JsValue;
+
+    JsValue self = this as JsValue;
+    this.on("beforeremove", self.onBeforeRemove, self);
+
+    // subscribing in the constructor places these handlers ahead of the rigid body system's, which only subscribes
+    // to 'update' once Ammo has loaded: pending joints are therefore created before the physics step that follows
+    JsValue systems = this.app.systems;
+    systems.on("update", self.onUpdate, self);
+    systems.on("postUpdate", self.onPostUpdate, self);
+  }
+
+  override void initializeComponentData(JsValue component, JsValue data = undefined, JsValue properties = undefined) {
+    JointComponent c = component as JointComponent;
+    if (data.type !== undefined) setType(c, data.type);
+    if (data.enableCollision !== undefined) setEnableCollision(c, data.enableCollision as bool);
+    if (data.breakImpulse !== undefined) setBreakImpulse(c, data.breakImpulse as float);
+    if (data.enableLimits !== undefined) setEnableLimits(c, data.enableLimits as bool);
+    if (data.limits !== undefined) setLimitPair(c, c._limits, data.limits);
+    if (data.motorSpeed !== undefined) setMotorSpeed(c, data.motorSpeed as float);
+    if (data.maxMotorForce !== undefined) setMaxMotorForce(c, data.maxMotorForce as float);
+    if (data.swingLimitY !== undefined) setSwingLimitY(c, data.swingLimitY as float);
+    if (data.swingLimitZ !== undefined) setSwingLimitZ(c, data.swingLimitZ as float);
+    if (data.twistLimit !== undefined) setTwistLimit(c, data.twistLimit as float);
+    if (data.linearMotionX !== undefined) setMotion(c, Dof.LinearX, data.linearMotionX);
+    if (data.linearMotionY !== undefined) setMotion(c, Dof.LinearY, data.linearMotionY);
+    if (data.linearMotionZ !== undefined) setMotion(c, Dof.LinearZ, data.linearMotionZ);
+    if (data.linearLimitsX !== undefined) setLimitPair(c, c._linearLimitsX, data.linearLimitsX);
+    if (data.linearLimitsY !== undefined) setLimitPair(c, c._linearLimitsY, data.linearLimitsY);
+    if (data.linearLimitsZ !== undefined) setLimitPair(c, c._linearLimitsZ, data.linearLimitsZ);
+    if (data.linearStiffness !== undefined) setSpringVector(c, c._linearStiffness, data.linearStiffness);
+    if (data.linearDamping !== undefined) setSpringVector(c, c._linearDamping, data.linearDamping);
+    if (data.linearEquilibrium !== undefined) setSpringVector(c, c._linearEquilibrium, data.linearEquilibrium);
+    if (data.angularMotionX !== undefined) setMotion(c, Dof.AngularX, data.angularMotionX);
+    if (data.angularMotionY !== undefined) setMotion(c, Dof.AngularY, data.angularMotionY);
+    if (data.angularMotionZ !== undefined) setMotion(c, Dof.AngularZ, data.angularMotionZ);
+    if (data.angularLimitsX !== undefined) setLimitPair(c, c._angularLimitsX, data.angularLimitsX);
+    if (data.angularLimitsY !== undefined) setLimitPair(c, c._angularLimitsY, data.angularLimitsY);
+    if (data.angularLimitsZ !== undefined) setLimitPair(c, c._angularLimitsZ, data.angularLimitsZ);
+    if (data.angularStiffness !== undefined) setSpringVector(c, c._angularStiffness, data.angularStiffness);
+    if (data.angularDamping !== undefined) setSpringVector(c, c._angularDamping, data.angularDamping);
+    if (data.angularEquilibrium !== undefined) setSpringVector(c, c._angularEquilibrium, data.angularEquilibrium);
+    if (data.entityA !== undefined) setJointEntity(c, JointSide.A, data.entityA);
+    if (data.entityB !== undefined) setJointEntity(c, JointSide.B, data.entityB);
+
+    c._initialized = true;
+
+    baseInitComponentData(this, component, data);
+  }
+
+  override JsValue cloneComponent(JsValue entity, JsValue clone) {
+    JointComponent c = entity.joint as JointComponent;
+
+    // the keys in upstream's `_properties` order; the vectors are shared, the clone's setters copy them
+    JsValue data = object {
+      enabled: c._enabled,
+      type: jointTypeAbi(c._jointType),
+      enableCollision: c._enableCollision,
+      breakImpulse: c._breakImpulse,
+      enableLimits: c._enableLimits,
+      limits: c._limits,
+      motorSpeed: c._motorSpeed,
+      maxMotorForce: c._maxMotorForce,
+      swingLimitY: c._swingLimitY,
+      swingLimitZ: c._swingLimitZ,
+      twistLimit: c._twistLimit,
+      linearMotionX: motionValue(c, Dof.LinearX),
+      linearMotionY: motionValue(c, Dof.LinearY),
+      linearMotionZ: motionValue(c, Dof.LinearZ),
+      linearLimitsX: c._linearLimitsX,
+      linearLimitsY: c._linearLimitsY,
+      linearLimitsZ: c._linearLimitsZ,
+      linearStiffness: c._linearStiffness,
+      linearDamping: c._linearDamping,
+      linearEquilibrium: c._linearEquilibrium,
+      angularMotionX: motionValue(c, Dof.AngularX),
+      angularMotionY: motionValue(c, Dof.AngularY),
+      angularMotionZ: motionValue(c, Dof.AngularZ),
+      angularLimitsX: c._angularLimitsX,
+      angularLimitsY: c._angularLimitsY,
+      angularLimitsZ: c._angularLimitsZ,
+      angularStiffness: c._angularStiffness,
+      angularDamping: c._angularDamping,
+      angularEquilibrium: c._angularEquilibrium,
+      entityA: c._entityA,
+      entityB: c._entityB
+    };
+
+    return this.addComponent(clone, data);
+  }
+
+  void onBeforeRemove(JsValue entity, JointComponent component) {
+    component.onBeforeRemove();
+  }
+
+  // Retries joints waiting for their rigid bodies to enter the simulation; this runs before the physics step, so
+  // newly ready joints constrain it.
+  void onUpdate(float dt) {
+    for (JointComponent component of this._pending) {
+      component._tryCreateConstraint();
+    }
+  }
+
+  // Detects joints broken by the physics step.
+  void onPostUpdate(float dt) {
+    for (JointComponent component of this._breakable) {
+      component._checkBroken();
+    }
+  }
+
+  override void destroy() {
+    baseDestroySystem(this);
+    JsValue self = this as JsValue;
+    JsValue systems = this.app.systems;
+    systems.off("update", self.onUpdate, self);
+    systems.off("postUpdate", self.onPostUpdate, self);
+  }
+}
+export constructor JointComponentSystem;

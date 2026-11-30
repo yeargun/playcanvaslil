@@ -1,0 +1,647 @@
+// The public (legacy) AnimationComponent (upstream framework/components/animation/component.js).
+//
+// The animations dictionary, `animationsIndex` and the assets array stay the user-visible JavaScript objects upstream
+// exposes: users read, replace and edit them, and clones copy them. Their values are scene `Animation`s (JSON
+// assets, played by three native `Skeleton`s) or framework `AnimTrack`s (GLB assets, played by a native
+// `AnimEvaluator` over upstream's DefaultAnimBinder). Everything else is typed: the controllers, the blend and
+// playback state, and the names of the current and previous animations.
+//
+// Assets and the asset registry belong to the framework lane and are reached through the extern views below; asset
+// events are strings by nature, as are the `add:<id>` registry events the component waits on.
+
+import { defAccessor } from "../../host.lil";
+import { Object } from "../../framework/host.lil";
+import { debugError, debugWarn } from "../../core/debug.lil";
+import { GraphNode } from "../../scene/graph-node.lil";
+import { Animation } from "../../scene/animation/animation.lil";
+import { Skeleton } from "../../scene/animation/skeleton.lil";
+import { AnimClip, setClipSpeed, setClipTime } from "../../framework/anim/evaluator/anim-clip.lil";
+import { AnimEvaluator } from "../../framework/anim/evaluator/anim-evaluator.lil";
+import { AnimTrack } from "../../framework/anim/evaluator/anim-track.lil";
+import { upstreamDefaultAnimBinder } from "../anim/upstream-anim.lil";
+import { upstreamAsset } from "../upstream.lil";
+import { Component } from "../component.lil";
+
+extern class AnimationAssetHost {
+  JsValue id;
+  string name;
+  JsValue resource;
+  JsValue resources;
+  void on(string name, JsValue callback, JsValue scope);
+  void once(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+}
+
+extern class AssetRegistryHost {
+  AnimationAssetHost? get(JsValue id);
+  void load(AnimationAssetHost asset);
+  void on(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+}
+
+extern class AppHost { AssetRegistryHost assets; }
+
+extern class SystemHost { AppHost app; }
+
+export extern class ModelHost { GraphNode getGraph(); }
+
+extern class ModelComponentHost { ModelHost? model; }
+
+extern class AnimationEntityHost {
+  bool enabled;
+  ModelComponentHost? model;
+}
+
+const string EVT_CHANGE = "change";
+const string EVT_REMOVE = "remove";
+const string EVT_LOAD = "load";
+const string ATTR_RESOURCE = "resource";
+const string ATTR_RESOURCES = "resources";
+
+// Registry and asset listeners, with the component as receiver.
+JsValue onAssetAdded = (this AnimationComponent self, AnimationAssetHost asset) => {
+  string evtName = addEventName(asset.id);
+  registryOf(self).off(evtName, onAssetAdded, self as JsValue);
+  int index = self._pendingAssetAdds.indexOf(evtName);
+  if (index >= 0) self._pendingAssetAdds.splice(index, 1);
+  bindAsset(self, asset);
+};
+
+JsValue onAssetReady = (this AnimationComponent self, AnimationAssetHost asset) => {
+  // the dictionary is documented as Animation but also holds the AnimTracks of GLB assets
+  JsValue animations = self._animations;
+  JsValue resources = asset.resources;
+  int count = resources.length.toInt();
+  if (count > 1) {
+    for (int i = 0; i < count; i++) {
+      JsValue resource = resources[i];
+      animations[resource.name] = resource;
+      self.animationsIndex[asset.id] = resource.name;
+    }
+  } else {
+    animations[asset.name] = asset.resource;
+    self.animationsIndex[asset.id] = asset.name;
+  }
+  // reassigning runs the dictionary's update, as upstream's self-assignment does
+  setAnimations(self, self._animations);
+};
+
+export class AnimationComponent extends Component {
+  JsValue _animations = object {};
+  JsValue[] _assets = [];
+  bool _loop = true;
+
+  AnimEvaluator? animEvaluator = null;
+  ModelHost? model = null;
+  // JSON animations: the playing skeleton, and the two it blends between
+  Skeleton? skeleton = null;
+  Skeleton? fromSkel = null;
+  Skeleton? toSkel = null;
+  // asset id -> animation name
+  JsValue animationsIndex = object {};
+
+  // assets whose events the component listens to, in binding order
+  AnimationAssetHost[] _boundAssets = [];
+  // the `add:<id>` registry events the component waits on for assets not in the registry yet
+  string[] _pendingAssetAdds = [];
+
+  string? prevAnim = null;
+  string? currAnim = null;
+  float blend = 0.0;
+  bool blending = false;
+  float blendSpeed = 0.0;
+  // play the first animation as soon as one is available
+  bool activate = true;
+  float speed = 1.0;
+  bool playing = false;
+
+  init(JsValue system, JsValue entity) {
+    super(system, entity);
+  }
+
+  // Starts playing `name`, cross-fading from the current animation over `blendTime` seconds.
+  void play(string name, float blendTime = 0.0) {
+    if (!this._enabled || !entityOf(this).enabled) return;
+
+    JsValue animations = this._animations;
+    if (!animations[name].truthy()) {
+      debugError(`Trying to play animation '${name}' which doesn't exist`);
+      return;
+    }
+
+    this.prevAnim = this.currAnim;
+    this.currAnim = name;
+
+    if (this.model != null) {
+      if (this.skeleton == null && this.animEvaluator == null) createAnimationController(this);
+
+      this.blending = blendTime > 0.0 && hasName(this.prevAnim);
+      if (this.blending) {
+        this.blend = 0.0;
+        this.blendSpeed = 1.0 / blendTime;
+      }
+
+      Skeleton? skeleton = this.skeleton;
+      if (skeleton != null) playOnSkeletons(this, skeleton, animations[name]);
+
+      AnimEvaluator? evaluator = this.animEvaluator;
+      if (evaluator != null) playOnEvaluator(this, evaluator, name, animations[name] as AnimTrack);
+    }
+
+    this.playing = true;
+  }
+
+  JsValue getAnimation(string name) {
+    return this._animations[name];
+  }
+
+  // Sets the model the animations play on; the current animation restarts on it.
+  void setModel(ModelHost? model) {
+    if (model != this.model) {
+      resetAnimationController(this);
+      this.model = model;
+
+      string? current = this.currAnim;
+      if (this._animations.truthy() && current != null && current.length > 0 && this._animations[current].truthy()) {
+        this.play(current);
+      }
+    }
+  }
+
+  void onSetAnimations() {
+    // with animations and a model, the skeletons can be created
+    ModelComponentHost? modelComponent = entityOf(this).model;
+    if (modelComponent != null) {
+      ModelHost? model = modelComponent.model;
+      if (model != null && model != this.model) this.setModel(model);
+    }
+
+    if (!hasName(this.currAnim) && this.activate && this._enabled && entityOf(this).enabled) {
+      playFirstAnimation(this);
+    }
+  }
+
+  // Binds the assets with the given ids, waiting for those not in the registry yet.
+  void loadAnimationAssets(JsValue ids) {
+    if (!ids.truthy() || !(ids.length > 0.0)) return;
+
+    AssetRegistryHost registry = registryOf(this);
+    int count = ids.length.toInt();
+    for (int i = 0; i < count; i++) {
+      AnimationAssetHost? asset = registry.get(ids[i]);
+      if (asset != null) {
+        bindAsset(this, asset);
+      } else {
+        string evtName = addEventName(ids[i]);
+        if (!this._pendingAssetAdds.includes(evtName)) {
+          this._pendingAssetAdds.push(evtName);
+          registry.on(evtName, onAssetAdded, this as JsValue);
+        }
+      }
+    }
+  }
+
+  // Replaces the animations of a reloaded or unloaded asset, restarting the current one when it is among them.
+  void onAssetChanged(AnimationAssetHost asset, string attribute, JsValue newValue, JsValue oldValue) {
+    if (attribute !== ATTR_RESOURCE && attribute !== ATTR_RESOURCES) return;
+
+    // an unloaded asset reports its resources as an empty array
+    JsValue value = newValue;
+    if (attribute === ATTR_RESOURCES && value.truthy() && value.length == 0.0) value = null;
+
+    if (value.truthy()) {
+      replaceAssetAnimations(this, asset, value, oldValue);
+      this.animationsIndex[asset.id] = asset.name;
+    } else {
+      removeAssetAnimations(this, asset, oldValue);
+      deleteKey(this.animationsIndex, asset.id);
+    }
+  }
+
+  void onAssetRemoved(AnimationAssetHost asset) {
+    JsValue self = this as JsValue;
+    asset.off(EVT_REMOVE, self.onAssetRemoved, self);
+    if (this._animations.truthy()) {
+      removeAssetAnimations(this, asset, asset.resources);
+      deleteKey(this.animationsIndex, asset.id);
+    }
+  }
+
+  override void onEnable() {
+    super.onEnable();
+
+    // load the assets that are not loaded yet
+    JsValue[] assets = this._assets;
+    AssetRegistryHost registry = registryOf(this);
+    int count = assets.length;
+    for (int i = 0; i < count; i++) {
+      AnimationAssetHost? asset = resolveAsset(registry, assets[i]);
+      if (asset != null && !asset.resource.truthy()) registry.load(asset);
+    }
+
+    if (this.activate && !hasName(this.currAnim)) playFirstAnimation(this);
+  }
+
+  void onBeforeRemove() {
+    unbindAssets(this);
+    resetAnimationController(this);
+  }
+
+  // Advances the blend and the playing animation by `dt` seconds.
+  void update(float dt) {
+    if (this.blending) {
+      this.blend += dt * this.blendSpeed;
+      if (this.blend >= 1.0) this.blend = 1.0;
+    }
+
+    if (this.playing) {
+      Skeleton? skeleton = this.skeleton;
+      if (skeleton != null && this.model != null) updateSkeleton(this, skeleton, dt);
+    }
+
+    AnimEvaluator? evaluator = this.animEvaluator;
+    if (evaluator != null) updateEvaluator(this, evaluator, dt);
+
+    if (this.blending && this.blend == 1.0) this.blending = false;
+  }
+}
+export constructor AnimationComponent;
+
+AnimationEntityHost entityOf(AnimationComponent component) {
+  return component.entity as AnimationEntityHost;
+}
+
+AssetRegistryHost registryOf(AnimationComponent component) {
+  return (component.system as SystemHost).app.assets;
+}
+
+bool hasName(string? name) {
+  return name != null && name.length > 0;
+}
+
+string addEventName(JsValue id) {
+  return `add:${string(id)}`;
+}
+
+void deleteKey(JsValue dict, JsValue key) {
+  delete dict[key];
+}
+
+// The registry asset an `assets` entry names: the asset itself or its id.
+AnimationAssetHost? resolveAsset(AssetRegistryHost registry, JsValue entry) {
+  if (entry instanceof upstreamAsset()) return entry as AnimationAssetHost;
+  return registry.get(entry);
+}
+
+JsValue assetId(JsValue entry) {
+  if (entry instanceof upstreamAsset()) return entry.id;
+  return entry;
+}
+
+void playFirstAnimation(AnimationComponent component) {
+  JsValue names = Object.keys(component._animations);
+  if (names.length > 0.0) component.play(names[0] as string);
+}
+
+// --- controllers ---
+
+void resetAnimationController(AnimationComponent component) {
+  component.skeleton = null;
+  component.fromSkel = null;
+  component.toSkel = null;
+  component.animEvaluator = null;
+}
+
+// Skeletons when any animation is a JSON Animation, else an evaluator when any is a GLB AnimTrack.
+void createAnimationController(AnimationComponent component) {
+  JsValue animations = component._animations;
+  bool hasJson = false;
+  bool hasGlb = false;
+  JsValue names = Object.keys(animations);
+  int count = names.length.toInt();
+  JsValue trackCtor = AnimTrack as JsValue;
+  for (int i = 0; i < count; i++) {
+    if (animations[names[i]].constructor === trackCtor) {
+      hasGlb = true;
+    } else {
+      hasJson = true;
+    }
+  }
+
+  GraphNode graph = (component.model as JsValue as ModelHost).getGraph();
+  if (hasJson) {
+    component.fromSkel = new Skeleton(graph);
+    component.toSkel = new Skeleton(graph);
+    Skeleton skeleton = new Skeleton(graph);
+    skeleton.looping = component._loop;
+    skeleton.setGraph(graph);
+    component.skeleton = skeleton;
+  } else if (hasGlb) {
+    JsValue DefaultAnimBinder = upstreamDefaultAnimBinder();
+    component.animEvaluator = new AnimEvaluator(new DefaultAnimBinder(component.entity));
+  }
+}
+
+// The animation setter of a skeleton, which also rewinds it.
+void setSkeletonAnimation(Skeleton skeleton, JsValue animation) {
+  (skeleton as JsValue).animation = animation;
+}
+
+void playOnSkeletons(AnimationComponent component, Skeleton skeleton, JsValue animation) {
+  if (component.blending) {
+    // blend from the current time of the current animation to the start of the new one
+    Skeleton fromSkel = component.fromSkel as JsValue as Skeleton;
+    setSkeletonAnimation(fromSkel, component._animations[component.prevAnim as JsValue]);
+    fromSkel.addTime(skeleton._time);
+    setSkeletonAnimation(component.toSkel as JsValue as Skeleton, animation);
+  } else {
+    setSkeletonAnimation(skeleton, animation);
+  }
+}
+
+void playOnEvaluator(AnimationComponent component, AnimEvaluator evaluator, string name, AnimTrack track) {
+  if (component.blending) {
+    // keep only the clip being blended from
+    while (evaluator._clips.length > 1) evaluator.removeClip(0);
+  } else {
+    evaluator.removeClips();
+  }
+
+  // the component is the clip's event handler, so events embedded in the track fire on it
+  AnimClip clip = new AnimClip(track, 0.0, 1.0, true, component._loop, component as JsValue);
+  clip._name = name;
+  clip._blendWeight = if (component.blending) { 0.0 } else { 1.0 };
+  clip.reset();
+  evaluator.addClip(clip);
+}
+
+void updateSkeleton(AnimationComponent component, Skeleton skeleton, float dt) {
+  if (component.blending) {
+    skeleton.blend(component.fromSkel as JsValue as Skeleton, component.toSkel as JsValue as Skeleton, component.blend);
+  } else {
+    // advance the animation, interpolating the keyframes of each animated node
+    float speed = component.speed;
+    skeleton.addTime(dt * speed);
+    if (!component._loop) {
+      if (speed > 0.0 && skeleton._time == (skeleton._animation as JsValue as Animation).duration) {
+        component.playing = false;
+      } else if (speed < 0.0 && skeleton._time == 0.0) {
+        component.playing = false;
+      }
+    }
+  }
+
+  if (component.blending && component.blend == 1.0) {
+    setSkeletonAnimation(skeleton, (component.toSkel as JsValue as Skeleton)._animation as JsValue);
+  }
+
+  skeleton.updateGraph();
+}
+
+void updateEvaluator(AnimationComponent component, AnimEvaluator evaluator, float dt) {
+  // the clips follow the component's speed and playing state
+  AnimClip[] clips = evaluator._clips;
+  for (int i = 0; i < clips.length; i++) {
+    AnimClip clip = clips[i];
+    setClipSpeed(clip, component.speed);
+    if (component.playing) {
+      clip.resume();
+    } else {
+      clip.pause();
+    }
+  }
+
+  if (component.blending && clips.length > 1) clips[1]._blendWeight = component.blend;
+
+  evaluator.update(dt);
+}
+
+void stopCurrentAnimation(AnimationComponent component) {
+  component.currAnim = null;
+  component.playing = false;
+
+  Skeleton? skeleton = component.skeleton;
+  if (skeleton != null) {
+    (skeleton as JsValue).currentTime = 0.0;
+    setSkeletonAnimation(skeleton, null);
+  }
+
+  AnimEvaluator? evaluator = component.animEvaluator;
+  if (evaluator != null) {
+    AnimClip[] clips = evaluator._clips;
+    for (int i = 0; i < clips.length; i++) {
+      clips[i].stop();
+    }
+    evaluator.update(0.0);
+    evaluator.removeClips();
+  }
+}
+
+// --- assets ---
+
+void bindAsset(AnimationComponent component, AnimationAssetHost asset) {
+  if (!component._boundAssets.includes(asset)) component._boundAssets.push(asset);
+
+  JsValue self = component as JsValue;
+  asset.off(EVT_CHANGE, self.onAssetChanged, self);
+  asset.on(EVT_CHANGE, self.onAssetChanged, self);
+  asset.off(EVT_REMOVE, self.onAssetRemoved, self);
+  asset.on(EVT_REMOVE, self.onAssetRemoved, self);
+
+  if (asset.resource.truthy()) {
+    onAssetReady.call(self, asset);
+  } else {
+    asset.off(EVT_LOAD, onAssetReady, self);
+    asset.once(EVT_LOAD, onAssetReady, self);
+    if (component._enabled && entityOf(component).enabled) registryOf(component).load(asset);
+  }
+}
+
+void unbindAssets(AnimationComponent component) {
+  JsValue self = component as JsValue;
+  AssetRegistryHost registry = registryOf(component);
+  string[] pending = component._pendingAssetAdds;
+  for (int i = 0; i < pending.length; i++) {
+    registry.off(pending[i], onAssetAdded, self);
+  }
+  component._pendingAssetAdds = [];
+
+  AnimationAssetHost[] bound = component._boundAssets;
+  for (int i = 0; i < bound.length; i++) {
+    AnimationAssetHost asset = bound[i];
+    asset.off(EVT_CHANGE, self.onAssetChanged, self);
+    asset.off(EVT_REMOVE, self.onAssetRemoved, self);
+    asset.off(EVT_LOAD, onAssetReady, self);
+  }
+  component._boundAssets = [];
+}
+
+// Deletes the animations of a multi-resource asset, by resource name.
+void deleteResourceAnimations(AnimationComponent component, JsValue resources) {
+  int count = resources.length.toInt();
+  for (int i = 0; i < count; i++) {
+    deleteKey(component._animations, resources[i].name);
+  }
+}
+
+bool isMultiResource(JsValue resources) {
+  return resources.truthy() && resources.length > 1.0;
+}
+
+// Restarts the current animation when it is `name` and still playing, else stops it and picks the next one.
+// True when it restarted.
+bool restartIfCurrent(AnimationComponent component, string name) {
+  if (component.currAnim == name && component.playing && component._enabled && entityOf(component).enabled) {
+    component.play(name);
+    return true;
+  }
+  return false;
+}
+
+void replaceAssetAnimations(AnimationComponent component, AnimationAssetHost asset, JsValue newValue, JsValue oldValue) {
+  JsValue animations = component._animations;
+  bool restarted = false;
+  if (newValue.length > 1.0) {
+    if (isMultiResource(oldValue)) {
+      deleteResourceAnimations(component, oldValue);
+    } else {
+      deleteKey(animations, asset.name);
+    }
+    int count = newValue.length.toInt();
+    for (int i = 0; i < count; i++) {
+      JsValue resource = newValue[i];
+      animations[resource.name] = resource;
+      if (!restarted && component.currAnim == (resource.name as string)) {
+        restarted = restartIfCurrent(component, resource.name as string);
+      }
+    }
+  } else {
+    if (isMultiResource(oldValue)) deleteResourceAnimations(component, oldValue);
+    JsValue first = newValue[0];
+    animations[asset.name] = if (first.truthy()) { first } else { newValue };
+    restarted = restartIfCurrent(component, asset.name);
+  }
+
+  if (!restarted) {
+    stopCurrentAnimation(component);
+    component.onSetAnimations();
+  }
+}
+
+// Deletes an asset's animations, stopping the current one when it is among them.
+void removeAssetAnimations(AnimationComponent component, AnimationAssetHost asset, JsValue resources) {
+  if (resources.length > 1.0) {
+    int count = resources.length.toInt();
+    for (int i = 0; i < count; i++) {
+      JsValue name = resources[i].name;
+      deleteKey(component._animations, name);
+      if (component.currAnim as JsValue === name) stopCurrentAnimation(component);
+    }
+  } else {
+    deleteKey(component._animations, asset.name);
+    if (component.currAnim == asset.name) stopCurrentAnimation(component);
+  }
+}
+
+// --- public accessors ---
+
+export void setAnimations(AnimationComponent component, JsValue value) {
+  component._animations = value;
+  component.onSetAnimations();
+}
+
+export void setAssets(AnimationComponent component, JsValue[] value) {
+  JsValue[] assets = component._assets;
+
+  unbindAssets(component);
+
+  // remove the animations of the old assets
+  AssetRegistryHost registry = registryOf(component);
+  int count = assets.length;
+  for (int i = 0; i < count; i++) {
+    JsValue entry = assets[i];
+    if (entry.truthy()) {
+      AnimationAssetHost? asset = registry.get(assetId(entry));
+      if (asset != null) {
+        JsValue animName = component.animationsIndex[asset.id];
+        if (component.currAnim as JsValue === animName) stopCurrentAnimation(component);
+        deleteKey(component._animations, animName);
+        deleteKey(component.animationsIndex, asset.id);
+      }
+    }
+  }
+
+  component._assets = value;
+  JsValue[] ids = [];
+  for (int i = 0; i < value.length; i++) {
+    ids.push(assetId(value[i]));
+  }
+  component.loadAnimationAssets(ids as JsValue);
+}
+
+export void setLoop(AnimationComponent component, bool value) {
+  component._loop = value;
+
+  Skeleton? skeleton = component.skeleton;
+  if (skeleton != null) skeleton.looping = value;
+
+  AnimEvaluator? evaluator = component.animEvaluator;
+  if (evaluator != null) {
+    AnimClip[] clips = evaluator._clips;
+    for (int i = 0; i < clips.length; i++) {
+      clips[i]._loop = value;
+    }
+  }
+}
+
+float currentTimeOf(AnimationComponent component) {
+  Skeleton? skeleton = component.skeleton;
+  if (skeleton != null) return skeleton._time;
+
+  AnimEvaluator? evaluator = component.animEvaluator;
+  if (evaluator != null) {
+    // the last clip is the one being blended to
+    AnimClip[] clips = evaluator._clips;
+    if (clips.length > 0) return clips[clips.length - 1]._time;
+  }
+  return 0.0;
+}
+
+void setCurrentTime(AnimationComponent component, float time) {
+  Skeleton? skeleton = component.skeleton;
+  if (skeleton != null) {
+    (skeleton as JsValue).currentTime = time;
+    skeleton.addTime(0.0);
+    skeleton.updateGraph();
+  }
+
+  AnimEvaluator? evaluator = component.animEvaluator;
+  if (evaluator != null) {
+    AnimClip[] clips = evaluator._clips;
+    for (int i = 0; i < clips.length; i++) {
+      setClipTime(clips[i], time);
+    }
+  }
+}
+
+JsValue durationOf(AnimationComponent component) {
+  string? current = component.currAnim;
+  if (current != null && current.length > 0) return component._animations[current].duration;
+  debugWarn("No animation is playing to get a duration. Returning 0.");
+  return 0;
+}
+
+JsValue animationProto = (AnimationComponent as JsValue).prototype;
+defAccessor(animationProto, "animations",
+  (this AnimationComponent self) => self._animations,
+  (this AnimationComponent self, JsValue value) => { setAnimations(self, value); });
+defAccessor(animationProto, "assets",
+  (this AnimationComponent self) => self._assets,
+  (this AnimationComponent self, JsValue[] value) => { setAssets(self, value); });
+defAccessor(animationProto, "currentTime",
+  (this AnimationComponent self) => currentTimeOf(self),
+  (this AnimationComponent self, float value) => { setCurrentTime(self, value); });
+defAccessor(animationProto, "duration", (this AnimationComponent self) => durationOf(self));
+defAccessor(animationProto, "loop",
+  (this AnimationComponent self) => self._loop,
+  (this AnimationComponent self, bool value) => { setLoop(self, value); });
