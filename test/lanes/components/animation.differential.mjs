@@ -10,7 +10,9 @@
 // speed (negative and zero too), loop, currentTime, enabling the component and the entity, setModel, replacing the
 // dictionary or the assets, changing and removing an asset, clone, and removal and re-addition. After every
 // operation the case logs every getter, the dictionary and index keys, the events fired and the local transforms of
-// both animated nodes; both sides' logs must be identical.
+// both animated nodes; both sides' logs must be identical. A getter or operation that throws (upstream's `duration`
+// does when `currAnim` names no animation) is logged as ['throw', error class], so a throw on one side must be the
+// same throw on the other.
 //
 // node test/lanes/components/animation.differential.mjs [cases] [build]
 import { fileURLToPath } from 'node:url';
@@ -58,6 +60,15 @@ async function runCases(caseCount) {
 
     console.error = () => {};
     console.warn = () => {};
+
+    // the value of `fn`, or the class of the error it throws
+    const attempt = (fn) => {
+        try {
+            return fn();
+        } catch (e) {
+            return ['throw', e?.constructor?.name ?? typeof e];
+        }
+    };
 
     const quat = () => new Quat().setFromEulerAngles(random() * 360, random() * 360, random() * 360);
 
@@ -184,10 +195,14 @@ async function runCases(caseCount) {
         const snapshot = (label) => {
             const anim = entity.animation;
             if (anim) {
-                log.push(['get', label, anim.enabled, anim.currAnim, anim.prevAnim, anim.playing ?? false, anim.blending,
-                    anim.blend, anim.blendSpeed, anim.speed, anim.loop, anim.activate, anim.currentTime, anim.duration,
-                    Object.keys(anim.animations), Object.entries(anim.animationsIndex), anim.assets.length,
-                    !!anim.skeleton, !!anim.animEvaluator, anim.animEvaluator?.clips.map(cl => [cl.name, cl.time, cl.speed, cl.loop, cl.blendWeight]) ?? null]);
+                const clips = () => anim.animEvaluator?.clips.map(cl => [cl.name, cl.time, cl.speed, cl.loop, cl.blendWeight]) ?? null;
+                log.push(['get', label, ...[
+                    () => anim.enabled, () => anim.currAnim, () => anim.prevAnim, () => anim.playing ?? false,
+                    () => anim.blending, () => anim.blend, () => anim.blendSpeed, () => anim.speed, () => anim.loop,
+                    () => anim.activate, () => anim.currentTime, () => anim.duration, () => Object.keys(anim.animations),
+                    () => Object.entries(anim.animationsIndex), () => anim.assets.length, () => !!anim.skeleton,
+                    () => !!anim.animEvaluator, clips
+                ].map(attempt)]);
             }
             for (const model of models) {
                 const root = model.graph;
@@ -201,39 +216,42 @@ async function runCases(caseCount) {
             const anim = entity.animation;
             const r = Math.floor(random() * 20);
             const label = `op${r}`;
-            if (anim && r <= 2) anim.play(pick(random, [...NAMES, 'nope']), pick(random, [0, 0, 0.25, 0.5, 1]));
-            else if (r <= 7) {
-                const steps = pick(random, [1, 2, 5]);
-                for (let s = 0; s < steps; s++) app.systems.fire('update', pick(random, [1 / 60, 0.1, 0.35, 0]));
-            } else if (anim && r === 8) anim.speed = pick(random, [1, 0.5, 2, -1, 0, -0.25]);
-            else if (anim && r === 9) anim.loop = bool();
-            else if (anim && r === 10) anim.currentTime = random() * 2;
-            else if (anim && r === 11) anim.enabled = !anim.enabled;
-            else if (r === 12) entity.enabled = !entity.enabled;
-            else if (anim && r === 13) anim.setModel(pick(random, [...models, null]));
-            else if (anim && r === 14) anim.animations = dict();
-            else if (anim && r === 15) anim.assets = assetList();
-            else if (r === 16) {
-                const asset = pick(random, assets);
-                if (bool()) register(asset);
-                else asset.resource = makeAnim(asset.name);
-            } else if (r === 17) {
-                const asset = pick(random, assets);
-                if (registered.has(asset)) {
-                    registered.delete(asset);
-                    app.assets.remove(asset);
+            const thrown = attempt(() => {
+                if (anim && r <= 2) anim.play(pick(random, [...NAMES, 'nope']), pick(random, [0, 0, 0.25, 0.5, 1]));
+                else if (r <= 7) {
+                    const steps = pick(random, [1, 2, 5]);
+                    for (let s = 0; s < steps; s++) app.systems.fire('update', pick(random, [1 / 60, 0.1, 0.35, 0]));
+                } else if (anim && r === 8) anim.speed = pick(random, [1, 0.5, 2, -1, 0, -0.25]);
+                else if (anim && r === 9) anim.loop = bool();
+                else if (anim && r === 10) anim.currentTime = random() * 2;
+                else if (anim && r === 11) anim.enabled = !anim.enabled;
+                else if (r === 12) entity.enabled = !entity.enabled;
+                else if (anim && r === 13) anim.setModel(pick(random, [...models, null]));
+                else if (anim && r === 14) anim.animations = dict();
+                else if (anim && r === 15) anim.assets = assetList();
+                else if (r === 16) {
+                    const asset = pick(random, assets);
+                    if (bool()) register(asset);
+                    else asset.resource = makeAnim(asset.name);
+                } else if (r === 17) {
+                    const asset = pick(random, assets);
+                    if (registered.has(asset)) {
+                        registered.delete(asset);
+                        app.assets.remove(asset);
+                    }
+                } else if (anim && r === 18) {
+                    const copy = entity.clone();
+                    app.root.addChild(copy);
+                    const ca = copy.animation;
+                    log.push(['clone', ca.enabled, ca.loop, ca.speed, ca.activate, ca.assets.length, ca.assets === anim.assets,
+                        Object.keys(ca.animations), Object.entries(ca.animationsIndex), ca.currAnim]);
+                    copy.destroy();
+                } else if (r === 19) {
+                    if (anim) entity.removeComponent('animation');
+                    else add();
                 }
-            } else if (anim && r === 18) {
-                const copy = entity.clone();
-                app.root.addChild(copy);
-                const ca = copy.animation;
-                log.push(['clone', ca.enabled, ca.loop, ca.speed, ca.activate, ca.assets.length, ca.assets === anim.assets,
-                    Object.keys(ca.animations), Object.entries(ca.animationsIndex), ca.currAnim]);
-                copy.destroy();
-            } else if (r === 19) {
-                if (anim) entity.removeComponent('animation');
-                else add();
-            }
+            });
+            if (Array.isArray(thrown)) log.push([label, thrown]);
             snapshot(label);
         }
 

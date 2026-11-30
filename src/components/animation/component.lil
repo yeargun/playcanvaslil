@@ -6,8 +6,8 @@
 // `AnimEvaluator` over upstream's DefaultAnimBinder). Everything else is typed: the controllers, the blend and
 // playback state, and the names of the current and previous animations.
 //
-// Assets and the asset registry belong to the framework lane and are reached through the extern views below; asset
-// events are strings by nature, as are the `add:<id>` registry events the component waits on.
+// Assets and the asset registry are the framework lane's native classes; asset events are strings by nature, as are
+// the `add:<id>` registry events the component waits on.
 
 import { defAccessor } from "../../host.lil";
 import { Object } from "../../framework/host.lil";
@@ -19,27 +19,11 @@ import { AnimClip, setClipSpeed, setClipTime } from "../../framework/anim/evalua
 import { AnimEvaluator } from "../../framework/anim/evaluator/anim-evaluator.lil";
 import { AnimTrack } from "../../framework/anim/evaluator/anim-track.lil";
 import { upstreamDefaultAnimBinder } from "../anim/upstream-anim.lil";
-import { upstreamAsset } from "../upstream.lil";
+import { Asset } from "../../framework/asset/asset.lil";
+import { AssetRegistry } from "../../framework/asset/asset-registry.lil";
 import { Component } from "../component.lil";
 
-extern class AnimationAssetHost {
-  JsValue id;
-  string name;
-  JsValue resource;
-  JsValue resources;
-  void on(string name, JsValue callback, JsValue scope);
-  void once(string name, JsValue callback, JsValue scope);
-  void off(string name, JsValue callback, JsValue scope);
-}
-
-extern class AssetRegistryHost {
-  AnimationAssetHost? get(JsValue id);
-  void load(AnimationAssetHost asset);
-  void on(string name, JsValue callback, JsValue scope);
-  void off(string name, JsValue callback, JsValue scope);
-}
-
-extern class AppHost { AssetRegistryHost assets; }
+extern class AppHost { AssetRegistry assets; }
 
 extern class SystemHost { AppHost app; }
 
@@ -59,7 +43,7 @@ const string ATTR_RESOURCE = "resource";
 const string ATTR_RESOURCES = "resources";
 
 // Registry and asset listeners, with the component as receiver.
-JsValue onAssetAdded = (this AnimationComponent self, AnimationAssetHost asset) => {
+JsValue onAssetAdded = (this AnimationComponent self, Asset asset) => {
   string evtName = addEventName(asset.id);
   registryOf(self).off(evtName, onAssetAdded, self as JsValue);
   int index = self._pendingAssetAdds.indexOf(evtName);
@@ -67,11 +51,11 @@ JsValue onAssetAdded = (this AnimationComponent self, AnimationAssetHost asset) 
   bindAsset(self, asset);
 };
 
-JsValue onAssetReady = (this AnimationComponent self, AnimationAssetHost asset) => {
+JsValue onAssetReady = (this AnimationComponent self, Asset asset) => {
   // the dictionary is documented as Animation but also holds the AnimTracks of GLB assets
   JsValue animations = self._animations;
-  JsValue resources = asset.resources;
-  int count = resources.length.toInt();
+  JsValue[] resources = asset._resources;
+  int count = resources.length;
   if (count > 1) {
     for (int i = 0; i < count; i++) {
       JsValue resource = resources[i];
@@ -79,8 +63,8 @@ JsValue onAssetReady = (this AnimationComponent self, AnimationAssetHost asset) 
       self.animationsIndex[asset.id] = resource.name;
     }
   } else {
-    animations[asset.name] = asset.resource;
-    self.animationsIndex[asset.id] = asset.name;
+    animations[asset._name] = resources[0];
+    self.animationsIndex[asset.id] = asset._name;
   }
   // reassigning runs the dictionary's update, as upstream's self-assignment does
   setAnimations(self, self._animations);
@@ -101,7 +85,7 @@ export class AnimationComponent extends Component {
   JsValue animationsIndex = object {};
 
   // assets whose events the component listens to, in binding order
-  AnimationAssetHost[] _boundAssets = [];
+  Asset[] _boundAssets = [];
   // the `add:<id>` registry events the component waits on for assets not in the registry yet
   string[] _pendingAssetAdds = [];
 
@@ -185,12 +169,12 @@ export class AnimationComponent extends Component {
   void loadAnimationAssets(JsValue ids) {
     if (!ids.truthy() || !(ids.length > 0.0)) return;
 
-    AssetRegistryHost registry = registryOf(this);
+    AssetRegistry registry = registryOf(this);
     int count = ids.length.toInt();
     for (int i = 0; i < count; i++) {
-      AnimationAssetHost? asset = registry.get(ids[i]);
-      if (asset != null) {
-        bindAsset(this, asset);
+      JsValue asset = registry.get(ids[i]);
+      if (asset.truthy()) {
+        bindAsset(this, asset as Asset);
       } else {
         string evtName = addEventName(ids[i]);
         if (!this._pendingAssetAdds.includes(evtName)) {
@@ -202,7 +186,7 @@ export class AnimationComponent extends Component {
   }
 
   // Replaces the animations of a reloaded or unloaded asset, restarting the current one when it is among them.
-  void onAssetChanged(AnimationAssetHost asset, string attribute, JsValue newValue, JsValue oldValue) {
+  void onAssetChanged(Asset asset, string attribute, JsValue newValue, JsValue oldValue) {
     if (attribute !== ATTR_RESOURCE && attribute !== ATTR_RESOURCES) return;
 
     // an unloaded asset reports its resources as an empty array
@@ -211,18 +195,18 @@ export class AnimationComponent extends Component {
 
     if (value.truthy()) {
       replaceAssetAnimations(this, asset, value, oldValue);
-      this.animationsIndex[asset.id] = asset.name;
+      this.animationsIndex[asset.id] = asset._name;
     } else {
       removeAssetAnimations(this, asset, oldValue);
       deleteKey(this.animationsIndex, asset.id);
     }
   }
 
-  void onAssetRemoved(AnimationAssetHost asset) {
+  void onAssetRemoved(Asset asset) {
     JsValue self = this as JsValue;
     asset.off(EVT_REMOVE, self.onAssetRemoved, self);
     if (this._animations.truthy()) {
-      removeAssetAnimations(this, asset, asset.resources);
+      removeAssetAnimations(this, asset, asset._resources as JsValue);
       deleteKey(this.animationsIndex, asset.id);
     }
   }
@@ -232,11 +216,11 @@ export class AnimationComponent extends Component {
 
     // load the assets that are not loaded yet
     JsValue[] assets = this._assets;
-    AssetRegistryHost registry = registryOf(this);
+    AssetRegistry registry = registryOf(this);
     int count = assets.length;
     for (int i = 0; i < count; i++) {
-      AnimationAssetHost? asset = resolveAsset(registry, assets[i]);
-      if (asset != null && !asset.resource.truthy()) registry.load(asset);
+      JsValue asset = resolveAsset(registry, assets[i]);
+      if (asset.truthy() && !(asset as Asset)._resources[0].truthy()) registry.load(asset as Asset);
     }
 
     if (this.activate && !hasName(this.currAnim)) playFirstAnimation(this);
@@ -271,7 +255,7 @@ AnimationEntityHost entityOf(AnimationComponent component) {
   return component.entity as AnimationEntityHost;
 }
 
-AssetRegistryHost registryOf(AnimationComponent component) {
+AssetRegistry registryOf(AnimationComponent component) {
   return (component.system as SystemHost).app.assets;
 }
 
@@ -287,14 +271,14 @@ void deleteKey(JsValue dict, JsValue key) {
   delete dict[key];
 }
 
-// The registry asset an `assets` entry names: the asset itself or its id.
-AnimationAssetHost? resolveAsset(AssetRegistryHost registry, JsValue entry) {
-  if (entry instanceof upstreamAsset()) return entry as AnimationAssetHost;
+// The registry asset an `assets` entry names: the asset itself or its id (undefined when not registered).
+JsValue resolveAsset(AssetRegistry registry, JsValue entry) {
+  if (entry instanceof Asset) return entry;
   return registry.get(entry);
 }
 
 JsValue assetId(JsValue entry) {
-  if (entry instanceof upstreamAsset()) return entry.id;
+  if (entry instanceof Asset) return entry.id;
   return entry;
 }
 
@@ -382,12 +366,11 @@ void updateSkeleton(AnimationComponent component, Skeleton skeleton, float dt) {
     // advance the animation, interpolating the keyframes of each animated node
     float speed = component.speed;
     skeleton.addTime(dt * speed);
-    if (!component._loop) {
-      if (speed > 0.0 && skeleton._time == (skeleton._animation as JsValue as Animation).duration) {
-        component.playing = false;
-      } else if (speed < 0.0 && skeleton._time == 0.0) {
-        component.playing = false;
-      }
+    // upstream's operand order: the duration is read (and throws without an animation) before the loop test
+    if (speed > 0.0 && skeleton._time == (skeleton._animation as JsValue as Animation).duration && !component._loop) {
+      component.playing = false;
+    } else if (speed < 0.0 && skeleton._time == 0.0 && !component._loop) {
+      component.playing = false;
     }
   }
 
@@ -439,7 +422,7 @@ void stopCurrentAnimation(AnimationComponent component) {
 
 // --- assets ---
 
-void bindAsset(AnimationComponent component, AnimationAssetHost asset) {
+void bindAsset(AnimationComponent component, Asset asset) {
   if (!component._boundAssets.includes(asset)) component._boundAssets.push(asset);
 
   JsValue self = component as JsValue;
@@ -448,7 +431,7 @@ void bindAsset(AnimationComponent component, AnimationAssetHost asset) {
   asset.off(EVT_REMOVE, self.onAssetRemoved, self);
   asset.on(EVT_REMOVE, self.onAssetRemoved, self);
 
-  if (asset.resource.truthy()) {
+  if (asset._resources[0].truthy()) {
     onAssetReady.call(self, asset);
   } else {
     asset.off(EVT_LOAD, onAssetReady, self);
@@ -459,16 +442,16 @@ void bindAsset(AnimationComponent component, AnimationAssetHost asset) {
 
 void unbindAssets(AnimationComponent component) {
   JsValue self = component as JsValue;
-  AssetRegistryHost registry = registryOf(component);
+  AssetRegistry registry = registryOf(component);
   string[] pending = component._pendingAssetAdds;
   for (int i = 0; i < pending.length; i++) {
     registry.off(pending[i], onAssetAdded, self);
   }
   component._pendingAssetAdds = [];
 
-  AnimationAssetHost[] bound = component._boundAssets;
+  Asset[] bound = component._boundAssets;
   for (int i = 0; i < bound.length; i++) {
-    AnimationAssetHost asset = bound[i];
+    Asset asset = bound[i];
     asset.off(EVT_CHANGE, self.onAssetChanged, self);
     asset.off(EVT_REMOVE, self.onAssetRemoved, self);
     asset.off(EVT_LOAD, onAssetReady, self);
@@ -498,14 +481,14 @@ bool restartIfCurrent(AnimationComponent component, string name) {
   return false;
 }
 
-void replaceAssetAnimations(AnimationComponent component, AnimationAssetHost asset, JsValue newValue, JsValue oldValue) {
+void replaceAssetAnimations(AnimationComponent component, Asset asset, JsValue newValue, JsValue oldValue) {
   JsValue animations = component._animations;
   bool restarted = false;
   if (newValue.length > 1.0) {
     if (isMultiResource(oldValue)) {
       deleteResourceAnimations(component, oldValue);
     } else {
-      deleteKey(animations, asset.name);
+      deleteKey(animations, asset._name);
     }
     int count = newValue.length.toInt();
     for (int i = 0; i < count; i++) {
@@ -518,8 +501,8 @@ void replaceAssetAnimations(AnimationComponent component, AnimationAssetHost ass
   } else {
     if (isMultiResource(oldValue)) deleteResourceAnimations(component, oldValue);
     JsValue first = newValue[0];
-    animations[asset.name] = if (first.truthy()) { first } else { newValue };
-    restarted = restartIfCurrent(component, asset.name);
+    animations[asset._name] = if (first.truthy()) { first } else { newValue };
+    restarted = restartIfCurrent(component, asset._name);
   }
 
   if (!restarted) {
@@ -529,7 +512,7 @@ void replaceAssetAnimations(AnimationComponent component, AnimationAssetHost ass
 }
 
 // Deletes an asset's animations, stopping the current one when it is among them.
-void removeAssetAnimations(AnimationComponent component, AnimationAssetHost asset, JsValue resources) {
+void removeAssetAnimations(AnimationComponent component, Asset asset, JsValue resources) {
   if (resources.length > 1.0) {
     int count = resources.length.toInt();
     for (int i = 0; i < count; i++) {
@@ -538,8 +521,8 @@ void removeAssetAnimations(AnimationComponent component, AnimationAssetHost asse
       if (component.currAnim as JsValue === name) stopCurrentAnimation(component);
     }
   } else {
-    deleteKey(component._animations, asset.name);
-    if (component.currAnim == asset.name) stopCurrentAnimation(component);
+    deleteKey(component._animations, asset._name);
+    if (component.currAnim == asset._name) stopCurrentAnimation(component);
   }
 }
 
@@ -556,13 +539,14 @@ export void setAssets(AnimationComponent component, JsValue[] value) {
   unbindAssets(component);
 
   // remove the animations of the old assets
-  AssetRegistryHost registry = registryOf(component);
+  AssetRegistry registry = registryOf(component);
   int count = assets.length;
   for (int i = 0; i < count; i++) {
     JsValue entry = assets[i];
     if (entry.truthy()) {
-      AnimationAssetHost? asset = registry.get(assetId(entry));
-      if (asset != null) {
+      JsValue found = registry.get(assetId(entry));
+      if (found.truthy()) {
+        Asset asset = found as Asset;
         JsValue animName = component.animationsIndex[asset.id];
         if (component.currAnim as JsValue === animName) stopCurrentAnimation(component);
         deleteKey(component._animations, animName);
