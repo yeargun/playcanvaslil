@@ -1,0 +1,560 @@
+// Port of src/scene/scene.js (playcanvas v2.24.3).
+//
+// The scene keeps the members other upstream code reads under their upstream names: the renderers use `_stats`,
+// `_shaderVersion`, `_skyboxRotationMat3`, `_skyboxRotationShaderInclude`, `_updateSkyMesh` and `updateShaders`,
+// the sky calls `_getSkyboxTex`, the scene registry reads `_gravity`. Settings are typed fields; the values a user
+// hands over unchanged (textures, the layer composition, the cubemap list, gsplat params) stay host values, as
+// they are only compared, stored and passed on. Property setters are module functions, so the prototype carries
+// exactly upstream's methods.
+import { console, defAccessor } from "../host.lil";
+import { debugAssert, debugDeprecated, debugWarnOnce } from "../core/debug.lil";
+import { EventHandler, emit } from "../core/event-handler.lil";
+import { Color } from "../core/math/color.lil";
+import { clamp } from "../core/math/math.lil";
+import { Mat3 } from "../core/math/mat3.lil";
+import { Mat4 } from "../core/math/mat4.lil";
+import { Quat } from "../core/math/quat.lil";
+import { Vec3 } from "../core/math/vec3.lil";
+import { ADDRESS_CLAMP_TO_EDGE, FILTER_LINEAR, PIXELFORMAT_RGBA8 } from "../constants/graphics.lil";
+import { BAKE_COLORDIR, LAYERID_IMMEDIATE } from "../constants/scene.lil";
+import { GraphicsDevice } from "../graphics/graphics-device.lil";
+import { Texture } from "../graphics/texture.lil";
+import { getDefaultMaterial } from "../shaderlib/default-material.lil";
+import { FogParams } from "./fog-params.lil";
+import { GraphNode } from "./graph-node.lil";
+import { EnvLighting } from "./graphics/env-lighting.lil";
+import { Immediate } from "./immediate/immediate.lil";
+import { Layer } from "./layer.lil";
+import { LightingParams } from "./lighting/lighting-params.lil";
+import { Sky } from "./skybox/sky.lil";
+
+const string EVENT_SETLAYERS = "set:layers";
+const string EVENT_SETSKYBOX = "set:skybox";
+
+// The prefiltered cubemaps a full set holds (128x128 down to 4x4).
+const int PREFILTERED_LEVELS = 6;
+
+// Scratch for the skybox rotation: its full transform, and a rotation read from scene settings.
+Mat4 rotationTransform = new Mat4();
+Quat settingRotation = new Quat();
+Vec3 origin = new Vec3(0.0, 0.0, 0.0);
+Vec3 unitScale = new Vec3(1.0, 1.0, 1.0);
+
+// The two ends of a line drawn by `drawLine`.
+Vec3[] lineEnds = [new Vec3(), new Vec3()];
+
+// Per-frame counters the renderer fills (upstream `scene._stats`, read by `app.stats.scene`).
+export class SceneStats {
+  int meshInstances = 0;
+  int lights = 0;
+  int dynamicLights = 0;
+  int bakedLights = 0;
+  // deprecated
+  float updateShadersTime = 0.0;
+}
+
+export class Scene extends EventHandler {
+  bool ambientBake = false;
+  float ambientBakeOcclusionBrightness = 0.0;
+  float ambientBakeOcclusionContrast = 0.0;
+  Color ambientLight = new Color(0.0, 0.0, 0.0);
+  float ambientLuminance = 0.0;
+  float exposure = 1.0;
+  float lightmapSizeMultiplier = 1.0;
+  int lightmapMaxResolution = 2048;
+  int lightmapMode = BAKE_COLORDIR;
+  bool lightmapFilterEnabled = false;
+  bool lightmapHDR = false;
+  GraphNode? root = null;
+  bool physicalUnits = false;
+  // the user's env atlas, or the one generated from the prefiltered cubemaps
+  JsValue _envAtlas = null;
+  JsValue _skyboxCubeMap = null;
+  FogParams _fogParams = new FogParams();
+  // set by the Renderer drawing this scene
+  JsValue renderer = null;
+
+  GraphicsDevice device;
+  Vec3 _gravity = new Vec3(0.0, -9.8, 0.0);
+  JsValue _layers = null;
+  // the user's prefiltered cubemaps, copied; textures or absent values
+  JsValue[] _prefilteredCubemaps = [];
+  // the env atlas generated from a complete set of prefiltered cubemaps, owned by the scene
+  Texture? _internalEnvAtlas = null;
+  float _skyboxIntensity = 1.0;
+  float _skyboxLuminance = 0.0;
+  float _skyboxMip = 0.0;
+  float _skyboxHighlightMultiplier = 1.0;
+  // whether shaders rotate the cubemap: set on the first rotation away from identity, never cleared
+  bool _skyboxRotationShaderInclude = false;
+  Quat _skyboxRotation = new Quat();
+  Mat3 _skyboxRotationMat3 = new Mat3();
+  float _ambientBakeNumSamples = 1.0;
+  float _ambientBakeSpherePart = 0.4;
+  float _lightmapFilterRange = 10.0;
+  float _lightmapFilterSmoothness = 0.2;
+  bool _clusteredLightingEnabled = true;
+  LightingParams _lightingParams;
+  bool gsplatCentersEnabled = true;
+  // set by GSplatComponentSystem when the app includes it
+  JsValue _gsplatParams = null;
+  Sky _sky;
+  SceneStats _stats = new SceneStats();
+  bool updateShaders = true;
+  int _shaderVersion = 0;
+  Immediate immediate;
+
+  init(GraphicsDevice graphicsDevice) {
+    super();
+    debugAssert(graphicsDevice as JsValue, "Scene constructor takes a GraphicsDevice as a parameter, and it was not provided.");
+    this.device = graphicsDevice;
+    // only the WebGL and WebGPU devices declare `supportsAreaLights`
+    bool supportsAreaLights = (graphicsDevice as JsValue).supportsAreaLights as bool;
+    this._lightingParams = new LightingParams(supportsAreaLights, float(graphicsDevice.maxTextureSize), () => {
+      this.updateShaders = true;
+    });
+    this._sky = new Sky(this as JsValue);
+    this.immediate = new Immediate(graphicsDevice as JsValue);
+  }
+
+  JsValue getGsplatParams() {
+    return this._gsplatParams;
+  }
+
+  void setGsplatParams(JsValue value) {
+    this._gsplatParams = value;
+  }
+
+  void destroy() {
+    this._sky.destroy();
+    this.root = null;
+    this.off(undefined, undefined, undefined);
+  }
+
+  void drawLine(Vec3 start, Vec3 end, JsValue color = undefined, JsValue depthTest = undefined, JsValue layer = undefined) {
+    // one color for both ends writes the same vertex colors as upstream's [color, color]
+    lineEnds[0] = start;
+    lineEnds[1] = end;
+    this.immediate.getBatch(drawLayer(this, layer), depthTestOption(depthTest))
+      .addLines(lineEnds, if (color === undefined) { (Color as JsValue).WHITE } else { color });
+  }
+
+  void drawLines(JsValue positions, JsValue colors, JsValue depthTest = undefined, JsValue layer = undefined) {
+    this.immediate.getBatch(drawLayer(this, layer), depthTestOption(depthTest)).addLines(positions as Vec3[], colors);
+  }
+
+  void drawLineArrays(JsValue positions, JsValue colors, JsValue depthTest = undefined, JsValue layer = undefined) {
+    this.immediate.getBatch(drawLayer(this, layer), depthTestOption(depthTest)).addLinesArrays(positions, colors);
+  }
+
+  void applySettings(JsValue settings) {
+    JsValue physics = settings.physics;
+    JsValue render = settings.render;
+
+    JsValue gravity = physics.gravity;
+    this._gravity.set(gravity[0] as float, gravity[1] as float, gravity[2] as float);
+    JsValue ambient = render.global_ambient;
+    this.ambientLight.set(ambient[0] as float, ambient[1] as float, ambient[2] as float);
+    this.ambientLuminance = render.ambientLuminance as float;
+
+    FogParams fog = this._fogParams;
+    (fog as JsValue).type = render.fog;
+    JsValue fogColor = render.fog_color;
+    fog.color.set(fogColor[0] as float, fogColor[1] as float, fogColor[2] as float);
+    fog.start = render.fog_start as float;
+    fog.end = render.fog_end as float;
+    fog.density = render.fog_density as float;
+
+    this.lightmapSizeMultiplier = render.lightmapSizeMultiplier as float;
+    this.lightmapMaxResolution = render.lightmapMaxResolution as int;
+    this.lightmapMode = render.lightmapMode as int;
+    this.exposure = render.exposure as float;
+    this._skyboxIntensity = floatOr(render.skyboxIntensity, 1.0);
+    this._skyboxLuminance = floatOr(render.skyboxLuminance, 20000.0);
+    this._skyboxMip = floatOr(render.skyboxMip, 0.0);
+
+    JsValue rotation = render.skyboxRotation;
+    if (rotation.truthy()) {
+      setSkyboxRotation(this, settingRotation.setFromEulerAngles(rotation[0], rotation[1] as float, rotation[2] as float));
+    }
+
+    this._sky.applySettings(render);
+    JsValue clustered = render.clusteredLightingEnabled;
+    setClusteredLightingEnabled(this, if (clustered == null) { false } else { clustered as bool });
+    this._lightingParams.applySettings(render);
+    JsValue gsplatParams = this._gsplatParams;
+    if (gsplatParams != null) gsplatParams.applySettings(render);
+
+    // bake settings, each only when present
+    if (hasOwn(render, "lightmapFilterEnabled")) this.lightmapFilterEnabled = render.lightmapFilterEnabled as bool;
+    if (hasOwn(render, "lightmapFilterRange")) setLightmapFilterRange(this, render.lightmapFilterRange as float);
+    if (hasOwn(render, "lightmapFilterSmoothness")) setLightmapFilterSmoothness(this, render.lightmapFilterSmoothness as float);
+    if (hasOwn(render, "ambientBake")) this.ambientBake = render.ambientBake as bool;
+    if (hasOwn(render, "ambientBakeNumSamples")) setAmbientBakeNumSamples(this, render.ambientBakeNumSamples as float);
+    if (hasOwn(render, "ambientBakeSpherePart")) setAmbientBakeSpherePart(this, render.ambientBakeSpherePart as float);
+    if (hasOwn(render, "ambientBakeOcclusionBrightness")) {
+      this.ambientBakeOcclusionBrightness = render.ambientBakeOcclusionBrightness as float;
+    }
+    if (hasOwn(render, "ambientBakeOcclusionContrast")) {
+      this.ambientBakeOcclusionContrast = render.ambientBakeOcclusionContrast as float;
+    }
+
+    resetSkyMesh(this);
+  }
+
+  // The texture the skybox renders.
+  JsValue _getSkyboxTex() {
+    JsValue[] cubemaps = this._prefilteredCubemaps;
+    float mip = this._skyboxMip;
+    if (mip != 0.0 && mip == mip) {
+      // a blurry level, else the atlas
+      return cubemapAt(cubemaps, prefilteredLevel(mip)) || this._envAtlas || cubemapAt(cubemaps, 0) ||
+        this._skyboxCubeMap;
+    }
+    return this._skyboxCubeMap || cubemapAt(cubemaps, 0) || this._envAtlas;
+  }
+
+  void _updateSkyMesh() {
+    Sky sky = this._sky;
+    if (sky.skyMesh == null) sky.updateSkyMesh();
+    sky.update();
+  }
+
+  void setSkybox(JsValue cubemaps) {
+    if (!cubemaps.truthy()) {
+      setSkyboxCubeMap(this, null);
+      setEnvAtlas(this, null);
+    } else {
+      setSkyboxCubeMap(this, cubemaps[0] || null);
+      JsValue prefiltered = cubemaps[1];
+      if (prefiltered.truthy() && !prefiltered.cubemap.truthy()) {
+        // the prefiltered data is an env atlas
+        setEnvAtlas(this, prefiltered);
+      } else {
+        setPrefilteredCubemaps(this, cubemaps.slice(1));
+      }
+    }
+  }
+}
+export constructor Scene;
+
+// The layer `drawLine` and friends draw to by default.
+JsValue defaultDrawLayer(Scene scene) {
+  return scene._layers.getLayerById(LAYERID_IMMEDIATE);
+}
+
+Layer drawLayer(Scene scene, JsValue layer) {
+  return (if (layer === undefined) { defaultDrawLayer(scene) } else { layer }) as Layer;
+}
+
+bool depthTestOption(JsValue depthTest) {
+  return depthTest === undefined || depthTest.truthy();
+}
+
+float floatOr(JsValue value, float fallback) {
+  return if (value == null) { fallback } else { value as float };
+}
+
+bool hasOwn(JsValue settings, string name) {
+  return settings.hasOwnProperty(name).truthy();
+}
+
+// The prefiltered cubemap a skybox mip shows, -1 for none. The table has always skipped the 32x32 level; fixing
+// it would change the look of existing scenes.
+int prefilteredLevel(float mip) {
+  if (mip < 1.0 || mip > 5.0 || mip.floor() != mip) return -1;
+  int level = mip.toInt();
+  return if (level < 2) { level } else { level + 1 };
+}
+
+JsValue cubemapAt(JsValue[] cubemaps, int index) {
+  return if (index >= 0 && index < cubemaps.length) { cubemaps[index] } else { undefined };
+}
+
+// Whether `value` holds other cubemaps than `cubemaps`. Like upstream's `some`, levels the deprecated per-level
+// setters never wrote are skipped.
+bool cubemapsDiffer(JsValue[] cubemaps, JsValue value) {
+  if (value["length"] !== (cubemaps.length as JsValue)) return true;
+  JsValue held = cubemaps as JsValue;
+  for (int i = 0; i < cubemaps.length; i++) {
+    if (held[i] !== value[i] && (i as JsValue) in held) return true;
+  }
+  return false;
+}
+
+// Whether `value` is a full set of prefiltered cubemaps (as upstream's `every`, unwritten slots are skipped).
+bool cubemapsComplete(JsValue value) {
+  if (value["length"] !== (PREFILTERED_LEVELS as JsValue)) return false;
+  for (int i = 0; i < PREFILTERED_LEVELS; i++) {
+    if (!value[i].truthy() && (i as JsValue) in value) return false;
+  }
+  return true;
+}
+
+void releaseInternalEnvAtlas(Scene scene) {
+  Texture? atlas = scene._internalEnvAtlas;
+  if (atlas != null) {
+    atlas.destroy();
+    scene._internalEnvAtlas = null;
+  }
+}
+
+void resetSkyMesh(Scene scene) {
+  scene._sky.resetSkyMesh();
+  scene.updateShaders = true;
+}
+
+void setLayers(Scene scene, JsValue layers) {
+  JsValue prev = scene._layers;
+  scene._layers = layers;
+  emit(scene, EVENT_SETLAYERS, prev, layers);
+}
+
+void setAmbientBakeNumSamples(Scene scene, float value) {
+  scene._ambientBakeNumSamples = clamp(value.floor(), 1.0, 255.0);
+}
+
+void setAmbientBakeSpherePart(Scene scene, float value) {
+  scene._ambientBakeSpherePart = clamp(value, 0.001, 1.0);
+}
+
+// Math.max(value, 0.001), NaN included
+float atLeastMilli(float value) {
+  return if (value < 0.001) { 0.001 } else { value };
+}
+
+void setLightmapFilterRange(Scene scene, float value) {
+  scene._lightmapFilterRange = atLeastMilli(value);
+}
+
+void setLightmapFilterSmoothness(Scene scene, float value) {
+  scene._lightmapFilterSmoothness = atLeastMilli(value);
+}
+
+void setClusteredLightingEnabled(Scene scene, bool value) {
+  if (scene.device.isWebGPU && !value) {
+    debugWarnOnce("WebGPU currently only supports clustered lighting, and this cannot be disabled.");
+    return;
+  }
+  if (!scene._clusteredLightingEnabled && value) {
+    console.error("Turning on disabled clustered lighting is not currently supported");
+    return;
+  }
+  scene._clusteredLightingEnabled = value;
+}
+
+void setEnvAtlas(Scene scene, JsValue value) {
+  if (value !== scene._envAtlas) {
+    scene._envAtlas = value;
+    // the atlas is sampled without wrapping or mipmaps
+    if (value.truthy()) {
+      value.addressU = ADDRESS_CLAMP_TO_EDGE;
+      value.addressV = ADDRESS_CLAMP_TO_EDGE;
+      value.minFilter = FILTER_LINEAR;
+      value.magFilter = FILTER_LINEAR;
+      value.mipmaps = false;
+    }
+    scene._prefilteredCubemaps = [];
+    releaseInternalEnvAtlas(scene);
+    resetSkyMesh(scene);
+  }
+}
+
+void setPrefilteredCubemaps(Scene scene, JsValue value) {
+  JsValue cubemaps = value || [];
+  if (!cubemapsDiffer(scene._prefilteredCubemaps, cubemaps)) return;
+
+  if (cubemapsComplete(cubemaps)) {
+    // (re)generate the env atlas from the cubemaps
+    Texture atlas = (EnvLighting as JsValue).generatePrefilteredAtlas(cubemaps,
+      object { target: scene._internalEnvAtlas as JsValue }) as Texture;
+    scene._internalEnvAtlas = atlas;
+    scene._envAtlas = atlas as JsValue;
+  } else {
+    releaseInternalEnvAtlas(scene);
+    scene._envAtlas = null;
+  }
+  scene._prefilteredCubemaps = cubemaps.slice() as JsValue[];
+  resetSkyMesh(scene);
+}
+
+void setSkyboxCubeMap(Scene scene, JsValue value) {
+  if (value !== scene._skyboxCubeMap) {
+    scene._skyboxCubeMap = value;
+    resetSkyMesh(scene);
+  }
+}
+
+bool isIdentity(Quat q) {
+  return q.x == 0.0 && q.y == 0.0 && q.z == 0.0 && q.w == 1.0;
+}
+
+void setSkyboxRotation(Scene scene, Quat value) {
+  if (scene._skyboxRotation.equals(value)) return;
+  bool identity = isIdentity(value);
+  scene._skyboxRotation.copy(value);
+  if (identity) {
+    scene._skyboxRotationMat3.setIdentity();
+  } else {
+    rotationTransform.setTRS(origin, value, unitScale);
+    scene._skyboxRotationMat3.invertMat4(rotationTransform);
+  }
+  // the scene shaders rebuild only when the rotation first leaves identity
+  if (!scene._skyboxRotationShaderInclude && !identity) {
+    scene._skyboxRotationShaderInclude = true;
+    resetSkyMesh(scene);
+  }
+}
+
+JsValue lightmapPixelFormat(Scene scene) {
+  JsValue hdrFormat = if (scene.lightmapHDR) { scene.device.getRenderableHdrFormat() } else { undefined };
+  return if (hdrFormat.truthy()) { hdrFormat } else { PIXELFORMAT_RGBA8 as JsValue };
+}
+
+JsValue sceneCtor = Scene as JsValue;
+sceneCtor.EVENT_SETLAYERS = EVENT_SETLAYERS;
+sceneCtor.EVENT_SETSKYBOX = EVENT_SETSKYBOX;
+sceneCtor.EVENT_PRERENDER = "prerender";
+sceneCtor.EVENT_POSTRENDER = "postrender";
+sceneCtor.EVENT_PRERENDER_LAYER = "prerender:layer";
+sceneCtor.EVENT_POSTRENDER_LAYER = "postrender:layer";
+sceneCtor.EVENT_PRECULL = "precull";
+sceneCtor.EVENT_POSTCULL = "postcull";
+
+JsValue sceneProto = sceneCtor.prototype;
+defAccessor(sceneProto, "defaultDrawLayer", (this Scene self) => defaultDrawLayer(self));
+defAccessor(sceneProto, "ambientBakeNumSamples",
+  (this Scene self) => self._ambientBakeNumSamples,
+  (this Scene self, float value) => setAmbientBakeNumSamples(self, value));
+defAccessor(sceneProto, "ambientBakeSpherePart",
+  (this Scene self) => self._ambientBakeSpherePart,
+  (this Scene self, float value) => setAmbientBakeSpherePart(self, value));
+defAccessor(sceneProto, "clusteredLightingEnabled",
+  (this Scene self) => self._clusteredLightingEnabled,
+  (this Scene self, bool value) => setClusteredLightingEnabled(self, value));
+defAccessor(sceneProto, "envAtlas",
+  (this Scene self) => self._envAtlas,
+  (this Scene self, JsValue value) => setEnvAtlas(self, value));
+defAccessor(sceneProto, "layers",
+  (this Scene self) => self._layers,
+  (this Scene self, JsValue value) => setLayers(self, value));
+defAccessor(sceneProto, "sky", (this Scene self) => self._sky);
+defAccessor(sceneProto, "lighting", (this Scene self) => self._lightingParams);
+defAccessor(sceneProto, "gsplat", (this Scene self) => {
+  debugAssert(self._gsplatParams, "Scene#gsplat requires GSplatComponentSystem to be included in the app.");
+  return self._gsplatParams;
+});
+defAccessor(sceneProto, "fog", (this Scene self) => self._fogParams);
+defAccessor(sceneProto, "lightmapFilterRange",
+  (this Scene self) => self._lightmapFilterRange,
+  (this Scene self, float value) => setLightmapFilterRange(self, value));
+defAccessor(sceneProto, "lightmapFilterSmoothness",
+  (this Scene self) => self._lightmapFilterSmoothness,
+  (this Scene self, float value) => setLightmapFilterSmoothness(self, value));
+defAccessor(sceneProto, "prefilteredCubemaps",
+  (this Scene self) => self._prefilteredCubemaps,
+  (this Scene self, JsValue value) => setPrefilteredCubemaps(self, value));
+defAccessor(sceneProto, "skybox",
+  (this Scene self) => self._skyboxCubeMap,
+  (this Scene self, JsValue value) => setSkyboxCubeMap(self, value));
+defAccessor(sceneProto, "skyboxIntensity",
+  (this Scene self) => self._skyboxIntensity,
+  (this Scene self, float value) => {
+    if (value != self._skyboxIntensity) {
+      self._skyboxIntensity = value;
+      resetSkyMesh(self);
+    }
+  });
+defAccessor(sceneProto, "skyboxLuminance",
+  (this Scene self) => self._skyboxLuminance,
+  (this Scene self, float value) => {
+    if (value != self._skyboxLuminance) {
+      self._skyboxLuminance = value;
+      resetSkyMesh(self);
+    }
+  });
+defAccessor(sceneProto, "skyboxMip",
+  (this Scene self) => self._skyboxMip,
+  (this Scene self, float value) => {
+    if (value != self._skyboxMip) {
+      self._skyboxMip = value;
+      resetSkyMesh(self);
+    }
+  });
+defAccessor(sceneProto, "skyboxHighlightMultiplier",
+  (this Scene self) => self._skyboxHighlightMultiplier,
+  (this Scene self, float value) => {
+    if (value != self._skyboxHighlightMultiplier) {
+      self._skyboxHighlightMultiplier = value;
+      resetSkyMesh(self);
+    }
+  });
+defAccessor(sceneProto, "skyboxRotation",
+  (this Scene self) => self._skyboxRotation,
+  (this Scene self, Quat value) => setSkyboxRotation(self, value));
+defAccessor(sceneProto, "lightmapPixelFormat", (this Scene self) => lightmapPixelFormat(self));
+
+// ---- deprecated ----
+defAccessor(sceneProto, "defaultMaterial", (this Scene self) => {
+  debugDeprecated("Scene#defaultMaterial is deprecated.");
+  return getDefaultMaterial(self.device as JsValue);
+});
+defAccessor(sceneProto, "fogColor",
+  (this Scene self) => {
+    debugDeprecated("Scene#fogColor is deprecated. Use Scene#fog.color instead.");
+    return self._fogParams.color;
+  },
+  (this Scene self, Color value) => {
+    debugDeprecated("Scene#fogColor is deprecated. Use Scene#fog.color instead.");
+    self._fogParams.color = value;
+  });
+defAccessor(sceneProto, "fogEnd",
+  (this Scene self) => {
+    debugDeprecated("Scene#fogEnd is deprecated. Use Scene#fog.end instead.");
+    return self._fogParams.end;
+  },
+  (this Scene self, float value) => {
+    debugDeprecated("Scene#fogEnd is deprecated. Use Scene#fog.end instead.");
+    self._fogParams.end = value;
+  });
+defAccessor(sceneProto, "fogStart",
+  (this Scene self) => {
+    debugDeprecated("Scene#fogStart is deprecated. Use Scene#fog.start instead.");
+    return self._fogParams.start;
+  },
+  (this Scene self, float value) => {
+    debugDeprecated("Scene#fogStart is deprecated. Use Scene#fog.start instead.");
+    self._fogParams.start = value;
+  });
+defAccessor(sceneProto, "fogDensity",
+  (this Scene self) => {
+    debugDeprecated("Scene#fogDensity is deprecated. Use Scene#fog.density instead.");
+    return self._fogParams.density;
+  },
+  (this Scene self, float value) => {
+    debugDeprecated("Scene#fogDensity is deprecated. Use Scene#fog.density instead.");
+    self._fogParams.density = value;
+  });
+
+// skyboxPrefiltered128 .. skyboxPrefiltered4: one prefiltered cubemap each, written in place
+void defPrefilteredLevel(int level, int size) {
+  string name = "skyboxPrefiltered" + string(size);
+  string message = "Scene#" + name + " is deprecated. Use Scene#prefilteredCubemaps instead.";
+  defAccessor(sceneProto, name,
+    (this Scene self) => {
+      debugDeprecated(message);
+      return (self._prefilteredCubemaps as JsValue)[level];
+    },
+    (this Scene self, JsValue value) => {
+      debugDeprecated(message);
+      (self._prefilteredCubemaps as JsValue)[level] = value;
+      self.updateShaders = true;
+    });
+}
+for (int level = 0; level < PREFILTERED_LEVELS; level++) defPrefilteredLevel(level, 128 >> level);
+
+defAccessor(sceneProto, "models", (this Scene self) => {
+  JsValue held = self as JsValue;
+  if (held._models == null) held._models = [];
+  return held._models;
+});

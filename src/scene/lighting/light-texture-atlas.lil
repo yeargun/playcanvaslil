@@ -20,7 +20,7 @@ bool lightCastShadows(Light light) {
 }
 
 // a light's `atlasViewport` getter (created on first use)
-Vec4 lightAtlasViewport(Light light) {
+export Vec4 lightAtlasViewport(Light light) {
   Vec4 viewport = light._atlasViewport ?? new Vec4(0.0, 0.0, 1.0, 1.0);
   light._atlasViewport = viewport;
   return viewport;

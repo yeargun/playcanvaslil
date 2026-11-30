@@ -1,0 +1,172 @@
+// Port of src/scene/renderer/render-pass-cookie-renderer.js (playcanvas v2.24.3).
+// A native RenderPass copying the cookie textures (2D and cubemap) of the visible local lights into the cookie
+// atlas. A cubemap cookie renders its six faces into a 3x3 grid of its atlas slot, unprojected through the
+// inverse view-projection of the omni light camera of each face.
+import { debugAssert } from "../../core/debug.lil";
+import { Mat4 } from "../../core/math/mat4.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { SEMANTIC_POSITION } from "../../constants/graphics.lil";
+import { LightType } from "../../constants/scene.lil";
+import { popGpuMarker, pushGpuMarker } from "../../graphics/debug-graphics.lil";
+import { RenderPass } from "../../graphics/render-pass.lil";
+import { RenderTarget } from "../../graphics/render-target.lil";
+import { ScopeId } from "../../graphics/scope-id.lil";
+import { Shader } from "../../graphics/shader.lil";
+import { createUniqueShader } from "../../shaderlib/shader-utils.lil";
+import { Camera, projectionMatrix } from "../camera.lil";
+import { QuadRender } from "../graphics/quad-render.lil";
+import { Light } from "../light.lil";
+import { lightAtlasViewport } from "../lighting/light-texture-atlas.lil";
+import { createLightCamera } from "./light-camera.lil";
+import { cameraNode, lightNode, shadowFaceCount } from "./shadow-renderer-local.lil";
+
+Vec4 viewport = new Vec4(0.0, 0.0, 0.0, 0.0);
+
+// the inverse view-projection of the six omni camera faces, created on the first cubemap cookie
+Mat4[] invViewProjMatrices = [];
+
+void initInvViewProjMatrices(JsValue device) {
+  if (invViewProjMatrices.length > 0) return;
+  for (int face = 0; face < 6; face++) {
+    Camera camera = createLightCamera(device, "Untitled", LightType.Omni.abi, face);
+    Mat4 viewMat = new Mat4().copy(cameraNode(camera).getLocalTransform()).invert();
+    invViewProjMatrices.push(new Mat4().mul2(projectionMatrix(camera), viewMat).invert());
+  }
+}
+
+Shader createCookieShader(JsValue device, string uniqueName, string fragmentChunk) {
+  return createUniqueShader(device, object {
+    uniqueName: uniqueName,
+    attributes: object { vertex_position: SEMANTIC_POSITION },
+    vertexChunk: "cookieBlitVS",
+    fragmentChunk: fragmentChunk
+  }) as Shader;
+}
+
+export class RenderPassCookieRenderer extends RenderPass {
+  QuadRender? _quadRenderer2D = null;
+  QuadRender? _quadRendererCube = null;
+  Light[] _filteredLights = [];
+  bool _forceCopy = false;
+  Vec2[] _cubeSlotsOffsets;
+  ScopeId blitTextureId;
+  ScopeId invViewProjId;
+  JsValue _evtDeviceRestored = null;
+
+  init(JsValue device, Vec2[] cubeSlotsOffsets) {
+    super(device);
+    this._cubeSlotsOffsets = cubeSlotsOffsets;
+    JsValue scope = device.scope;
+    this.blitTextureId = scope.resolve("blitTexture") as ScopeId;
+    this.invViewProjId = scope.resolve("invViewProj") as ScopeId;
+    // a restored device lost the atlas content, so every cookie is copied again
+    this._evtDeviceRestored = device.on("devicerestored",
+      (this RenderPassCookieRenderer self) => { self._forceCopy = true; }, this as JsValue);
+  }
+
+  override void destroy() {
+    QuadRender? quad2D = this._quadRenderer2D;
+    if (quad2D != null) quad2D.destroy();
+    this._quadRenderer2D = null;
+
+    QuadRender? quadCube = this._quadRendererCube;
+    if (quadCube != null) quadCube.destroy();
+    this._quadRendererCube = null;
+
+    if (this._evtDeviceRestored.truthy()) this._evtDeviceRestored.off();
+    this._evtDeviceRestored = null;
+
+    super.destroy();
+  }
+
+  // Picks the lights whose cookies need copying, and enables the pass when there are any.
+  void update(Light[] lights) {
+    Light[] filteredLights = this._filteredLights;
+    for (int i = 0; i < lights.length; i++) {
+      Light light = lights[i];
+
+      // directional lights have no atlas slot, nor do clustered cookies which did not get one
+      if (light._type == LightType.Directional || !light.atlasViewportAllocated) continue;
+
+      // a dynamic cookie (video, procedural texture) changed since it was last copied
+      JsValue cookie = light._cookie;
+      bool cookieUpdated = cookie.truthy() && (cookie.uploadVersion as int) != light.cookieRenderVersion;
+
+      // copied when the slot was reassigned, the content changed, or a copy is forced
+      if (!light.atlasSlotUpdated && !cookieUpdated && !this._forceCopy) continue;
+
+      if (light._enabled && cookie.truthy() && light.visibleThisFrame) filteredLights.push(light);
+    }
+    this._forceCopy = false;
+
+    this.executeEnabled = filteredLights.length > 0;
+  }
+
+  QuadRender quadRenderer2D() {
+    QuadRender? quad = this._quadRenderer2D;
+    if (quad != null) return quad;
+    QuadRender created = new QuadRender(createCookieShader(this.device, "cookieRenderer2d", "cookieBlit2DPS"));
+    this._quadRenderer2D = created;
+    return created;
+  }
+
+  QuadRender quadRendererCube() {
+    QuadRender? quad = this._quadRendererCube;
+    if (quad != null) return quad;
+    QuadRender created = new QuadRender(createCookieShader(this.device, "cookieRendererCube", "cookieBlitCubePS"));
+    this._quadRendererCube = created;
+    return created;
+  }
+
+  override void execute() {
+    JsValue device = this.device;
+    device.setDrawStates();
+
+    float renderTargetWidth = this.renderTarget.colorBuffer.width as float;
+    Vec2[] cubeSlotsOffsets = this._cubeSlotsOffsets;
+    Light[] filteredLights = this._filteredLights;
+    for (int i = 0; i < filteredLights.length; i++) {
+      Light light = filteredLights[i];
+      pushGpuMarker(device, "COOKIE " + lightNode(light).name);
+
+      int faceCount = shadowFaceCount(light);
+      bool cube = faceCount > 1;
+      QuadRender quad = if (cube) { this.quadRendererCube() } else { this.quadRenderer2D() };
+      if (cube) initInvViewProjMatrices(device);
+
+      // the source texture, and the content version copied, so later changes copy it again
+      JsValue cookie = light._cookie;
+      this.blitTextureId.setValue(cookie);
+      light.cookieRenderVersion = cookie.uploadVersion as int;
+
+      for (int face = 0; face < faceCount; face++) {
+        viewport.copy(lightAtlasViewport(light));
+        if (cube) {
+          // a cubemap face renders to one of the 3x3 sub-areas of the slot
+          float smallSize = viewport.z / 3.0;
+          Vec2 offset = cubeSlotsOffsets[face];
+          viewport.x += smallSize * offset.x;
+          viewport.y += smallSize * offset.y;
+          viewport.z = smallSize;
+          viewport.w = smallSize;
+          this.invViewProjId.setValue(invViewProjMatrices[face].data as JsValue);
+        }
+        viewport.mulScalar(renderTargetWidth);
+        quad.render(viewport);
+      }
+
+      popGpuMarker(device);
+    }
+    filteredLights.length = 0;
+  }
+}
+export constructor RenderPassCookieRenderer;
+
+// upstream's `RenderPassCookieRenderer.create`: a pass rendering all cookie quads to the atlas render target
+export RenderPassCookieRenderer createCookieRenderer(RenderTarget renderTarget, Vec2[] cubeSlotsOffsets) {
+  debugAssert(renderTarget as JsValue);
+  RenderPassCookieRenderer pass = new RenderPassCookieRenderer((renderTarget as JsValue).device, cubeSlotsOffsets);
+  pass.initialize(renderTarget as JsValue, undefined);
+  return pass;
+}
