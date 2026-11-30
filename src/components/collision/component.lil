@@ -1,0 +1,463 @@
+// The public CollisionComponent (upstream framework/components/collision/component.js).
+//
+// State is typed: the collision type is a `CollisionType` (a value naming no type is kept in `_otherType` for the
+// getter; the system then fails where upstream's missing implementation did), sizes are floats, offsets a Vec3 and a
+// Quat, the shape the backend's opaque handle, the model and render typed views of the user's objects. The asset
+// and render asset hold whatever id the user gave (an `Asset` is normalised to its id), as upstream. Setters are
+// module functions shared by the accessors and the system. Shape rebuilds go through the system instance's public
+// `recreatePhysicalShapes` / `doRecreatePhysicalShape` / `changeType`, which users and tests patch per instance.
+
+import { defAccessor } from "../../host.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Mat4 } from "../../core/math/mat4.lil";
+import { GraphNode } from "../../scene/graph-node.lil";
+import { CollisionType, collisionTypeName, parseCollisionType } from "../enums.lil";
+import { Component } from "../component.lil";
+import { upstreamAsset } from "../upstream.lil";
+import { RigidBodyComponent } from "../rigid-body/component.lil";
+import { PhysicsShape, PhysicsWorldHost } from "../rigid-body/system.lil";
+import {
+  AssetHost, AssetRegistryHost, CollisionComponentSystem, CompoundSync, MeshSourceKind, ModelHost, RenderHost,
+  dispatchChangeType, dispatchDoRecreate, dispatchRecreate
+} from "./system.lil";
+import { Trigger } from "./trigger.lil";
+
+// The entity side of a component: an upstream Entity, or a plain GraphNode during hierarchy walks (whose component
+// slots then read as absent).
+export extern class EntityHost {
+  CollisionComponent? collision;
+  RigidBodyComponent? rigidbody;
+  Trigger? trigger;
+  bool enabled;
+  bool _destroying;
+  string guid;
+  void on(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+}
+
+export GraphNode entityNode(JsValue entity) {
+  return entity as GraphNode;
+}
+
+export EntityHost nodeEntity(GraphNode node) {
+  return node as JsValue as EntityHost;
+}
+
+// The cached sign of the node's world scale (GraphNode#worldScaleSign)
+export float worldScaleSign(GraphNode node) {
+  return (node as JsValue).worldScaleSign as float;
+}
+
+export float matrixScaleSign(Mat4 matrix) {
+  return (matrix as JsValue).scaleSign as float;
+}
+
+// Destroys and detaches the entity's trigger, if it has one
+export void removeTrigger(EntityHost entity) {
+  Trigger? trigger = entity.trigger;
+  if (trigger != null) {
+    trigger.destroy();
+    delete (entity as JsValue).trigger;
+  }
+}
+
+export void activateRigidBody(CollisionComponent component) {
+  RigidBodyComponent? rigidbody = component.host().rigidbody;
+  if (rigidbody != null) rigidbody.activate();
+}
+
+Vec3 ZERO_OFFSET = new Vec3(0.0, 0.0, 0.0);
+Quat IDENTITY_ROTATION = new Quat(0.0, 0.0, 0.0, 1.0);
+Vec3 _vec3 = new Vec3();
+Quat _quat = new Quat();
+
+export class CollisionComponent extends Component {
+  CollisionType _type = CollisionType.Box;
+  JsValue _otherType = undefined;
+  Vec3 _halfExtents = new Vec3(0.5, 0.5, 0.5);
+  Vec3 _linearOffset = new Vec3();
+  Quat _angularOffset = new Quat();
+  float _radius = 0.5;
+  int _axis = 1;
+  float _height = 2.0;
+  JsValue _asset = null;
+  JsValue _renderAsset = null;
+  bool _convexHull = false;
+  PhysicsShape? _shape = null;
+  ModelHost? _model = null;
+  RenderHost? _render = null;
+  bool _checkVertexDuplicates = true;
+  bool _initialized = false;
+  CollisionComponent? _compoundParent = null;
+  CompoundSync? _compoundSync = null;
+  bool _hasOffset = false;
+  Vec3? _builtWorldScale = null;
+  int[]? _builtScaleSigns = null;
+
+  init(JsValue system, JsValue entity) {
+    super(system, entity);
+    JsValue self = this as JsValue;
+    entity.on("insert", self._onInsert, self);
+  }
+
+  CollisionComponentSystem collisionSystem() {
+    return this.system as CollisionComponentSystem;
+  }
+
+  EntityHost host() {
+    return this.entity as EntityHost;
+  }
+
+  void _updateHasOffset() {
+    this._hasOffset = !this._linearOffset.equals(ZERO_OFFSET) || !this._angularOffset.equals(IDENTITY_ROTATION);
+  }
+
+  void onAssetRemoved(AssetHost asset) {
+    asset.off("remove", (this as JsValue).onAssetRemoved, this as JsValue);
+    if (this._asset === asset.id) {
+      setMeshAsset(this, MeshSourceKind.Model, null);
+    }
+  }
+
+  void onRenderAssetRemoved(AssetHost asset) {
+    asset.off("remove", (this as JsValue).onRenderAssetRemoved, this as JsValue);
+    if (this._renderAsset === asset.id) {
+      setMeshAsset(this, MeshSourceKind.Render, null);
+    }
+  }
+
+  void _onInsert(JsValue parent) {
+    CollisionComponentSystem system = this.collisionSystem();
+    if (system.installedWorld() == null) return;
+
+    if (this._compoundParent != null) {
+      // a child adopted by onEnable during this same insertion is already in place
+      if (!system.isCompoundChildInPlace(this)) {
+        dispatchRecreate(this);
+      }
+    } else {
+      this._joinCompoundAncestor();
+    }
+  }
+
+  // Wires this component into the nearest ancestor compound; false when there is none to join
+  bool _joinCompoundAncestor() {
+    PhysicsWorldHost? world = this.collisionSystem().installedWorld();
+    if (world == null || this.host().rigidbody != null) return false;
+
+    GraphNode? ancestor = entityNode(this.entity)._parent;
+    while (ancestor != null) {
+      CollisionComponent? collision = nodeEntity(ancestor).collision;
+      if (collision != null && collision._type == CollisionType.Compound) {
+        if (world.getCompoundChildCount(collision._shape) == 0) {
+          dispatchRecreate(collision);
+        } else {
+          dispatchRecreate(this);
+        }
+        return true;
+      }
+      ancestor = ancestor._parent;
+    }
+    return false;
+  }
+
+  // Moves the compound children whose pose changed, waking the compound's body when any did
+  void _updateCompound() {
+    bool changed = syncCompoundDescendants(entityNode(this.entity), this);
+    if (changed) activateRigidBody(this);
+  }
+
+  Vec3 getShapePosition() {
+    GraphNode node = entityNode(this.entity);
+    Vec3 pos = node.getPosition();
+    if (this._hasOffset) {
+      Quat rot = node.getRotation();
+      _quat.copy(rot).transformVector(this._linearOffset, _vec3);
+      return _vec3.add(pos);
+    }
+    return pos;
+  }
+
+  Quat getShapeRotation() {
+    Quat rot = entityNode(this.entity).getRotation();
+    if (this._hasOffset) {
+      return _quat.copy(rot).mul(this._angularOffset);
+    }
+    return rot;
+  }
+
+  override void onEnable() {
+    CollisionComponentSystem system = this.collisionSystem();
+    if (this._type == CollisionType.Mesh && (this._asset.truthy() || this._renderAsset.truthy()) && this._initialized) {
+      JsValue id = if (this._asset.truthy()) { this._asset } else { this._renderAsset };
+      AssetHost? asset = system.assets().get(id);
+      // recreate the shape if the model asset is not loaded or the shape does not exist
+      if (asset != null && (!asset.resource.truthy() || this._shape == null)) {
+        dispatchRecreate(this);
+        return;
+      }
+    }
+
+    EntityHost entity = this.host();
+    RigidBodyComponent? rigidbody = entity.rigidbody;
+    CollisionComponent? compoundParent = this._compoundParent;
+    if (rigidbody != null) {
+      if (rigidbody._enabled) rigidbody.enableSimulation();
+    } else if (compoundParent != null && this !== compoundParent) {
+      if (system.world().getCompoundChildCount(compoundParent._shape) == 0) {
+        dispatchRecreate(compoundParent);
+      } else {
+        // the shape was removed from the compound on disable, so a forced update adds it back at the current pose
+        system.updateCompoundChildTransform(entityNode(this.entity), true);
+        activateRigidBody(compoundParent);
+      }
+    } else {
+      // becoming active inside a compound wires the shape into it instead: the insert hook only fires on the
+      // inserted node, so a collision component deeper in a subtree parented as a whole arrives here as a trigger
+      Trigger? trigger = entity.trigger;
+      if (trigger != null && !this._joinCompoundAncestor()) {
+        trigger.enable();
+      }
+    }
+  }
+
+  override void onDisable() {
+    EntityHost entity = this.host();
+    RigidBodyComponent? rigidbody = entity.rigidbody;
+    CollisionComponent? compoundParent = this._compoundParent;
+    if (rigidbody != null) {
+      rigidbody.disableSimulation();
+    } else if (compoundParent != null && this !== compoundParent) {
+      if (!compoundParent.host()._destroying) {
+        this.collisionSystem()._removeCompoundChild(compoundParent, this._shape);
+        activateRigidBody(compoundParent);
+      }
+    } else {
+      Trigger? trigger = entity.trigger;
+      if (trigger != null) trigger.disable();
+    }
+  }
+
+  void onBeforeRemove() {
+    if (this._asset.truthy()) setMeshAsset(this, MeshSourceKind.Model, null);
+    if (this._renderAsset.truthy()) setMeshAsset(this, MeshSourceKind.Render, null);
+    JsValue self = this as JsValue;
+    this.entity.off("insert", self._onInsert, self);
+    this.off(undefined, undefined, undefined);
+  }
+}
+export constructor CollisionComponent;
+
+// Walks the compound's hierarchy (pre-order, as GraphNode#forEach) moving each child shape whose pose changed
+bool syncCompoundDescendants(GraphNode node, CollisionComponent root) {
+  bool changed = false;
+  CollisionComponent? component = nodeEntity(node).collision;
+  if (component != null && component !== root && component._compoundParent === root) {
+    if (root.collisionSystem().updateCompoundChildTransform(node, false)) changed = true;
+  }
+  GraphNode[] children = node._children;
+  int count = children.length;
+  for (int i = 0; i < count; i++) {
+    if (syncCompoundDescendants(children[i], root)) changed = true;
+  }
+  return changed;
+}
+
+// The `type` value as the user set it
+export JsValue typeValue(CollisionComponent component) {
+  if (component._type == CollisionType.Unknown) return component._otherType;
+  return collisionTypeName(component._type);
+}
+
+// Stores a type without rebuilding anything
+export void storeType(CollisionComponent component, JsValue value) {
+  CollisionType type = if (typeof value === "string") { parseCollisionType(value as string) } else { CollisionType.Unknown };
+  component._type = type;
+  component._otherType = if (type == CollisionType.Unknown) { value } else { undefined };
+}
+
+export void setType(CollisionComponent component, JsValue value) {
+  JsValue previous = typeValue(component);
+  if (previous === value) return;
+  storeType(component, value);
+  dispatchChangeType(component, previous, value);
+}
+
+void readVec3(Vec3 out, JsValue value) {
+  if (value instanceof Vec3) {
+    out.copy(value as Vec3);
+  } else {
+    out.set(value[0] as float, value[1] as float, value[2] as float);
+  }
+}
+
+export void setHalfExtents(CollisionComponent component, JsValue value) {
+  readVec3(component._halfExtents, value);
+  if (component._initialized && component._type == CollisionType.Box) {
+    dispatchRecreate(component);
+  }
+}
+
+export void setLinearOffset(CollisionComponent component, JsValue value) {
+  readVec3(component._linearOffset, value);
+  component._updateHasOffset();
+  if (component._initialized) {
+    dispatchRecreate(component);
+  }
+}
+
+export void setAngularOffset(CollisionComponent component, JsValue value) {
+  if (value instanceof Quat) {
+    component._angularOffset.copy(value as Quat);
+  } else if (value.length == 3.0) {
+    // euler angles as a 3 element array
+    component._angularOffset.setFromEulerAngles(value[0], value[1] as float, value[2] as float);
+  } else {
+    component._angularOffset.set(value[0] as float, value[1] as float, value[2] as float, value[3] as float);
+  }
+  component._updateHasOffset();
+  if (component._initialized) {
+    dispatchRecreate(component);
+  }
+}
+
+bool isRound(CollisionType type) {
+  return type == CollisionType.Capsule || type == CollisionType.Cylinder || type == CollisionType.Cone;
+}
+
+export void setRadius(CollisionComponent component, float value) {
+  component._radius = value;
+  CollisionType type = component._type;
+  if (component._initialized && (type == CollisionType.Sphere || isRound(type))) {
+    dispatchRecreate(component);
+  }
+}
+
+export void setAxis(CollisionComponent component, int value) {
+  component._axis = value;
+  if (component._initialized && isRound(component._type)) {
+    dispatchRecreate(component);
+  }
+}
+
+export void setHeight(CollisionComponent component, float value) {
+  component._height = value;
+  if (component._initialized && isRound(component._type)) {
+    dispatchRecreate(component);
+  }
+}
+
+JsValue meshAssetId(CollisionComponent component, MeshSourceKind kind) {
+  return if (kind == MeshSourceKind.Model) { component._asset } else { component._renderAsset };
+}
+
+JsValue assetRemovedListener(CollisionComponent component, MeshSourceKind kind) {
+  JsValue self = component as JsValue;
+  return if (kind == MeshSourceKind.Model) { self.onAssetRemoved } else { self.onRenderAssetRemoved };
+}
+
+// The `asset` (Model) and `renderAsset` (Render) setters
+export void setMeshAsset(CollisionComponent component, MeshSourceKind kind, JsValue value) {
+  AssetRegistryHost assets = component.collisionSystem().assets();
+  JsValue self = component as JsValue;
+  JsValue listener = assetRemovedListener(component, kind);
+
+  JsValue previousId = meshAssetId(component, kind);
+  if (previousId.truthy()) {
+    // remove the listener registered on the previous asset
+    AssetHost? previous = assets.get(previousId);
+    if (previous != null) previous.off("remove", listener, self);
+  }
+
+  JsValue id = if (value instanceof upstreamAsset()) { value.id } else { value };
+  if (kind == MeshSourceKind.Model) component._asset = id; else component._renderAsset = id;
+
+  if (value.truthy()) {
+    AssetHost? asset = assets.get(id);
+    if (asset != null) {
+      // make sure we don't subscribe twice
+      asset.off("remove", listener, self);
+      asset.on("remove", listener, self);
+    }
+  }
+
+  if (component._initialized && component._type == CollisionType.Mesh) {
+    if (!value.truthy()) {
+      // without an asset the shape leaves the simulation; the private field keeps this to a single rebuild
+      if (kind == MeshSourceKind.Model) component._model = null; else component._render = null;
+    }
+    dispatchRecreate(component);
+  }
+}
+
+bool rebuildsMesh(CollisionComponent component) {
+  return component._initialized && component._type == CollisionType.Mesh;
+}
+
+export void setConvexHull(CollisionComponent component, bool value) {
+  component._convexHull = value;
+  if (rebuildsMesh(component)) dispatchDoRecreate(component);
+}
+
+// A model or render passed in may be procedural, so the rebuild skips loading the asset
+export void setModel(CollisionComponent component, ModelHost? value) {
+  component._model = value;
+  if (rebuildsMesh(component)) dispatchDoRecreate(component);
+}
+
+export void setRender(CollisionComponent component, RenderHost? value) {
+  component._render = value;
+  if (rebuildsMesh(component)) dispatchDoRecreate(component);
+}
+
+JsValue collisionCtor = CollisionComponent as JsValue;
+collisionCtor.EVENT_CONTACT = "contact";
+collisionCtor.EVENT_COLLISIONSTART = "collisionstart";
+collisionCtor.EVENT_COLLISIONEND = "collisionend";
+collisionCtor.EVENT_TRIGGERENTER = "triggerenter";
+collisionCtor.EVENT_TRIGGERLEAVE = "triggerleave";
+
+JsValue collisionProto = collisionCtor.prototype;
+defAccessor(collisionProto, "type",
+  (this CollisionComponent self) => typeValue(self),
+  (this CollisionComponent self, JsValue value) => { setType(self, value); });
+defAccessor(collisionProto, "halfExtents",
+  (this CollisionComponent self) => self._halfExtents,
+  (this CollisionComponent self, JsValue value) => { setHalfExtents(self, value); });
+defAccessor(collisionProto, "linearOffset",
+  (this CollisionComponent self) => self._linearOffset,
+  (this CollisionComponent self, JsValue value) => { setLinearOffset(self, value); });
+defAccessor(collisionProto, "angularOffset",
+  (this CollisionComponent self) => self._angularOffset,
+  (this CollisionComponent self, JsValue value) => { setAngularOffset(self, value); });
+defAccessor(collisionProto, "radius",
+  (this CollisionComponent self) => self._radius,
+  (this CollisionComponent self, float value) => { setRadius(self, value); });
+defAccessor(collisionProto, "axis",
+  (this CollisionComponent self) => self._axis,
+  (this CollisionComponent self, int value) => { setAxis(self, value); });
+defAccessor(collisionProto, "height",
+  (this CollisionComponent self) => self._height,
+  (this CollisionComponent self, float value) => { setHeight(self, value); });
+defAccessor(collisionProto, "asset",
+  (this CollisionComponent self) => self._asset,
+  (this CollisionComponent self, JsValue value) => { setMeshAsset(self, MeshSourceKind.Model, value); });
+defAccessor(collisionProto, "renderAsset",
+  (this CollisionComponent self) => self._renderAsset,
+  (this CollisionComponent self, JsValue value) => { setMeshAsset(self, MeshSourceKind.Render, value); });
+defAccessor(collisionProto, "convexHull",
+  (this CollisionComponent self) => self._convexHull,
+  (this CollisionComponent self, bool value) => { setConvexHull(self, value); });
+defAccessor(collisionProto, "shape",
+  (this CollisionComponent self) => self._shape,
+  (this CollisionComponent self, PhysicsShape? value) => { self._shape = value; });
+defAccessor(collisionProto, "model",
+  (this CollisionComponent self) => self._model,
+  (this CollisionComponent self, ModelHost? value) => { setModel(self, value); });
+defAccessor(collisionProto, "render",
+  (this CollisionComponent self) => self._render,
+  (this CollisionComponent self, RenderHost? value) => { setRender(self, value); });
+defAccessor(collisionProto, "checkVertexDuplicates",
+  (this CollisionComponent self) => self._checkVertexDuplicates,
+  (this CollisionComponent self, bool value) => { self._checkVertexDuplicates = value; });

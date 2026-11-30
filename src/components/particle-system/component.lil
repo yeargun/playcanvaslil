@@ -1,0 +1,1621 @@
+// The public ParticleSystemComponent (upstream framework/components/particle-system/component.js).
+//
+// Every property is a typed field with one small setter. A setter writes the field and, when an emitter exists, the
+// emitter's same-named property, then lets `emitterChanged` finish the change from the `ParticleSetterKind` row of
+// that property: reset the material, rebuild the emitter (and reset it), or rebuild the graphs and the local bounds.
+// The blend type, depth softening, loop, mesh, layer and draw order setters do their own work, as upstream's.
+// The emitter is the scene lane's ParticleEmitter (still upstream), reached through a typed view; `emitter` stays a
+// public field users may replace. The four asset properties (color map, normal map, mesh, render) keep the asset
+// id; their asset listeners are module functions with the component as scope, one set per property, so `off`
+// removes exactly what `on` added.
+
+import { defAccessor, parseInt } from "../../host.lil";
+import { emit } from "../../core/event-handler.lil";
+import { debugDeprecated } from "../../core/debug.lil";
+import { Curve } from "../../core/math/curve.lil";
+import { CurveSet } from "../../core/math/curve-set.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Mesh } from "../../scene/mesh.lil";
+import { Blend, EmitterShape, ParticleOrientation, ParticleSort, LAYERID_DEPTH, LAYERID_WORLD } from "../../constants/scene.lil";
+import { Component } from "../component.lil";
+import { ParticleSetterKind } from "../enums.lil";
+import { loadUpstream, upstreamAsset } from "../upstream.lil";
+import { EventHandleHost, offHandle } from "../render/upstream-render.lil";
+
+// --- views of the scene and framework objects (other lanes, still upstream) ---
+
+export extern class TextureHost {}
+
+export extern class ParticleMeshInstanceHost {
+  JsValue node;
+  bool visible;
+}
+
+export extern class ParticleMaterialHost { Blend blendType; }
+
+export extern class ParticleEmitterHost {
+  ParticleMeshInstanceHost meshInstance;
+  ParticleMaterialHost material;
+  JsValue camera;
+  JsValue _layer;
+  bool inTools;
+  int drawOrder;
+  float simTime;
+  float simTimeTotal;
+  float endTime;
+  float fixedTimeStep;
+  float maxSubSteps;
+  float _addTimeTime;
+  int numParticles;
+  float lifetime;
+  float rate;
+  float? rate2;
+  float startAngle;
+  float? startAngle2;
+  bool loop;
+  bool preWarm;
+  bool lighting;
+  bool halfLambert;
+  float intensity;
+  bool depthWrite;
+  bool useFog;
+  bool useTonemap;
+  float depthSoftening;
+  ParticleSort sort;
+  Blend blendType;
+  float stretch;
+  bool alignToMotion;
+  EmitterShape emitterShape;
+  Vec3 emitterExtents;
+  Vec3 emitterExtentsInner;
+  float emitterRadius;
+  float emitterRadiusInner;
+  float initialVelocity;
+  bool wrap;
+  Vec3 wrapBounds;
+  bool localSpace;
+  bool screenSpace;
+  Mesh? mesh;
+  ParticleOrientation orientation;
+  Vec3 particleNormal;
+  CurveSet? localVelocityGraph;
+  CurveSet? localVelocityGraph2;
+  CurveSet? velocityGraph;
+  CurveSet? velocityGraph2;
+  Curve? rotationSpeedGraph;
+  Curve? rotationSpeedGraph2;
+  Curve? radialSpeedGraph;
+  Curve? radialSpeedGraph2;
+  Curve? scaleGraph;
+  Curve? scaleGraph2;
+  CurveSet? colorGraph;
+  CurveSet? colorGraph2;
+  Curve? alphaGraph;
+  Curve? alphaGraph2;
+  TextureHost? colorMap;
+  TextureHost? normalMap;
+  int animTilesX;
+  int animTilesY;
+  int animStartFrame;
+  int animNumFrames;
+  int animNumAnimations;
+  int animIndex;
+  bool randomizeAnimIndex;
+  float animSpeed;
+  bool animLoop;
+  void resetMaterial();
+  void rebuildGraphs();
+  void calculateLocalBounds();
+  void rebuild();
+  void reset();
+  void resetTime(float... duration);
+  void addTime(float delta, bool isOnStop);
+  void finishFrame();
+  void destroy();
+}
+
+export extern class ParticleLayerHost {
+  int id;
+  bool requiresLightCube;
+  void addMeshInstances(ParticleMeshInstanceHost[] meshInstances);
+  void removeMeshInstances(ParticleMeshInstanceHost[] meshInstances);
+  void incrementCounter();
+  void decrementCounter();
+}
+
+export extern class ParticleLayerCompositionHost {
+  ParticleLayerHost[] layerList;
+  ParticleLayerHost? getLayerById(int id);
+  EventHandleHost on(string name, JsValue callback, JsValue scope);
+}
+
+export extern class ParticleSceneHost {
+  ParticleLayerCompositionHost? layers;
+  EventHandleHost on(string name, JsValue callback, JsValue scope);
+}
+
+extern class ParticleAssetHost {
+  JsValue resource;
+  void on(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+}
+
+extern class ParticleAssetRegistryHost {
+  ParticleAssetHost? get(float id);
+  void load(ParticleAssetHost asset);
+  void once(string name, JsValue callback, JsValue scope);
+}
+
+extern class ParticleDeviceHost { bool disableParticleSystem; }
+
+export extern class ParticleStatsHost {
+  float _updatesPerFrame;
+  float _frameTime;
+}
+
+extern class AppStatsHost { ParticleStatsHost particles; }
+
+export extern class ParticleAppHost {
+  ParticleSceneHost scene;
+  ParticleAssetRegistryHost assets;
+  ParticleDeviceHost graphicsDevice;
+  AppStatsHost stats;
+}
+
+extern class ParticleSystemHost { ParticleAppHost app; }
+
+extern class ParticleEntityHost { bool enabled; }
+
+extern class RenderResourceHost {
+  JsValue meshes;
+  EventHandleHost on(string name, JsValue callback, JsValue scope);
+}
+
+JsValue _ParticleEmitter = null;
+JsValue upstreamParticleEmitter() {
+  if (_ParticleEmitter === null) {
+    _ParticleEmitter = loadUpstream("./scene/particle-system/particle-emitter.js", "ParticleEmitter");
+  }
+  return _ParticleEmitter;
+}
+
+// --- the setter table ---
+
+// The properties whose setters forward to the emitter and finish through `emitterChanged`, in upstream's order.
+enum EmitterProp: int {
+  NumParticles, Lifetime, Rate, Rate2, StartAngle, StartAngle2, PreWarm, Lighting, HalfLambert, Intensity,
+  DepthWrite, UseFog, UseTonemap, Sort, Stretch, AlignToMotion, EmitterShape, EmitterExtents, EmitterExtentsInner,
+  EmitterRadius, EmitterRadiusInner, InitialVelocity, Wrap, WrapBounds, LocalSpace, ScreenSpace, Orientation,
+  ParticleNormal, LocalVelocityGraph, LocalVelocityGraph2, VelocityGraph, VelocityGraph2, RotationSpeedGraph,
+  RotationSpeedGraph2, RadialSpeedGraph, RadialSpeedGraph2, ScaleGraph, ScaleGraph2, ColorGraph, ColorGraph2,
+  AlphaGraph, AlphaGraph2, ColorMap, NormalMap, AnimTilesX, AnimTilesY, AnimStartFrame, AnimNumFrames,
+  AnimNumAnimations, AnimIndex, RandomizeAnimIndex, AnimSpeed, AnimLoop
+}
+
+// Upstream's `_setSimpleProperty`, `_setComplexProperty` and `_setGraphProperty`.
+const ParticleSetterKind SIMPLE = ParticleSetterKind.ResetMaterial;
+const ParticleSetterKind COMPLEX = ParticleSetterKind.ResetMaterial | ParticleSetterKind.Rebuild;
+const ParticleSetterKind GRAPH = ParticleSetterKind.Graph | ParticleSetterKind.ResetMaterial;
+
+// Indexed by `EmitterProp` ordinal.
+const ParticleSetterKind[] SETTER_KINDS = [
+  COMPLEX, COMPLEX, COMPLEX, COMPLEX, COMPLEX, COMPLEX, COMPLEX, COMPLEX, COMPLEX, COMPLEX,
+  COMPLEX, COMPLEX, COMPLEX, COMPLEX, COMPLEX, COMPLEX, COMPLEX, SIMPLE, SIMPLE,
+  SIMPLE, SIMPLE, SIMPLE, COMPLEX, COMPLEX, COMPLEX, COMPLEX, COMPLEX,
+  SIMPLE, GRAPH, GRAPH, GRAPH, GRAPH, GRAPH,
+  GRAPH, GRAPH, GRAPH, GRAPH, GRAPH, GRAPH, GRAPH,
+  GRAPH, GRAPH, COMPLEX, SIMPLE, COMPLEX, COMPLEX, COMPLEX, COMPLEX,
+  COMPLEX, COMPLEX, COMPLEX, SIMPLE, COMPLEX
+];
+
+// The rest of a set once the emitter has the new value.
+void emitterChanged(ParticleSystemComponent c, ParticleEmitterHost emitter, EmitterProp prop) {
+  ParticleSetterKind kind = SETTER_KINDS[prop.ordinal];
+  if (kind.has(ParticleSetterKind.Graph)) {
+    emitter.rebuildGraphs();
+    // velocity and scale graphs are inputs to the local bounds, and unlike the spawn volume they cannot be cheaply
+    // compared each frame, so refresh the bounds here
+    emitter.calculateLocalBounds();
+  }
+  if (kind.has(ParticleSetterKind.ResetMaterial)) emitter.resetMaterial();
+  if (kind.has(ParticleSetterKind.Rebuild)) {
+    c.rebuild();
+    c.reset();
+  }
+}
+
+// --- assets ---
+
+// The four asset properties, in upstream's ASSET_PROPERTIES order.
+enum AssetProp: int { ColorMap, NormalMap, Mesh, Render }
+
+const string NOFOG_DEPRECATED = "ParticleSystemComponent#noFog is deprecated. Use ParticleSystemComponent#useFog instead.";
+
+// An asset id as a JavaScript condition: false for null, 0 and NaN.
+bool isAssetId(float? id) {
+  if (id != null) return id != 0.0 && id == id;
+  return false;
+}
+
+// Asset listeners, one set per asset property (registered with the component as scope).
+JsValue onColorMapAdd = (this ParticleSystemComponent self, ParticleAssetHost asset) => {
+  bindAsset(self, AssetProp.ColorMap, asset);
+};
+JsValue onColorMapLoad = (this ParticleSystemComponent self, ParticleAssetHost asset) => {
+  setColorMap(self, asset.resource as TextureHost?);
+};
+JsValue onColorMapUnload = (this ParticleSystemComponent self) => { setColorMap(self, null); };
+JsValue onColorMapRemove = (this ParticleSystemComponent self) => { setColorMap(self, null); };
+JsValue onColorMapChange = (this ParticleSystemComponent self) => {};
+
+JsValue onNormalMapAdd = (this ParticleSystemComponent self, ParticleAssetHost asset) => {
+  bindAsset(self, AssetProp.NormalMap, asset);
+};
+JsValue onNormalMapLoad = (this ParticleSystemComponent self, ParticleAssetHost asset) => {
+  setNormalMap(self, asset.resource as TextureHost?);
+};
+JsValue onNormalMapUnload = (this ParticleSystemComponent self) => { setNormalMap(self, null); };
+JsValue onNormalMapRemove = (this ParticleSystemComponent self) => { setNormalMap(self, null); };
+JsValue onNormalMapChange = (this ParticleSystemComponent self) => {};
+
+JsValue onMeshLoad = (this ParticleSystemComponent self, ParticleAssetHost asset) => {
+  meshChanged(self, asset.resource);
+};
+// upstream clears `mesh`, which clears the mesh asset too
+JsValue onMeshUnload = (this ParticleSystemComponent self) => { setMesh(self, null); };
+JsValue onMeshRemove = (this ParticleSystemComponent self) => { setMesh(self, null); };
+JsValue onMeshChange = (this ParticleSystemComponent self) => {};
+
+JsValue onRenderLoad = (this ParticleSystemComponent self, ParticleAssetHost asset) => {
+  renderChanged(self, asset.resource);
+};
+JsValue onRenderUnload = (this ParticleSystemComponent self) => { renderChanged(self, null); };
+JsValue onRenderRemove = (this ParticleSystemComponent self) => { renderChanged(self, null); };
+JsValue onRenderSetMeshes = (this ParticleSystemComponent self, JsValue meshes) => { renderMeshesSet(self, meshes); };
+
+JsValue loadListener(AssetProp prop) {
+  return match (prop) {
+    AssetProp.ColorMap => onColorMapLoad,
+    AssetProp.NormalMap => onNormalMapLoad,
+    AssetProp.Mesh => onMeshLoad,
+    AssetProp.Render => onRenderLoad
+  };
+}
+
+JsValue unloadListener(AssetProp prop) {
+  return match (prop) {
+    AssetProp.ColorMap => onColorMapUnload,
+    AssetProp.NormalMap => onNormalMapUnload,
+    AssetProp.Mesh => onMeshUnload,
+    AssetProp.Render => onRenderUnload
+  };
+}
+
+JsValue removeListener(AssetProp prop) {
+  return match (prop) {
+    AssetProp.ColorMap => onColorMapRemove,
+    AssetProp.NormalMap => onNormalMapRemove,
+    AssetProp.Mesh => onMeshRemove,
+    AssetProp.Render => onRenderRemove
+  };
+}
+
+// The render asset has no change listener.
+JsValue changeListener(AssetProp prop) {
+  return match (prop) {
+    AssetProp.ColorMap => onColorMapChange,
+    AssetProp.NormalMap => onNormalMapChange,
+    AssetProp.Mesh => onMeshChange,
+    AssetProp.Render => null
+  };
+}
+
+// The scene's depth layer, looked up once by the first component that softens its particles.
+ParticleLayerHost? depthLayer = null;
+
+export class ParticleSystemComponent extends Component {
+  ParticleEmitterHost? emitter = null;
+  bool _requestedDepth = false;
+  int _drawOrder = 0;
+  bool _paused = false;
+  EventHandleHost? _evtLayersChanged = null;
+  EventHandleHost? _evtLayerAdded = null;
+  EventHandleHost? _evtLayerRemoved = null;
+  EventHandleHost? _evtSetMeshes = null;
+  bool _autoPlay = true;
+  int _numParticles = 1;
+  float _lifetime = 50.0;
+  float _rate = 1.0;
+  float? _rate2 = null;
+  float _startAngle = 0.0;
+  float? _startAngle2 = null;
+  bool _loop = true;
+  bool _preWarm = false;
+  bool _lighting = false;
+  bool _halfLambert = false;
+  float _intensity = 1.0;
+  bool _depthWrite = false;
+  bool _useFog = true;
+  bool _useTonemap = true;
+  float _depthSoftening = 0.0;
+  ParticleSort _sort = ParticleSort.None;
+  Blend _blendType = Blend.Normal;
+  float _stretch = 0.0;
+  bool _alignToMotion = false;
+  EmitterShape _emitterShape = EmitterShape.Box;
+  Vec3 _emitterExtents = new Vec3();
+  Vec3 _emitterExtentsInner = new Vec3();
+  float _emitterRadius = 0.0;
+  float _emitterRadiusInner = 0.0;
+  float _initialVelocity = 0.0;
+  bool _wrap = false;
+  Vec3 _wrapBounds = new Vec3();
+  bool _localSpace = false;
+  bool _screenSpace = false;
+  float? _colorMapAsset = null;
+  float? _normalMapAsset = null;
+  // A Mesh, or what a render asset's mesh list gave (upstream stores `meshes && meshes[0]` as is).
+  Mesh? _mesh = null;
+  float? _meshAsset = null;
+  float? _renderAsset = null;
+  ParticleOrientation _orientation = ParticleOrientation.Screen;
+  Vec3 _particleNormal = new Vec3(0.0, 1.0, 0.0);
+  CurveSet? _localVelocityGraph = null;
+  CurveSet? _localVelocityGraph2 = null;
+  CurveSet? _velocityGraph = null;
+  CurveSet? _velocityGraph2 = null;
+  Curve? _rotationSpeedGraph = null;
+  Curve? _rotationSpeedGraph2 = null;
+  Curve? _radialSpeedGraph = null;
+  Curve? _radialSpeedGraph2 = null;
+  Curve? _scaleGraph = null;
+  Curve? _scaleGraph2 = null;
+  CurveSet? _colorGraph = null;
+  CurveSet? _colorGraph2 = null;
+  Curve? _alphaGraph = null;
+  Curve? _alphaGraph2 = null;
+  TextureHost? _colorMap = null;
+  TextureHost? _normalMap = null;
+  int _animTilesX = 1;
+  int _animTilesY = 1;
+  int _animStartFrame = 0;
+  int _animNumFrames = 1;
+  int _animNumAnimations = 1;
+  int _animIndex = 0;
+  bool _randomizeAnimIndex = false;
+  float _animSpeed = 1.0;
+  bool _animLoop = true;
+  int[] _layers = [LAYERID_WORLD];
+
+  init(JsValue system, JsValue entity) {
+    super(system, entity);
+  }
+
+  ParticleAppHost _app() {
+    return (this.system as ParticleSystemHost).app;
+  }
+
+  bool _active() {
+    return this._enabled && (this.entity as ParticleEntityHost).enabled;
+  }
+
+  void addMeshInstanceToLayers() {
+    ParticleEmitterHost? emitter = this.emitter;
+    if (emitter != null) {
+      ParticleLayerCompositionHost layers = sceneLayers(this);
+      for (int i = 0; i < this._layers.length; i++) {
+        ParticleLayerHost? layer = layers.getLayerById(this._layers[i]);
+        if (layer != null) {
+          layer.addMeshInstances([emitter.meshInstance]);
+          emitter._layer = layer as JsValue;
+        }
+      }
+    }
+  }
+
+  void removeMeshInstanceFromLayers() {
+    ParticleEmitterHost? emitter = this.emitter;
+    if (emitter != null) removeFromLayerList(this, this._layers, emitter);
+  }
+
+  void onLayersChanged(JsValue oldComp, ParticleLayerCompositionHost newComp) {
+    this.addMeshInstanceToLayers();
+
+    // store the new handles, so that onDisable can unsubscribe from the current composition
+    JsValue self = this as JsValue;
+    offHandle(this._evtLayerAdded);
+    this._evtLayerAdded = newComp.on("add", self.onLayerAdded, self);
+    offHandle(this._evtLayerRemoved);
+    this._evtLayerRemoved = newComp.on("remove", self.onLayerRemoved, self);
+  }
+
+  void onLayerAdded(ParticleLayerHost layer) {
+    ParticleEmitterHost? emitter = this.emitter;
+    if (emitter != null && this._layers.indexOf(layer.id) >= 0) layer.addMeshInstances([emitter.meshInstance]);
+  }
+
+  void onLayerRemoved(ParticleLayerHost layer) {
+    ParticleEmitterHost? emitter = this.emitter;
+    if (emitter != null && this._layers.indexOf(layer.id) >= 0) layer.removeMeshInstances([emitter.meshInstance]);
+  }
+
+  override void onEnable() {
+    ParticleAppHost app = this._app();
+    ParticleSceneHost scene = app.scene;
+    ParticleLayerCompositionHost? layers = scene.layers;
+
+    // load any assets that haven't been loaded yet
+    loadUnloadedAsset(app, this._colorMapAsset);
+    loadUnloadedAsset(app, this._normalMapAsset);
+    loadUnloadedAsset(app, this._meshAsset);
+    loadUnloadedAsset(app, this._renderAsset);
+
+    // WebGPU does not support particle systems, ignore them
+    if (app.graphicsDevice.disableParticleSystem) return;
+
+    ParticleEmitterHost emitter = this._emitterOrCreate(app);
+    if (emitter.colorMap != null) this.addMeshInstanceToLayers();
+
+    JsValue self = this as JsValue;
+    this._evtLayersChanged = scene.on("set:layers", self.onLayersChanged, self);
+    if (layers != null) {
+      this._evtLayerAdded = layers.on("add", self.onLayerAdded, self);
+      this._evtLayerRemoved = layers.on("remove", self.onLayerRemoved, self);
+    }
+
+    if (this._active() && isTruthy(this._depthSoftening)) requestDepth(this);
+  }
+
+  ParticleEmitterHost _emitterOrCreate(ParticleAppHost app) {
+    ParticleEmitterHost? existing = this.emitter;
+    if (existing != null) return existing;
+
+    JsValue ParticleEmitter = upstreamParticleEmitter();
+    ParticleEmitterHost emitter = new ParticleEmitter(app.graphicsDevice, object {
+      numParticles: this._numParticles,
+      emitterExtents: this._emitterExtents,
+      emitterExtentsInner: this._emitterExtentsInner,
+      emitterRadius: this._emitterRadius,
+      emitterRadiusInner: this._emitterRadiusInner,
+      emitterShape: this._emitterShape,
+      initialVelocity: this._initialVelocity,
+      wrap: this._wrap,
+      localSpace: this._localSpace,
+      screenSpace: this._screenSpace,
+      wrapBounds: this._wrapBounds,
+      lifetime: this._lifetime,
+      rate: this._rate,
+      rate2: this._rate2,
+      orientation: this._orientation,
+      particleNormal: this._particleNormal,
+      animTilesX: this._animTilesX,
+      animTilesY: this._animTilesY,
+      animStartFrame: this._animStartFrame,
+      animNumFrames: this._animNumFrames,
+      animNumAnimations: this._animNumAnimations,
+      animIndex: this._animIndex,
+      randomizeAnimIndex: this._randomizeAnimIndex,
+      animSpeed: this._animSpeed,
+      animLoop: this._animLoop,
+      startAngle: this._startAngle,
+      startAngle2: this._startAngle2,
+      scaleGraph: this._scaleGraph,
+      scaleGraph2: this._scaleGraph2,
+      colorGraph: this._colorGraph,
+      colorGraph2: this._colorGraph2,
+      alphaGraph: this._alphaGraph,
+      alphaGraph2: this._alphaGraph2,
+      localVelocityGraph: this._localVelocityGraph,
+      localVelocityGraph2: this._localVelocityGraph2,
+      velocityGraph: this._velocityGraph,
+      velocityGraph2: this._velocityGraph2,
+      rotationSpeedGraph: this._rotationSpeedGraph,
+      rotationSpeedGraph2: this._rotationSpeedGraph2,
+      radialSpeedGraph: this._radialSpeedGraph,
+      radialSpeedGraph2: this._radialSpeedGraph2,
+      colorMap: this._colorMap,
+      normalMap: this._normalMap,
+      loop: this._loop,
+      preWarm: this._preWarm,
+      sort: this._sort,
+      stretch: this._stretch,
+      alignToMotion: this._alignToMotion,
+      lighting: this._lighting,
+      halfLambert: this._halfLambert,
+      intensity: this._intensity,
+      depthSoftening: this._depthSoftening,
+      scene: app.scene,
+      mesh: this._mesh,
+      depthWrite: this._depthWrite,
+      useFog: this._useFog,
+      useTonemap: this._useTonemap,
+      node: this.entity,
+      blendType: this._blendType
+    }) as ParticleEmitterHost;
+    this.emitter = emitter;
+
+    emitter.meshInstance.node = this.entity;
+    emitter.drawOrder = this._drawOrder;
+    if (!this._autoPlay) {
+      this.pause();
+      emitter.meshInstance.visible = false;
+    }
+    return emitter;
+  }
+
+  override void onDisable() {
+    ParticleLayerCompositionHost? layers = this._app().scene.layers;
+
+    offHandle(this._evtLayersChanged);
+    this._evtLayersChanged = null;
+
+    if (layers != null) {
+      offHandle(this._evtLayerAdded);
+      this._evtLayerAdded = null;
+      offHandle(this._evtLayerRemoved);
+      this._evtLayerRemoved = null;
+    }
+
+    ParticleEmitterHost? emitter = this.emitter;
+    if (emitter != null) {
+      this.removeMeshInstanceFromLayers();
+      if (isTruthy(this._depthSoftening)) releaseDepth(this);
+      // clear camera as it isn't updated while disabled and we don't want to hold onto old reference
+      emitter.camera = null;
+    }
+  }
+
+  void onBeforeRemove() {
+    if (this._enabled) setEnabled(this, false);
+
+    ParticleEmitterHost? emitter = this.emitter;
+    if (emitter != null) {
+      emitter.destroy();
+      this.emitter = null;
+    }
+
+    // clear all asset properties to remove any event listeners
+    if (isAssetId(this._colorMapAsset)) setColorMapAsset(this, null);
+    if (isAssetId(this._normalMapAsset)) setNormalMapAsset(this, null);
+    if (isAssetId(this._meshAsset)) setMeshAsset(this, null);
+    if (isAssetId(this._renderAsset)) setRenderAsset(this, null);
+
+    this.off(undefined, undefined, undefined);
+  }
+
+  void reset() {
+    ParticleEmitterHost? emitter = this.emitter;
+    if (emitter != null) emitter.reset();
+  }
+
+  void stop() {
+    ParticleEmitterHost? emitter = this.emitter;
+    if (emitter != null) {
+      emitter.loop = false;
+      emitter.resetTime(emitter.lifetime);
+      emitter.addTime(0.0, true);
+    }
+  }
+
+  void pause() {
+    this._paused = true;
+  }
+
+  void resume() {
+    this._paused = false;
+  }
+
+  void unpause() {
+    debugDeprecated("ParticleSystemComponent#unpause is deprecated. Use ParticleSystemComponent#resume instead.");
+    this.resume();
+  }
+
+  void play() {
+    this._paused = false;
+    ParticleEmitterHost? emitter = this.emitter;
+    if (emitter != null) {
+      emitter.meshInstance.visible = true;
+      emitter.loop = this._loop;
+      emitter.resetTime();
+    }
+  }
+
+  bool isPlaying() {
+    ParticleEmitterHost? emitter = this.emitter;
+    if (this._paused || emitter == null) return false;
+    if (emitter.loop) return true;
+    return emitter.simTimeTotal <= emitter.endTime;
+  }
+
+  void setInTools() {
+    ParticleEmitterHost? emitter = this.emitter;
+    if (emitter != null && !emitter.inTools) {
+      emitter.inTools = true;
+      this.rebuild();
+    }
+  }
+
+  void rebuild() {
+    bool enabled = this._enabled;
+    setEnabled(this, false);
+    ParticleEmitterHost? emitter = this.emitter;
+    if (emitter != null) {
+      emitter.rebuild(); // worst case: required to rebuild buffers/shaders
+    }
+    setEnabled(this, enabled);
+  }
+}
+export constructor ParticleSystemComponent;
+
+// A number as a JavaScript condition.
+bool isTruthy(float value) {
+  return value != 0.0 && value == value;
+}
+
+// What the public `enabled` setter does: store, then announce through `set` (which enables or disables).
+void setEnabled(ParticleSystemComponent c, bool value) {
+  bool oldValue = c._enabled;
+  c._enabled = value;
+  emit(c, "set", "enabled", oldValue, value);
+}
+
+ParticleLayerCompositionHost sceneLayers(ParticleSystemComponent c) {
+  return c._app().scene.layers as JsValue as ParticleLayerCompositionHost;
+}
+
+void removeFromLayerList(ParticleSystemComponent c, int[] layerIds, ParticleEmitterHost emitter) {
+  ParticleLayerCompositionHost layers = sceneLayers(c);
+  for (int i = 0; i < layerIds.length; i++) {
+    ParticleLayerHost? layer = layers.getLayerById(layerIds[i]);
+    if (layer != null) layer.removeMeshInstances([emitter.meshInstance]);
+  }
+}
+
+// onEnable's load of an asset property's asset when it has none yet; an id that does not parse to a non-negative
+// integer is skipped, as upstream's `parseInt(id, 10) >= 0`.
+void loadUnloadedAsset(ParticleAppHost app, float? id) {
+  if (id != null && isAssetId(id) && parseInt(string(id), 10) >= 0.0) {
+    ParticleAssetHost? asset = app.assets.get(id);
+    if (asset != null && !asset.resource.truthy()) app.assets.load(asset);
+  }
+}
+
+void requestDepth(ParticleSystemComponent c) {
+  if (c._requestedDepth) return;
+  if (depthLayer == null) depthLayer = sceneLayers(c).getLayerById(LAYERID_DEPTH);
+  ParticleLayerHost? layer = depthLayer;
+  if (layer != null) {
+    layer.incrementCounter();
+    c._requestedDepth = true;
+  }
+}
+
+void releaseDepth(ParticleSystemComponent c) {
+  if (!c._requestedDepth) return;
+  ParticleLayerHost? layer = depthLayer;
+  if (layer != null) {
+    layer.decrementCounter();
+    c._requestedDepth = false;
+  }
+}
+
+// --- asset properties ---
+
+float? assetIdOf(ParticleSystemComponent c, AssetProp prop) {
+  return match (prop) {
+    AssetProp.ColorMap => c._colorMapAsset,
+    AssetProp.NormalMap => c._normalMapAsset,
+    AssetProp.Mesh => c._meshAsset,
+    AssetProp.Render => c._renderAsset
+  };
+}
+
+// An Asset's id, or the value itself when it is an id (or null) already.
+float? assetIdFrom(JsValue value) {
+  if (value instanceof upstreamAsset()) return value.id as float?;
+  return value as float?;
+}
+
+void bindAsset(ParticleSystemComponent c, AssetProp prop, ParticleAssetHost asset) {
+  JsValue self = c as JsValue;
+  asset.on("load", loadListener(prop), self);
+  asset.on("unload", unloadListener(prop), self);
+  asset.on("remove", removeListener(prop), self);
+  if (prop != AssetProp.Render) asset.on("change", changeListener(prop), self);
+
+  if (asset.resource.truthy()) {
+    assetLoaded(c, prop, asset);
+  } else if (c._active()) {
+    // don't trigger an asset load unless the component is enabled
+    c._app().assets.load(asset);
+  }
+}
+
+void unbindAsset(ParticleSystemComponent c, AssetProp prop, ParticleAssetHost asset) {
+  JsValue self = c as JsValue;
+  asset.off("load", loadListener(prop), self);
+  asset.off("unload", unloadListener(prop), self);
+  asset.off("remove", removeListener(prop), self);
+  if (prop == AssetProp.Render) {
+    offHandle(c._evtSetMeshes);
+    c._evtSetMeshes = null;
+  } else {
+    asset.off("change", changeListener(prop), self);
+  }
+}
+
+void assetLoaded(ParticleSystemComponent c, AssetProp prop, ParticleAssetHost asset) {
+  if (prop == AssetProp.ColorMap) {
+    setColorMap(c, asset.resource as TextureHost?);
+  } else if (prop == AssetProp.NormalMap) {
+    setNormalMap(c, asset.resource as TextureHost?);
+  } else if (prop == AssetProp.Mesh) {
+    meshChanged(c, asset.resource);
+  } else {
+    renderChanged(c, asset.resource);
+  }
+}
+
+// What clearing an asset property clears.
+void assetCleared(ParticleSystemComponent c, AssetProp prop) {
+  if (prop == AssetProp.ColorMap) {
+    setColorMap(c, null);
+  } else if (prop == AssetProp.NormalMap) {
+    setNormalMap(c, null);
+  } else {
+    meshChanged(c, null);
+  }
+}
+
+// The first half of an asset property set: unbinds the asset of the current id.
+void unbindAssetId(ParticleSystemComponent c, AssetProp prop) {
+  float? current = assetIdOf(c, prop);
+  if (current != null && isAssetId(current)) {
+    ParticleAssetHost? asset = c._app().assets.get(current);
+    if (asset != null) unbindAsset(c, prop, asset);
+  }
+}
+
+// The second half, once the new id is stored: binds its asset. The color and normal maps wait for an asset that is
+// not in the registry yet (the wait is not cancelled by a later set, as upstream's).
+void bindAssetId(ParticleSystemComponent c, AssetProp prop, float? id) {
+  if (id != null && isAssetId(id)) {
+    ParticleAssetRegistryHost assets = c._app().assets;
+    ParticleAssetHost? asset = assets.get(id);
+    if (asset != null) {
+      bindAsset(c, prop, asset);
+    } else if (prop == AssetProp.ColorMap) {
+      assets.once(`add:${id}`, onColorMapAdd, c as JsValue);
+    } else if (prop == AssetProp.NormalMap) {
+      assets.once(`add:${id}`, onNormalMapAdd, c as JsValue);
+    }
+  } else if (prop == AssetProp.Render) {
+    renderChanged(c, null);
+  } else {
+    assetCleared(c, prop);
+  }
+}
+
+export void setColorMapAsset(ParticleSystemComponent c, JsValue value) {
+  unbindAssetId(c, AssetProp.ColorMap);
+  float? id = assetIdFrom(value);
+  c._colorMapAsset = id;
+  bindAssetId(c, AssetProp.ColorMap, id);
+}
+
+export void setNormalMapAsset(ParticleSystemComponent c, JsValue value) {
+  unbindAssetId(c, AssetProp.NormalMap);
+  float? id = assetIdFrom(value);
+  c._normalMapAsset = id;
+  bindAssetId(c, AssetProp.NormalMap, id);
+}
+
+export void setMeshAsset(ParticleSystemComponent c, JsValue value) {
+  unbindAssetId(c, AssetProp.Mesh);
+  float? id = assetIdFrom(value);
+  c._meshAsset = id;
+  bindAssetId(c, AssetProp.Mesh, id);
+}
+
+export void setRenderAsset(ParticleSystemComponent c, JsValue value) {
+  unbindAssetId(c, AssetProp.Render);
+  float? id = assetIdFrom(value);
+  c._renderAsset = id;
+  bindAssetId(c, AssetProp.Render, id);
+}
+
+// A falsy value, an Asset or an asset id sets the mesh asset (which in turn sets the mesh); anything else is a mesh
+// or a model.
+export void setMesh(ParticleSystemComponent c, JsValue value) {
+  if (!value.truthy() || value instanceof upstreamAsset() || typeof value === "number") {
+    setMeshAsset(c, value);
+  } else {
+    meshChanged(c, value);
+  }
+}
+
+// A model gives the mesh of its first mesh instance.
+void meshChanged(ParticleSystemComponent c, JsValue value) {
+  JsValue mesh = value;
+  if (mesh.truthy() && !(mesh instanceof Mesh)) {
+    JsValue first = mesh.meshInstances[0];
+    mesh = if (first.truthy()) { first.mesh } else { null };
+  }
+  c._mesh = mesh as Mesh?;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.mesh = c._mesh;
+    emitter.resetMaterial();
+    c.rebuild();
+  }
+}
+
+void renderChanged(ParticleSystemComponent c, JsValue resource) {
+  if (!resource.truthy()) {
+    meshChanged(c, null);
+    return;
+  }
+  RenderResourceHost render = resource as RenderResourceHost;
+  offHandle(c._evtSetMeshes);
+  c._evtSetMeshes = render.on("set:meshes", onRenderSetMeshes, c as JsValue);
+  JsValue meshes = render.meshes;
+  if (meshes.truthy()) renderMeshesSet(c, meshes);
+}
+
+void renderMeshesSet(ParticleSystemComponent c, JsValue meshes) {
+  meshChanged(c, if (meshes.truthy()) { meshes[0] } else { meshes });
+}
+
+// --- setters with their own effects ---
+
+export void setLoop(ParticleSystemComponent c, bool value) {
+  c._loop = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.loop = value;
+    if (value) {
+      emitter.resetTime();
+    } else {
+      emitter.resetTime(emitter.lifetime);
+    }
+    emitter.resetMaterial();
+  }
+}
+
+export void setDepthSoftening(ParticleSystemComponent c, float value) {
+  if (c._depthSoftening != value) {
+    c._depthSoftening = value;
+    if (c._active()) {
+      if (isTruthy(value)) {
+        requestDepth(c);
+      } else {
+        releaseDepth(c);
+      }
+    }
+    ParticleEmitterHost? emitter = c.emitter;
+    if (emitter != null) {
+      emitter.depthSoftening = value;
+      c.reset();
+      emitter.resetMaterial();
+      c.rebuild();
+    }
+  }
+}
+
+export void setBlendType(ParticleSystemComponent c, Blend value) {
+  c._blendType = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.blendType = value;
+    emitter.material.blendType = value;
+    emitter.resetMaterial();
+    c.rebuild();
+  }
+}
+
+// The list is kept as given (not copied), as upstream's.
+export void setLayers(ParticleSystemComponent c, int[] value) {
+  int[] oldLayers = c._layers;
+  c._layers = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    removeFromLayerList(c, oldLayers, emitter);
+    if (c._active()) {
+      ParticleLayerCompositionHost layers = sceneLayers(c);
+      for (int i = 0; i < value.length; i++) {
+        ParticleLayerHost? layer = layers.getLayerById(value[i]);
+        if (layer != null) layer.addMeshInstances([emitter.meshInstance]);
+      }
+    }
+  }
+}
+
+export void setDrawOrder(ParticleSystemComponent c, int value) {
+  c._drawOrder = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) emitter.drawOrder = value;
+}
+
+export void setUseFog(ParticleSystemComponent c, bool value) {
+  c._useFog = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.useFog = value;
+    emitterChanged(c, emitter, EmitterProp.UseFog);
+  }
+}
+
+// --- table-driven setters ---
+
+export void setNumParticles(ParticleSystemComponent c, int value) {
+  c._numParticles = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.numParticles = value;
+    emitterChanged(c, emitter, EmitterProp.NumParticles);
+  }
+}
+
+export void setLifetime(ParticleSystemComponent c, float value) {
+  c._lifetime = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.lifetime = value;
+    emitterChanged(c, emitter, EmitterProp.Lifetime);
+  }
+}
+
+export void setRate(ParticleSystemComponent c, float value) {
+  c._rate = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.rate = value;
+    emitterChanged(c, emitter, EmitterProp.Rate);
+  }
+}
+
+export void setRate2(ParticleSystemComponent c, float? value) {
+  c._rate2 = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.rate2 = value;
+    emitterChanged(c, emitter, EmitterProp.Rate2);
+  }
+}
+
+export void setStartAngle(ParticleSystemComponent c, float value) {
+  c._startAngle = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.startAngle = value;
+    emitterChanged(c, emitter, EmitterProp.StartAngle);
+  }
+}
+
+export void setStartAngle2(ParticleSystemComponent c, float? value) {
+  c._startAngle2 = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.startAngle2 = value;
+    emitterChanged(c, emitter, EmitterProp.StartAngle2);
+  }
+}
+
+export void setPreWarm(ParticleSystemComponent c, bool value) {
+  c._preWarm = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.preWarm = value;
+    emitterChanged(c, emitter, EmitterProp.PreWarm);
+  }
+}
+
+export void setLighting(ParticleSystemComponent c, bool value) {
+  c._lighting = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.lighting = value;
+    emitterChanged(c, emitter, EmitterProp.Lighting);
+  }
+}
+
+export void setHalfLambert(ParticleSystemComponent c, bool value) {
+  c._halfLambert = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.halfLambert = value;
+    emitterChanged(c, emitter, EmitterProp.HalfLambert);
+  }
+}
+
+export void setIntensity(ParticleSystemComponent c, float value) {
+  c._intensity = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.intensity = value;
+    emitterChanged(c, emitter, EmitterProp.Intensity);
+  }
+}
+
+export void setDepthWrite(ParticleSystemComponent c, bool value) {
+  c._depthWrite = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.depthWrite = value;
+    emitterChanged(c, emitter, EmitterProp.DepthWrite);
+  }
+}
+
+export void setUseTonemap(ParticleSystemComponent c, bool value) {
+  c._useTonemap = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.useTonemap = value;
+    emitterChanged(c, emitter, EmitterProp.UseTonemap);
+  }
+}
+
+export void setSort(ParticleSystemComponent c, ParticleSort value) {
+  c._sort = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.sort = value;
+    emitterChanged(c, emitter, EmitterProp.Sort);
+  }
+}
+
+export void setStretch(ParticleSystemComponent c, float value) {
+  c._stretch = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.stretch = value;
+    emitterChanged(c, emitter, EmitterProp.Stretch);
+  }
+}
+
+export void setAlignToMotion(ParticleSystemComponent c, bool value) {
+  c._alignToMotion = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.alignToMotion = value;
+    emitterChanged(c, emitter, EmitterProp.AlignToMotion);
+  }
+}
+
+export void setEmitterShape(ParticleSystemComponent c, EmitterShape value) {
+  c._emitterShape = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.emitterShape = value;
+    emitterChanged(c, emitter, EmitterProp.EmitterShape);
+  }
+}
+
+export void setEmitterExtents(ParticleSystemComponent c, Vec3 value) {
+  c._emitterExtents = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.emitterExtents = value;
+    emitterChanged(c, emitter, EmitterProp.EmitterExtents);
+  }
+}
+
+export void setEmitterExtentsInner(ParticleSystemComponent c, Vec3 value) {
+  c._emitterExtentsInner = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.emitterExtentsInner = value;
+    emitterChanged(c, emitter, EmitterProp.EmitterExtentsInner);
+  }
+}
+
+export void setEmitterRadius(ParticleSystemComponent c, float value) {
+  c._emitterRadius = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.emitterRadius = value;
+    emitterChanged(c, emitter, EmitterProp.EmitterRadius);
+  }
+}
+
+export void setEmitterRadiusInner(ParticleSystemComponent c, float value) {
+  c._emitterRadiusInner = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.emitterRadiusInner = value;
+    emitterChanged(c, emitter, EmitterProp.EmitterRadiusInner);
+  }
+}
+
+export void setInitialVelocity(ParticleSystemComponent c, float value) {
+  c._initialVelocity = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.initialVelocity = value;
+    emitterChanged(c, emitter, EmitterProp.InitialVelocity);
+  }
+}
+
+export void setWrap(ParticleSystemComponent c, bool value) {
+  c._wrap = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.wrap = value;
+    emitterChanged(c, emitter, EmitterProp.Wrap);
+  }
+}
+
+export void setWrapBounds(ParticleSystemComponent c, Vec3 value) {
+  c._wrapBounds = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.wrapBounds = value;
+    emitterChanged(c, emitter, EmitterProp.WrapBounds);
+  }
+}
+
+export void setLocalSpace(ParticleSystemComponent c, bool value) {
+  c._localSpace = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.localSpace = value;
+    emitterChanged(c, emitter, EmitterProp.LocalSpace);
+  }
+}
+
+export void setScreenSpace(ParticleSystemComponent c, bool value) {
+  c._screenSpace = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.screenSpace = value;
+    emitterChanged(c, emitter, EmitterProp.ScreenSpace);
+  }
+}
+
+export void setOrientation(ParticleSystemComponent c, ParticleOrientation value) {
+  c._orientation = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.orientation = value;
+    emitterChanged(c, emitter, EmitterProp.Orientation);
+  }
+}
+
+export void setParticleNormal(ParticleSystemComponent c, Vec3 value) {
+  c._particleNormal = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.particleNormal = value;
+    emitterChanged(c, emitter, EmitterProp.ParticleNormal);
+  }
+}
+
+export void setLocalVelocityGraph(ParticleSystemComponent c, CurveSet? value) {
+  c._localVelocityGraph = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.localVelocityGraph = value;
+    emitterChanged(c, emitter, EmitterProp.LocalVelocityGraph);
+  }
+}
+
+export void setLocalVelocityGraph2(ParticleSystemComponent c, CurveSet? value) {
+  c._localVelocityGraph2 = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.localVelocityGraph2 = value;
+    emitterChanged(c, emitter, EmitterProp.LocalVelocityGraph2);
+  }
+}
+
+export void setVelocityGraph(ParticleSystemComponent c, CurveSet? value) {
+  c._velocityGraph = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.velocityGraph = value;
+    emitterChanged(c, emitter, EmitterProp.VelocityGraph);
+  }
+}
+
+export void setVelocityGraph2(ParticleSystemComponent c, CurveSet? value) {
+  c._velocityGraph2 = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.velocityGraph2 = value;
+    emitterChanged(c, emitter, EmitterProp.VelocityGraph2);
+  }
+}
+
+export void setRotationSpeedGraph(ParticleSystemComponent c, Curve? value) {
+  c._rotationSpeedGraph = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.rotationSpeedGraph = value;
+    emitterChanged(c, emitter, EmitterProp.RotationSpeedGraph);
+  }
+}
+
+export void setRotationSpeedGraph2(ParticleSystemComponent c, Curve? value) {
+  c._rotationSpeedGraph2 = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.rotationSpeedGraph2 = value;
+    emitterChanged(c, emitter, EmitterProp.RotationSpeedGraph2);
+  }
+}
+
+export void setRadialSpeedGraph(ParticleSystemComponent c, Curve? value) {
+  c._radialSpeedGraph = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.radialSpeedGraph = value;
+    emitterChanged(c, emitter, EmitterProp.RadialSpeedGraph);
+  }
+}
+
+export void setRadialSpeedGraph2(ParticleSystemComponent c, Curve? value) {
+  c._radialSpeedGraph2 = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.radialSpeedGraph2 = value;
+    emitterChanged(c, emitter, EmitterProp.RadialSpeedGraph2);
+  }
+}
+
+export void setScaleGraph(ParticleSystemComponent c, Curve? value) {
+  c._scaleGraph = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.scaleGraph = value;
+    emitterChanged(c, emitter, EmitterProp.ScaleGraph);
+  }
+}
+
+export void setScaleGraph2(ParticleSystemComponent c, Curve? value) {
+  c._scaleGraph2 = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.scaleGraph2 = value;
+    emitterChanged(c, emitter, EmitterProp.ScaleGraph2);
+  }
+}
+
+export void setColorGraph(ParticleSystemComponent c, CurveSet? value) {
+  c._colorGraph = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.colorGraph = value;
+    emitterChanged(c, emitter, EmitterProp.ColorGraph);
+  }
+}
+
+export void setColorGraph2(ParticleSystemComponent c, CurveSet? value) {
+  c._colorGraph2 = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.colorGraph2 = value;
+    emitterChanged(c, emitter, EmitterProp.ColorGraph2);
+  }
+}
+
+export void setAlphaGraph(ParticleSystemComponent c, Curve? value) {
+  c._alphaGraph = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.alphaGraph = value;
+    emitterChanged(c, emitter, EmitterProp.AlphaGraph);
+  }
+}
+
+export void setAlphaGraph2(ParticleSystemComponent c, Curve? value) {
+  c._alphaGraph2 = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.alphaGraph2 = value;
+    emitterChanged(c, emitter, EmitterProp.AlphaGraph2);
+  }
+}
+
+export void setColorMap(ParticleSystemComponent c, TextureHost? value) {
+  c._colorMap = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.colorMap = value;
+    emitterChanged(c, emitter, EmitterProp.ColorMap);
+  }
+}
+
+export void setNormalMap(ParticleSystemComponent c, TextureHost? value) {
+  c._normalMap = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.normalMap = value;
+    emitterChanged(c, emitter, EmitterProp.NormalMap);
+  }
+}
+
+export void setAnimTilesX(ParticleSystemComponent c, int value) {
+  c._animTilesX = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.animTilesX = value;
+    emitterChanged(c, emitter, EmitterProp.AnimTilesX);
+  }
+}
+
+export void setAnimTilesY(ParticleSystemComponent c, int value) {
+  c._animTilesY = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.animTilesY = value;
+    emitterChanged(c, emitter, EmitterProp.AnimTilesY);
+  }
+}
+
+export void setAnimStartFrame(ParticleSystemComponent c, int value) {
+  c._animStartFrame = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.animStartFrame = value;
+    emitterChanged(c, emitter, EmitterProp.AnimStartFrame);
+  }
+}
+
+export void setAnimNumFrames(ParticleSystemComponent c, int value) {
+  c._animNumFrames = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.animNumFrames = value;
+    emitterChanged(c, emitter, EmitterProp.AnimNumFrames);
+  }
+}
+
+export void setAnimNumAnimations(ParticleSystemComponent c, int value) {
+  c._animNumAnimations = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.animNumAnimations = value;
+    emitterChanged(c, emitter, EmitterProp.AnimNumAnimations);
+  }
+}
+
+export void setAnimIndex(ParticleSystemComponent c, int value) {
+  c._animIndex = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.animIndex = value;
+    emitterChanged(c, emitter, EmitterProp.AnimIndex);
+  }
+}
+
+export void setRandomizeAnimIndex(ParticleSystemComponent c, bool value) {
+  c._randomizeAnimIndex = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.randomizeAnimIndex = value;
+    emitterChanged(c, emitter, EmitterProp.RandomizeAnimIndex);
+  }
+}
+
+export void setAnimSpeed(ParticleSystemComponent c, float value) {
+  c._animSpeed = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.animSpeed = value;
+    emitterChanged(c, emitter, EmitterProp.AnimSpeed);
+  }
+}
+
+export void setAnimLoop(ParticleSystemComponent c, bool value) {
+  c._animLoop = value;
+  ParticleEmitterHost? emitter = c.emitter;
+  if (emitter != null) {
+    emitter.animLoop = value;
+    emitterChanged(c, emitter, EmitterProp.AnimLoop);
+  }
+}
+
+// --- public accessors ---
+
+JsValue proto = (ParticleSystemComponent as JsValue).prototype;
+defAccessor(proto, "autoPlay",
+  (this ParticleSystemComponent self) => self._autoPlay,
+  (this ParticleSystemComponent self, bool value) => { self._autoPlay = value; });
+defAccessor(proto, "numParticles",
+  (this ParticleSystemComponent self) => self._numParticles,
+  (this ParticleSystemComponent self, int value) => { setNumParticles(self, value); });
+defAccessor(proto, "lifetime",
+  (this ParticleSystemComponent self) => self._lifetime,
+  (this ParticleSystemComponent self, float value) => { setLifetime(self, value); });
+defAccessor(proto, "rate",
+  (this ParticleSystemComponent self) => self._rate,
+  (this ParticleSystemComponent self, float value) => { setRate(self, value); });
+defAccessor(proto, "rate2",
+  (this ParticleSystemComponent self) => self._rate2,
+  (this ParticleSystemComponent self, float? value) => { setRate2(self, value); });
+defAccessor(proto, "startAngle",
+  (this ParticleSystemComponent self) => self._startAngle,
+  (this ParticleSystemComponent self, float value) => { setStartAngle(self, value); });
+defAccessor(proto, "startAngle2",
+  (this ParticleSystemComponent self) => self._startAngle2,
+  (this ParticleSystemComponent self, float? value) => { setStartAngle2(self, value); });
+defAccessor(proto, "loop",
+  (this ParticleSystemComponent self) => self._loop,
+  (this ParticleSystemComponent self, bool value) => { setLoop(self, value); });
+defAccessor(proto, "preWarm",
+  (this ParticleSystemComponent self) => self._preWarm,
+  (this ParticleSystemComponent self, bool value) => { setPreWarm(self, value); });
+defAccessor(proto, "lighting",
+  (this ParticleSystemComponent self) => self._lighting,
+  (this ParticleSystemComponent self, bool value) => { setLighting(self, value); });
+defAccessor(proto, "halfLambert",
+  (this ParticleSystemComponent self) => self._halfLambert,
+  (this ParticleSystemComponent self, bool value) => { setHalfLambert(self, value); });
+defAccessor(proto, "intensity",
+  (this ParticleSystemComponent self) => self._intensity,
+  (this ParticleSystemComponent self, float value) => { setIntensity(self, value); });
+defAccessor(proto, "depthWrite",
+  (this ParticleSystemComponent self) => self._depthWrite,
+  (this ParticleSystemComponent self, bool value) => { setDepthWrite(self, value); });
+defAccessor(proto, "useFog",
+  (this ParticleSystemComponent self) => self._useFog,
+  (this ParticleSystemComponent self, bool value) => { setUseFog(self, value); });
+defAccessor(proto, "useTonemap",
+  (this ParticleSystemComponent self) => self._useTonemap,
+  (this ParticleSystemComponent self, bool value) => { setUseTonemap(self, value); });
+defAccessor(proto, "noFog",
+  (this ParticleSystemComponent self) => {
+    debugDeprecated(NOFOG_DEPRECATED);
+    return !self._useFog;
+  },
+  (this ParticleSystemComponent self, bool value) => {
+    debugDeprecated(NOFOG_DEPRECATED);
+    setUseFog(self, !value);
+  });
+defAccessor(proto, "depthSoftening",
+  (this ParticleSystemComponent self) => self._depthSoftening,
+  (this ParticleSystemComponent self, float value) => { setDepthSoftening(self, value); });
+defAccessor(proto, "sort",
+  (this ParticleSystemComponent self) => self._sort,
+  (this ParticleSystemComponent self, ParticleSort value) => { setSort(self, value); });
+defAccessor(proto, "blendType",
+  (this ParticleSystemComponent self) => self._blendType,
+  (this ParticleSystemComponent self, Blend value) => { setBlendType(self, value); });
+defAccessor(proto, "stretch",
+  (this ParticleSystemComponent self) => self._stretch,
+  (this ParticleSystemComponent self, float value) => { setStretch(self, value); });
+defAccessor(proto, "alignToMotion",
+  (this ParticleSystemComponent self) => self._alignToMotion,
+  (this ParticleSystemComponent self, bool value) => { setAlignToMotion(self, value); });
+defAccessor(proto, "emitterShape",
+  (this ParticleSystemComponent self) => self._emitterShape,
+  (this ParticleSystemComponent self, EmitterShape value) => { setEmitterShape(self, value); });
+defAccessor(proto, "emitterExtents",
+  (this ParticleSystemComponent self) => self._emitterExtents,
+  (this ParticleSystemComponent self, Vec3 value) => { setEmitterExtents(self, value); });
+defAccessor(proto, "emitterExtentsInner",
+  (this ParticleSystemComponent self) => self._emitterExtentsInner,
+  (this ParticleSystemComponent self, Vec3 value) => { setEmitterExtentsInner(self, value); });
+defAccessor(proto, "emitterRadius",
+  (this ParticleSystemComponent self) => self._emitterRadius,
+  (this ParticleSystemComponent self, float value) => { setEmitterRadius(self, value); });
+defAccessor(proto, "emitterRadiusInner",
+  (this ParticleSystemComponent self) => self._emitterRadiusInner,
+  (this ParticleSystemComponent self, float value) => { setEmitterRadiusInner(self, value); });
+defAccessor(proto, "initialVelocity",
+  (this ParticleSystemComponent self) => self._initialVelocity,
+  (this ParticleSystemComponent self, float value) => { setInitialVelocity(self, value); });
+defAccessor(proto, "wrap",
+  (this ParticleSystemComponent self) => self._wrap,
+  (this ParticleSystemComponent self, bool value) => { setWrap(self, value); });
+defAccessor(proto, "wrapBounds",
+  (this ParticleSystemComponent self) => self._wrapBounds,
+  (this ParticleSystemComponent self, Vec3 value) => { setWrapBounds(self, value); });
+defAccessor(proto, "localSpace",
+  (this ParticleSystemComponent self) => self._localSpace,
+  (this ParticleSystemComponent self, bool value) => { setLocalSpace(self, value); });
+defAccessor(proto, "screenSpace",
+  (this ParticleSystemComponent self) => self._screenSpace,
+  (this ParticleSystemComponent self, bool value) => { setScreenSpace(self, value); });
+defAccessor(proto, "colorMapAsset",
+  (this ParticleSystemComponent self) => self._colorMapAsset,
+  (this ParticleSystemComponent self, JsValue value) => { setColorMapAsset(self, value); });
+defAccessor(proto, "normalMapAsset",
+  (this ParticleSystemComponent self) => self._normalMapAsset,
+  (this ParticleSystemComponent self, JsValue value) => { setNormalMapAsset(self, value); });
+defAccessor(proto, "mesh",
+  (this ParticleSystemComponent self) => self._mesh,
+  (this ParticleSystemComponent self, JsValue value) => { setMesh(self, value); });
+defAccessor(proto, "meshAsset",
+  (this ParticleSystemComponent self) => self._meshAsset,
+  (this ParticleSystemComponent self, JsValue value) => { setMeshAsset(self, value); });
+defAccessor(proto, "renderAsset",
+  (this ParticleSystemComponent self) => self._renderAsset,
+  (this ParticleSystemComponent self, JsValue value) => { setRenderAsset(self, value); });
+defAccessor(proto, "orientation",
+  (this ParticleSystemComponent self) => self._orientation,
+  (this ParticleSystemComponent self, ParticleOrientation value) => { setOrientation(self, value); });
+defAccessor(proto, "particleNormal",
+  (this ParticleSystemComponent self) => self._particleNormal,
+  (this ParticleSystemComponent self, Vec3 value) => { setParticleNormal(self, value); });
+defAccessor(proto, "localVelocityGraph",
+  (this ParticleSystemComponent self) => self._localVelocityGraph,
+  (this ParticleSystemComponent self, CurveSet? value) => { setLocalVelocityGraph(self, value); });
+defAccessor(proto, "localVelocityGraph2",
+  (this ParticleSystemComponent self) => self._localVelocityGraph2,
+  (this ParticleSystemComponent self, CurveSet? value) => { setLocalVelocityGraph2(self, value); });
+defAccessor(proto, "velocityGraph",
+  (this ParticleSystemComponent self) => self._velocityGraph,
+  (this ParticleSystemComponent self, CurveSet? value) => { setVelocityGraph(self, value); });
+defAccessor(proto, "velocityGraph2",
+  (this ParticleSystemComponent self) => self._velocityGraph2,
+  (this ParticleSystemComponent self, CurveSet? value) => { setVelocityGraph2(self, value); });
+defAccessor(proto, "rotationSpeedGraph",
+  (this ParticleSystemComponent self) => self._rotationSpeedGraph,
+  (this ParticleSystemComponent self, Curve? value) => { setRotationSpeedGraph(self, value); });
+defAccessor(proto, "rotationSpeedGraph2",
+  (this ParticleSystemComponent self) => self._rotationSpeedGraph2,
+  (this ParticleSystemComponent self, Curve? value) => { setRotationSpeedGraph2(self, value); });
+defAccessor(proto, "radialSpeedGraph",
+  (this ParticleSystemComponent self) => self._radialSpeedGraph,
+  (this ParticleSystemComponent self, Curve? value) => { setRadialSpeedGraph(self, value); });
+defAccessor(proto, "radialSpeedGraph2",
+  (this ParticleSystemComponent self) => self._radialSpeedGraph2,
+  (this ParticleSystemComponent self, Curve? value) => { setRadialSpeedGraph2(self, value); });
+defAccessor(proto, "scaleGraph",
+  (this ParticleSystemComponent self) => self._scaleGraph,
+  (this ParticleSystemComponent self, Curve? value) => { setScaleGraph(self, value); });
+defAccessor(proto, "scaleGraph2",
+  (this ParticleSystemComponent self) => self._scaleGraph2,
+  (this ParticleSystemComponent self, Curve? value) => { setScaleGraph2(self, value); });
+defAccessor(proto, "colorGraph",
+  (this ParticleSystemComponent self) => self._colorGraph,
+  (this ParticleSystemComponent self, CurveSet? value) => { setColorGraph(self, value); });
+defAccessor(proto, "colorGraph2",
+  (this ParticleSystemComponent self) => self._colorGraph2,
+  (this ParticleSystemComponent self, CurveSet? value) => { setColorGraph2(self, value); });
+defAccessor(proto, "alphaGraph",
+  (this ParticleSystemComponent self) => self._alphaGraph,
+  (this ParticleSystemComponent self, Curve? value) => { setAlphaGraph(self, value); });
+defAccessor(proto, "alphaGraph2",
+  (this ParticleSystemComponent self) => self._alphaGraph2,
+  (this ParticleSystemComponent self, Curve? value) => { setAlphaGraph2(self, value); });
+defAccessor(proto, "colorMap",
+  (this ParticleSystemComponent self) => self._colorMap,
+  (this ParticleSystemComponent self, TextureHost? value) => { setColorMap(self, value); });
+defAccessor(proto, "normalMap",
+  (this ParticleSystemComponent self) => self._normalMap,
+  (this ParticleSystemComponent self, TextureHost? value) => { setNormalMap(self, value); });
+defAccessor(proto, "animTilesX",
+  (this ParticleSystemComponent self) => self._animTilesX,
+  (this ParticleSystemComponent self, int value) => { setAnimTilesX(self, value); });
+defAccessor(proto, "animTilesY",
+  (this ParticleSystemComponent self) => self._animTilesY,
+  (this ParticleSystemComponent self, int value) => { setAnimTilesY(self, value); });
+defAccessor(proto, "animStartFrame",
+  (this ParticleSystemComponent self) => self._animStartFrame,
+  (this ParticleSystemComponent self, int value) => { setAnimStartFrame(self, value); });
+defAccessor(proto, "animNumFrames",
+  (this ParticleSystemComponent self) => self._animNumFrames,
+  (this ParticleSystemComponent self, int value) => { setAnimNumFrames(self, value); });
+defAccessor(proto, "animNumAnimations",
+  (this ParticleSystemComponent self) => self._animNumAnimations,
+  (this ParticleSystemComponent self, int value) => { setAnimNumAnimations(self, value); });
+defAccessor(proto, "animIndex",
+  (this ParticleSystemComponent self) => self._animIndex,
+  (this ParticleSystemComponent self, int value) => { setAnimIndex(self, value); });
+defAccessor(proto, "randomizeAnimIndex",
+  (this ParticleSystemComponent self) => self._randomizeAnimIndex,
+  (this ParticleSystemComponent self, bool value) => { setRandomizeAnimIndex(self, value); });
+defAccessor(proto, "animSpeed",
+  (this ParticleSystemComponent self) => self._animSpeed,
+  (this ParticleSystemComponent self, float value) => { setAnimSpeed(self, value); });
+defAccessor(proto, "animLoop",
+  (this ParticleSystemComponent self) => self._animLoop,
+  (this ParticleSystemComponent self, bool value) => { setAnimLoop(self, value); });
+defAccessor(proto, "layers",
+  (this ParticleSystemComponent self) => self._layers,
+  (this ParticleSystemComponent self, int[] value) => { setLayers(self, value); });
+defAccessor(proto, "drawOrder",
+  (this ParticleSystemComponent self) => self._drawOrder,
+  (this ParticleSystemComponent self, int value) => { setDrawOrder(self, value); });
