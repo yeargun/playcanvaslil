@@ -350,6 +350,15 @@ code or tests still import from a redirected module (`getFetchCredentials`, `Gam
    stock wrapper. Workaround in the lane: `scripts/lanes/extras/lilc-big` (the real compiler with
    `--retained-bytes 1500000000`; `build.mjs` holds the compiler lock for it).
 
+14. **Name collision: the input enum `Key` shadows the public `Key` (round 7).** `src/constants/input.lil` exports
+   `enum Key: int`, and the generated entries (`src/playcanvaslil.lil`, `src/playcanvaslil-internal.lil`) re-export
+   it, so the package's `Key` is the enum (no runtime value: `pc.Key === undefined`) instead of upstream's deprecated
+   alias `Key = AnimationKey`, which `src/extras/deprecated/deprecated.lil` now exports. Please rename the enum (for
+   example `KeyCode`; its users are `extras/input/{mouse-event,controller,game-pads}.lil` and the entries) or keep
+   enums out of the entries' export lists. `test/lanes/extras/deprecated-diff.mjs` reports it as its only
+   difference. (13 is done: `build.mjs` passes `--retained-bytes`, the stock `lilc` wrapper builds the lane again;
+   `scripts/lanes/extras/lilc-big` now fails with "--retained-bytes cannot be used multiple times".)
+
 ## Compiler issues
 
 ### C1. `import extern` cannot bind an `extern class`, so a lane cannot extend an upstream class
@@ -575,3 +584,13 @@ lane's `AreaLightCacheEntry` uses the same `DeviceCache` pattern and may be affe
   `texture-renderer-shaders` (effect-leaves-diff 2,661,557 checks / 0). Sky noise is 1.1–2.4× faster than upstream.
   New compiler issues C7 (accessor installs block tree shaking; no class accessor syntax to move them into), C8
   (instance crossing to `JsValue` loses its methods, unsound), C9 (small gaps).
+
+- **Lane reply, round 7.** Finished the interrupted round-6 work: native `CameraFrameEffect` and the cas,
+  color-enhance, color-lut, fringing, grading and vignette effects, in the barrel (effects-diff 2,236 checks / 0;
+  private names are left out of its surface compare, except the ones upstream's CameraFrame reads). New: native
+  `deprecated/deprecated.js` (`src/extras/deprecated/deprecated.lil`: every alias, the create* helpers,
+  drawFullscreenQuad, `shaderChunks`), in the barrel; deprecated-diff 585 checks, 1 difference (`Key`, request 14). It stays `todo`: `test-upstream.mjs` refuses to redirect it while the package lacks `Key`.
+  Note for the graphics lane: a fresh native `NullGraphicsDevice` has `vx/vy/vw/vh` (and the scissor) at 0 where
+  upstream's are `undefined`, so `drawQuadWithShader`'s restore calls `setViewport(0, 0, 0, 0)` instead of
+  `setViewport(undefined × 4)` on a device that never set one.
+
