@@ -25,7 +25,8 @@ export JsValue Texture = NativeTexture as JsValue;
 // Graphics' own dynamic-buffer, transform-feedback, compute and webgl-xr-msaa-copy still take these three from
 // here as dynamic values (request G-NativeAPI: import them from src/graphics directly); this lane no longer uses them.
 import { Shader as NativeShader } from "../graphics/shader.lil";
-import { BindGroupFormat as NativeBindGroupFormat, BindUniformBufferFormat as NativeBindUniformBufferFormat } from "../graphics/bind-group-format.lil";
+import { BindGroupFormat as NativeBindGroupFormat, BindTextureFormat as NativeBindTextureFormat, BindUniformBufferFormat as NativeBindUniformBufferFormat } from "../graphics/bind-group-format.lil";
 export JsValue Shader = NativeShader as JsValue;
 export JsValue BindGroupFormat = NativeBindGroupFormat as JsValue;
 export JsValue BindUniformBufferFormat = NativeBindUniformBufferFormat as JsValue;
+export JsValue BindTextureFormat = NativeBindTextureFormat as JsValue;
