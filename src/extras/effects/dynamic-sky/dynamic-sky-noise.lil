@@ -1,0 +1,528 @@
+// Port of src/extras/effects/dynamic-sky/dynamic-sky-noise.js (playcanvas v2.24.3): the noise textures shaping
+// the clouds of the dynamic sky effect, generated on the CPU on their first use and shared by the effects of a
+// device.
+//
+// Upstream fills each texture through a closure per texel and builds the 3D noises as closures over their lattices.
+// Here every noise is a module function over a flat lattice (a Float32Array of xyz per cell), the texels are written
+// by typed loops, and the equalized channels are ranked by a radix sort of their float32 bit patterns. Every float
+// operation keeps upstream's order, so every texel byte is identical.
+import { Math } from "../../../host.lil";
+import {
+  ADDRESS_REPEAT, FILTER_LINEAR, FILTER_LINEAR_MIPMAP_LINEAR, PIXELFORMAT_R8, PIXELFORMAT_RGBA8
+} from "../../../constants/graphics.lil";
+import { DeviceCache } from "../../../graphics/device-cache.lil";
+import { Texture } from "../../../graphics/texture.lil";
+
+// Hash of an integer lattice point, to the 0..1 range. The sum is formed in doubles and truncated to int32, as
+// upstream's `(x * a + y * b + seed * c) | 0`.
+export float noiseHash(int x, int y, int seed) {
+  int h = (float(x) * 374761393.0 + float(y) * 668265263.0 + float(seed) * 1442695041.0).toInt();
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return float(h & 0xffff) / 65535.0;
+}
+
+// The quintic smoothstep of a lattice fraction.
+float fade(float f) {
+  return f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+}
+
+// Value noise with a period of `px` x `py` lattice cells across the texture, so it tiles. u, v in 0..1.
+export float valueNoise(float u, float v, int px, int py, int seed) {
+  float x = u * float(px);
+  float y = v * float(py);
+  int ix = x.floor().toInt();
+  int iy = y.floor().toInt();
+  float fx = x - float(ix);
+  float fy = y - float(iy);
+  float sx = fade(fx);
+  float sy = fade(fy);
+  int x0 = ix % px;
+  int y0 = iy % py;
+  int x1 = (ix + 1) % px;
+  int y1 = (iy + 1) % py;
+  float a = noiseHash(x0, y0, seed);
+  float b = noiseHash(x1, y0, seed);
+  float c = noiseHash(x0, y1, seed);
+  float d = noiseHash(x1, y1, seed);
+  return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+}
+
+// Fractal value noise: octaves of doubling frequency and halving amplitude, 0..1.
+export float fractalNoise(float u, float v, int px, int py, int octaves, int seed) {
+  float sum = 0.0;
+  float amp = 0.5;
+  float norm = 0.0;
+  for (int i = 0; i < octaves; i++) {
+    sum += amp * valueNoise(u, v, px << i, py << i, seed + i);
+    norm += amp;
+    amp *= 0.5;
+  }
+  return sum / norm;
+}
+
+// Cellular noise: one minus the distance to the nearest of randomly placed points, one per lattice cell, giving
+// round puffs. 0..1.
+export float cellularNoise(float u, float v, int period, int seed) {
+  float x = u * float(period);
+  float y = v * float(period);
+  int ix = x.floor().toInt();
+  int iy = y.floor().toInt();
+  float best = 4.0;
+  for (int dy = -1; dy <= 1; dy++) {
+    for (int dx = -1; dx <= 1; dx++) {
+      int cx = ix + dx;
+      int cy = iy + dy;
+      int hx = ((cx % period) + period) % period;
+      int hy = ((cy % period) + period) % period;
+      float ox = float(cx) + noiseHash(hx, hy, seed) - x;
+      float oy = float(cy) + noiseHash(hx, hy, seed + 7) - y;
+      best = best.min(ox * ox + oy * oy);
+    }
+  }
+  return 1.0 - best.sqrt().min(1.0);
+}
+
+// Fractal value noise bunches up around 0.5: stretches it over the whole range.
+float stretchNoise(float value) {
+  return ((value - 0.5) * 2.2 + 0.5).max(0.0).min(1.0);
+}
+
+// 0x9e3779b1, the golden ratio of 2^32, as the int32 Math.imul reads it.
+const int GOLDEN_RATIO = -1640531535;
+
+// Hash of an integer 3D lattice point, to the 0..1 range.
+export float noiseHash3(int x, int y, int z, int seed) {
+  int h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(z, GOLDEN_RATIO) + Math.imul(seed, 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return float(h & 0xffff) / 65535.0;
+}
+
+// The lattices of the 3D noises: `period`^3 cells, xyz per cell, cell (x, y, z) at ((z * period + y) * period + x).
+
+// A randomly placed point in each cell, its offset from the cell corner.
+export Float32Array cellularLattice(int period, int seed) {
+  int count = period * period * period;
+  Float32Array points = new Float32Array(count * 3);
+  for (int c = 0; c < count; c++) {
+    int x = c % period;
+    int y = (c / period) % period;
+    int z = c / (period * period);
+    points[c * 3] = noiseHash3(x, y, z, seed);
+    points[c * 3 + 1] = noiseHash3(x, y, z, seed + 1);
+    points[c * 3 + 2] = noiseHash3(x, y, z, seed + 2);
+  }
+  return points;
+}
+
+// A random unit gradient at each lattice point.
+export Float32Array gradientLattice(int period, int seed) {
+  int count = period * period * period;
+  Float32Array gradients = new Float32Array(count * 3);
+  for (int c = 0; c < count; c++) {
+    int x = c % period;
+    int y = (c / period) % period;
+    int z = c / (period * period);
+    float gz = noiseHash3(x, y, z, seed) * 2.0 - 1.0;
+    float a = noiseHash3(x, y, z, seed + 1) * Math.PI * 2.0;
+    float r = (1.0 - gz * gz).sqrt();
+    gradients[c * 3] = r * a.cos();
+    gradients[c * 3 + 1] = r * a.sin();
+    gradients[c * 3 + 2] = gz;
+  }
+  return gradients;
+}
+
+// Tileable 3D cellular noise over a cellular lattice: one minus the distance to the nearest point, 0..1, at a
+// position in 0..1 coordinates.
+export float cellularNoise3(Float32Array points, int period, float u, float v, float w) {
+  float x = u * float(period);
+  float y = v * float(period);
+  float z = w * float(period);
+  int ix = x.floor().toInt();
+  int iy = y.floor().toInt();
+  int iz = z.floor().toInt();
+  float fx = x - float(ix);
+  float fy = y - float(iy);
+  float fz = z - float(iz);
+  float best = 3.0;
+  for (int dz = -1; dz <= 1; dz++) {
+    int cz = (iz + dz + period) % period;
+    for (int dy = -1; dy <= 1; dy++) {
+      int row = (cz * period + (iy + dy + period) % period) * period;
+      for (int dx = -1; dx <= 1; dx++) {
+        int o = (row + (ix + dx + period) % period) * 3;
+        float ox = float(dx) + points[o] - fx;
+        float oy = float(dy) + points[o + 1] - fy;
+        float oz = float(dz) + points[o + 2] - fz;
+        best = best.min(ox * ox + oy * oy + oz * oz);
+      }
+    }
+  }
+  return 1.0 - best.sqrt().min(1.0);
+}
+
+// The dot product of the gradient at a lattice corner with the offset (x, y, z) from it.
+float corner(Float32Array gradients, int period, int ix, int iy, int iz, float x, float y, float z) {
+  int o = (((iz % period) * period + (iy % period)) * period + (ix % period)) * 3;
+  return gradients[o] * x + gradients[o + 1] * y + gradients[o + 2] * z;
+}
+
+// Tileable 3D gradient (Perlin) noise over a gradient lattice, about -1..1, at a position in 0..1 coordinates.
+export float gradientNoise3(Float32Array gradients, int period, float u, float v, float w) {
+  float x = u * float(period);
+  float y = v * float(period);
+  float z = w * float(period);
+  int ix = x.floor().toInt();
+  int iy = y.floor().toInt();
+  int iz = z.floor().toInt();
+  float fx = x - float(ix);
+  float fy = y - float(iy);
+  float fz = z - float(iz);
+  float sx = fade(fx);
+  float sy = fade(fy);
+  float sz = fade(fz);
+  float n00 = corner(gradients, period, ix, iy, iz, fx, fy, fz);
+  float n10 = corner(gradients, period, ix + 1, iy, iz, fx - 1.0, fy, fz);
+  float n01 = corner(gradients, period, ix, iy + 1, iz, fx, fy - 1.0, fz);
+  float n11 = corner(gradients, period, ix + 1, iy + 1, iz, fx - 1.0, fy - 1.0, fz);
+  float m00 = corner(gradients, period, ix, iy, iz + 1, fx, fy, fz - 1.0);
+  float m10 = corner(gradients, period, ix + 1, iy, iz + 1, fx - 1.0, fy, fz - 1.0);
+  float m01 = corner(gradients, period, ix, iy + 1, iz + 1, fx, fy - 1.0, fz - 1.0);
+  float m11 = corner(gradients, period, ix + 1, iy + 1, iz + 1, fx - 1.0, fy - 1.0, fz - 1.0);
+  float n0 = n00 + (n10 - n00) * sx;
+  float n1 = n01 + (n11 - n01) * sx;
+  float m0 = m00 + (m10 - m00) * sx;
+  float m1 = m01 + (m11 - m01) * sx;
+  float n = n0 + (n1 - n0) * sy;
+  float m = m0 + (m1 - m0) * sy;
+  return n + (m - n) * sz;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The flat cloud noise, 2D RGBA8.
+
+// The channels of the cloud noise texel at (u, v), written to `channels` (channel c at c * count + i):
+// - r: fractal noise forming the large cloud shapes
+// - g: cellular noise, rounding the shapes into puffs
+// - b: fractal noise (equalized)
+// - a: the weather, smooth noise gathering the clouds into fields with clear gaps (equalized)
+void cloudTexel(Float32Array channels, int count, int i, float u, float v) {
+  channels[i] = stretchNoise(fractalNoise(u, v, 4, 4, 5, 1));
+  channels[count + i] = cellularNoise(u, v, 6, 11) * 0.65 + cellularNoise(u, v, 12, 23) * 0.35;
+  channels[2 * count + i] = fractalNoise(u, v, 16, 16, 4, 31);
+  channels[3 * count + i] = fractalNoise(u, v, 4, 4, 3, 41);
+}
+
+// The cloud noise channels of a size x size texture, each channel `count` float32 values in row order.
+export ArrayBuffer cloudChannels(int size) {
+  int count = size * size;
+  ArrayBuffer storage = new ArrayBuffer(count * 16);
+  Float32Array channels = new Float32Array(storage);
+  for (int y = 0; y < size; y++) {
+    for (int x = 0; x < size; x++) {
+      cloudTexel(channels, count, y * size + x, float(x) / float(size), float(y) / float(size));
+    }
+  }
+  return storage;
+}
+
+const int SIGN_BIT = 1 << 31;
+
+// The order of `count` float32 values starting at `offset` (`bits` views their bit patterns), ascending, equal
+// values in index order: the stable sort upstream's comparator gives, as an LSD radix sort of order-preserving keys.
+Uint32Array rankOrder(Uint32Array bits, int offset, int count) {
+  Uint32Array keys = new Uint32Array(count);
+  for (int i = 0; i < count; i++) {
+    int b = bits[offset + i];
+    // -0 sorts with +0; a negative value's bits are flipped, a positive value's sign bit set
+    if (b == SIGN_BIT) b = 0;
+    keys[i] = if (b < 0) { ~b } else { b ^ SIGN_BIT };
+  }
+  Uint32Array order = new Uint32Array(count);
+  Uint32Array scratch = new Uint32Array(count);
+  Int32Array buckets = new Int32Array(65536);
+  for (int i = 0; i < count; i++) {
+    buckets[keys[i] & 0xffff]++;
+  }
+  prefixSums(buckets);
+  for (int i = 0; i < count; i++) {
+    int slot = keys[i] & 0xffff;
+    scratch[buckets[slot]] = i;
+    buckets[slot]++;
+  }
+  buckets.fill(0);
+  for (int i = 0; i < count; i++) {
+    buckets[keys[i] >>> 16]++;
+  }
+  prefixSums(buckets);
+  for (int r = 0; r < count; r++) {
+    int i = scratch[r];
+    int slot = keys[i] >>> 16;
+    order[buckets[slot]] = i;
+    buckets[slot]++;
+  }
+  return order;
+}
+
+// Turns bucket counts into the start of each bucket.
+void prefixSums(Int32Array buckets) {
+  int start = 0;
+  for (int k = 0; k < buckets.length; k++) {
+    int n = buckets[k];
+    buckets[k] = start;
+    start += n;
+  }
+}
+
+// The RGBA8 texels of the float channels held by `storage`. Channels whose bit is set in `equalizeMask` are
+// equalized: each value is replaced by its rank among the values of the channel, so the channel spreads evenly over
+// the whole range, a threshold covers exactly its fraction of the texture, and noise of a low contrast gains the full
+// contrast.
+export Uint8Array noiseTexels(ArrayBuffer storage, int count, int equalizeMask) {
+  Float32Array channels = new Float32Array(storage);
+  Uint8Array data = new Uint8Array(count * 4);
+  for (int c = 0; c < 4; c++) {
+    int offset = c * count;
+    if ((equalizeMask & (1 << c)) != 0) {
+      Uint32Array order = rankOrder(new Uint32Array(storage), offset, count);
+      for (int r = 0; r < count; r++) {
+        data[order[r] * 4 + c] = (float(r) / float(count - 1) * 255.0).round().toInt();
+      }
+    } else {
+      for (int i = 0; i < count; i++) {
+        data[i * 4 + c] = (channels[offset + i] * 255.0).round().toInt();
+      }
+    }
+  }
+  return data;
+}
+
+// A tileable RGBA8 noise texture of size x size texels.
+Texture createNoiseTexture(JsValue device, string name, int size, Uint8Array data) {
+  return new Texture(device, object {
+    name: name,
+    width: size,
+    height: size,
+    format: PIXELFORMAT_RGBA8,
+    mipmaps: true,
+    minFilter: FILTER_LINEAR_MIPMAP_LINEAR,
+    magFilter: FILTER_LINEAR,
+    addressU: ADDRESS_REPEAT,
+    addressV: ADDRESS_REPEAT,
+    anisotropy: (8.0).min(device.maxAnisotropy as float),
+    levels: [data as JsValue]
+  });
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The 3D cloud noise, R8 volumes.
+
+// The lowest and highest noise value of a volume, before the float32 rounding of its storage.
+export struct ValueRange {
+  float min;
+  float max;
+}
+
+// The 3D noise forming the shapes of the volumetric clouds: Perlin-Worley noise, fractal gradient noise dilated by
+// fractal cellular noise into billowy shapes. Written to `values` in z, y, x order.
+export ValueRange shapeValues(Float32Array values, int size) {
+  Float32Array g4 = gradientLattice(4, 51);
+  Float32Array g8 = gradientLattice(8, 52);
+  Float32Array g16 = gradientLattice(16, 53);
+  Float32Array g32 = gradientLattice(32, 54);
+  Float32Array c4 = cellularLattice(4, 61);
+  Float32Array c8 = cellularLattice(8, 62);
+  Float32Array c16 = cellularLattice(16, 63);
+  float min = 1.0 / 0.0;
+  float max = -1.0 / 0.0;
+  int i = 0;
+  for (int z = 0; z < size; z++) {
+    float w = float(z) / float(size);
+    for (int y = 0; y < size; y++) {
+      float v = float(y) / float(size);
+      for (int x = 0; x < size; x++) {
+        float u = float(x) / float(size);
+        float perlin = gradientNoise3(g4, 4, u, v, w) + gradientNoise3(g8, 8, u, v, w) * 0.5 +
+          gradientNoise3(g16, 16, u, v, w) * 0.25 + gradientNoise3(g32, 32, u, v, w) * 0.125;
+        perlin = (perlin * 0.5 + 0.5).max(0.0).min(1.0);
+        // Perlin-Worley noise, dilated again by the fractal cellular noise
+        float worley = cellularNoise3(c4, 4, u, v, w) * 0.625 + cellularNoise3(c8, 8, u, v, w) * 0.25 +
+          cellularNoise3(c16, 16, u, v, w) * 0.125;
+        float perlinWorley = (perlin - (worley - 1.0)) / (2.0 - worley);
+        float value = (perlinWorley + 1.0 - worley) / (2.0 - worley);
+        values[i] = value;
+        i++;
+        min = min.min(value);
+        max = max.max(value);
+      }
+    }
+  }
+  return ValueRange{min, max};
+}
+
+// The 3D noise of the detail eroding the edges of the volumetric clouds: fractal cellular noise.
+export ValueRange detailValues(Float32Array values, int size) {
+  Float32Array c4 = cellularLattice(4, 71);
+  Float32Array c8 = cellularLattice(8, 72);
+  Float32Array c16 = cellularLattice(16, 73);
+  float min = 1.0 / 0.0;
+  float max = -1.0 / 0.0;
+  int i = 0;
+  for (int z = 0; z < size; z++) {
+    float w = float(z) / float(size);
+    for (int y = 0; y < size; y++) {
+      float v = float(y) / float(size);
+      for (int x = 0; x < size; x++) {
+        float u = float(x) / float(size);
+        float value = cellularNoise3(c4, 4, u, v, w) * 0.625 + cellularNoise3(c8, 8, u, v, w) * 0.25 +
+          cellularNoise3(c16, 16, u, v, w) * 0.125;
+        values[i] = value;
+        i++;
+        min = min.min(value);
+        max = max.max(value);
+      }
+    }
+  }
+  return ValueRange{min, max};
+}
+
+const int HISTOGRAM_BINS = 4096;
+
+// The R8 layers of a size^3 noise volume, equalized by the cumulative histogram of its values, so it spreads evenly
+// over the whole range and a threshold covers exactly its fraction of the volume.
+export JsValue volumeLayers(Float32Array values, int size, ValueRange range) {
+  int count = size * size * size;
+  Float32Array histogram = new Float32Array(HISTOGRAM_BINS + 1);
+  float binScale = float(HISTOGRAM_BINS - 1) / (range.max - range.min).max(1e-6);
+  for (int j = 0; j < count; j++) {
+    histogram[((values[j] - range.min) * binScale).floor().toInt() + 1]++;
+  }
+  for (int b = 1; b <= HISTOGRAM_BINS; b++) {
+    histogram[b] += histogram[b - 1];
+  }
+
+  int layerSize = size * size;
+  JsValue layers = [];
+  for (int z = 0; z < size; z++) {
+    Uint8Array data = new Uint8Array(layerSize);
+    for (int j = 0; j < layerSize; j++) {
+      int bin = ((values[z * layerSize + j] - range.min) * binScale).floor().toInt();
+      // the float32 rounding of the lowest value can fall below the minimum: upstream reads histogram[-1], whose
+      // undefined rounds to a NaN byte, 0
+      if (bin >= 0) {
+        data[j] = (histogram[bin] / float(count) * 255.0).round().toInt();
+      }
+    }
+    layers.push(data);
+  }
+  return layers;
+}
+
+// A tileable 3D R8 noise texture, stored in the layers of a 2D texture array, as 3D textures are not supported by
+// every graphics backend; the shader interpolates between the layers.
+Texture createNoiseVolume(JsValue device, string name, int size, JsValue layers) {
+  return new Texture(device, object {
+    name: name,
+    width: size,
+    height: size,
+    arrayLength: size,
+    format: PIXELFORMAT_R8,
+    mipmaps: false,
+    minFilter: FILTER_LINEAR,
+    magFilter: FILTER_LINEAR,
+    addressU: ADDRESS_REPEAT,
+    addressV: ADDRESS_REPEAT,
+    levels: [layers]
+  });
+}
+
+const int CLOUD_MAP_SIZE = 256;
+const int SHAPE_MAP_SIZE = 64;
+const int DETAIL_MAP_SIZE = 32;
+
+// The b and a channels of the cloud map are equalized.
+const int CLOUD_EQUALIZE_MASK = 0xc;
+
+void destroyTexture(Texture? texture) {
+  if (texture != null) texture.destroy();
+}
+
+// The noise textures of a device, each generated on its first use, destroyed with the device.
+export class DynamicSkyNoise {
+  JsValue device;
+  Texture? cloud = null;
+  Texture? shape = null;
+  Texture? detail = null;
+
+  init(JsValue device) {
+    this.device = device;
+  }
+
+  void destroy() {
+    destroyTexture(this.cloud);
+    destroyTexture(this.shape);
+    destroyTexture(this.detail);
+    this.cloud = null;
+    this.shape = null;
+    this.detail = null;
+  }
+
+  // The noise of the flat clouds, which also holds the large scale weather pattern of the volumetric clouds, 256^2.
+  Texture cloudMap() {
+    Texture? map = this.cloud;
+    if (map == null) {
+      int count = CLOUD_MAP_SIZE * CLOUD_MAP_SIZE;
+      Uint8Array data = noiseTexels(cloudChannels(CLOUD_MAP_SIZE), count, CLOUD_EQUALIZE_MASK);
+      Texture created = createNoiseTexture(this.device, "dynamic-sky-cloud-noise", CLOUD_MAP_SIZE, data);
+      this.cloud = created;
+      return created;
+    }
+    return map;
+  }
+
+  // The 3D noise forming the shapes of the volumetric clouds, 64^3.
+  Texture shapeMap() {
+    Texture? map = this.shape;
+    if (map == null) {
+      Float32Array values = new Float32Array(SHAPE_MAP_SIZE * SHAPE_MAP_SIZE * SHAPE_MAP_SIZE);
+      ValueRange range = shapeValues(values, SHAPE_MAP_SIZE);
+      JsValue layers = volumeLayers(values, SHAPE_MAP_SIZE, range);
+      Texture created = createNoiseVolume(this.device, "dynamic-sky-cloud-shapes", SHAPE_MAP_SIZE, layers);
+      this.shape = created;
+      return created;
+    }
+    return map;
+  }
+
+  // The 3D noise of the detail eroding the edges of the volumetric clouds, 32^3.
+  Texture detailMap() {
+    Texture? map = this.detail;
+    if (map == null) {
+      Float32Array values = new Float32Array(DETAIL_MAP_SIZE * DETAIL_MAP_SIZE * DETAIL_MAP_SIZE);
+      ValueRange range = detailValues(values, DETAIL_MAP_SIZE);
+      JsValue layers = volumeLayers(values, DETAIL_MAP_SIZE, range);
+      Texture created = createNoiseVolume(this.device, "dynamic-sky-cloud-detail", DETAIL_MAP_SIZE, layers);
+      this.detail = created;
+      return created;
+    }
+    return map;
+  }
+}
+
+// The noise of each device, shared by its effects.
+DeviceCache noiseCache = new DeviceCache();
+
+// The DeviceCache entry of a device's noise. The cache destroys it through JavaScript (`entry.destroy(device)`), so
+// the entry is a plain object carrying the noise: an instance of an internal class crossing to JavaScript does not
+// keep its methods (docs/compiler-issues.md, "class dissolved across JsValue").
+JsValue cacheEntry(JsValue device) {
+  DynamicSkyNoise noise = new DynamicSkyNoise(device);
+  return object { noise: noise as JsValue, destroy: () => noise.destroy() };
+}
+
+// The cloud noise textures of a device, created on the first use.
+export DynamicSkyNoise getDynamicSkyNoise(JsValue device) {
+  return noiseCache.get(device, () => cacheEntry(device)).noise as DynamicSkyNoise;
+}

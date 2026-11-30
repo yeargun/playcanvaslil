@@ -1,0 +1,172 @@
+// Port of src/extras/effects/lens-flare/lens-flare-shapes.js (playcanvas v2.24.3): the shape library of the lens
+// flare effect, baked into the layers of one mipmapped texture array. Each named shape is rendered into its own
+// layer, square-root encoded by the shape shader; `layers` maps a shape name to its layer for the effect.
+//
+// The shape descriptions are the user's objects (an array of `{ name, texture }` or an object of textures), so they
+// are read at the edge and kept as two parallel lists of names and host textures.
+import { Color } from "../../../core/math/color.lil";
+import { clamp } from "../../../core/math/math.lil";
+import { debugWarnOnce } from "../../../core/debug.lil";
+import {
+  ADDRESS_CLAMP_TO_EDGE, FILTER_LINEAR, FILTER_LINEAR_MIPMAP_LINEAR, PIXELFORMAT_RGBA8,
+  SEMANTIC_POSITION, SHADERLANGUAGE_GLSL, SHADERLANGUAGE_WGSL
+} from "../../../constants/graphics.lil";
+import { RenderPass } from "../../../graphics/render-pass.lil";
+import { RenderTarget } from "../../../graphics/render-target.lil";
+import { Texture } from "../../../graphics/texture.lil";
+import { chunksOf } from "../../../shaderlib/shader-chunks.lil";
+import { createUniqueShader } from "../../../shaderlib/shader-utils.lil";
+import { glslLensFlareShapePS, wgslLensFlareShapePS } from "../../chunks/effect-lens-flare.lil";
+import { drawQuadWithShader } from "../../host/upstream.lil";
+import { jsNumber } from "../../host/dom.lil";
+import { Array } from "../../../host.lil";
+
+// what a layer without a texture is cleared to
+Color transparent = new Color(0.0, 0.0, 0.0, 0.0);
+
+// The shapes of a library, in layer order.
+class ShapeList {
+  string[] names = [];
+  JsValue[] textures = [];
+
+  void add(string name, JsValue texture) {
+    this.names.push(name);
+    this.textures.push(texture);
+  }
+}
+
+// `Array.isArray` (see wire-renderer.lil: the method name resolves to the array intrinsic on a host member chain).
+bool isHostArray(JsValue value) {
+  JsValue arrayClass = Array;
+  return arrayClass["isArray"](value).truthy();
+}
+
+// The shapes of `shapes`: an array of `{ name, texture }` descriptions, or an object of textures (or of
+// `{ texture }`) keyed by name. A description without a name is skipped with a warning.
+ShapeList normalizeShapes(JsValue shapes) {
+  ShapeList result = new ShapeList();
+  if (isHostArray(shapes)) {
+    int count = shapes.length as JsValue as int;
+    for (int i = 0; i < count; i++) {
+      JsValue desc = shapes[i];
+      if (desc.truthy() && typeof desc.name === "string" && desc.name.truthy()) {
+        result.add(desc.name as string, if (desc.texture == null) { null } else { desc.texture });
+      } else {
+        debugWarnOnce("LensFlareEffect: a shape given in an array needs a name, skipping it.");
+      }
+    }
+  } else if (shapes.truthy() && typeof shapes === "object") {
+    for (string name in shapes) {
+      JsValue value = shapes[name];
+      if (value instanceof Texture) {
+        result.add(name, value);
+      } else if (value.truthy()) {
+        result.add(name, if (value.texture == null) { null } else { value.texture });
+      }
+    }
+  }
+  return result;
+}
+
+// A render target drawing into one layer of the shape texture.
+RenderTarget layerTarget(LensFlareShapes self, int layer, string name) {
+  return new RenderTarget(object {
+    name: `LensFlareShape-${name}`,
+    colorBuffer: self.texture as JsValue,
+    layer: layer,
+    depth: false
+  });
+}
+
+// Clears a layer whose shape has no texture.
+void clearLayer(LensFlareShapes self, int layer, string name) {
+  RenderTarget rt = layerTarget(self, layer, name);
+  RenderPass pass = new RenderPass(self.device);
+  pass.initialize(rt as JsValue, undefined);
+  pass.setClearColor(transparent);
+  pass.render();
+  pass.destroy();
+  rt.destroy();
+}
+
+// Renders the texture of a shape into its layer; the mipmaps of the array are regenerated afterwards.
+void copyLayer(LensFlareShapes self, int layer, string name, JsValue texture) {
+  if (!texture.truthy()) {
+    debugWarnOnce(`LensFlareEffect: shape '${name}' has no texture, leaving it empty.`);
+    clearLayer(self, layer, name);
+    return;
+  }
+
+  JsValue device = self.device;
+  self._imageId.setValue(texture);
+
+  JsValue shader = createUniqueShader(device, object {
+    uniqueName: "LensFlareShape",
+    attributes: object { aPosition: SEMANTIC_POSITION },
+    vertexChunk: "quadVS",
+    fragmentChunk: "lensFlareShapePS"
+  });
+
+  RenderTarget rt = layerTarget(self, layer, name);
+  drawQuadWithShader(device, rt as JsValue, shader, undefined, undefined, "LensFlareShapeCopy");
+  rt.destroy();
+}
+
+export class LensFlareShapes {
+  JsValue device;
+  Texture? texture = null;
+  Map<string, int> layers = new Map<string, int>();
+  int version = 0;
+  JsValue _imageId;
+
+  init(JsValue device) {
+    this.device = device;
+    chunksOf(device, SHADERLANGUAGE_GLSL).set("lensFlareShapePS", glslLensFlareShapePS);
+    chunksOf(device, SHADERLANGUAGE_WGSL).set("lensFlareShapePS", wgslLensFlareShapePS);
+    this._imageId = device.scope.resolve("lensFlareShapeImage");
+  }
+
+  void destroy() {
+    Texture? texture = this.texture;
+    if (texture != null) texture.destroy();
+    this.texture = null;
+    this.layers.clear();
+  }
+
+  // Bakes `library` (`{ shapes, resolution }`, the user's description) into the texture array.
+  void build(JsValue library) {
+    ShapeList shapes = normalizeShapes(if (library == null) { undefined } else { library.shapes });
+    JsValue requested = if (library == null) { undefined } else { library.resolution };
+    // `Math.floor` of upstream coerces the value to a number
+    float wanted = if (requested == null) { 512.0 } else { jsNumber(requested) as float };
+    float resolution = clamp(wanted.floor(), 16.0, 4096.0);
+    int count = if (shapes.names.length > 1) { shapes.names.length } else { 1 };
+
+    Texture? current = this.texture;
+    if (current == null || current._width != resolution || current._arrayLength != count) {
+      if (current != null) current.destroy();
+      this.texture = new Texture(this.device, object {
+        name: "LensFlareShapes",
+        width: resolution,
+        height: resolution,
+        arrayLength: count,
+        format: PIXELFORMAT_RGBA8,
+        mipmaps: true,
+        minFilter: FILTER_LINEAR_MIPMAP_LINEAR,
+        magFilter: FILTER_LINEAR,
+        addressU: ADDRESS_CLAMP_TO_EDGE,
+        addressV: ADDRESS_CLAMP_TO_EDGE
+      });
+    }
+
+    this.layers.clear();
+    for (int i = 0; i < shapes.names.length; i++) {
+      string name = shapes.names[i];
+      copyLayer(this, i, name, shapes.textures[i]);
+      this.layers.set(name, i);
+    }
+
+    this.version++;
+  }
+}
+export constructor LensFlareShapes;

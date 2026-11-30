@@ -1,0 +1,45 @@
+// Port of src/extras/gizmo/shape/tri-data.js (playcanvas v2.24.3): the triangles of a geometry for hit-testing, with
+// the transform they are placed by and an intersection priority.
+//
+// Layout: `tris` holds nine floats per triangle, the x, y, z of its three vertices in the geometry's own space and
+// `triCount` the number of triangles. No Tri objects are made: the picker reads the floats in place.
+import { Vec3 } from "../../../core/math/vec3.lil";
+import { Quat } from "../../../core/math/quat.lil";
+import { Mat4 } from "../../../core/math/mat4.lil";
+import { Geometry } from "../../../scene/geometry/geometry.lil";
+
+export class TriData {
+  // The intersection priority, higher first, 0 for none.
+  int priority = 0;
+  // The transform of the triangles.
+  Mat4 transform = new Mat4();
+  float[] tris = [];
+  int triCount = 0;
+
+  init(Geometry geometry, int priority = 0) {
+    this.fromGeometry(geometry);
+    this.priority = priority;
+  }
+
+  // Sets the transform of the triangle data; an omitted part is the identity rotation, or the zero vector.
+  void setTransform(Vec3? pos = null, Quat? rot = null, Vec3? scale = null) {
+    this.transform.setTRS(pos ?? new Vec3(), rot ?? new Quat(), scale ?? new Vec3());
+  }
+
+  void fromGeometry(Geometry geometry) {
+    float[] positions = geometry.positions ?? [];
+    int[] indices = geometry.indices ?? [];
+    float[] tris = [];
+    for (int k = 0; k < indices.length; k += 3) {
+      for (int corner = 0; corner < 3; corner++) {
+        int p = indices[k + corner] * 3;
+        tris.push(positions[p]);
+        tris.push(positions[p + 1]);
+        tris.push(positions[p + 2]);
+      }
+    }
+    this.tris = tris;
+    this.triCount = indices.length / 3;
+  }
+}
+export constructor TriData;

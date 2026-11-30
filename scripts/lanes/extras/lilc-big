@@ -1,0 +1,7 @@
+#!/bin/bash
+# The real LilScript compiler with a larger service memory ceiling, for the lane's merged-package build
+# (`node scripts/build.mjs --lane extras`), which exceeds the default 256 MB retained-bytes ceiling since round 7
+# ("Candidate(Budget(MemoryExhausted(Baseline)))"). build.mjs holds the compiler lock itself for a compiler path
+# that is not the lanes' `lilc` wrapper, so this script must not take it.
+#   LILSCRIPT_COMPILER=$PWD/scripts/lanes/extras/lilc-big node scripts/build.mjs --lane extras
+exec "$HOME/lilscript/target/release/lilscript" --retained-bytes "${LILSCRIPT_RETAINED_BYTES:-1500000000}" "$@"

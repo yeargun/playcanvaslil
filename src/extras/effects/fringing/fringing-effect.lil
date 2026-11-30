@@ -1,0 +1,26 @@
+// Port of src/extras/effects/fringing/fringing-effect.js (playcanvas v2.24.3): chromatic aberration, applied to the
+// scene image ahead of the other effects.
+import { defAccessor } from "../../../host.lil";
+import { ComposeSlot } from "../../../constants/render-passes.lil";
+import { GraphicsDevice } from "../../../graphics/graphics-device.lil";
+import { glslComposeFringingPS, wgslComposeFringingPS } from "../../chunks/effect-fringing.lil";
+import { CameraFrameEffect, declareCompose } from "../../render-passes/camera-frame-effect.lil";
+
+export sealed class FringingEffect extends CameraFrameEffect {
+  // The intensity, 0-100 range; 0 disables the effect.
+  float intensity = 0.0;
+
+  init(GraphicsDevice? device) {
+    super(device, "fringing");
+    declareCompose(this, ComposeSlot.Scene, glslComposeFringingPS, wgslComposeFringingPS);
+  }
+
+  override void update() {
+    // relative to a fixed texture resolution, so the separation is the same at any resolution
+    this.setUniform("fringingIntensity", this.intensity / 1024.0);
+  }
+}
+export constructor FringingEffect;
+
+defAccessor((FringingEffect as JsValue).prototype, "active",
+  (this FringingEffect self) => self.enabled && self.intensity > 0.0);

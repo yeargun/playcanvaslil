@@ -1,0 +1,81 @@
+// Port of src/extras/effects/color-lut/color-lut-effect.js (playcanvas v2.24.3): one or two color lookup tables,
+// crossfaded, applied in display space after tone mapping and before the vignette.
+//
+// The LUT textures are the user's (a Texture, or anything shaped like one), read only to validate them in debug
+// builds and handed to the uniforms as they are.
+import { defAccessor } from "../../../host.lil";
+import { Debug } from "../../../core/debug.lil";
+import { FILTER_LINEAR } from "../../../constants/graphics.lil";
+import { ComposeSlot } from "../../../constants/render-passes.lil";
+import { GraphicsDevice } from "../../../graphics/graphics-device.lil";
+import { glslComposeColorLutPS, wgslComposeColorLutPS } from "../../chunks/effect-color-lut.lil";
+import { CameraFrameEffect, declareCompose } from "../../render-passes/camera-frame-effect.lil";
+
+// Warns when a LUT texture is not configured the way it is sampled.
+void validateLut(JsValue texture, string name) {
+  string[] required = [];
+  if (texture.width !== 256 || texture.height !== 16) required.push("size: 256x16");
+  if (!texture.srgb.truthy()) required.push("srgb: true");
+  if (texture.mipmaps.truthy()) required.push("mipmaps: false");
+  if (texture.minFilter !== FILTER_LINEAR) required.push("minFilter: FILTER_LINEAR");
+  if (texture.magFilter !== FILTER_LINEAR) required.push("magFilter: FILTER_LINEAR");
+  if (required.length > 0) {
+    JsValue textureName = texture.name;
+    string shownName = if (textureName == null) { "" } else { string(textureName) };
+    (Debug as JsValue).warnOnce("CameraFrame.colorLUT." + name + ": texture '" + shownName +
+      "' should be configured with: " + required.join("; ") + ".", texture);
+  }
+}
+
+// Validates each texture once, when it is assigned.
+debug void validateLuts(ColorLutEffect effect) {
+  JsValue texture = effect.texture;
+  JsValue texture2 = effect.texture2;
+  if (texture.truthy() && texture !== effect._validatedTexture) validateLut(texture, "texture");
+  effect._validatedTexture = texture;
+  if (texture2.truthy() && texture2 !== effect._validatedTexture2) validateLut(texture2, "texture2");
+  effect._validatedTexture2 = texture2;
+}
+
+export sealed class ColorLutEffect extends CameraFrameEffect {
+  // The primary LUT: a 256x16 strip of an unwrapped 16x16x16 LUT in Unreal layout, loaded with srgb, without
+  // mipmaps and with linear filtering. Null disables the effect.
+  JsValue texture = null;
+  // The strength of the primary LUT, 0-1 range.
+  float intensity = 1.0;
+  // The optional secondary LUT, crossfaded with the primary one by `blend`.
+  JsValue texture2 = null;
+  float intensity2 = 1.0;
+  // 0 shows only the primary LUT, 1 only the secondary one.
+  float blend = 0.0;
+  Float32Array _params = new Float32Array(3);
+  // The textures last validated (debug builds).
+  JsValue _validatedTexture = null;
+  JsValue _validatedTexture2 = null;
+
+  init(GraphicsDevice? device) {
+    super(device, "colorLut");
+    declareCompose(this, ComposeSlot.Ldr, glslComposeColorLutPS, wgslComposeColorLutPS);
+  }
+
+  override void update() {
+    // the secondary LUT is a variant of the shader, sampled only while assigned
+    this.setDefine("COLOR_LUT2", this.texture2.truthy());
+
+    validateLuts(this);
+
+    Float32Array params = this._params;
+    params[0] = this.intensity;
+    params[1] = this.intensity2;
+    params[2] = this.blend;
+    this.setUniform("colorLUTParams", params);
+    this.setUniform("colorLUT", this.texture);
+    if (this.texture2.truthy()) {
+      this.setUniform("colorLUT2", this.texture2);
+    }
+  }
+}
+export constructor ColorLutEffect;
+
+defAccessor((ColorLutEffect as JsValue).prototype, "active",
+  (this ColorLutEffect self) => self.enabled && self.texture.truthy());

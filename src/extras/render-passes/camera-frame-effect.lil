@@ -1,0 +1,203 @@
+// Port of src/extras/render-passes/camera-frame-effect.js (playcanvas v2.24.3): the base class of the effects a
+// CameraFrame composes and runs passes for.
+//
+// Users and the still-upstream camera frame, compose pass and effects subclass it in JavaScript, overriding the
+// getters (`active`, `requires`, `cameraJitter`, `rendersSky`, `cameraExposureScale`) and the methods
+// (`createPasses`, `destroyPasses`, `buildKey`, `resolveScene`, `update`, `frameUpdate`, `destroy`). So the getters
+// are prototype accessors and `destroy` reaches `destroyPasses` through the JavaScript object. The camera frame and
+// the compose pass read `_defines` (a Map), `_definesVersion`, `_uid` and `_ownsPasses`, and call `_bindUniforms`,
+// `_attach` and `_detach`, which keep upstream's names.
+//
+// The compose slot is stored as a `ComposeSlot`, converted once from the options. The uniforms set with
+// `setUniform` are two parallel arrays in insertion order (scope ids and values), searched by name: an effect has a
+// handful of uniforms, and `_bindUniforms` binds them in the order they were first set, as upstream's Map does.
+import { defAccessor } from "../../host.lil";
+import { Debug } from "../../core/debug.lil";
+import { ShaderLanguage, shaderLanguageFrom } from "../../constants/graphics.lil";
+import { ComposeSlot, composeSlotAbi, composeSlotFrom } from "../../constants/render-passes.lil";
+import { GraphicsDevice } from "../../graphics/graphics-device.lil";
+import { ScopeId } from "../../graphics/scope-id.lil";
+import { ScopeSpace } from "../../graphics/scope-space.lil";
+
+// The identifier of the next effect instance constructed.
+int nextUid = 0;
+
+// A lower case letter or digit followed by an upper case letter: where the define name gets an underscore.
+Regex wordBoundary = new Regex("([a-z0-9])([A-Z])", "g");
+
+// Through the public `Debug`, as upstream: tests stub it.
+debug void assertPublic(JsValue condition, string message) {
+  (Debug as JsValue).assert(condition, message);
+}
+
+// Capitalizes the first character of a name, to derive the identifiers an effect's chunk uses.
+string capitalize(string name) {
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+// `options?.[key] ?? null` of the constructor's declarations, which are optional.
+JsValue declaration(JsValue options, string key) {
+  if (options === undefined) {
+    return null;
+  }
+  JsValue value = options[key];
+  return if (value == null) { null } else { value };
+}
+
+string? optionalString(JsValue value) {
+  return if (value == null) { null } else { value as string };
+}
+
+string[] stringList(JsValue value) {
+  return if (value == null) { [] } else { value as string[] };
+}
+
+ComposeSlot? slotOf(JsValue value) {
+  return if (value == null) { null } else { composeSlotFrom(value as string) };
+}
+
+// The scope id of a uniform on the effect's device. A destroyed effect has no device, and throws as upstream does.
+ScopeId resolveUniform(GraphicsDevice? device, string name) {
+  if (device != null) {
+    ScopeSpace? scope = device.scope;
+    if (scope != null) {
+      return scope.resolve(name);
+    }
+  }
+  return (device as JsValue).scope.resolve(name) as ScopeId;
+}
+
+export sealed class CameraFrameEffect {
+  GraphicsDevice? device = null;
+  bool enabled = true;
+  // The CameraFrame the effect is registered with (an upstream class), or null.
+  JsValue cameraFrame = null;
+  int _uid = nextUid++;
+  string _id;
+  ComposeSlot? _slot = null;
+  string? _glsl = null;
+  string? _wgsl = null;
+  string[] _debugViews;
+  string? _chunkName = null;
+  string? _entryPoint = null;
+  string[] _requires;
+  // The compose defines set with setDefine; the compose pass copies them with `forEach`.
+  Map<string, JsValue> _defines = new Map<string, JsValue>();
+  int _definesVersion = 0;
+  ScopeId[] _uniformIds = [];
+  JsValue[] _uniformValues = [];
+
+  // `id` is the user's string; `options` the optional declarations (slot, glsl, wgsl, debugViews, chunkName,
+  // entryPoint, requires).
+  init(GraphicsDevice? device, JsValue id, JsValue options = undefined) {
+    assertPublic(device as JsValue, "CameraFrameEffect: a graphics device is required.");
+    assertPublic(typeof id === "string" && id.length > 0, "CameraFrameEffect: an id is required.");
+    this.device = device;
+    this._id = id as string;
+    this._slot = slotOf(declaration(options, "slot"));
+    this._glsl = optionalString(declaration(options, "glsl"));
+    this._wgsl = optionalString(declaration(options, "wgsl"));
+    this._debugViews = stringList(declaration(options, "debugViews"));
+    this._chunkName = optionalString(declaration(options, "chunkName"));
+    this._entryPoint = optionalString(declaration(options, "entryPoint"));
+    this._requires = stringList(declaration(options, "requires"));
+  }
+
+  string? getChunk(string shaderLanguage) {
+    return if (shaderLanguageFrom(shaderLanguage) == ShaderLanguage.Wgsl) { this._wgsl } else { this._glsl };
+  }
+
+  // A value of false, null or undefined removes the define.
+  void setDefine(string name, JsValue value) {
+    Map<string, JsValue> defines = this._defines;
+    if (value === false || value == null) {
+      if (defines.delete(name)) {
+        this._definesVersion++;
+      }
+    } else if (defines.get(name) !== value) {
+      defines.set(name, value);
+      this._definesVersion++;
+    }
+  }
+
+  virtual void createPasses(JsValue resources, JsValue passes) {}
+
+  virtual void destroyPasses() {}
+
+  virtual string buildKey() {
+    return "";
+  }
+
+  virtual void resolveScene(JsValue scene) {}
+
+  // The value is stored by reference, so an array or a texture can be updated in place.
+  void setUniform(string name, JsValue value) {
+    ScopeId[] ids = this._uniformIds;
+    for (int i = 0; i < ids.length; i++) {
+      if (ids[i].name == name) {
+        this._uniformValues[i] = value;
+        return;
+      }
+    }
+    ids.push(resolveUniform(this.device, name));
+    this._uniformValues.push(value);
+  }
+
+  // Binds the uniform values, right before the compose pass renders.
+  void _bindUniforms() {
+    ScopeId[] ids = this._uniformIds;
+    JsValue[] values = this._uniformValues;
+    for (int i = 0; i < ids.length; i++) {
+      ids[i].setValue(values[i]);
+    }
+  }
+
+  virtual void update() {}
+
+  virtual void frameUpdate(JsValue frame) {}
+
+  virtual void destroy() {
+    JsValue cameraFrame = this.cameraFrame;
+    if (cameraFrame != null) {
+      cameraFrame.removeEffect(this as JsValue);
+    }
+    (this as JsValue).destroyPasses();
+    this.device = null;
+  }
+
+  void _attach(JsValue cameraFrame) {
+    this.cameraFrame = cameraFrame;
+  }
+
+  void _detach() {
+    this.cameraFrame = null;
+  }
+}
+export constructor CameraFrameEffect;
+
+// Declares the compose chunk of a built-in effect, as the `slot`, `glsl` and `wgsl` options do.
+export void declareCompose(CameraFrameEffect effect, ComposeSlot slot, string glsl, string wgsl) {
+  effect._slot = slot;
+  effect._glsl = glsl;
+  effect._wgsl = wgsl;
+}
+
+JsValue effectProto = (CameraFrameEffect as JsValue).prototype;
+defAccessor(effectProto, "id", (this CameraFrameEffect self) => self._id);
+defAccessor(effectProto, "slot", (this CameraFrameEffect self) => {
+  ComposeSlot? slot = self._slot;
+  return if (slot == null) { null } else { composeSlotAbi(slot) };
+});
+defAccessor(effectProto, "glsl", (this CameraFrameEffect self) => self._glsl);
+defAccessor(effectProto, "wgsl", (this CameraFrameEffect self) => self._wgsl);
+defAccessor(effectProto, "debugViews", (this CameraFrameEffect self) => self._debugViews);
+defAccessor(effectProto, "chunkName", (this CameraFrameEffect self) => self._chunkName ?? "compose" + capitalize(self._id) + "PS");
+defAccessor(effectProto, "entryPoint", (this CameraFrameEffect self) => self._entryPoint ?? "apply" + capitalize(self._id));
+defAccessor(effectProto, "defineName", (this CameraFrameEffect self) => self._id.replace(wordBoundary, "$1_$2").toUpperCase());
+defAccessor(effectProto, "requires", (this CameraFrameEffect self) => self._requires);
+// An effect owns passes by implementing createPasses.
+defAccessor(effectProto, "_ownsPasses", (this CameraFrameEffect self) => (self as JsValue).createPasses !== effectProto.createPasses);
+defAccessor(effectProto, "active", (this CameraFrameEffect self) => self.enabled);
+defAccessor(effectProto, "cameraJitter", () => 0.0);
+defAccessor(effectProto, "rendersSky", () => false);
+defAccessor(effectProto, "cameraExposureScale", () => 1.0);

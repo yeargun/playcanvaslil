@@ -1,0 +1,38 @@
+// Port of src/extras/effects/cas/cas-effect.js (playcanvas v2.24.3): contrast adaptive sharpening, applied to the
+// scene image after the fringing.
+import { defAccessor } from "../../../host.lil";
+import { lerp } from "../../../core/math/math.lil";
+import { PIXELFORMAT_RGBA8 } from "../../../constants/graphics.lil";
+import { ComposeSlot } from "../../../constants/render-passes.lil";
+import { GraphicsDevice } from "../../../graphics/graphics-device.lil";
+import { glslComposeCasPS, wgslComposeCasPS } from "../../chunks/effect-cas.lil";
+import { CameraFrameEffect, declareCompose } from "../../render-passes/camera-frame-effect.lil";
+
+export sealed class CasEffect extends CameraFrameEffect {
+  // The sharpening intensity, 0-1 range; 0 disables the effect.
+  float sharpness = 0.0;
+
+  init(GraphicsDevice? device) {
+    super(device, "cas");
+    declareCompose(this, ComposeSlot.Scene, glslComposeCasPS, wgslComposeCasPS);
+
+    // CAS works on an LDR image; until the scene format is known, assume an HDR one
+    this.setDefine("CAS_HDR", true);
+  }
+
+  override void update() {
+    // an HDR scene is mapped to LDR around the sharpening
+    JsValue cameraFrame = this.cameraFrame;
+    if (cameraFrame != null) {
+      JsValue format = cameraFrame.hdrFormat;
+      if (format !== undefined) {
+        this.setDefine("CAS_HDR", format !== PIXELFORMAT_RGBA8);
+      }
+    }
+
+    this.setUniform("sharpness", lerp(-0.125, -0.2, this.sharpness));
+  }
+}
+export constructor CasEffect;
+
+defAccessor((CasEffect as JsValue).prototype, "active", (this CasEffect self) => self.enabled && self.sharpness > 0.0);

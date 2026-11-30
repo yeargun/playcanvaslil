@@ -24,6 +24,10 @@ import {
   WideLine, WireRenderer,
   LINECAP_BUTT, LINECAP_ROUND, LINECAP_SQUARE, LINEJOIN_BEVEL, LINEJOIN_MITER, LINEJOIN_ROUND
 } from "./renderers/index.lil";
+import { CameraFrameEffect } from "./render-passes/index.lil";
+import {
+  CasEffect, ColorEnhanceEffect, ColorLutEffect, FringingEffect, GradingEffect, VignetteEffect
+} from "./effects/index.lil";
 
 export {
   KeyboardEvent, Keyboard, MouseEvent, Mouse,
@@ -37,7 +41,9 @@ export {
   VoxelOccupancy,
   GltfExporter,
   WideLine, WireRenderer,
-  LINECAP_BUTT, LINECAP_ROUND, LINECAP_SQUARE, LINEJOIN_BEVEL, LINEJOIN_MITER, LINEJOIN_ROUND
+  LINECAP_BUTT, LINECAP_ROUND, LINECAP_SQUARE, LINEJOIN_BEVEL, LINEJOIN_MITER, LINEJOIN_ROUND,
+  CameraFrameEffect,
+  CasEffect, ColorEnhanceEffect, ColorLutEffect, FringingEffect, GradingEffect, VignetteEffect
 };
 export constructor KeyboardEvent;
 export constructor Keyboard;
@@ -73,3 +79,10 @@ export constructor VoxelOccupancy;
 export constructor GltfExporter;
 export constructor WideLine;
 export constructor WireRenderer;
+export constructor CameraFrameEffect;
+export constructor CasEffect;
+export constructor ColorEnhanceEffect;
+export constructor ColorLutEffect;
+export constructor FringingEffect;
+export constructor GradingEffect;
+export constructor VignetteEffect;
