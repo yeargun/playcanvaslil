@@ -5,7 +5,7 @@ import { BUFFERUSAGE_COPY_DST, BUFFERUSAGE_COPY_SRC } from "../constants/graphic
 import { StorageBuffer } from "./storage-buffer.lil";
 
 // Goes through the public `Debug` object so a patched `Debug.warnOnce` sees it, as upstream's call does.
-void warnOnce(string message) {
+debug void warnOnce(string message) {
   (Debug as JsValue).warnOnce(message);
 }
 

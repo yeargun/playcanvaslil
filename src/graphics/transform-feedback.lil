@@ -11,7 +11,7 @@ import { VertexBuffer } from "./vertex-buffer.lil";
 // The draw of a step: one point per input vertex. The device reads it during the draw only, so it is reused.
 JsValue stepPrimitive = object { type: PRIMITIVE_POINTS, base: 0, baseVertex: 0, count: 0, indexed: false };
 
-void assertFailed(string message) {
+debug void assertFailed(string message) {
   (Debug as JsValue).assert(false, message);
 }
 

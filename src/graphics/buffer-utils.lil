@@ -19,7 +19,7 @@ JsValue createStorageView(JsValue buffer, JsValue arrayType, int byteOffset = 0,
   // when the storage is a misaligned view into a larger buffer
   int elementSize = arrayType.BYTES_PER_ELEMENT as int;
   if (offset % elementSize != 0) {
-    (Debug as JsValue).assert(false, "Buffer storage cannot be viewed as " + arrayType.name + " at byte offset " +
+    assertFailed("Buffer storage cannot be viewed as " + arrayType.name + " at byte offset " +
       offset + ", as it is not a multiple of " + elementSize + ".");
   }
 
@@ -32,3 +32,8 @@ JsValue createStorageView(JsValue buffer, JsValue arrayType, int byteOffset = 0,
 }
 
 defMethod(BufferUtils as JsValue, "createStorageView", createStorageView);
+
+// Through the public `Debug`, which tests stub; dropped from release builds.
+debug void assertFailed(string message) {
+  (Debug as JsValue).assert(false, message);
+}

@@ -150,7 +150,7 @@ export class UniformBuffer {
 
     if (value === null || value === undefined) {
       // through the public Debug, which tests spy on
-      (Debug as JsValue).warnOnce("Value was not set when assigning to uniform [" + uniformFormat.name + "]" +
+      warnOnce("Value was not set when assigning to uniform [" + uniformFormat.name + "]" +
         ", expected type " + uniformTypeToName[uniformFormat.type] + " while rendering " + debugGraphicsToString());
       return;
     }
@@ -282,4 +282,9 @@ defAccessor(ubProto, "offset", (this UniformBuffer self) => offsetOf(self));
 int offsetOf(UniformBuffer buffer) {
   DynamicBufferAllocation? allocation = buffer.allocation;
   return if (buffer.persistent || allocation == null) { 0 } else { allocation.offset };
+}
+
+// Through the public `Debug`, which tests spy on; dropped from release builds.
+debug void warnOnce(string message) {
+  (Debug as JsValue).warnOnce(message);
 }

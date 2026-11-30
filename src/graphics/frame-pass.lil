@@ -14,8 +14,12 @@ export bool tracingRenderPasses() {
 }
 
 // Reports a failed assertion through the public `Debug`, which tests stub; the message is built only on failure.
-export void assertFailed(string message, JsValue context = undefined) {
+export debug void assertFailed(string message, JsValue context = undefined) {
   (Debug as JsValue).assert(false, message, context);
+}
+
+debug void assertDevice(JsValue graphicsDevice) {
+  (Debug as JsValue).assert(graphicsDevice);
 }
 
 // The `name` getter: the class name until a name is set.
@@ -50,7 +54,7 @@ export sealed class FramePass {
 
   init(JsValue graphicsDevice) {
     if (!graphicsDevice.truthy()) {
-      (Debug as JsValue).assert(graphicsDevice);
+      assertDevice(graphicsDevice);
     }
     this.device = graphicsDevice;
   }

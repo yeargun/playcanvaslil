@@ -24,8 +24,12 @@ export bool validUploadRange(float byteOffset, float byteLength, int numBytes) {
   bool valid = isInteger(byteOffset) && byteOffset >= 0.0 && byteOffset % 4.0 == 0.0 &&
     isInteger(byteLength) && byteLength >= 0.0 && (fullRange || byteLength % 4.0 == 0.0) &&
     byteOffset + byteLength <= size;
-  (Debug as JsValue).assert(valid, "Buffer upload range must contain non-negative integers and fit within the buffer; partial ranges must be aligned to 4 bytes");
+  assertUploadRange(valid);
   return valid && byteLength != 0.0;
+}
+
+debug void assertUploadRange(bool valid) {
+  (Debug as JsValue).assert(valid, "Buffer upload range must contain non-negative integers and fit within the buffer; partial ranges must be aligned to 4 bytes");
 }
 
 export class VertexBuffer {
