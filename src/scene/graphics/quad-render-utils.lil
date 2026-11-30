@@ -1,0 +1,43 @@
+// Port of src/scene/graphics/quad-render-utils.js (playcanvas v2.24.3).
+// Draws through the native RenderPassShaderQuad; the device stays a host value.
+import { Vec4 } from "../../core/math/vec4.lil";
+import { BlendState } from "../../graphics/blend-state.lil";
+import { RenderTarget } from "../../graphics/render-target.lil";
+import { Shader } from "../../graphics/shader.lil";
+import { RenderPassShaderQuad } from "./render-pass-shader-quad.lil";
+
+Vec4 fullViewport = new Vec4();
+
+// Draws a quad with a shader into a render target (the back buffer when null), over the whole target or the
+// viewport rectangle, with the blend state set on the device. It draws immediately, outside the frame graph.
+export void drawQuadWithShader(JsValue device, RenderTarget? target, Shader shader, Vec4? rect = null,
+                               Vec4? scissorRect = null, string? name = null) {
+  RenderPassShaderQuad renderPass = new RenderPassShaderQuad(device);
+  renderPass._name = name ?? "RenderPassQuad";
+  renderPass.setShader(shader);
+  renderPass.initialize(target as JsValue, undefined);
+
+  renderPass.blendState = device.blendState as BlendState;
+
+  // the viewport is always set, as the pass uses the scissor rectangle only together with it
+  Vec4? viewport = rect;
+  if (viewport == null) {
+    if (target != null) {
+      viewport = fullViewport.set(0.0, 0.0, float(target.getWidth()), float(target.getHeight()));
+    } else {
+      viewport = fullViewport.set(0.0, 0.0, device.width as float, device.height as float);
+    }
+  }
+  renderPass.viewport = viewport;
+  renderPass.scissor = scissorRect;
+
+  // Post effects render their last pass into a multi-sampled back buffer, which further passes (the UI)
+  // render into as well. WebGPU stores the multi-sampled color buffer, instead of only resolving it, as those
+  // passes are not merged and the result would otherwise be lost.
+  if (device.isWebGPU.truthy() && target == null && (device.samples as int) > 1) {
+    renderPass.setStoreColor(true);
+  }
+
+  renderPass.render();
+  renderPass.destroy();
+}

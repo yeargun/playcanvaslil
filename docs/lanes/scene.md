@@ -30,6 +30,21 @@ light-slot-uniforms,light-texture-atlas}`, on main's native `BindGroup`/`Uniform
 213,464. Follow-ups: MeshInstance carries 157 `JsValue`; mesh-instance debug checks can become `debug` blocks;
 lighting copies of Light getters go once request 14 lands.
 
+Round 9 slice D (2026-11-30): converted **92 / 103 files, 939,968 / 1,229,493 B** (+31 files, 317,414 B): `model`, `frame-graph`, `batching/batch-manager`,
+`immediate/{immediate,immediate-batch,immediate-batches}`, `skybox/{sky,sky-mesh}`, `lighting/world-clusters-debug`,
+`renderer/{culler,layer-render-step,frame-pass-multi-view,frame-pass-postprocessing,render-pass-shadow-directional,
+render-pass-shadow-local-clustered,render-pass-shadow-local-non-clustered,shadow-renderer-directional,
+shadow-renderer-local}`, `graphics/{quad-render,quad-render-utils,render-pass-shader-quad,post-effect,
+frame-pass-color-grab,frame-pass-depth-grab,reproject-texture,env-lighting,prefix-sum-kernel}`,
+`graphics/radix-sort/*` (4). Public now from the lane: `Model`, `BatchManager`, `Sky`, `QuadRender`,
+`drawQuadWithShader`, `RenderPassShaderQuad`, `PostEffect`, `FramePassColorGrab`, `reprojectTexture`, `EnvLighting`,
+`ComputeRadixSort`. Gate: 4,774 passed / 44 pending / 0 failed, 438 files redirected; differentials unchanged. The grab passes and the shader quad are no longer upstream externals: `Camera`'s
+`_enableRenderPassColorGrab`/`_enableRenderPassDepthGrab` moved to the grab modules (`enableColorGrab`,
+`enableDepthGrab`, installed on `Camera.prototype`), since static imports are acyclic and the grab passes import
+`Camera`. Left (11): `renderer/{renderer,forward-renderer,shadow-renderer,render-pass-forward,
+frame-pass-update-clustered,render-pass-cookie-renderer}`, `scene`, `particle-system/*` (4). The culler, shadow
+renderers and render passes still reach the renderer as a host value until `renderer.js` is native.
+
 Round 7 (2026-11-29), the size row (integrator note of round 4: 1.409 / 1.489 / 1.446 for 24 names):
 - `node scripts/size-groups.mjs lane-scene` no longer builds (request 9), so `scripts/lanes/scene/size-row.mjs`
   builds the row lane-side, same method ((core-math + scene) − core-math, effort 16, 34 names now that
@@ -435,6 +450,16 @@ Found in round 7 (size row; `node scripts/lanes/scene/attribute.mjs` maps output
 18. Friction, not bugs: JsValue `.length` reads as `float`; expression-`if` has no `else if` chain; `Math.floor`
     is missing from `host.lil`.
 
+19. **A devirtualized call reads a class alias that large builds declare after the class.** `Material? m; m.update()`
+    (`update` virtual, overridden by `StandardMaterial`) compiles to `d=a!==void 0&&m instanceof a;...` with
+    `Sea=a=class StandardMaterial ...` at the class. In a two-module repro the alias is declared in the first
+    top-level `let`; in the lane test entry (development mode, ~1.1 MB) it lands in the entry's tail
+    `let a,cxc,dxc,...` after the class, so module evaluation throws `ReferenceError: Cannot access 'a' before
+    initialization`. Trigger: `sky.lil` calling `material.update()` on a `Material`. Worked around with a dynamic
+    call `(material as JsValue).update()` (cold path). Repro attempt: `classes.lil` (sealed `Base` with virtual
+    `update`, `Derived` overriding it), `use.lil` calling `b.update()` on a `Base`, an entry re-exporting both: that
+    builds correctly, so the bug needs the large entry (top-level declarations split into several `let` chunks).
+
 ## 7. Requests to the integrator
 
 1. (round 4) **Internal modules are untested by `--lane` runs.** `test/redirect-loader.mjs` silently serves a
@@ -485,6 +510,10 @@ Found in round 7 (size row; `node scripts/lanes/scene/attribute.mjs` maps output
 14. (round 7) Export the Light/LightCamera helper getters (`castShadows`, `cascadeCount`, `atlasViewport`,
    `numShadowFaces`, camera far clip, `DEG_TO_RAD`) from `light.lil`/`light-camera.lil` as module functions — the
    lane will do it next round; noted so other lanes do not copy them too.
+15. (round 9) `src/next/gsplat/upstream-octree.lil` (lane `next`) still imports upstream `quad-render.js` as an
+   extern; `QuadRender` is native in `src/scene/graphics/quad-render.lil` now (public from the scene barrel), so
+   the extern and its second copy of the class can go. `src/scene/upstream.lil` exports `RenderPassShaderQuad` as
+   the native class (`gsplat-sog-data.lil` keeps working unchanged).
 4. Done, thanks: scaffolding, shared constants, `--lane` test option with one exit code.
 
 ## Upstream moves

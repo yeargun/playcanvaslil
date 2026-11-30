@@ -1,0 +1,49 @@
+// Port of src/scene/renderer/render-pass-shadow-local-non-clustered.js (playcanvas v2.24.3).
+// A native RenderPass rendering one face of a local light's own shadow map. The light and its shadow camera are
+// native; the shadow renderer (upstream ShadowRenderer) stays a host value.
+import { passName } from "../../graphics/frame-pass.lil";
+import { RenderPass } from "../../graphics/render-pass.lil";
+import { defMethod } from "../../host.lil";
+import { Camera } from "../camera.lil";
+import { Light } from "../light.lil";
+
+export class RenderPassShadowLocalNonClustered extends RenderPass {
+  JsValue shadowRenderer;
+  Light light;
+  int face;
+  bool applyVsm;
+  Camera shadowCamera;
+
+  init(JsValue device, JsValue shadowRenderer, Light light, int face, bool applyVsm) {
+    super(device);
+    this.shadowRenderer = shadowRenderer;
+    this.light = light;
+    this.face = face;
+    this.applyVsm = applyVsm;
+    this.shadowCamera = shadowRenderer.prepareFace(light, null, face) as Camera;
+    this._name = passName(this) + "-" + (light._node as JsValue).name;
+
+    // the pass clears the render target as well, as it holds a single shadow map
+    shadowRenderer.setupRenderPass(this, this.shadowCamera, true);
+  }
+
+  override void frameUpdate() {
+    super.frameUpdate();
+    if (this._enabled && this.executeEnabled) {
+      this.shadowRenderer.renderer.culler.requestLocalShadowCull(this.light);
+    }
+  }
+
+  override void execute() {
+    this.shadowRenderer.renderFace(this.light, null, this.face, false);
+  }
+}
+export constructor RenderPassShadowLocalNonClustered;
+
+// FramePass#render calls `after` through the object; it applies the VSM blur
+defMethod((RenderPassShadowLocalNonClustered as JsValue).prototype, "after",
+  (this RenderPassShadowLocalNonClustered self) => {
+    if (self.executeEnabled && self.applyVsm) {
+      self.shadowRenderer.renderVsm(self.light, self.shadowCamera);
+    }
+  });

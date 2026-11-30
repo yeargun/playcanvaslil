@@ -1,0 +1,141 @@
+// Port of src/scene/model.js (playcanvas v2.24.3).
+// The graph, mesh, skin and morph instances are the native scene classes. Parsers and components assign the
+// public arrays from JavaScript, so they stay plain fields. `clone` duplicates the hierarchy with an explicit
+// walk instead of upstream's recursive closure; node clones still go through the object, as Entity overrides
+// `clone`.
+import { RENDERSTYLE_WIREFRAME } from "../constants/scene.lil";
+import { GraphNode } from "./graph-node.lil";
+import { Mesh } from "./mesh.lil";
+import { MeshInstance } from "./mesh-instance.lil";
+import { MorphInstance } from "./morph-instance.lil";
+import { Morph } from "./morph.lil";
+import { Skin } from "./skin.lil";
+import { SkinInstance } from "./skin-instance.lil";
+
+export class Model {
+  // the root node of the model's graph node hierarchy
+  GraphNode? graph = null;
+  MeshInstance[] meshInstances = [];
+  SkinInstance[] skinInstances = [];
+  MorphInstance[] morphInstances = [];
+  JsValue[] cameras = [];
+  JsValue[] lights = [];
+  int _shadersVersion = 0;
+  // used by the model component to flag that this model has been assigned
+  bool _immutable = false;
+
+  init() {}
+
+  GraphNode? getGraph() { return this.graph; }
+
+  void setGraph(GraphNode? graph) { this.graph = graph; }
+
+  JsValue[] getCameras() { return this.cameras; }
+
+  void setCameras(JsValue[] cameras) { this.cameras = cameras; }
+
+  JsValue[] getLights() { return this.lights; }
+
+  void setLights(JsValue[] lights) { this.lights = lights; }
+
+  JsValue[] getMaterials() {
+    JsValue[] materials = [];
+    MeshInstance[] meshInstances = this.meshInstances;
+    for (int i = 0; i < meshInstances.length; i++) {
+      JsValue material = meshInstances[i]._material;
+      if (materials.indexOf(material) == -1) materials.push(material);
+    }
+    return materials;
+  }
+
+  // A model with a new hierarchy and new mesh instances; the meshes are shared with this model.
+  Model clone() {
+    GraphNode[] srcNodes = [];
+    GraphNode[] cloneNodes = [];
+    GraphNode cloneGraph = duplicateHierarchy(this.graph as JsValue as GraphNode, srcNodes, cloneNodes);
+
+    SkinInstance[] cloneSkinInstances = [];
+    for (int i = 0; i < this.skinInstances.length; i++) {
+      cloneSkinInstances.push(cloneSkinInstance(this.skinInstances[i], cloneGraph));
+    }
+
+    MorphInstance[] cloneMorphInstances = [];
+    for (int i = 0; i < this.morphInstances.length; i++) {
+      cloneMorphInstances.push(new MorphInstance(this.morphInstances[i].morph as JsValue as Morph));
+    }
+
+    MeshInstance[] cloneMeshInstances = [];
+    for (int i = 0; i < this.meshInstances.length; i++) {
+      MeshInstance meshInstance = this.meshInstances[i];
+      GraphNode? node = meshInstance._node;
+      GraphNode? cloneNode = null;
+      if (node != null) {
+        int nodeIndex = srcNodes.indexOf(node);
+        if (nodeIndex >= 0) cloneNode = cloneNodes[nodeIndex];
+      }
+      MeshInstance cloneMeshInstance =
+        new MeshInstance(meshInstance._mesh as JsValue as Mesh, meshInstance._material, cloneNode);
+
+      SkinInstance? skinInstance = meshInstance._skinInstance;
+      if (skinInstance != null) {
+        int skinIndex = this.skinInstances.indexOf(skinInstance);
+        (cloneMeshInstance as JsValue).skinInstance = cloneSkinInstances[skinIndex];
+      }
+
+      MorphInstance? morphInstance = meshInstance._morphInstance;
+      if (morphInstance != null) {
+        int morphIndex = this.morphInstances.indexOf(morphInstance);
+        (cloneMeshInstance as JsValue).morphInstance = cloneMorphInstances[morphIndex];
+      }
+
+      cloneMeshInstances.push(cloneMeshInstance);
+    }
+
+    Model clone = new Model();
+    clone.graph = cloneGraph;
+    clone.meshInstances = cloneMeshInstances;
+    clone.skinInstances = cloneSkinInstances;
+    clone.morphInstances = cloneMorphInstances;
+    cloneGraph.syncHierarchy();
+    return clone;
+  }
+
+  // Destroys the mesh instances; their meshes are reference counted and freed with the last user.
+  void destroy() {
+    MeshInstance[] meshInstances = this.meshInstances;
+    for (int i = 0; i < meshInstances.length; i++) meshInstances[i].destroy();
+    this.meshInstances.length = 0;
+  }
+
+  // Prepares every mesh for RENDERSTYLE_WIREFRAME.
+  void generateWireframe() {
+    (MeshInstance as JsValue)._prepareRenderStyleForArray(this.meshInstances, RENDERSTYLE_WIREFRAME);
+  }
+}
+export constructor Model;
+
+// Clones `node` and its descendants depth first, recording each source node and its clone at the same index (the
+// order upstream's recursion visits them in).
+GraphNode duplicateHierarchy(GraphNode node, GraphNode[] srcNodes, GraphNode[] cloneNodes) {
+  GraphNode newNode = (node as JsValue).clone() as GraphNode;
+  srcNodes.push(node);
+  cloneNodes.push(newNode);
+  GraphNode[] children = node._children;
+  for (int i = 0; i < children.length; i++) {
+    newNode.addChild(duplicateHierarchy(children[i], srcNodes, cloneNodes));
+  }
+  return newNode;
+}
+
+// A skin instance of the same skin whose bones are found by name in the cloned hierarchy.
+SkinInstance cloneSkinInstance(SkinInstance source, GraphNode cloneGraph) {
+  Skin skin = source.skin as JsValue as Skin;
+  SkinInstance clone = new SkinInstance(skin);
+  GraphNode[] bones = [];
+  string[] boneNames = skin.boneNames;
+  for (int j = 0; j < boneNames.length; j++) {
+    bones.push(cloneGraph.findByName(boneNames[j] as JsValue) as JsValue as GraphNode);
+  }
+  clone.bones = bones;
+  return clone;
+}

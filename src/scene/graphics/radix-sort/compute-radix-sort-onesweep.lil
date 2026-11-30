@@ -1,0 +1,497 @@
+// Port of src/scene/graphics/radix-sort/compute-radix-sort-onesweep.js (playcanvas v2.24.3).
+// Single-sweep GPU radix sort based on OneSweep (Adinets and Merrill, NVIDIA, 2022): one global histogram dispatch,
+// one scan dispatch and one digit binning dispatch per 8-bit pass, chained by a decoupled lookback. The formats,
+// shaders and computes are typed non-null fields; the WGSL sources are the upstream chunks, byte for byte.
+import { DebugHelper, debugAssert } from "../../../core/debug.lil";
+import { Compute } from "../../../graphics/compute.lil";
+import { Shader } from "../../../graphics/shader.lil";
+import { StorageBuffer } from "../../../graphics/storage-buffer.lil";
+import { BindBaseFormat, BindGroupFormat, BindStorageBufferFormat, BindUniformBufferFormat } from "../../../graphics/bind-group-format.lil";
+import { UniformBufferFormat, UniformFormat } from "../../../graphics/uniform-buffer-format.lil";
+import { BUFFERUSAGE_COPY_DST, SHADERLANGUAGE_WGSL, ShaderStage, UNIFORMTYPE_UINT } from "../../../constants/graphics.lil";
+import { onesweepBinningSource, onesweepGlobalHistSource, onesweepScanSource } from "../../../shaderlib/chunks/wgsl/radix-sort.lil";
+import { ceilDiv, dispatchRows, maxDispatchDimension } from "../prefix-sum-kernel.lil";
+import { ComputeRadixSortBase, allocated, destroyBuffer, maxInt } from "./compute-radix-sort-base.lil";
+
+// DigitBinningPass tile geometry (mirrors the shader defines). KEYS_PER_THREAD=15 is the reference's Turing-tuned
+// configuration; PART_SIZE = D_DIM * KEYS_PER_THREAD.
+const int D_DIM = 256;
+const int KEYS_PER_THREAD = 15;
+const int PART_SIZE = D_DIM * KEYS_PER_THREAD;
+
+// GlobalHistogram tile geometry.
+const int G_HIST_DIM = 128;
+const int G_HIST_PART_SIZE = 32768;
+
+const int RADIX = 256;
+const int MAX_PASSES = 4;
+
+void setName(StorageBuffer buffer, string name) {
+  (DebugHelper as JsValue).setName(buffer as JsValue, name);
+}
+
+// The smallest runtime subgroup size, from the adapter's minimum, else its maximum, else 32 (some adapters omit
+// the sizes or report 0).
+int subgroupSizeEstimate(JsValue device) {
+  JsValue minimum = device.minSubgroupSize;
+  if (minimum.truthy()) return minimum as int;
+  JsValue maximum = device.maxSubgroupSize;
+  return if (maximum.truthy()) { maximum as int } else { 32 };
+}
+
+export class ComputeRadixSortOneSweep extends ComputeRadixSortBase {
+  // the thread blocks dispatched for the current sort, from its element count (not the capacity)
+  int _threadBlocks = 0;
+  // the thread block capacity that sizes passHist, at least _threadBlocks
+  int _allocatedThreadBlocks = 0;
+  // the digit histograms of all passes
+  StorageBuffer? _globalHist = null;
+  // the per-thread-block digit histograms and lookback flags of all passes
+  StorageBuffer? _passHist = null;
+  // the per-pass atomic partition counters
+  StorageBuffer? _index = null;
+  int _binningDispatchX = 1;
+  int _binningDispatchY = 1;
+  int _globalHistDispatchX = 1;
+  int _globalHistDispatchY = 1;
+  BindGroupFormat _globalHistBindGroupFormat;
+  BindGroupFormat _scanBindGroupFormat;
+  BindGroupFormat _binningBindGroupFormat;
+  UniformBufferFormat _globalHistUniformFormat;
+  UniformBufferFormat _scanUniformFormat;
+  UniformBufferFormat _binningUniformFormat;
+  Shader _globalHistShader;
+  Shader _scanShader;
+  Shader _binningShader;
+  Compute _globalHistCompute;
+  Compute _scanCompute;
+  // one binning compute per pass, created on demand
+  Compute[] _binningComputes = [];
+  // reused by every dispatch: the device only reads it during the call
+  Compute[] _dispatchList = [];
+
+  init(JsValue device, bool indirect = false) {
+    super(device, 8, indirect);
+    debugAssert(device.supportsCompute, "ComputeRadixSortOneSweep requires compute shader support (WebGPU)");
+    debugAssert(device.supportsSubgroups, "ComputeRadixSortOneSweep requires subgroup support");
+    // The binning shader uses 32-bit subgroup ballot masks, valid only when the runtime subgroup size is <= 32.
+    // Only the minimum size is checked: NVIDIA executes 32-wide warps even when the adapter reports a higher
+    // maximum, and a minimum of 0 means the adapter omitted the field.
+    debugAssert(device.minSubgroupSize <= 32, "ComputeRadixSortOneSweep currently requires runtime subgroup size <= 32 (binning shader uses 32-bit subgroup masks)");
+
+    // the uniform formats are shared between the direct and the indirect mode
+    UniformBufferFormat globalHistUniformFormat = new UniformBufferFormat(device, [
+      new UniformFormat("numKeys", UNIFORMTYPE_UINT),
+      new UniformFormat("threadBlocks", UNIFORMTYPE_UINT),
+      new UniformFormat("numPasses", UNIFORMTYPE_UINT),
+      new UniformFormat("_pad", UNIFORMTYPE_UINT)
+    ]);
+
+    UniformBufferFormat scanUniformFormat = new UniformBufferFormat(device, [
+      new UniformFormat("threadBlocks", UNIFORMTYPE_UINT),
+      new UniformFormat("_pad0", UNIFORMTYPE_UINT),
+      new UniformFormat("_pad1", UNIFORMTYPE_UINT),
+      new UniformFormat("_pad2", UNIFORMTYPE_UINT)
+    ]);
+
+    UniformBufferFormat binningUniformFormat = new UniformBufferFormat(device, [
+      new UniformFormat("numKeys", UNIFORMTYPE_UINT),
+      new UniformFormat("threadBlocks", UNIFORMTYPE_UINT),
+      new UniformFormat("pass_", UNIFORMTYPE_UINT),
+      new UniformFormat("flags", UNIFORMTYPE_UINT)
+    ]);
+
+    int minSubgroupSize = subgroupSizeEstimate(device);
+    int maxSubgroups = maxInt(1, ceilDiv(256, minSubgroupSize));
+
+    string suffix = if (indirect) { "Indirect" } else { "" };
+
+    BindBaseFormat[] histGroupEntries = [
+      new BindStorageBufferFormat("b_sort", ShaderStage.Compute, true),
+      new BindStorageBufferFormat("b_globalHist", ShaderStage.Compute, false),
+      new BindUniformBufferFormat("uniforms", ShaderStage.Compute)
+    ];
+    BindBaseFormat[] scanGroupEntries = [
+      new BindStorageBufferFormat("b_globalHist", ShaderStage.Compute, true),
+      new BindStorageBufferFormat("b_passHist", ShaderStage.Compute, false),
+      new BindUniformBufferFormat("uniforms", ShaderStage.Compute)
+    ];
+    BindBaseFormat[] binGroupEntries = [
+      new BindStorageBufferFormat("inputKeys", ShaderStage.Compute, true),
+      new BindStorageBufferFormat("outputKeys", ShaderStage.Compute, false),
+      new BindStorageBufferFormat("inputValues", ShaderStage.Compute, true),
+      new BindStorageBufferFormat("outputValues", ShaderStage.Compute, false),
+      new BindStorageBufferFormat("b_passHist", ShaderStage.Compute, false),
+      new BindStorageBufferFormat("b_index", ShaderStage.Compute, false),
+      new BindUniformBufferFormat("uniforms", ShaderStage.Compute)
+    ];
+    if (indirect) {
+      // Each format is its own instance: a bind group format assigns the slot numbers by mutating its entries.
+      histGroupEntries.push(new BindStorageBufferFormat("b_sortElementCount", ShaderStage.Compute, true));
+      scanGroupEntries.push(new BindStorageBufferFormat("b_sortElementCount", ShaderStage.Compute, true));
+      binGroupEntries.push(new BindStorageBufferFormat("b_sortElementCount", ShaderStage.Compute, true));
+    }
+
+    BindGroupFormat globalHistBindGroupFormat = new BindGroupFormat(device, histGroupEntries);
+    BindGroupFormat scanBindGroupFormat = new BindGroupFormat(device, scanGroupEntries);
+    BindGroupFormat binningBindGroupFormat = new BindGroupFormat(device, binGroupEntries);
+
+    Map<string, string> histDefines = new Map<string, string>();
+    histDefines.set("{G_HIST_DIM}", "" + G_HIST_DIM);
+    histDefines.set("{G_HIST_PART_SIZE}", "" + G_HIST_PART_SIZE);
+    if (indirect) histDefines.set("USE_INDIRECT_SORT", "");
+    Shader globalHistShader = new Shader(device, object {
+      name: "OneSweepGlobalHist" + suffix,
+      shaderLanguage: SHADERLANGUAGE_WGSL,
+      cshader: onesweepGlobalHistSource,
+      cdefines: histDefines,
+      computeBindGroupFormat: globalHistBindGroupFormat,
+      computeUniformBufferFormats: object { uniforms: globalHistUniformFormat }
+    });
+
+    Map<string, string> scanDefines = new Map<string, string>();
+    scanDefines.set("{MAX_SUBGROUPS}", "" + maxSubgroups);
+    scanDefines.set("{PART_SIZE}", "" + PART_SIZE);
+    if (indirect) scanDefines.set("USE_INDIRECT_SORT", "");
+    Shader scanShader = new Shader(device, object {
+      name: "OneSweepScan" + suffix,
+      shaderLanguage: SHADERLANGUAGE_WGSL,
+      cshader: onesweepScanSource,
+      cdefines: scanDefines,
+      computeBindGroupFormat: scanBindGroupFormat,
+      computeUniformBufferFormats: object { uniforms: scanUniformFormat }
+    });
+
+    Map<string, string> binDefines = new Map<string, string>();
+    binDefines.set("{D_DIM}", "" + D_DIM);
+    binDefines.set("{KEYS_PER_THREAD}", "" + KEYS_PER_THREAD);
+    binDefines.set("{MAX_SUBGROUPS}", "" + maxSubgroups);
+    if (indirect) binDefines.set("USE_INDIRECT_SORT", "");
+    Shader binningShader = new Shader(device, object {
+      name: "OneSweepBinning" + suffix,
+      shaderLanguage: SHADERLANGUAGE_WGSL,
+      cshader: onesweepBinningSource,
+      cdefines: binDefines,
+      computeBindGroupFormat: binningBindGroupFormat,
+      computeUniformBufferFormats: object { uniforms: binningUniformFormat }
+    });
+
+    this._globalHistCompute = new Compute(device, globalHistShader, globalHistShader.name);
+    this._scanCompute = new Compute(device, scanShader, scanShader.name);
+    this._globalHistUniformFormat = globalHistUniformFormat;
+    this._scanUniformFormat = scanUniformFormat;
+    this._binningUniformFormat = binningUniformFormat;
+    this._globalHistBindGroupFormat = globalHistBindGroupFormat;
+    this._scanBindGroupFormat = scanBindGroupFormat;
+    this._binningBindGroupFormat = binningBindGroupFormat;
+    this._globalHistShader = globalHistShader;
+    this._scanShader = scanShader;
+    this._binningShader = binningShader;
+
+    // prepareIndirect: slot 0 = DigitBinningPass (PART_SIZE), slot 1 = GlobalHistogram
+    Uint32Array info = this._indirectInfo;
+    info[0] = 2;
+    info[1] = PART_SIZE;
+    info[2] = G_HIST_PART_SIZE;
+  }
+
+  void destroy() {
+    this._destroyBuffers();
+
+    this._globalHistCompute.destroy();
+    this._scanCompute.destroy();
+    for (Compute compute of this._binningComputes) {
+      compute.destroy();
+    }
+    this._binningComputes.length = 0;
+
+    this._globalHistShader.destroy();
+    this._scanShader.destroy();
+    this._binningShader.destroy();
+    this._globalHistBindGroupFormat.destroy();
+    this._scanBindGroupFormat.destroy();
+    this._binningBindGroupFormat.destroy();
+  }
+
+  void _destroyBuffers() {
+    this._destroyPingPongBuffers();
+    destroyBuffer(this._globalHist);
+    destroyBuffer(this._passHist);
+    destroyBuffer(this._index);
+
+    this._globalHist = null;
+    this._passHist = null;
+    this._index = null;
+    this._allocatedThreadBlocks = 0;
+    this._threadBlocks = 0;
+  }
+
+  void _ensureBinningComputes(int numPasses) {
+    while (this._binningComputes.length < numPasses) {
+      this._binningComputes.push(new Compute(this.device, this._binningShader, "OneSweepBinning-" + this._binningComputes.length));
+    }
+  }
+
+  void _allocateBuffers(int elementCount) {
+    // Buffer sizing is driven by the capacity (the high-water mark) to avoid realloc churn when the workload
+    // shrinks. Dispatch and clear sizes must track the current sort's elementCount, otherwise a small sort after
+    // a large one still pays the per-workgroup fixed costs of the large one's thread blocks.
+    int effectiveCount = maxInt(elementCount, this.capacity);
+    int allocThreadBlocks = maxInt(1, ceilDiv(effectiveCount, PART_SIZE));
+    int currentThreadBlocks = maxInt(1, ceilDiv(elementCount, PART_SIZE));
+
+    // grow on any effective-count increase, shrink only when a lowered capacity drops the thread-block count
+    bool needRealloc = this._keys0 == null || effectiveCount > this._allocatedElementCount ||
+      allocThreadBlocks < this._allocatedThreadBlocks;
+
+    if (needRealloc) {
+      this._destroyBuffers();
+
+      this._allocatedThreadBlocks = allocThreadBlocks;
+      this.capacity = effectiveCount;
+
+      JsValue device = this.device;
+
+      this._allocatePingPongElementBuffers(effectiveCount);
+
+      StorageBuffer globalHist = new StorageBuffer(device, MAX_PASSES * RADIX * 4, BUFFERUSAGE_COPY_DST);
+      StorageBuffer passHist = new StorageBuffer(device, MAX_PASSES * allocThreadBlocks * RADIX * 4, BUFFERUSAGE_COPY_DST);
+      StorageBuffer index = new StorageBuffer(device, MAX_PASSES * 4, BUFFERUSAGE_COPY_DST);
+      setName(globalHist, "ComputeRadixSortOnesweep.globalHist");
+      setName(passHist, "ComputeRadixSortOnesweep.passHist");
+      setName(index, "ComputeRadixSortOnesweep.index");
+      this._globalHist = globalHist;
+      this._passHist = passHist;
+      this._index = index;
+    }
+
+    // The shader addresses passHist as `pass * threadBlocks * RADIX + partitionIdx * RADIX`, so the smaller
+    // currentThreadBlocks compacts the pass rows within the larger allocated buffer; only that many slots are
+    // written per pass.
+    this._threadBlocks = currentThreadBlocks;
+
+    int maxPerDim = maxDispatchDimension(this.device);
+    // Binning requires an exact 1D dispatch of currentThreadBlocks workgroups: each block claims a tile by an
+    // atomic increment of b_index[pass] and indexes b_passHist by it, so padding workgroups of a 2D fallback would
+    // read b_passHist out of bounds and spin on FLAG_NOT_READY. This only triggers past ~250M elements.
+    debugAssert(
+      currentThreadBlocks <= maxPerDim,
+      "ComputeRadixSortOneSweep: threadBlocks (" + currentThreadBlocks + ") exceeds maxComputeWorkgroupsPerDimension (" + maxPerDim + "). Binning requires an exact 1D dispatch."
+    );
+    this._binningDispatchY = dispatchRows(currentThreadBlocks, maxPerDim);
+    this._binningDispatchX = ceilDiv(currentThreadBlocks, this._binningDispatchY);
+
+    int histBlocks = maxInt(1, ceilDiv(elementCount, G_HIST_PART_SIZE));
+    this._globalHistDispatchY = dispatchRows(histBlocks, maxPerDim);
+    this._globalHistDispatchX = ceilDiv(histBlocks, this._globalHistDispatchY);
+  }
+
+  StorageBuffer? sort(StorageBuffer keysBuffer, int elementCount, int numBits, StorageBuffer? initialValues,
+      bool skipLastPassKeyWrite, bool destructiveKeys) {
+    debugAssert(numBits <= 32, "ComputeRadixSortOneSweep.sort: numBits must be <= 32, got " + numBits);
+
+    int numPasses = numBits / 8;
+    bool hasInitialValues = initialValues != null;
+
+    this._elementCount = elementCount;
+    this._numBits = numBits;
+    this._hasInitialValues = hasInitialValues;
+    this._skipLastPassKeyWrite = skipLastPassKeyWrite;
+
+    this._setDestructiveKeys(destructiveKeys);
+
+    this._allocateBuffers(elementCount);
+    this._ensureBinningComputes(numPasses);
+
+    if (destructiveKeys) {
+      this._keys1 = keysBuffer;
+    }
+
+    JsValue device = this.device;
+    StorageBuffer globalHist = allocated(this._globalHist);
+    StorageBuffer passHist = allocated(this._passHist);
+    StorageBuffer index = allocated(this._index);
+    Compute[] list = this._dispatchList;
+
+    // All three chained-scan buffers must be zeroed before any dispatch of this sort. clear() encodes a
+    // clearBuffer into the command encoder, so it is serialized ahead of the dispatches.
+    globalHist.clear();
+    passHist.clear(0, MAX_PASSES * this._threadBlocks * RADIX * 4);
+    index.clear();
+
+    // Dispatch 1: GlobalHistogram
+    Compute histCompute = this._globalHistCompute;
+    histCompute.setParameter("b_sort", keysBuffer);
+    histCompute.setParameter("b_globalHist", globalHist);
+    histCompute.setParameter("numKeys", elementCount);
+    histCompute.setParameter("threadBlocks", this._threadBlocks);
+    histCompute.setParameter("numPasses", numPasses);
+    histCompute.setParameter("_pad", 0);
+    histCompute.setupDispatch(this._globalHistDispatchX, this._globalHistDispatchY, 1);
+    list.push(histCompute);
+    device.computeDispatch(list, "OneSweep-GlobalHist");
+    list.pop();
+
+    // Dispatch 2: Scan, one workgroup per pass
+    Compute scanCompute = this._scanCompute;
+    scanCompute.setParameter("b_globalHist", globalHist);
+    scanCompute.setParameter("b_passHist", passHist);
+    scanCompute.setParameter("threadBlocks", this._threadBlocks);
+    scanCompute.setParameter("_pad0", 0);
+    scanCompute.setParameter("_pad1", 0);
+    scanCompute.setParameter("_pad2", 0);
+    scanCompute.setupDispatch(numPasses, 1, 1);
+    list.push(scanCompute);
+    device.computeDispatch(list, "OneSweep-Scan");
+    list.pop();
+
+    // Dispatch 3..N+2: DigitBinningPass per radix pass
+    StorageBuffer keys0 = allocated(this._keys0);
+    StorageBuffer keys1 = allocated(this._keys1);
+    StorageBuffer values0 = allocated(this._values0);
+    StorageBuffer values1 = allocated(this._values1);
+    StorageBuffer currentKeys = keysBuffer;
+    StorageBuffer currentValues = initialValues ?? values0;
+    StorageBuffer nextKeys = keys0;
+    StorageBuffer nextValues = values1;
+
+    for (int pass = 0; pass < numPasses; pass++) {
+      bool isFirstPass = pass == 0 && !hasInitialValues;
+      bool isLastPass = pass == numPasses - 1;
+      int flags = (if (isFirstPass) { 1 } else { 0 }) | (if (isLastPass && skipLastPassKeyWrite) { 2 } else { 0 });
+
+      Compute binCompute = this._binningComputes[pass];
+      binCompute.setParameter("inputKeys", currentKeys);
+      binCompute.setParameter("outputKeys", nextKeys);
+      binCompute.setParameter("inputValues", currentValues);
+      binCompute.setParameter("outputValues", nextValues);
+      binCompute.setParameter("b_passHist", passHist);
+      binCompute.setParameter("b_index", index);
+      binCompute.setParameter("numKeys", elementCount);
+      binCompute.setParameter("threadBlocks", this._threadBlocks);
+      binCompute.setParameter("pass_", pass);
+      binCompute.setParameter("flags", flags);
+      binCompute.setupDispatch(this._binningDispatchX, this._binningDispatchY, 1);
+      list.push(binCompute);
+      device.computeDispatch(list, "OneSweep-Binning-" + pass);
+      list.pop();
+
+      if (!isLastPass) {
+        currentKeys = nextKeys;
+        nextKeys = if (currentKeys === keys0) { keys1 } else { keys0 };
+        // Values mirror the keys ping-pong: after pass 0 the caller's initialValues buffer is dropped from the
+        // rotation (it is read-only), so the ping-pong continues between the two internal value buffers.
+        currentValues = nextValues;
+        nextValues = if (currentValues === values0) { values1 } else { values0 };
+      }
+    }
+
+    return this.sortedIndices();
+  }
+
+  StorageBuffer? sortIndirect(StorageBuffer keysBuffer, int maxElementCount, int numBits, int sortSlotBase,
+      StorageBuffer sortElementCountBuffer, StorageBuffer? initialValues, bool skipLastPassKeyWrite,
+      bool destructiveKeys) {
+    debugAssert(numBits <= 32, "ComputeRadixSortOneSweep.sortIndirect: numBits must be <= 32, got " + numBits);
+
+    int numPasses = numBits / 8;
+    bool hasInitialValues = initialValues != null;
+
+    this._elementCount = maxElementCount;
+    this._numBits = numBits;
+    this._hasInitialValues = hasInitialValues;
+    this._skipLastPassKeyWrite = skipLastPassKeyWrite;
+
+    this._setDestructiveKeys(destructiveKeys);
+
+    this._allocateBuffers(maxElementCount);
+    this._ensureBinningComputes(numPasses);
+
+    if (destructiveKeys) {
+      this._keys1 = keysBuffer;
+    }
+
+    JsValue device = this.device;
+    StorageBuffer globalHist = allocated(this._globalHist);
+    StorageBuffer passHist = allocated(this._passHist);
+    StorageBuffer index = allocated(this._index);
+    Compute[] list = this._dispatchList;
+
+    // The clear size follows the allocated thread-block count: the runtime count derived from the GPU element
+    // count is never larger, as maxElementCount is its upper bound.
+    globalHist.clear();
+    passHist.clear(0, MAX_PASSES * this._allocatedThreadBlocks * RADIX * 4);
+    index.clear();
+
+    // Dispatch 1: GlobalHistogram (indirect)
+    Compute histCompute = this._globalHistCompute;
+    histCompute.setParameter("b_sort", keysBuffer);
+    histCompute.setParameter("b_globalHist", globalHist);
+    histCompute.setParameter("b_sortElementCount", sortElementCountBuffer);
+    // the uniform values are ignored in the indirect mode but still written so the uniform buffer is populated
+    histCompute.setParameter("numKeys", 0);
+    histCompute.setParameter("threadBlocks", 0);
+    histCompute.setParameter("numPasses", numPasses);
+    histCompute.setParameter("_pad", 0);
+    histCompute.setupIndirectDispatch(sortSlotBase + 1);
+    list.push(histCompute);
+    device.computeDispatch(list, "OneSweep-GlobalHistIndirect");
+    list.pop();
+
+    // Dispatch 2: Scan (direct; numPasses workgroups is always small)
+    Compute scanCompute = this._scanCompute;
+    scanCompute.setParameter("b_globalHist", globalHist);
+    scanCompute.setParameter("b_passHist", passHist);
+    scanCompute.setParameter("b_sortElementCount", sortElementCountBuffer);
+    scanCompute.setParameter("threadBlocks", 0);
+    scanCompute.setParameter("_pad0", 0);
+    scanCompute.setParameter("_pad1", 0);
+    scanCompute.setParameter("_pad2", 0);
+    scanCompute.setupDispatch(numPasses, 1, 1);
+    list.push(scanCompute);
+    device.computeDispatch(list, "OneSweep-ScanIndirect");
+    list.pop();
+
+    // Dispatch 3..N+2: DigitBinningPass per radix pass (indirect)
+    StorageBuffer keys0 = allocated(this._keys0);
+    StorageBuffer keys1 = allocated(this._keys1);
+    StorageBuffer values0 = allocated(this._values0);
+    StorageBuffer values1 = allocated(this._values1);
+    StorageBuffer currentKeys = keysBuffer;
+    StorageBuffer currentValues = initialValues ?? values0;
+    StorageBuffer nextKeys = keys0;
+    StorageBuffer nextValues = values1;
+
+    for (int pass = 0; pass < numPasses; pass++) {
+      bool isFirstPass = pass == 0 && !hasInitialValues;
+      bool isLastPass = pass == numPasses - 1;
+      int flags = (if (isFirstPass) { 1 } else { 0 }) | (if (isLastPass && skipLastPassKeyWrite) { 2 } else { 0 });
+
+      Compute binCompute = this._binningComputes[pass];
+      binCompute.setParameter("inputKeys", currentKeys);
+      binCompute.setParameter("outputKeys", nextKeys);
+      binCompute.setParameter("inputValues", currentValues);
+      binCompute.setParameter("outputValues", nextValues);
+      binCompute.setParameter("b_passHist", passHist);
+      binCompute.setParameter("b_index", index);
+      binCompute.setParameter("b_sortElementCount", sortElementCountBuffer);
+      binCompute.setParameter("numKeys", 0);
+      binCompute.setParameter("threadBlocks", 0);
+      binCompute.setParameter("pass_", pass);
+      binCompute.setParameter("flags", flags);
+      binCompute.setupIndirectDispatch(sortSlotBase);
+      list.push(binCompute);
+      device.computeDispatch(list, "OneSweep-BinningIndirect-" + pass);
+      list.pop();
+
+      if (!isLastPass) {
+        currentKeys = nextKeys;
+        nextKeys = if (currentKeys === keys0) { keys1 } else { keys0 };
+        currentValues = nextValues;
+        nextValues = if (currentValues === values0) { values1 } else { values0 };
+      }
+    }
+
+    return this.sortedIndices();
+  }
+}

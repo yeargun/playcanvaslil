@@ -1,0 +1,219 @@
+// Port of src/scene/immediate/immediate-batch.js (playcanvas v2.24.3).
+// The line vertices of one material on one layer, packed into reusable Float32Arrays (positions xyz, colors
+// rgba) that grow by doubling and shrink after a long run of light frames. Upstream tests and the wire renderer
+// read `_positions`, `_colors`, `_vertexCount` and `_capacity`, so those keep their names. The material is the
+// caller's object (only its `transparent` flag is read), so it stays a JavaScript value.
+import { debugAssert } from "../../core/debug.lil";
+import { Color } from "../../core/math/color.lil";
+import { Mat4 } from "../../core/math/mat4.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { PRIMITIVE_LINES } from "../../constants/graphics.lil";
+import { GraphNode } from "../graph-node.lil";
+import { Layer } from "../layer.lil";
+import { Mesh } from "../mesh.lil";
+import { MeshInstance } from "../mesh-instance.lil";
+
+// smallest storage a batch keeps once it has been used, in vertices
+const int MIN_VERTEX_CAPACITY = 256;
+
+// number of frames a batch must go without needing more than half its storage before the remainder is handed back
+const int SHRINK_FRAME_DELAY = 100;
+
+// the node of every batch's mesh instance: lines are given in world space
+GraphNode identityGraphNode = createIdentityNode();
+
+GraphNode createIdentityNode() {
+  GraphNode node = new GraphNode();
+  node.worldTransform = (Mat4 as JsValue).IDENTITY as Mat4;
+  node._dirtyWorld = false;
+  node._dirtyNormal = false;
+  return node;
+}
+
+export class ImmediateBatch {
+  // packed xyz positions; only the first `_vertexCount` vertices hold this frame's data
+  Float32Array _positions = new Float32Array(0);
+  // packed rgba colors, one per position
+  Float32Array _colors = new Float32Array(0);
+  int _vertexCount = 0;
+  // vertices the buffers hold without reallocating
+  int _capacity = 0;
+  // largest vertex count seen since shrinking was last considered
+  int _peakVertexCount = 0;
+  // frames elapsed since a frame needed more than half the storage
+  int _framesSinceHighUse = 0;
+  JsValue material;
+  Layer? layer;
+  Mesh mesh;
+  MeshInstance? meshInstance = null;
+
+  init(JsValue device, JsValue material, Layer? layer) {
+    this.material = material;
+    this.layer = layer;
+    this.mesh = new Mesh(device);
+  }
+
+  // Makes room for `count` more vertices, doubling so a batch filled over many calls reallocates rarely.
+  void _reserve(int count) {
+    int required = this._vertexCount + count;
+    if (required <= this._capacity) return;
+
+    int capacity = if (this._capacity > MIN_VERTEX_CAPACITY) { this._capacity } else { MIN_VERTEX_CAPACITY };
+    while (capacity < required) capacity *= 2;
+    this._setCapacity(capacity);
+  }
+
+  // Reallocates the storage, keeping what was added this frame.
+  void _setCapacity(int capacity) {
+    Float32Array positions = new Float32Array(capacity * 3);
+    Float32Array colors = new Float32Array(capacity * 4);
+
+    int retained = if (this._vertexCount < capacity) { this._vertexCount } else { capacity };
+    if (retained > 0) {
+      positions.set(this._positions.subarray(0, retained * 3));
+      colors.set(this._colors.subarray(0, retained * 4));
+    }
+
+    this._positions = positions;
+    this._colors = colors;
+    this._capacity = capacity;
+  }
+
+  // Claims `count` vertices for the caller to fill and returns the first one.
+  int allocate(int count) {
+    this._reserve(count);
+    int first = this._vertexCount;
+    this._vertexCount += count;
+    return first;
+  }
+
+  void _writeUniformColor(Color color, int first, int count) {
+    Float32Array dest = this._colors;
+    float r = color.r;
+    float g = color.g;
+    float b = color.b;
+    float a = color.a;
+    int c = first * 4;
+    for (int i = 0; i < count; i++) {
+      dest[c] = r;
+      dest[c + 1] = g;
+      dest[c + 2] = b;
+      dest[c + 3] = a;
+      c += 4;
+    }
+  }
+
+  // Adds line vertices given as Vec3s, with one Color or a Color per vertex.
+  void addLines(Vec3[] positions, JsValue color) {
+    int count = positions.length;
+    int first = this._vertexCount;
+    this._reserve(count);
+
+    Float32Array destPos = this._positions;
+    int p = first * 3;
+    for (int i = 0; i < count; i++) {
+      Vec3 pos = positions[i];
+      destPos[p] = pos.x;
+      destPos[p + 1] = pos.y;
+      destPos[p + 2] = pos.z;
+      p += 3;
+    }
+
+    if (color["length"].truthy()) {
+      // multi colored line
+      debugAssert((color["length"] === count) as JsValue,
+        `Expected ${count} colors to match the supplied positions, got ${color["length"] as int}.`);
+      Color[] colors = color as Color[];
+      Float32Array destCol = this._colors;
+      int c = first * 4;
+      for (int i = 0; i < count; i++) {
+        Color col = colors[i];
+        destCol[c] = col.r;
+        destCol[c + 1] = col.g;
+        destCol[c + 2] = col.b;
+        destCol[c + 3] = col.a;
+        c += 4;
+      }
+    } else {
+      this._writeUniformColor(color as Color, first, count);
+    }
+
+    this._vertexCount += count;
+  }
+
+  // Adds line vertices given as packed xyz numbers (an array or a typed array), with one Color or packed rgba
+  // numbers per vertex.
+  void addLinesArrays(JsValue positions, JsValue color) {
+    int floats = positions["length"] as int;
+    int count = floats / 3;
+    int first = this._vertexCount;
+    this._reserve(count);
+
+    Float32Array destPos = this._positions;
+    int p = first * 3;
+    for (int i = 0; i < floats; i++) destPos[p + i] = positions[i] as float;
+
+    if (color["length"].truthy()) {
+      int colorFloats = count * 4;
+      debugAssert((color["length"] === colorFloats) as JsValue,
+        `Expected ${colorFloats} color values to match the supplied positions, got ${color["length"] as int}.`);
+      Float32Array destCol = this._colors;
+      int c = first * 4;
+      for (int i = 0; i < colorFloats; i++) destCol[c + i] = color[i] as float;
+    } else {
+      this._writeUniformColor(color as Color, first, count);
+    }
+
+    this._vertexCount += count;
+  }
+
+  // Updates the mesh and adds the mesh instance to the visible list when the material's transparency matches.
+  void onPreRender(MeshInstance[] visibleList, bool transparent) {
+    int vertexCount = this._vertexCount;
+    if (vertexCount > 0 && this.material.transparent === transparent) {
+      // only the part of the storage written this frame
+      this.mesh.setPositions(this._positions as JsValue, 3, vertexCount);
+      this.mesh.setColors(this._colors as JsValue, 4, vertexCount);
+      this.mesh.update(PRIMITIVE_LINES, false);
+
+      MeshInstance? existing = this.meshInstance;
+      MeshInstance meshInstance = if (existing != null) { existing } else { this.createMeshInstance() };
+      visibleList.push(meshInstance);
+    }
+  }
+
+  MeshInstance createMeshInstance() {
+    MeshInstance meshInstance = new MeshInstance(this.mesh, this.material, identityGraphNode);
+    // injected straight into the visible list with no bounds computed, so it must not take part in culling
+    meshInstance.cull = false;
+    this.meshInstance = meshInstance;
+    return meshInstance;
+  }
+
+  // Ends the frame: the lines are gone, the storage stays unless it went mostly unused for long enough.
+  void clear() {
+    int vertexCount = this._vertexCount;
+    if (vertexCount * 2 > this._capacity) {
+      // this frame justified the storage: restart the wait and the peak measurement
+      this._framesSinceHighUse = 0;
+      this._peakVertexCount = 0;
+    } else {
+      this._framesSinceHighUse++;
+      if (vertexCount > this._peakVertexCount) this._peakVertexCount = vertexCount;
+    }
+
+    this._vertexCount = 0;
+
+    // shrink to fit the largest of the light frames rather than the last one, so a batch whose usage varies does
+    // not have to grow again at once
+    if (this._framesSinceHighUse >= SHRINK_FRAME_DELAY && this._capacity > MIN_VERTEX_CAPACITY) {
+      int capacity = MIN_VERTEX_CAPACITY;
+      while (capacity < this._peakVertexCount) capacity *= 2;
+      if (capacity < this._capacity) this._setCapacity(capacity);
+
+      this._peakVertexCount = 0;
+      this._framesSinceHighUse = 0;
+    }
+  }
+}
+export constructor ImmediateBatch;

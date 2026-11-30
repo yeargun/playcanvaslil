@@ -1,0 +1,175 @@
+// Port of src/scene/renderer/shadow-renderer-local.js (playcanvas v2.24.3).
+// Culls and schedules the shadows of the omni and spot lights. Lights, their render data, shadow cameras and the
+// shadow atlas are native; the renderer and the shadow renderer (upstream ForwardRenderer / ShadowRenderer, whose
+// methods tests spy on) and the frame graph's `addPass` (patched by tests) are reached through host values.
+import { LightType } from "../../constants/scene.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { Camera } from "../camera.lil";
+import { LayerComposition } from "../composition/layer-composition.lil";
+import { GraphNode } from "../graph-node.lil";
+import { Light, LightRenderData } from "../light.lil";
+import { LightTextureAtlas } from "../lighting/light-texture-atlas.lil";
+import { MeshInstance } from "../mesh-instance.lil";
+import { createShadowMap } from "./shadow-map.lil";
+import { RenderPassShadowLocalNonClustered } from "./render-pass-shadow-local-non-clustered.lil";
+
+const float RAD_TO_DEG = 180.0 / 3.141592653589793;
+
+// Light and camera accessors the shadow files share; light.lil and camera.lil keep theirs file-private.
+
+// upstream Light#numShadowFaces: the cascades of a directional light, the cube faces of an omni light
+export int shadowFaceCount(Light light) {
+  return match (light._type) {
+    LightType.Directional => if (light._shadowBounds != null) { 1 } else { (light.cascades as JsValue as JsValue[]).length },
+    LightType.Omni => 6,
+    _ => 1
+  };
+}
+
+// the node of a light or camera which the shadow code positions; upstream reads it unguarded
+export GraphNode lightNode(Light light) {
+  return light._node as JsValue as GraphNode;
+}
+
+export GraphNode cameraNode(Camera camera) {
+  return camera._node as JsValue as GraphNode;
+}
+
+// upstream Camera#nearClip / farClip / fov setters
+export void setNearClip(Camera camera, float value) {
+  if (camera._nearClip != value) {
+    camera._nearClip = value;
+    camera._projMatDirty = true;
+  }
+}
+
+export void setFarClip(Camera camera, float value) {
+  if (camera._farClip != value) {
+    camera._farClip = value;
+    camera._projMatDirty = true;
+  }
+}
+
+void setFov(Camera camera, float value) {
+  if (camera._fov != value) {
+    camera._fov = value;
+    camera._projMatDirty = true;
+  }
+}
+
+export class ShadowRendererLocal {
+  // the lights to render shadows for this frame, collected by prepareLights
+  Light[] shadowLights = [];
+  JsValue renderer;
+  JsValue shadowRenderer;
+  JsValue device;
+
+  init(JsValue renderer, JsValue shadowRenderer) {
+    this.renderer = renderer;
+    this.shadowRenderer = shadowRenderer;
+    this.device = renderer.device;
+  }
+
+  // Ensures the shadow map exists, before the frame graph is built and before mesh culling; independent of the
+  // casters and the camera. Clustered lighting uses the shadow atlas instead.
+  void prepareShadowMap(Light light) {
+    if (!this.renderer.scene.clusteredLightingEnabled.truthy() && !light._shadowMap.truthy()) {
+      light._shadowMap = createShadowMap(this.device, light) as JsValue;
+    }
+  }
+
+  void cull(Light light, LayerComposition comp, MeshInstance[]? casters = null) {
+    bool isClustered = this.renderer.scene.clusteredLightingEnabled.truthy();
+
+    // force light visibility if function was manually called
+    light.visibleThisFrame = true;
+    this.prepareShadowMap(light);
+
+    LightType type = light._type;
+    bool isSpot = type == LightType.Spot;
+    int faceCount = if (isSpot) { 1 } else { 6 };
+    JsValue shadowRenderer = this.shadowRenderer;
+
+    for (int face = 0; face < faceCount; face++) {
+      // render data are shared between cameras for local lights, so the camera is null
+      LightRenderData lightRenderData = light.getRenderData(null, face);
+      Camera shadowCam = lightRenderData.shadowCamera;
+      setNearClip(shadowCam, light.attenuationEnd / 1000.0);
+      setFarClip(shadowCam, light.attenuationEnd);
+
+      GraphNode shadowCamNode = cameraNode(shadowCam);
+      GraphNode node = lightNode(light);
+      shadowCamNode.setPosition(node.getPosition(), 0.0, 0.0);
+
+      if (isSpot) {
+        setFov(shadowCam, light._outerConeAngle * 2.0);
+
+        // the camera looks down the negative Z, and the spot light points down the negative Y
+        shadowCamNode.setRotation(node.getRotation(), 0.0, 0.0, 0.0);
+        shadowCamNode.rotateLocal(-90.0, 0.0, 0.0);
+      } else if (type == LightType.Omni) {
+        // in the atlas, a few pixels larger fov keeps the shadow filtering on a single face
+        setFov(shadowCam, if (isClustered) { this.atlasOmniFov(light) } else { 90.0 });
+      }
+
+      shadowCam.updateFrustum();
+
+      // a spot light is culled against its single face, an omni light against all six faces at once below
+      if (isSpot) {
+        shadowRenderer.cullShadowCasters(comp, light, lightRenderData.visibleCasters, shadowCam, casters);
+      }
+    }
+
+    if (type == LightType.Omni) shadowRenderer.cullShadowCastersOmni(comp, light, casters);
+  }
+
+  // the fov of an omni light's face in the shadow atlas, which lays a cube map out as 3x3 tiles
+  float atlasOmniFov(Light light) {
+    LightTextureAtlas atlas = this.shadowRenderer.lightTextureAtlas as LightTextureAtlas;
+    Vec4 viewport = light._atlasViewport ?? new Vec4(0.0, 0.0, 1.0, 1.0);
+    light._atlasViewport = viewport;
+    float tileSize = float(atlas.shadowAtlasResolution) * viewport.z / 3.0;
+    float texelSize = 2.0 / tileSize;
+    float filterSize = texelSize * float(atlas.shadowEdgePixels);
+    // atan2(y, 1) is exactly Math.atan(y)
+    return (1.0 + filterSize).atan2(1.0) * RAD_TO_DEG * 2.0;
+  }
+
+  // collects the lights whose shadows render this frame and prepares their faces; returns the last shadow camera
+  Camera? prepareLights(Light[] shadowLights, Light[] lights) {
+    // a previous frame may have been interrupted before the shadow pass cleared this list
+    shadowLights.length = 0;
+
+    JsValue shadowRenderer = this.shadowRenderer;
+    Camera? shadowCamera = null;
+    for (int i = 0; i < lights.length; i++) {
+      Light light = lights[i];
+      if (shadowRenderer.needsShadowRendering(light).truthy() && light.atlasViewportAllocated) {
+        shadowLights.push(light);
+        int faceCount = shadowFaceCount(light);
+        for (int face = 0; face < faceCount; face++) {
+          shadowCamera = shadowRenderer.prepareFace(light, null, face) as Camera;
+        }
+      }
+    }
+    return shadowCamera;
+  }
+
+  void buildNonClusteredRenderPasses(JsValue frameGraph, Light[] localLights) {
+    JsValue shadowRenderer = this.shadowRenderer;
+    for (int i = 0; i < localLights.length; i++) {
+      Light light = localLights[i];
+      if (shadowRenderer.needsShadowRendering(light).truthy()) {
+        // only spot lights support VSM
+        bool applyVsm = light._type == LightType.Spot;
+
+        // a render pass per face
+        int faceCount = shadowFaceCount(light);
+        for (int face = 0; face < faceCount; face++) {
+          frameGraph.addPass(new RenderPassShadowLocalNonClustered(this.device, shadowRenderer, light, face, applyVsm));
+        }
+      }
+    }
+  }
+}
+export constructor ShadowRendererLocal;

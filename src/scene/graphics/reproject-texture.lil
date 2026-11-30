@@ -1,0 +1,418 @@
+// Port of src/scene/graphics/reproject-texture.js (playcanvas v2.24.3).
+// Native on the graphics lane's Texture, RenderTarget and DeviceCache. The public `distribution` string becomes
+// ReprojectDistribution once at the edge; the samples are generated in scalar code into float arrays, and the
+// shader function names follow from the typed texture fields.
+import { Math } from "../../host.lil";
+import { debugAssert } from "../../core/debug.lil";
+import { radicalInverse } from "../../core/math/random.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import {
+  FILTER_NEAREST, RENDERTARGET_ORIGIN_BOTTOM, SEMANTIC_POSITION, TextureProjection, TextureType,
+  requiresManualGamma
+} from "../../constants/graphics.lil";
+import { BlendState } from "../../graphics/blend-state.lil";
+import { popGpuMarker, pushGpuMarker } from "../../graphics/debug-graphics.lil";
+import { DeviceCache } from "../../graphics/device-cache.lil";
+import { RenderTarget } from "../../graphics/render-target.lil";
+import { Shader } from "../../graphics/shader.lil";
+import { Texture } from "../../graphics/texture.lil";
+import { getProgramLibrary } from "../../shaderlib/get-program-library.lil";
+import { createUniqueShader } from "../../shaderlib/shader-utils.lil";
+import { drawQuadWithShader } from "./quad-render-utils.lil";
+
+// The convolution of the reprojection; `options.distribution` of reprojectTexture.
+export enum ReprojectDistribution: int { None, Lambert, Phong, Ggx }
+
+// The public distribution name; anything else reprojects without convolution.
+export ReprojectDistribution reprojectDistributionFrom(JsValue name) {
+  if (name === "lambert") return ReprojectDistribution.Lambert;
+  if (name === "phong") return ReprojectDistribution.Phong;
+  if (name === "ggx") return ReprojectDistribution.Ggx;
+  return ReprojectDistribution.None;
+}
+
+string processFunctionName(ReprojectDistribution distribution) {
+  return match (distribution) {
+    ReprojectDistribution.None => "reproject",
+    ReprojectDistribution.Lambert => "prefilterSamplesUnweighted",
+    ReprojectDistribution.Phong => "prefilterSamplesUnweighted",
+    ReprojectDistribution.Ggx => "prefilterSamples"
+  };
+}
+
+debug void nameReprojectTarget(RenderTarget renderTarget, ReprojectDistribution distribution) {
+  renderTarget.name = match (distribution) {
+    ReprojectDistribution.None => "Reproject",
+    ReprojectDistribution.Lambert => "PrefilterLambert",
+    ReprojectDistribution.Phong => "PrefilterPhong",
+    ReprojectDistribution.Ggx => "PrefilterGGX"
+  };
+}
+
+// anything but a cubemap or octahedral texture is read as equirect
+string projectionName(TextureProjection projection) {
+  return match (projection) {
+    TextureProjection.Cube => "Cubemap",
+    TextureProjection.Octahedral => "Octahedral",
+    _ => "Equirect"
+  };
+}
+
+// ChunkUtils.decodeFunc of the texture's encoding
+string decodeFunctionName(Texture texture) {
+  return match (texture._type) {
+    TextureType.Rgbm => "decodeRGBM",
+    TextureType.Rgbe => "decodeRGBE",
+    TextureType.Rgbp => "decodeRGBP",
+    _ => if (requiresManualGamma(texture._format)) { "decodeGamma" } else { "decodeLinear" }
+  };
+}
+
+// ChunkUtils.encodeFunc of the texture's encoding
+string encodeFunctionName(Texture texture) {
+  return match (texture._type) {
+    TextureType.Rgbm => "encodeRGBM",
+    TextureType.Rgbe => "encodeRGBE",
+    TextureType.Rgbp => "encodeRGBP",
+    _ => if (requiresManualGamma(texture._format)) { "encodeGamma" } else { "encodeLinear" }
+  };
+}
+
+int totalPixels(Texture texture) {
+  return texture._width * texture._height * (if (texture._cubemap) { 6 } else { 1 });
+}
+
+// Packs a value in [0, 1) into four bytes.
+void packFloat32ToRGBA8(float value, Uint8Array array, int offset) {
+  if (value <= 0.0) {
+    array[offset] = 0;
+    array[offset + 1] = 0;
+    array[offset + 2] = 0;
+    array[offset + 3] = 0;
+  } else if (value >= 1.0) {
+    array[offset] = 255;
+    array[offset + 1] = 0;
+    array[offset + 2] = 0;
+    array[offset + 3] = 0;
+  } else {
+    float encX = value % 1.0;
+    float encY = (255.0 * value) % 1.0;
+    float encZ = (65025.0 * value) % 1.0;
+    float encW = (16581375.0 * value) % 1.0;
+
+    encX -= encY / 255.0;
+    encY -= encZ / 255.0;
+    encZ -= encW / 255.0;
+
+    array[offset] = (255.0).min((encX * 256.0).floor()).toInt();
+    array[offset + 1] = (255.0).min((encY * 256.0).floor()).toInt();
+    array[offset + 2] = (255.0).min((encZ * 256.0).floor()).toInt();
+    array[offset + 3] = (255.0).min((encW * 256.0).floor()).toInt();
+  }
+}
+
+// Packs samples (a direction in [-1, 1] and a mip level in [0, 8) each) into a RGBA8 texture, 512 wide at most.
+Texture createSamplesTexture(JsValue device, string name, float[] samples) {
+  int count = samples.length;
+  int width = if (count < 512) { count } else { 512 };
+  int height = (float(count) / float(width)).ceil().toInt();
+  Uint8Array data = new Uint8Array(width * height * 4);
+
+  int offset = 0;
+  for (int i = 0; i < count; i += 4) {
+    packFloat32ToRGBA8(samples[i] * 0.5 + 0.5, data, offset);
+    packFloat32ToRGBA8(samples[i + 1] * 0.5 + 0.5, data, offset + 4);
+    packFloat32ToRGBA8(samples[i + 2] * 0.5 + 0.5, data, offset + 8);
+    packFloat32ToRGBA8(samples[i + 3] / 8.0, data, offset + 12);
+    offset += 16;
+  }
+
+  return new Texture(device, object {
+    name: name,
+    width: width,
+    height: height,
+    mipmaps: false,
+    minFilter: FILTER_NEAREST,
+    magFilter: FILTER_NEAREST,
+    levels: [data]
+  });
+}
+
+// A direction on the hemisphere with phong reflection distribution.
+void hemisphereSamplePhong(Vec3 dst, float x, float y, float specularPower) {
+  float phi = y * 2.0 * Math.PI;
+  float cosTheta = Math.pow(1.0 - x, 1.0 / (specularPower + 1.0));
+  float sinTheta = (1.0 - cosTheta * cosTheta).sqrt();
+  dst.set(phi.cos() * sinTheta, phi.sin() * sinTheta, cosTheta).normalize();
+}
+
+// A direction on the hemisphere with lambert distribution.
+void hemisphereSampleLambert(Vec3 dst, float x, float y) {
+  float phi = y * 2.0 * Math.PI;
+  float cosTheta = (1.0 - x).sqrt();
+  float sinTheta = x.sqrt();
+  dst.set(phi.cos() * sinTheta, phi.sin() * sinTheta, cosTheta).normalize();
+}
+
+// A direction on the hemisphere with GGX distribution; `a` is the linear roughness squared.
+void hemisphereSampleGGX(Vec3 dst, float x, float y, float a) {
+  float phi = y * 2.0 * Math.PI;
+  float cosTheta = ((1.0 - x) / (1.0 + (a * a - 1.0) * x)).sqrt();
+  float sinTheta = (1.0 - cosTheta * cosTheta).sqrt();
+  dst.set(phi.cos() * sinTheta, phi.sin() * sinTheta, cosTheta).normalize();
+}
+
+float distributionGGX(float noH, float linearRoughness) {
+  float a = noH * linearRoughness;
+  float k = linearRoughness / (1.0 - noH * noH + a * a);
+  return k * k * (1.0 / Math.PI);
+}
+
+float[] generatePhongSamples(int numSamples, float specularPower) {
+  Vec3 h = new Vec3();
+  float[] result = [];
+  for (int i = 0; i < numSamples; ++i) {
+    hemisphereSamplePhong(h, float(i) / float(numSamples), radicalInverse(i), specularPower);
+    result.push(h.x);
+    result.push(h.y);
+    result.push(h.z);
+    result.push(0.0);
+  }
+  return result;
+}
+
+float[] generateLambertSamples(int numSamples, int sourceTotalPixels) {
+  float pixelsPerSample = float(sourceTotalPixels) / float(numSamples);
+  Vec3 h = new Vec3();
+  float[] result = [];
+  for (int i = 0; i < numSamples; ++i) {
+    hemisphereSampleLambert(h, float(i) / float(numSamples), radicalInverse(i));
+    float pdf = h.z / Math.PI;
+    result.push(h.x);
+    result.push(h.y);
+    result.push(h.z);
+    result.push(0.5 * Math.log2(pixelsPerSample / pdf));
+  }
+  return result;
+}
+
+// The random samples it takes to get numSamples valid GGX samples (reflections above the hemisphere), for the
+// sample counts and specular powers met at run time: rows 16, 32, 128 and 1024 samples, columns specular power
+// 2, 8, 32, 128 and 512. Upstream's calculateRequiredSamplesGGX generated it.
+const int[] requiredSamplesTableGGX = [
+  26, 20, 17, 16, 16,
+  53, 40, 34, 32, 32,
+  214, 163, 139, 130, 128,
+  1722, 1310, 1114, 1041, 1025
+];
+
+int requiredSamplesGGX(int numSamples, float specularPower) {
+  int row = match (numSamples) { 16 => 0, 32 => 1, 128 => 2, 1024 => 3, _ => -1 };
+  int column = -1;
+  if (specularPower == 2.0) column = 0;
+  else if (specularPower == 8.0) column = 1;
+  else if (specularPower == 32.0) column = 2;
+  else if (specularPower == 128.0) column = 3;
+  else if (specularPower == 512.0) column = 4;
+  if (row < 0 || column < 0) return numSamples;
+  return requiredSamplesTableGGX[row * 5 + column];
+}
+
+float[] generateGGXSamples(int numSamples, float specularPower, int sourceTotalPixels) {
+  float pixelsPerSample = float(sourceTotalPixels) / float(numSamples);
+  float roughness = 1.0 - Math.log2(specularPower) / 11.0;
+  float a = roughness * roughness;
+  Vec3 h = new Vec3();
+  float[] result = [];
+
+  int requiredSamples = requiredSamplesGGX(numSamples, specularPower);
+  for (int i = 0; i < requiredSamples; ++i) {
+    hemisphereSampleGGX(h, float(i) / float(requiredSamples), radicalInverse(i), a);
+
+    // the reflection of the normal (0, 0, 1) about h
+    float noH = h.z;
+    float scale = 2.0 * noH;
+    float lz = h.z * scale - 1.0;
+    if (lz > 0.0) {
+      float pdf = distributionGGX((1.0).min(noH), a) / 4.0 + 0.001;
+      result.push(h.x * scale);
+      result.push(h.y * scale);
+      result.push(lz);
+      result.push(0.5 * Math.log2(pixelsPerSample / pdf));
+    }
+  }
+
+  while (result.length < numSamples * 4) result.push(0.0);
+  return result;
+}
+
+// The samples textures of a device, destroyed with it.
+class SamplesTextureCache {
+  Map<string, Texture> textures = new Map<string, Texture>();
+
+  void destroy() {
+    for (string key, Texture texture of this.textures) texture.destroy();
+  }
+}
+
+// the samples are shared by all devices, their textures are per device
+Map<string, float[]> samplesCache = new Map<string, float[]>();
+DeviceCache deviceCache = new DeviceCache();
+
+Texture samplesTexture(JsValue device, ReprojectDistribution distribution, int numSamples, float specularPower,
+                       int sourceTotalPixels) {
+  string key = match (distribution) {
+    ReprojectDistribution.Ggx => `ggx-samples-${numSamples}-${specularPower}-${sourceTotalPixels}`,
+    ReprojectDistribution.Lambert => `lambert-samples-${numSamples}-${sourceTotalPixels}`,
+    _ => `phong-samples-${numSamples}-${specularPower}`
+  };
+
+  SamplesTextureCache cache = deviceCache.get(device, () => new SamplesTextureCache()) as SamplesTextureCache;
+  Texture? cached = cache.textures.get(key);
+  if (cached != null) return cached;
+
+  float[]? cachedSamples = samplesCache.get(key);
+  float[] samples;
+  if (cachedSamples != null) {
+    samples = cachedSamples;
+  } else {
+    samples = match (distribution) {
+      ReprojectDistribution.Ggx => generateGGXSamples(numSamples, specularPower, sourceTotalPixels),
+      ReprojectDistribution.Lambert => generateLambertSamples(numSamples, sourceTotalPixels),
+      _ => generatePhongSamples(numSamples, specularPower)
+    };
+    samplesCache.set(key, samples);
+  }
+
+  Texture texture = createSamplesTexture(device, key, samples);
+  cache.textures.set(key, texture);
+  return texture;
+}
+
+JsValue reprojectShader(JsValue device, string processFunc, Texture source, Texture target, int numSamples,
+                        bool prefilterSamples) {
+  string decodeFunc = decodeFunctionName(source);
+  string encodeFunc = encodeFunctionName(target);
+  string sourceFunc = "sample" + projectionName(source._projection);
+  string targetFunc = "getDirection" + projectionName(target._projection);
+  string shaderKey = `ReprojectShader:${processFunc}_${decodeFunc}_${encodeFunc}_${sourceFunc}_${targetFunc}_${numSamples}`;
+
+  JsValue shader = getProgramLibrary(device).getCachedShader(shaderKey);
+  if (shader.truthy()) return shader;
+
+  Map<string, JsValue> defines = new Map<string, JsValue>();
+  if (prefilterSamples) defines.set("USE_SAMPLES_TEX", "");
+  if (source._cubemap) defines.set("CUBEMAP_SOURCE", "");
+  defines.set("{PROCESS_FUNC}", processFunc);
+  defines.set("{DECODE_FUNC}", decodeFunc);
+  defines.set("{ENCODE_FUNC}", encodeFunc);
+  defines.set("{SOURCE_FUNC}", sourceFunc);
+  defines.set("{TARGET_FUNC}", targetFunc);
+  defines.set("{NUM_SAMPLES}", numSamples);
+  defines.set("{NUM_SAMPLES_SQRT}", (float(numSamples).sqrt().round() as JsValue).toFixed(1));
+
+  return createUniqueShader(device, object {
+    uniqueName: shaderKey,
+    attributes: object { vertex_position: SEMANTIC_POSITION },
+    vertexChunk: "reprojectVS",
+    fragmentChunk: "reprojectPS",
+    fragmentDefines: defines
+  });
+}
+
+// Reprojects (and with a distribution, convolves) the source texture into the target, into all its faces when
+// `face` is null, else into that face only; false when the rectangle inside the seam is empty.
+export bool reproject(Texture source, Texture target, float specularPower, int numSamples, int? face,
+                      ReprojectDistribution distribution, Vec4? rect, float seamPixels) {
+  float innerWidth = (if (rect != null) { rect.z } else { float(target._width) }) - seamPixels * 2.0;
+  float innerHeight = (if (rect != null) { rect.w } else { float(target._height) }) - seamPixels * 2.0;
+  if (innerWidth < 1.0 || innerHeight < 1.0) return false;
+
+  string processFunc = processFunctionName(distribution);
+  bool prefilterSamples = distribution != ReprojectDistribution.None;
+  JsValue device = source.device;
+  Shader shader = reprojectShader(device, processFunc, source, target, numSamples, prefilterSamples) as Shader;
+
+  pushGpuMarker(device, "ReprojectTexture");
+  device.setBlendState((BlendState as JsValue).NOBLEND);
+
+  JsValue scope = device.scope;
+  JsValue constantSource = scope.resolve(if (source._cubemap) { "sourceCube" } else { "sourceTex" });
+  debugAssert(constantSource);
+  constantSource.setValue(source);
+
+  JsValue constantParams = scope.resolve("params");
+  JsValue uvModParam = scope.resolve("uvMod");
+  if (seamPixels > 0.0) {
+    float[] uvMod = [
+      (innerWidth + seamPixels * 2.0) / innerWidth,
+      (innerHeight + seamPixels * 2.0) / innerHeight,
+      -seamPixels / innerWidth,
+      -seamPixels / innerHeight
+    ];
+    uvModParam.setValue(uvMod);
+  } else {
+    float[] uvMod = [1.0, 1.0, 0.0, 0.0];
+    uvModParam.setValue(uvMod);
+  }
+
+  float[] params = [0.0, float(totalPixels(target)), float(totalPixels(source))];
+
+  if (prefilterSamples) {
+    Texture samples = samplesTexture(device, distribution, numSamples, specularPower, totalPixels(source));
+    scope.resolve("samplesTex").setValue(samples);
+    float[] inverseSize = [1.0 / float(samples._width), 1.0 / float(samples._height)];
+    scope.resolve("samplesTexInverseSize").setValue(inverseSize);
+  }
+
+  int faces = if (target._cubemap) { 6 } else { 1 };
+  for (int f = 0; f < faces; f++) {
+    if (face == null || f == face) {
+      RenderTarget renderTarget = new RenderTarget(object {
+        colorBuffer: target,
+        face: f,
+        depth: false,
+        origin: RENDERTARGET_ORIGIN_BOTTOM
+      });
+      nameReprojectTarget(renderTarget, distribution);
+      params[0] = float(f);
+      constantParams.setValue(params);
+
+      drawQuadWithShader(device, renderTarget, shader, rect, null, renderTarget.name);
+
+      renderTarget.destroy();
+    }
+  }
+
+  popGpuMarker(device);
+  return true;
+}
+
+// Reprojects textures between cubemap, equirectangular and octahedral projections, reading and writing RGBE,
+// RGBM, linear and sRGB data; with a specular power or a distribution it convolves the source (gloss maps).
+export bool reprojectTexture(Texture source, Texture target, JsValue options = undefined) {
+  debugAssert((source as JsValue) instanceof Texture && (target as JsValue) instanceof Texture,
+    "source and target must be textures");
+  JsValue opts = if (options === undefined) { object {} } else { options };
+
+  float specularPower = if (opts.hasOwnProperty("specularPower").truthy()) { opts.specularPower as float } else { 1.0 };
+  ReprojectDistribution distribution = if (specularPower == 1.0) {
+    ReprojectDistribution.None
+  } else {
+    ReprojectDistribution.Phong
+  };
+  if (opts.hasOwnProperty("distribution").truthy()) distribution = reprojectDistributionFrom(opts.distribution);
+  int numSamples = if (opts.hasOwnProperty("numSamples").truthy()) { opts.numSamples as int } else { 1024 };
+
+  // all faces when absent or null; a value that is not a face index matches none
+  int? face = null;
+  if (opts.hasOwnProperty("face").truthy()) {
+    JsValue value = opts.face;
+    if (value !== null) face = if (typeof value == "number") { value as int } else { -1 };
+  }
+
+  JsValue seamPixels = opts.seamPixels;
+  float seam = if (seamPixels != null) { seamPixels as float } else { 0.0 };
+  return reproject(source, target, specularPower, numSamples, face, distribution, opts.rect as Vec4?, seam);
+}

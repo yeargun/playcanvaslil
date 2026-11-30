@@ -1,0 +1,447 @@
+// Port of src/scene/renderer/shadow-renderer-directional.js (playcanvas v2.24.3).
+// Culls and fits the cascades of directional light shadows. Lights, render data, shadow cameras, the caster
+// bounds and all scratch math are native and allocation free; the renderer and the shadow renderer (upstream
+// ForwardRenderer / ShadowRenderer, whose methods tests spy on) stay host values.
+import { debugAssert } from "../../core/debug.lil";
+import { Math } from "../../host.lil";
+import { Mat4 } from "../../core/math/mat4.lil";
+import { lerp } from "../../core/math/math.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+import { LightType, ShadowUpdate } from "../../constants/scene.lil";
+import { Camera } from "../camera.lil";
+import { LayerComposition } from "../composition/layer-composition.lil";
+import { GraphNode } from "../graph-node.lil";
+import { Light, LightRenderData } from "../light.lil";
+import { MeshInstance, meshInstanceWorldAabb } from "../mesh-instance.lil";
+import { createShadowMap } from "./shadow-map.lil";
+import { RenderPassShadowDirectional } from "./render-pass-shadow-directional.lil";
+import { cameraNode, lightNode, setFarClip, setNearClip, shadowFaceCount } from "./shadow-renderer-local.lil";
+
+// Per-cascade scratch state for the shadow camera fitting. PCSS keeps each cascade's caster bounds in its render
+// data, so the union includes the cached cascades as well as the updating ones.
+BoundingBox unionSceneAabb = new BoundingBox();
+BoundingBox[] cascadeAabbs = [new BoundingBox(), new BoundingBox(), new BoundingBox(), new BoundingBox()];
+bool[] cascadeAabbValid = [false, false, false, false];
+float[] cascadeRadii = [0.0, 0.0, 0.0, 0.0];
+Vec3 center = new Vec3();
+Mat4 shadowCamView = new Mat4();
+
+// scratch state for fitting the shadow camera of a light to its shadow bounds
+Vec3 boundsRight = new Vec3();
+Vec3 boundsUp = new Vec3();
+Vec3 boundsDir = new Vec3();
+Vec3 boundsCenter = new Vec3();
+Vec3 boundsAxis = new Vec3();
+
+// The texels left empty around the shadow bounds in the shadow map. The receivers outside of the bounds sample
+// them, as the shadow map is sampled clamped to its edge.
+const int BOUNDS_BORDER = 2;
+
+// the half extent of the projection of a box with the given half extents on a normalized axis
+float projectExtent(Vec3 axis, Vec3 halfExtents) {
+  return axis.x.abs() * halfExtents.x + axis.y.abs() * halfExtents.y + axis.z.abs() * halfExtents.z;
+}
+
+Vec3[] aabbPoints = [new Vec3(), new Vec3(), new Vec3(), new Vec3(), new Vec3(), new Vec3(), new Vec3(), new Vec3()];
+
+struct DepthRange {
+  float min;
+  float max;
+}
+
+// the depth range the aabb takes in the space of the camera
+DepthRange getDepthRange(Mat4 cameraViewMatrix, Vec3 aabbMin, Vec3 aabbMax) {
+  Vec3[] points = aabbPoints;
+  for (int i = 0; i < 8; i++) {
+    Vec3 point = points[i];
+    point.x = if ((i & 4) != 0) { aabbMax.x } else { aabbMin.x };
+    point.y = if ((i & 1) != 0) { aabbMin.y } else { aabbMax.y };
+    point.z = if ((i & 2) != 0) { aabbMin.z } else { aabbMax.z };
+  }
+
+  float minz = 9999999999.0;
+  float maxz = -9999999999.0;
+  for (int i = 0; i < 8; i++) {
+    Vec3 point = points[i];
+    cameraViewMatrix.transformPoint(point, point);
+    float z = point.z;
+    if (z < minz) minz = z;
+    if (z > maxz) maxz = z;
+  }
+  return DepthRange{minz, maxz};
+}
+
+// upstream GraphNode#right / up / forward: the node's normalized world axes, kept on the node
+Vec3 nodeRight(GraphNode node) {
+  Vec3 v = node._right ?? new Vec3();
+  node._right = v;
+  return node.getWorldTransform().getX(v).normalize(null);
+}
+
+Vec3 nodeUp(GraphNode node) {
+  Vec3 v = node._up ?? new Vec3();
+  node._up = v;
+  return node.getWorldTransform().getY(v).normalize(null);
+}
+
+Vec3 nodeForward(GraphNode node) {
+  Vec3 v = node._forward ?? new Vec3();
+  node._forward = v;
+  return node.getWorldTransform().getZ(v).normalize(null).mulScalar(-1.0);
+}
+
+// upstream Camera#orthoHeight / aspectRatio setters
+void setOrthoHeight(Camera camera, float value) {
+  if (camera._orthoHeight != value) {
+    camera._orthoHeight = value;
+    camera._projMatDirty = true;
+  }
+}
+
+void setAspectRatio(Camera camera, float value) {
+  if (camera._aspectRatio != value) {
+    camera._aspectRatio = value;
+    camera._projMatDirty = true;
+  }
+}
+
+Vec4[] lightCascades(Light light) {
+  return light.cascades as JsValue as Vec4[];
+}
+
+// the shadow camera looks down its negative Z, and a directional light points down its negative Y
+void alignToLight(GraphNode shadowCamNode, Light light) {
+  shadowCamNode.setRotation(lightNode(light).getRotation(), 0.0, 0.0, 0.0);
+  shadowCamNode.rotateLocal(-90.0, 0.0, 0.0);
+}
+
+export class ShadowRendererDirectional {
+  JsValue renderer;
+  JsValue shadowRenderer;
+  JsValue device;
+
+  init(JsValue renderer, JsValue shadowRenderer) {
+    this.renderer = renderer;
+    this.shadowRenderer = shadowRenderer;
+    this.device = renderer.device;
+  }
+
+  void prepareShadowMap(Light light, Camera? camera = null) {
+    // force light visibility if function was manually called
+    light.visibleThisFrame = true;
+
+    if (!light._shadowMap.truthy()) {
+      light._shadowMap = createShadowMap(this.device, light) as JsValue;
+    }
+
+    JsValue shadowRenderer = this.shadowRenderer;
+    if (light._shadowBounds != null) {
+      shadowRenderer.prepareFace(light, null, 0);
+    } else if (camera != null) {
+      int numCascades = lightCascades(light).length;
+      for (int cascade = 0; cascade < numCascades; cascade++) {
+        shadowRenderer.prepareFace(light, camera, cascade);
+      }
+    }
+  }
+
+  void cullBounds(Light light, LayerComposition comp) {
+    debugAssert(light._shadowMap, "ShadowRendererDirectional.cullBounds requires prepareShadowMap() to have been called for the light first.");
+
+    BoundingBox bounds = light._shadowBounds as JsValue as BoundingBox;
+    LightRenderData lightRenderData = light.getRenderData(null, 0);
+    Camera shadowCam = lightRenderData.shadowCamera;
+    GraphNode shadowCamNode = cameraNode(shadowCam);
+    alignToLight(shadowCamNode, light);
+
+    // axis of light coordinate system
+    Vec3 right = boundsRight.copy(nodeRight(shadowCamNode));
+    Vec3 up = boundsUp.copy(nodeUp(shadowCamNode));
+    Vec3 lightDir = boundsDir.copy(nodeForward(shadowCamNode));
+
+    // the bounds in the coordinate system of the light, covered by a square, for square texels
+    Vec3 halfExtents = bounds.halfExtents;
+    float halfSize = projectExtent(right, halfExtents).max(projectExtent(up, halfExtents)).max(1e-4);
+    float halfDepth = projectExtent(lightDir, halfExtents);
+    float x = bounds.center.dot(right);
+    float y = bounds.center.dot(up);
+    float z = bounds.center.dot(lightDir);
+
+    // the bounds map to the shadow map inside a border of empty texels. The blur of a VSM spreads the casters
+    // over its radius, which the border needs to be wider than
+    int resolution = light._shadowResolution;
+    int borderTexels = BOUNDS_BORDER;
+    if (light._isVsm) {
+      int blurTexels = (light._vsmBlurSize >> 1) + 1;
+      if (blurTexels > borderTexels) borderTexels = blurTexels;
+    }
+    float border = float(borderTexels) / float(resolution);
+    float size = 1.0 - 2.0 * border;
+    lightRenderData.shadowViewport.set(border, border, size, size);
+    lightRenderData.shadowScissor.set(border, border, size, size);
+
+    // snap the center to whole texels, so the shadow of a static caster does not shimmer while the bounds move.
+    // The extents grow by the texel the snap can move the center by
+    float texels = float(resolution) * size;
+    halfSize *= texels / (texels - 1.0);
+    float texelSize = 2.0 * halfSize / texels;
+    x = (x / texelSize).round() * texelSize;
+    y = (y / texelSize).round() * texelSize;
+
+    // look at the center from far away to include all casters toward the light during culling
+    boundsCenter.copy(right).mulScalar(x);
+    boundsCenter.add(boundsAxis.copy(up).mulScalar(y));
+    boundsCenter.add(boundsAxis.copy(lightDir).mulScalar(z));
+    shadowCamNode.setPosition(boundsCenter, 0.0, 0.0);
+    shadowCamNode.translateLocal(0.0, 0.0, 1000000.0);
+    setNearClip(shadowCam, 0.01);
+    setFarClip(shadowCam, 2000000.0);
+    setOrthoHeight(shadowCam, halfSize);
+    setAspectRatio(shadowCam, 1.0);
+
+    // cull shadow casters
+    shadowCam.updateFrustum();
+    this.shadowRenderer.cullShadowCasters(comp, light, lightRenderData.visibleCasters, shadowCam);
+
+    // keep the casters starting before the far end of the bounds, as the ones behind them cannot shadow them, and
+    // extend the depth range toward the light to the closest one
+    MeshInstance[] visibleCasters = lightRenderData.visibleCasters as JsValue as MeshInstance[];
+    float far = z + halfDepth;
+    float near = z - halfDepth;
+    int numVisibleCasters = 0;
+    int origNumVisibleCasters = visibleCasters.length;
+    for (int i = 0; i < origNumVisibleCasters; i++) {
+      MeshInstance meshInstance = visibleCasters[i];
+      if ((meshInstance.shadowCascadeMask & 1) != 0) {
+        BoundingBox aabb = meshInstanceWorldAabb(meshInstance);
+        float casterNear = aabb.center.dot(lightDir) - projectExtent(lightDir, aabb.halfExtents);
+        if (casterNear <= far) {
+          visibleCasters[numVisibleCasters] = meshInstance;
+          numVisibleCasters++;
+          near = near.min(casterNear);
+        }
+      }
+    }
+    visibleCasters.length = numVisibleCasters;
+
+    // fit the camera to the depth range, slightly larger to avoid clipping on the near / far plane
+    shadowCamNode.setPosition(boundsCenter, 0.0, 0.0);
+    shadowCamNode.translateLocal(0.0, 0.0, z - near + 0.1);
+    setFarClip(shadowCam, far - near + 0.2);
+
+    // the world space half size of the whole shadow map, including its border, which PCSS uses to convert between
+    // the shadow map and the world space
+    lightRenderData.projectionCompensation = halfSize / size;
+  }
+
+  // culls the directional shadow map; prepareShadowMap(light) must have been called first
+  void cull(Light light, LayerComposition comp, Camera camera, MeshInstance[]? casters = null, int? cascadeMask = null) {
+    int mask = cascadeMask ?? this.getCascadeMask(light);
+    debugAssert(light._shadowMap, "ShadowRendererDirectional.cull requires prepareShadowMap() to have been called for the light first.");
+
+    // the split distances of the cascades, stored per camera
+    float nearDist = camera._nearClip;
+    LightRenderData firstRenderData = light.getRenderData(camera, 0);
+    Float32Array splitDistances = firstRenderData.shadowCascadeDistances ?? new Float32Array(4);
+    firstRenderData.shadowCascadeDistances = splitDistances;
+    this.generateSplitDistances(light, nearDist, camera._farClip.min(light.shadowDistance), splitDistances);
+
+    int numCascades = lightCascades(light).length;
+
+    // Pass 1: cull each cascade and bound its visible casters. The depth fitting, which moves the shadow camera,
+    // waits for pass 2, so PCSS can fit to a stable union of all cascades' bounds
+    for (int cascade = 0; cascade < numCascades; cascade++) {
+      // if manually controlling cascade rendering and the cascade does not render this frame
+      if ((mask & (1 << cascade)) == 0) continue;
+      this.cullCascade(light, comp, camera, casters, cascade, nearDist, splitDistances);
+    }
+
+    // PCSS depth fitting must not depend on which cascades update this frame, so it includes the last culled bounds
+    // of the cached cascades without culling their casters again. Other shadows fit each cascade on its own bounds
+    bool useUnion = false;
+    if (light._isPcss) {
+      for (int cascade = 0; cascade < numCascades; cascade++) {
+        LightRenderData renderData = light.getRenderData(camera, cascade);
+        if (!renderData.shadowCasterAabbValid) continue;
+        BoundingBox casterAabb = renderData.shadowCasterAabb as JsValue as BoundingBox;
+        if (!useUnion) {
+          unionSceneAabb.copy(casterAabb);
+          useUnion = true;
+        } else {
+          unionSceneAabb.add(casterAabb);
+        }
+      }
+    }
+
+    // Pass 2: fit the depth range of each requested cascade. PCSS fits to the union, including the cascades with
+    // no casters of their own; the cached cascades keep the fitting their shadow map was rendered with. Other
+    // shadows skip the cascades with no casters, as nothing renders to them
+    for (int cascade = 0; cascade < numCascades; cascade++) {
+      if ((mask & (1 << cascade)) == 0) continue;
+      if (!useUnion && !cascadeAabbValid[cascade]) continue;
+      BoundingBox aabbSource = if (useUnion) { unionSceneAabb } else { cascadeAabbs[cascade] };
+
+      LightRenderData lightRenderData = light.getRenderData(camera, cascade);
+      Camera shadowCam = lightRenderData.shadowCamera;
+      GraphNode shadowCamNode = cameraNode(shadowCam);
+
+      // the depth range of the bounds as the shadow camera sees them
+      shadowCamView.copy(shadowCamNode.getWorldTransform()).invert(null);
+      DepthRange depthRange = getDepthRange(shadowCamView, aabbSource.getMin(), aabbSource.getMax());
+
+      // fit the near and far planes to the depth range, slightly larger to avoid clipping on them
+      shadowCamNode.translateLocal(0.0, 0.0, depthRange.max + 0.1);
+      setFarClip(shadowCam, depthRange.max - depthRange.min + 0.2);
+
+      lightRenderData.projectionCompensation = cascadeRadii[cascade];
+    }
+  }
+
+  // pass 1 of cull for one cascade: centers its shadow camera on the camera's frustum slice, culls the casters and
+  // bounds the ones the cascade renders
+  void cullCascade(Light light, LayerComposition comp, Camera camera, MeshInstance[]? casters, int cascade,
+      float nearDist, Float32Array splitDistances) {
+    LightRenderData lightRenderData = light.getRenderData(camera, cascade);
+    Camera shadowCam = lightRenderData.shadowCamera;
+
+    Vec4 viewport = lightCascades(light)[cascade];
+    lightRenderData.shadowViewport.copy(viewport);
+    lightRenderData.shadowScissor.copy(viewport);
+
+    GraphNode shadowCamNode = cameraNode(shadowCam);
+    shadowCamNode.setPosition(lightNode(light).getPosition(), 0.0, 0.0);
+    alignToLight(shadowCamNode, light);
+
+    // the corners of the camera's frustum slice in world space, and their center
+    float frustumNearDist = if (cascade == 0) { nearDist } else { splitDistances[cascade - 1] };
+    float frustumFarDist = splitDistances[cascade];
+    Vec3[] frustumPoints = camera.getFrustumCorners(frustumNearDist, frustumFarDist);
+    center.set(0.0, 0.0, 0.0);
+    Mat4 cameraWorldMat = cameraNode(camera).getWorldTransform();
+    for (int i = 0; i < 8; i++) {
+      cameraWorldMat.transformPoint(frustumPoints[i], frustumPoints[i]);
+      center.add(frustumPoints[i]);
+    }
+    center.mulScalar(1.0 / 8.0);
+
+    // radius of the world space bounding sphere of the frustum slice
+    float radius = 0.0;
+    for (int i = 0; i < 8; i++) {
+      float dist = frustumPoints[i].sub(center).length();
+      if (dist > radius) radius = dist;
+    }
+
+    // axis of light coordinate system
+    Vec3 right = nodeRight(shadowCamNode);
+    Vec3 up = nodeUp(shadowCamNode);
+    Vec3 lightDir = nodeForward(shadowCamNode);
+
+    // the sphere's center moves to the center of the shadow map, aligned to its texels, which keeps the shadow
+    // stable and its edges from shimmering while the camera moves
+    float sizeRatio = 0.25 * float(light._shadowResolution) / radius;
+    float x = (center.dot(up) * sizeRatio).ceil() / sizeRatio;
+    float y = (center.dot(right) * sizeRatio).ceil() / sizeRatio;
+    Vec3 scaledUp = up.mulScalar(x);
+    Vec3 scaledRight = right.mulScalar(y);
+    float dot = center.dot(lightDir);
+    Vec3 scaledDir = lightDir.mulScalar(dot);
+    center.add2(scaledUp, scaledRight).add(scaledDir);
+
+    // look at the center from far away to include all casters during culling
+    shadowCamNode.setPosition(center, 0.0, 0.0);
+    shadowCamNode.translateLocal(0.0, 0.0, 1000000.0);
+    setNearClip(shadowCam, 0.01);
+    setFarClip(shadowCam, 2000000.0);
+    setOrthoHeight(shadowCam, radius);
+
+    // cull shadow casters
+    shadowCam.updateFrustum();
+    this.shadowRenderer.cullShadowCasters(comp, light, lightRenderData.visibleCasters, shadowCam, casters);
+
+    // drop the casters hidden for this cascade, and bound the others
+    int cascadeFlag = 1 << cascade;
+    MeshInstance[] visibleCasters = lightRenderData.visibleCasters as JsValue as MeshInstance[];
+    int origNumVisibleCasters = visibleCasters.length;
+    int numVisibleCasters = 0;
+    BoundingBox cascadeAabb = cascadeAabbs[cascade];
+    for (int i = 0; i < origNumVisibleCasters; i++) {
+      MeshInstance meshInstance = visibleCasters[i];
+      if ((meshInstance.shadowCascadeMask & cascadeFlag) != 0) {
+        visibleCasters[numVisibleCasters] = meshInstance;
+        numVisibleCasters++;
+        if (numVisibleCasters == 1) {
+          cascadeAabb.copy(meshInstanceWorldAabb(meshInstance));
+        } else {
+          cascadeAabb.add(meshInstanceWorldAabb(meshInstance));
+        }
+      }
+    }
+    if (origNumVisibleCasters != numVisibleCasters) visibleCasters.length = numVisibleCasters;
+
+    bool hasCasters = numVisibleCasters > 0;
+    cascadeAabbValid[cascade] = hasCasters;
+    cascadeRadii[cascade] = radius;
+
+    if (light._isPcss) {
+      lightRenderData.shadowCasterAabbValid = hasCasters;
+      if (hasCasters) {
+        BoundingBox casterAabb = lightRenderData.shadowCasterAabb ?? new BoundingBox();
+        lightRenderData.shadowCasterAabb = casterAabb;
+        casterAabb.copy(cascadeAabb);
+      }
+    }
+  }
+
+  // the frustum split distances of the cascades, into the 4 distances
+  void generateSplitDistances(Light light, float nearDist, float farDist, Float32Array distances) {
+    distances.fill(farDist);
+    int numCascades = lightCascades(light).length;
+    for (int i = 1; i < numCascades; i++) {
+      // lerp between the linear and the logarithmic distance, the practical split distance
+      float fraction = float(i) / float(numCascades);
+      float linearDist = nearDist + (farDist - nearDist) * fraction;
+      float logDist = nearDist * Math.pow(farDist / nearDist, fraction);
+      distances[i - 1] = lerp(linearDist, logDist, light.cascadeDistribution);
+    }
+  }
+
+  int getCascadeMask(Light light) {
+    int numCascades = if (light._shadowBounds != null) { 1 } else { lightCascades(light).length };
+    if (light._shadowCascadesInvalidated) return (1 << numCascades) - 1;
+
+    int[]? overrides = light.shadowUpdateOverrides;
+    int mask = 0;
+    for (int cascade = 0; cascade < numCascades; cascade++) {
+      if (overrides == null || cascade >= overrides.length || overrides[cascade] != ShadowUpdate.None.abi) {
+        mask |= 1 << cascade;
+      }
+    }
+    return mask;
+  }
+
+  RenderPassShadowDirectional? getLightRenderPass(Light light, Camera? camera) {
+    debugAssert(light._type == LightType.Directional);
+
+    JsValue shadowRenderer = this.shadowRenderer;
+    if (!shadowRenderer.needsShadowRendering(light).truthy()) return null;
+
+    int cascadeMask = this.getCascadeMask(light);
+    if (cascadeMask == 0) return null;
+
+    // the cascades render within a single render pass; prepare their targets and cameras
+    int faceCount = shadowFaceCount(light);
+    JsValue shadowCamera = undefined;
+    for (int face = 0; face < faceCount; face++) {
+      shadowCamera = shadowRenderer.prepareFace(light, camera, face);
+    }
+
+    RenderPassShadowDirectional renderPass = new RenderPassShadowDirectional(this.device, shadowRenderer, light, camera, cascadeMask);
+
+    // any of the cameras sets the pass up, they all have the same pass related properties
+    shadowRenderer.setupRenderPass(renderPass, shadowCamera, renderPass.allCascadesRendering);
+    return renderPass;
+  }
+}
+export constructor ShadowRendererDirectional;

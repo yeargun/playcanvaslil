@@ -1,0 +1,186 @@
+// Port of src/scene/skybox/sky.js (playcanvas v2.24.3).
+// The public `type` string is converted to the SkyType enum once, in its setter; everything else tests the enum.
+// The scene, device and camera components are upstream JavaScript objects. The tripod center is transformed into
+// a scratch vector instead of a new one per frame.
+import { defAccessor } from "../../host.lil";
+import { debugAssert } from "../../core/debug.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { SKYTYPE_INFINITE, SkyType, skyTypeFrom } from "../../constants/scene.lil";
+import { ScopeId } from "../../graphics/scope-id.lil";
+import { Material } from "../../shaderlib/material.lil";
+import { Camera, projectionMatrix } from "../camera.lil";
+import { FisheyeProjection } from "../graphics/fisheye-projection.lil";
+import { GraphNode } from "../graph-node.lil";
+import { MeshInstance } from "../mesh-instance.lil";
+import { SkyMesh } from "./sky-mesh.lil";
+
+// the world space tripod position of the last update
+Vec3 worldCenter = new Vec3();
+// a sky setting read from an [x, y, z] array
+Vec3 settingVec = new Vec3();
+
+// `values` as a vector, or `fallback` on every axis when the setting is missing.
+Vec3 readSetting(JsValue values, float fallback) {
+  if (values == null) return settingVec.set(fallback, fallback, fallback);
+  return settingVec.set(values[0] as float, values[1] as float, values[2] as float);
+}
+
+export class Sky {
+  // the public SKYTYPE_* string, and the enum it names (null for an unsupported string)
+  string _type = SKYTYPE_INFINITE;
+  SkyType? _skyType = SkyType.Infinite;
+  bool _enabled = true;
+  Vec3 _center = new Vec3(0.0, 1.0, 0.0);
+  SkyMesh? skyMesh = null;
+  bool _depthWrite = false;
+  float _fisheye = 0.0;
+  // created on the first non-zero fisheye
+  FisheyeProjection? _fisheyeProj = null;
+  // the transform of the sky mesh; ignored for SKYTYPE_INFINITE
+  GraphNode node = new GraphNode("SkyMeshNode");
+  JsValue device;
+  JsValue scene;
+  Float32Array centerArray = new Float32Array(3);
+  ScopeId projectedSkydomeCenterId;
+  JsValue _preRenderEvt = null;
+
+  init(JsValue scene) {
+    this.device = scene.device;
+    this.scene = scene;
+    this.projectedSkydomeCenterId = scene.device.scope.resolve("projectedSkydomeCenter") as ScopeId;
+    this._preRenderEvt = scene.on("prerender", (JsValue cameraComponent) => this._onPreRender(cameraComponent), this);
+  }
+
+  void destroy() {
+    this._preRenderEvt.off();
+    this.resetSkyMesh();
+  }
+
+  void applySettings(JsValue render) {
+    JsValue skyType = render.skyType;
+    this.setType(if (skyType == null) { SKYTYPE_INFINITE } else { skyType as string });
+    this.node.setLocalPosition(readSetting(render.skyMeshPosition, 0.0) as JsValue, 0.0, 0.0);
+    this.node.setLocalEulerAngles(readSetting(render.skyMeshRotation, 0.0) as JsValue, 0.0, 0.0);
+    this.node.setLocalScale(readSetting(render.skyMeshScale, 1.0) as JsValue, 0.0, 0.0);
+    if (render.skyCenter.truthy()) this._center = new Vec3(render.skyCenter);
+  }
+
+  // Shows or hides the sky. The mesh is created and destroyed without updating the materials' shaders, as the
+  // environment lighting they use does not change.
+  void setEnabled(bool value) {
+    if (this._enabled != value) {
+      this._enabled = value;
+      if (value) this.updateSkyMesh();
+      else this.resetSkyMesh();
+    }
+  }
+
+  void setType(string value) {
+    if (this._type != value) {
+      this._type = value;
+      SkyType? skyType = skyTypeFrom(value);
+      debugAssert((skyType != null) as JsValue, "Unsupported sky geometry type " + value);
+      this._skyType = skyType;
+      this.scene.updateShaders = true;
+      this.updateSkyMesh();
+    }
+  }
+
+  void setDepthWrite(bool value) {
+    if (this._depthWrite != value) {
+      this._depthWrite = value;
+      SkyMesh? skyMesh = this.skyMesh;
+      if (skyMesh != null) skyMesh.setDepthWrite(value);
+    }
+  }
+
+  void setFisheye(float value) {
+    if (this._fisheye != value) {
+      bool wasEnabled = this._fisheye > 0.0;
+      this._fisheye = value;
+
+      bool isEnabled = value > 0.0;
+      if (wasEnabled != isEnabled) {
+        if (this._fisheyeProj == null) this._fisheyeProj = new FisheyeProjection();
+        if (this._skyType == SkyType.Infinite) this._setFisheyeDefine(isEnabled);
+      }
+    }
+  }
+
+  void updateSkyMesh() {
+    JsValue texture = if (this._enabled) { this.scene._getSkyboxTex() } else { null };
+    if (texture.truthy()) {
+      this.resetSkyMesh();
+      SkyMesh skyMesh = new SkyMesh(this.device, this.scene, this.node, texture, this._skyType);
+      this.skyMesh = skyMesh;
+      skyMesh.setDepthWrite(this._depthWrite);
+
+      if (this._fisheye > 0.0 && this._skyType == SkyType.Infinite) this._setFisheyeDefine(true);
+
+      this.scene.fire("set:skybox", texture);
+    }
+  }
+
+  void resetSkyMesh() {
+    SkyMesh? skyMesh = this.skyMesh;
+    if (skyMesh != null) skyMesh.destroy();
+    this.skyMesh = null;
+  }
+
+  void update() {
+    if (this._skyType != SkyType.Infinite) {
+      // the tripod position is relative to the node: transform it to world space
+      this.node.getWorldTransform().transformPoint(this._center, worldCenter);
+
+      Float32Array centerArray = this.centerArray;
+      centerArray[0] = worldCenter.x;
+      centerArray[1] = worldCenter.y;
+      centerArray[2] = worldCenter.z;
+      this.projectedSkydomeCenterId.setValue(centerArray as JsValue);
+    }
+  }
+
+  // The material of the sky mesh instance, null without one.
+  Material? skyMaterial() {
+    SkyMesh? skyMesh = this.skyMesh;
+    if (skyMesh == null) return null;
+    MeshInstance? meshInstance = skyMesh.meshInstance;
+    if (meshInstance == null) return null;
+    return meshInstance._material as Material;
+  }
+
+  void _setFisheyeDefine(bool enabled) {
+    Material? material = this.skyMaterial();
+    if (material != null) {
+      material.setDefine("SKY_FISHEYE", enabled as JsValue);
+      // a dynamic call: the devirtualized `update` reads a class alias the compiler declares too late in large
+      // builds (lane doc §6, issue 19)
+      (material as JsValue).update();
+    }
+  }
+
+  // Before each camera renders: the fisheye uniforms of that camera.
+  void _onPreRender(JsValue cameraComponent) {
+    FisheyeProjection? proj = this._fisheyeProj;
+    Material? material = this.skyMaterial();
+    if (this._fisheye > 0.0 && proj != null && material != null) {
+      Camera camera = cameraComponent.camera as Camera;
+      proj.update(this._fisheye, (camera as JsValue).fov as float, projectionMatrix(camera));
+
+      material.setParameter("fisheye_k" as JsValue, proj.k as JsValue);
+      material.setParameter("fisheye_invK" as JsValue, proj.invK as JsValue);
+      material.setParameter("fisheye_projMat00" as JsValue, proj.projMat00 as JsValue);
+      material.setParameter("fisheye_projMat11" as JsValue, proj.projMat11 as JsValue);
+    }
+  }
+}
+export constructor Sky;
+
+JsValue skyProto = (Sky as JsValue).prototype;
+defAccessor(skyProto, "enabled", (this Sky self) => self._enabled, (this Sky self, bool value) => self.setEnabled(value));
+defAccessor(skyProto, "type", (this Sky self) => self._type, (this Sky self, string value) => self.setType(value));
+defAccessor(skyProto, "center", (this Sky self) => self._center, (this Sky self, Vec3 value) => { self._center.copy(value); });
+defAccessor(skyProto, "depthWrite",
+  (this Sky self) => self._depthWrite,
+  (this Sky self, bool value) => self.setDepthWrite(value));
+defAccessor(skyProto, "fisheye", (this Sky self) => self._fisheye, (this Sky self, float value) => self.setFisheye(value));

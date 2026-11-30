@@ -26,9 +26,9 @@ import { ClipPlanes, MAX_CLIP_PLANES } from "./clip-planes.lil";
 import { FogParams } from "./fog-params.lil";
 import { GraphNode } from "./graph-node.lil";
 import { RenderView } from "./render-view.lil";
-import {
-  FramePassColorGrab, FramePassDepthGrab, SceneColorMapHandle, SceneDepthMapHandle, UpstreamDebug
-} from "./upstream.lil";
+// `_enableRenderPassColorGrab` / `_enableRenderPassDepthGrab` are defined by graphics/frame-pass-color-grab.lil and
+// graphics/frame-pass-depth-grab.lil, which import Camera.
+import { SceneColorMapHandle, SceneDepthMapHandle, UpstreamDebug } from "./upstream.lil";
 
 const float DEG_TO_RAD = 3.141592653589793 / 180.0;
 
@@ -355,30 +355,6 @@ export class Camera {
     this._projMatDirty = true;
 
     return this;
-  }
-
-  void _enableRenderPassColorGrab(JsValue device, bool enable) {
-    if (enable) {
-      if (!this.renderPassColorGrab.truthy()) {
-        this.renderPassColorGrab = new FramePassColorGrab(device, this);
-      }
-    } else {
-      JsValue grab = this.renderPassColorGrab;
-      if (grab != null) grab.destroy();
-      this.renderPassColorGrab = null;
-    }
-  }
-
-  void _enableRenderPassDepthGrab(JsValue device, JsValue renderer, bool enable) {
-    if (enable) {
-      if (!this.renderPassDepthGrab.truthy()) {
-        this.renderPassDepthGrab = new FramePassDepthGrab(device, this);
-      }
-    } else {
-      JsValue grab = this.renderPassDepthGrab;
-      if (grab != null) grab.destroy();
-      this.renderPassDepthGrab = null;
-    }
   }
 
   void _updateViewProjMat() {

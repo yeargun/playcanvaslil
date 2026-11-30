@@ -1,0 +1,310 @@
+// Port of src/scene/lighting/world-clusters-debug.js (playcanvas v2.24.3).
+// The grid lines and the occupancy cubes are written into reused typed arrays sized from the cell counts, with
+// plain loops instead of upstream's per-render closure and number arrays. The renderer passes the clusters and the
+// scene as JavaScript objects (tests pass plain stand-ins), so they are read through extern views.
+import { Color } from "../../core/math/color.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { PRIMITIVE_TRIANGLES } from "../../constants/graphics.lil";
+import { BLEND_ADDITIVEALPHA } from "../../constants/scene.lil";
+import { StandardMaterial } from "../../shaderlib/standard-material.lil";
+import { GraphNode } from "../graph-node.lil";
+import { Layer } from "../layer.lil";
+import { Mesh } from "../mesh.lil";
+import { MeshInstance } from "../mesh-instance.lil";
+
+extern class DebugLightsBounds {
+  Vec3 boundsMin;
+  Vec3 boundsDelta;
+}
+
+// what the debug output reads of WorldClusters
+extern class DebugClusters {
+  Vec3 cells;
+  Vec3 _cells;
+  int _maxCellLightCount;
+  Int32Array counts;
+  DebugLightsBounds lightsBuffer;
+}
+
+// what the debug output uses of the Scene
+extern class DebugScene {
+  JsValue device;
+  Layer defaultDrawLayer;
+  void drawLineArrays(JsValue positions, JsValue colors);
+}
+
+// the color of the grid lines
+const float GRID_GRAY = 0.3;
+
+// the 12 triangles of a cube, as indices into its 8 corners in the order they are written
+int[] cubeTriangles = [
+  0, 1, 3, 3, 1, 2, // back
+  4, 5, 7, 7, 5, 6, // front
+  3, 2, 6, 2, 7, 6, // top
+  1, 0, 4, 0, 5, 4, // bottom
+  1, 4, 2, 4, 7, 2, // right
+  5, 0, 6, 0, 3, 6 // left
+];
+
+Vec3 cellMin = new Vec3();
+Vec3 cellMax = new Vec3();
+Vec3 cellStep = new Vec3();
+Vec3 cellColor = new Vec3();
+
+export class WorldClustersDebug {
+  // xyz of the grid line ends, and their rgba
+  Float32Array gridPositions = new Float32Array(0);
+  Float32Array gridColors = new Float32Array(0);
+  Mesh? mesh = null;
+  MeshInstance? meshInstance = null;
+  // the occupancy cube storage, sized for every cell occupied
+  Float32Array _cubePositions = new Float32Array(0);
+  Float32Array _cubeNormals = new Float32Array(0);
+  Uint8Array _cubeColors = new Uint8Array(0);
+  Uint32Array _cubeIndices = new Uint32Array(0);
+  // the mesh instance waiting for its destination layer to render
+  MeshInstance? _pendingMeshInstance = null;
+  Layer? _layer = null;
+  Vec3 colorLow = new Vec3(1.0, 1.0, 1.0);
+  Vec3 colorHigh = new Vec3(40.0, 0.0, 0.0);
+
+  init() {}
+
+  // Discards the debug output when its destination layer was not rendered last frame.
+  void frameUpdate() {
+    this._pendingMeshInstance = null;
+    this._layer = null;
+  }
+
+  // Cluster occupancy is generated during rendering, after the scene visibility culling.
+  void onPreRenderLayer(Layer layer, MeshInstance[] visibleList) {
+    MeshInstance? pending = this._pendingMeshInstance;
+    if (pending != null && layer == this._layer) {
+      visibleList.push(pending);
+      this._pendingMeshInstance = null;
+      this._layer = null;
+    }
+  }
+
+  void render(JsValue worldClusters, JsValue scene) {
+    this.frameUpdate();
+
+    DebugClusters clusters = worldClusters as DebugClusters;
+    DebugScene debugScene = scene as DebugScene;
+    this.renderGrid(clusters, debugScene);
+    this.renderOccupancy(clusters, debugScene);
+  }
+
+  void renderGrid(DebugClusters clusters, DebugScene scene) {
+    Vec3 cells = clusters.cells;
+    Vec3 boundsMin = clusters.lightsBuffer.boundsMin;
+    Vec3 boundsDelta = clusters.lightsBuffer.boundsDelta;
+    int cx = cells.x.toInt();
+    int cy = cells.y.toInt();
+    int cz = cells.z.toInt();
+    float maxX = boundsMin.x + boundsDelta.x;
+    float maxY = boundsMin.y + boundsDelta.y;
+    float maxZ = boundsMin.z + boundsDelta.z;
+    float deltaX = boundsDelta.x / cells.x;
+    float deltaY = boundsDelta.y / cells.y;
+    float deltaZ = boundsDelta.z / cells.z;
+
+    int lines = (cx + 1) * (cz + 1) + (cx + 1) * (cy + 1) + (cy + 1) * (cz + 1);
+    int floats = lines * 6;
+    if (this.gridPositions.length != floats) this.gridPositions = new Float32Array(floats);
+    Float32Array positions = this.gridPositions;
+
+    // lines along y over the xz cells, along z over the xy cells, along x over the yz cells
+    int p = 0;
+    for (int a = 0; a <= cx; a++) {
+      for (int b = 0; b <= cz; b++) {
+        float x = boundsMin.x + float(a) * deltaX;
+        float z = boundsMin.z + float(b) * deltaZ;
+        p = writeLine(positions, p, x, boundsMin.y, z, x, maxY, z);
+      }
+    }
+    for (int a = 0; a <= cx; a++) {
+      for (int b = 0; b <= cy; b++) {
+        float x = boundsMin.x + float(a) * deltaX;
+        float y = boundsMin.y + float(b) * deltaY;
+        p = writeLine(positions, p, x, y, boundsMin.z, x, y, maxZ);
+      }
+    }
+    for (int a = 0; a <= cy; a++) {
+      for (int b = 0; b <= cz; b++) {
+        float y = boundsMin.y + float(a) * deltaY;
+        float z = boundsMin.z + float(b) * deltaZ;
+        p = writeLine(positions, p, boundsMin.x, y, z, maxX, y, z);
+      }
+    }
+
+    // the colors only change with the number of lines
+    int colorFloats = lines * 8;
+    if (this.gridColors.length != colorFloats) {
+      Float32Array colors = new Float32Array(colorFloats);
+      for (int c = 0; c < colorFloats; c += 4) {
+        colors[c] = GRID_GRAY;
+        colors[c + 1] = GRID_GRAY;
+        colors[c + 2] = GRID_GRAY;
+        colors[c + 3] = 1.0;
+      }
+      this.gridColors = colors;
+    }
+
+    scene.drawLineArrays(positions as JsValue, this.gridColors as JsValue);
+  }
+
+  void renderOccupancy(DebugClusters clusters, DebugScene scene) {
+    Mesh? existing = this.mesh;
+    Mesh mesh = if (existing != null) { existing } else { this.createMesh(scene.device) };
+
+    Vec3 cells = clusters.cells;
+    Vec3 boundsMin = clusters.lightsBuffer.boundsMin;
+    int cx = cells.x.toInt();
+    int cy = cells.y.toInt();
+    int cz = cells.z.toInt();
+    this.reserveCubes(cx * cy * cz);
+
+    int divX = clusters._cells.x.toInt();
+    int divZ = clusters._cells.z.toInt();
+    Int32Array counts = clusters.counts;
+    float limit = float(clusters._maxCellLightCount);
+    cellStep.copy(clusters.lightsBuffer.boundsDelta).div(cells);
+
+    // a cube per occupied cell, colored by its light count
+    int cubes = 0;
+    for (int x = 0; x < cx; x++) {
+      for (int z = 0; z < cz; z++) {
+        for (int y = 0; y < cy; y++) {
+          int count = counts[x + divX * (z + y * divZ)];
+          if (count > 0) {
+            cellMin.x = boundsMin.x + cellStep.x * float(x);
+            cellMin.y = boundsMin.y + cellStep.y * float(y);
+            cellMin.z = boundsMin.z + cellStep.z * float(z);
+            cellMax.add2(cellMin, cellStep);
+            cellColor.lerp(this.colorLow, this.colorHigh, float(count) / limit).round();
+            this.writeCube(cubes);
+            cubes++;
+          }
+        }
+      }
+    }
+
+    if (cubes > 0) {
+      int vertices = cubes * 8;
+      mesh.setPositions(this._cubePositions as JsValue, 3, vertices);
+      mesh.setNormals(this._cubeNormals as JsValue, 3, vertices);
+      mesh.setColors32(this._cubeColors as JsValue, vertices);
+      mesh.setIndices(this._cubeIndices as JsValue, cubes * 36);
+      mesh.update(PRIMITIVE_TRIANGLES, false);
+
+      MeshInstance? meshInstance = this.meshInstance;
+      this._pendingMeshInstance = if (meshInstance != null) { meshInstance } else { this.createMeshInstance(mesh) };
+      this._layer = scene.defaultDrawLayer;
+    }
+  }
+
+  Mesh createMesh(JsValue device) {
+    Mesh mesh = new Mesh(device);
+    mesh.clear(true, true);
+    this.mesh = mesh;
+    return mesh;
+  }
+
+  MeshInstance createMeshInstance(Mesh mesh) {
+    StandardMaterial material = new StandardMaterial();
+    JsValue view = material as JsValue;
+    view.useLighting = false;
+    view.emissive = new Color(1.0, 1.0, 1.0);
+    view.emissiveVertexColor = true;
+    view.blendType = BLEND_ADDITIVEALPHA;
+    view.depthWrite = false;
+    material.update();
+
+    MeshInstance meshInstance = new MeshInstance(mesh, view, new GraphNode("WorldClustersDebug"));
+    meshInstance.cull = false;
+    meshInstance.castShadows = false;
+    this.meshInstance = meshInstance;
+    return meshInstance;
+  }
+
+  // Grows the cube storage to hold `cubes` cubes. The normals stay zero.
+  void reserveCubes(int cubes) {
+    if (this._cubeIndices.length >= cubes * 36) return;
+    this._cubePositions = new Float32Array(cubes * 24);
+    this._cubeNormals = new Float32Array(cubes * 24);
+    this._cubeColors = new Uint8Array(cubes * 32);
+    this._cubeIndices = new Uint32Array(cubes * 36);
+  }
+
+  // Writes the corners, colors and triangles of cube number `cube`, spanning cellMin to cellMax.
+  void writeCube(int cube) {
+    Float32Array positions = this._cubePositions;
+    int p = cube * 24;
+    float x0 = cellMin.x;
+    float y0 = cellMin.y;
+    float z0 = cellMin.z;
+    float x1 = cellMax.x;
+    float y1 = cellMax.y;
+    float z1 = cellMax.z;
+    p = writeCorner(positions, p, x0, y0, z1);
+    p = writeCorner(positions, p, x1, y0, z1);
+    p = writeCorner(positions, p, x1, y1, z1);
+    p = writeCorner(positions, p, x0, y1, z1);
+    p = writeCorner(positions, p, x1, y0, z0);
+    p = writeCorner(positions, p, x0, y0, z0);
+    p = writeCorner(positions, p, x0, y1, z0);
+    writeCorner(positions, p, x1, y1, z0);
+
+    Uint8Array colors = this._cubeColors;
+    int r = cellColor.x.toInt();
+    int g = cellColor.y.toInt();
+    int b = cellColor.z.toInt();
+    int c = cube * 32;
+    for (int i = 0; i < 8; i++) {
+      colors[c] = r;
+      colors[c + 1] = g;
+      colors[c + 2] = b;
+      colors[c + 3] = 1;
+      c += 4;
+    }
+
+    Uint32Array indices = this._cubeIndices;
+    int first = cube * 8;
+    int t = cube * 36;
+    for (int i = 0; i < 36; i++) indices[t + i] = first + cubeTriangles[i];
+  }
+
+  void destroy() {
+    this.frameUpdate();
+    MeshInstance? meshInstance = this.meshInstance;
+    if (meshInstance != null) {
+      JsValue material = meshInstance._material;
+      meshInstance.destroy();
+      material.destroy();
+      this.meshInstance = null;
+    } else {
+      Mesh? mesh = this.mesh;
+      if (mesh != null) mesh.destroy();
+    }
+    this.mesh = null;
+  }
+}
+export constructor WorldClustersDebug;
+
+int writeLine(Float32Array dest, int p, float x0, float y0, float z0, float x1, float y1, float z1) {
+  dest[p] = x0;
+  dest[p + 1] = y0;
+  dest[p + 2] = z0;
+  dest[p + 3] = x1;
+  dest[p + 4] = y1;
+  dest[p + 5] = z1;
+  return p + 6;
+}
+
+int writeCorner(Float32Array dest, int p, float x, float y, float z) {
+  dest[p] = x;
+  dest[p + 1] = y;
+  dest[p + 2] = z;
+  return p + 3;
+}

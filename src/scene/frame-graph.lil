@@ -1,0 +1,196 @@
+// Port of src/scene/frame-graph.js (playcanvas v2.24.3).
+// The pass list and the merge bookkeeping are native. Passes can be JavaScript subclasses of FramePass that carry
+// their own `renderTarget` and attachment ops (or none: a plain frame pass), so those are read through the pass
+// object, and `frameUpdate` / `addPass` are called through the JavaScript objects, which engine code and tests patch.
+import { debugAssert, debugAssertDestroyed } from "../core/debug.lil";
+import { FramePass, assertFailed } from "../graphics/frame-pass.lil";
+import { FramePassMultiView } from "./renderer/frame-pass-multi-view.lil";
+
+// whether another pass rendering once for all the views renders to the target of the pass
+bool sharesTarget(FramePass[] passes, FramePass pass) {
+  // an undefined target would compare equal to the undefined target of another such pass
+  JsValue target = (pass as JsValue).renderTarget;
+  if (target === undefined) return false;
+  for (int i = 0; i < passes.length; i++) {
+    FramePass other = passes[i];
+    if (other != pass && !other.perView && (other as JsValue).renderTarget === target) return true;
+  }
+  return false;
+}
+
+// whether the pass clears any of its color attachments
+bool clearsColor(JsValue colorArrayOps) {
+  int count = colorArrayOps["length"] as int;
+  for (int i = 0; i < count; i++) {
+    if (colorArrayOps[i].clear.truthy()) return true;
+  }
+  return false;
+}
+
+export class FrameGraph {
+  FramePass[] passes = [];
+  // the last pass using each render target, while the passes are compiled
+  Map<JsValue, FramePass> renderTargetMap = new Map();
+  // the wrapper collecting the passes rendering per XR view, between beginMultiView and endMultiView
+  FramePassMultiView? multiview = null;
+
+  init() {}
+
+  void beginMultiView(JsValue device) {
+    debugAssert(this.multiview == null, "FrameGraph.beginMultiView called while a scope is already open");
+    this.multiview = new FramePassMultiView(device);
+  }
+
+  void endMultiView() {
+    FramePassMultiView? wrap = this.multiview;
+    this.multiview = null;
+    if (wrap == null) return;
+
+    // the passes rendering once for all the views move out of the wrapper, ahead of it, as the wrapper is added
+    // last; the passes staying in it are compacted in place
+    FramePass[] children = wrap.children;
+    int kept = 0;
+    for (int i = 0; i < children.length; i++) {
+      FramePass pass = children[i];
+      if (!pass.perView && !sharesTarget(children, pass)) {
+        this.passes.push(pass);
+      } else {
+        children[kept] = pass;
+        kept++;
+      }
+    }
+    children.length = kept;
+
+    // drop the wrapper when no pass renders per view
+    if (kept > 0) this.passes.push(wrap);
+  }
+
+  void addPass(FramePass pass) {
+    debugAssert(pass as JsValue);
+    if (!pass._enabled) return;
+
+    // a destroyed pass is not used again, see FramePass#destroy
+    debugAssertDestroyed(pass as JsValue);
+
+    // can add or remove before and after passes, and enable or disable them, but not disable the pass itself
+    JsValue self = this as JsValue;
+    (pass as JsValue).frameUpdate();
+
+    // the passes the engine added for the frame execute first, as the passes set up by the user can depend on them
+    FramePass[] internalBeforePasses = pass.internalBeforePasses;
+    for (int i = 0; i < internalBeforePasses.length; i++) self.addPass(internalBeforePasses[i]);
+
+    FramePass[] beforePasses = pass.beforePasses;
+    for (int i = 0; i < beforePasses.length; i++) self.addPass(beforePasses[i]);
+
+    // a pass disabled while it is scheduled, by its frameUpdate or by its before-passes, has already set itself
+    // up for the frame, so it stays out of the compile step
+    if (pass._enabled) {
+      FramePassMultiView? multiview = this.multiview;
+      if (multiview != null) {
+        multiview.addChild(pass);
+      } else {
+        this.passes.push(pass);
+      }
+    } else {
+      assertFailed(`The frame pass '${(pass as JsValue).name}' was disabled while it was added to the frame, by its frameUpdate or by its before-passes, which is not supported. Disable it before the frame is built, or set its executeEnabled to false instead.`,
+        pass as JsValue);
+    }
+
+    FramePass[] afterPasses = pass.afterPasses;
+    for (int i = 0; i < afterPasses.length; i++) self.addPass(afterPasses[i]);
+  }
+
+  void reset() {
+    this.passes.length = 0;
+  }
+
+  void compile() {
+    this.compilePasses(this.passes);
+
+    // each multi-view wrapper's children get the same pass merging as the top-level passes
+    for (int i = 0; i < this.passes.length; i++) {
+      FramePass pass = this.passes[i];
+      JsValue passValue = pass as JsValue;
+      if (passValue instanceof (FramePassMultiView as JsValue)) {
+        this.compilePasses((passValue as FramePassMultiView).children);
+      }
+    }
+  }
+
+  void compilePasses(FramePass[] passes) {
+    Map<JsValue, FramePass> renderTargetMap = this.renderTargetMap;
+
+    for (int i = 0; i < passes.length; i++) {
+      FramePass pass = passes[i];
+      pass._skipStart = false;
+      pass._skipEnd = false;
+
+      // a target, or null for the back buffer. A pass which does not execute does not touch its target, so the
+      // store request of the next pass using it goes to the last pass which writes it
+      JsValue passValue = pass as JsValue;
+      JsValue renderTarget = passValue.renderTarget;
+      if (renderTarget !== undefined && pass.executeEnabled) {
+        FramePass? prevPass = renderTargetMap.get(renderTarget);
+        if (prevPass != null) {
+          // the previous pass stores what this pass uses without clearing it
+          JsValue prev = prevPass as JsValue;
+          JsValue colorArrayOps = passValue.colorArrayOps;
+          int count = colorArrayOps["length"] as int;
+          for (int j = 0; j < count; j++) {
+            if (!colorArrayOps[j].clear.truthy()) prev.colorArrayOps[j].store = true;
+          }
+          JsValue depthStencilOps = passValue.depthStencilOps;
+          if (!depthStencilOps.clearDepth.truthy()) prev.depthStencilOps.storeDepth = true;
+          if (!depthStencilOps.clearStencil.truthy()) prev.depthStencilOps.storeStencil = true;
+        }
+        renderTargetMap.set(renderTarget, pass);
+      }
+    }
+
+    // merge the passes rendering to the same target into one GPU render pass where possible
+    for (int i = 0; i < passes.length - 1; i++) {
+      FramePass firstPass = passes[i];
+      FramePass secondPass = passes[i + 1];
+      if (canMerge(firstPass, secondPass)) {
+        firstPass._skipEnd = true;
+        secondPass._skipStart = true;
+      }
+    }
+
+    renderTargetMap.clear();
+  }
+
+  void render(JsValue device) {
+    this.compile();
+    FramePass[] passes = this.passes;
+    for (int i = 0; i < passes.length; i++) (passes[i] as JsValue).render();
+  }
+}
+export constructor FrameGraph;
+
+bool canMerge(FramePass firstPass, FramePass secondPass) {
+  JsValue first = firstPass as JsValue;
+  JsValue second = secondPass as JsValue;
+
+  // only passes rendering to the same target, and only passes with a target
+  JsValue firstTarget = first.renderTarget;
+  if (firstTarget !== second.renderTarget || firstTarget === undefined) return false;
+
+  // a pass which does not execute does not start or end its GPU render pass either, which the other one would
+  // depend on
+  if (!firstPass.executeEnabled || !secondPass.executeEnabled) return false;
+
+  // the second pass must not clear any of the attachments
+  JsValue depthStencilOps = second.depthStencilOps;
+  if (depthStencilOps.clearDepth.truthy() || depthStencilOps.clearStencil.truthy() ||
+      clearsColor(second.colorArrayOps)) return false;
+
+  // no passes between them
+  if (firstPass.afterPasses.length > 0) return false;
+  if (secondPass.beforePasses.length > 0 || secondPass.internalBeforePasses.length > 0) return false;
+
+  // the callbacks running between the passes run outside of a GPU render pass, for example to read back what the
+  // first pass rendered
+  return !firstPass.onAfter.truthy() && !secondPass.onBefore.truthy();
+}

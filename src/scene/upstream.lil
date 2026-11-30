@@ -1,14 +1,6 @@
 // Unconverted upstream modules used by the `scene` lane (one copy of every class).
 // Replaced with native `src/graphics/**`, `src/shaderlib/**`, `src/framework/**` imports once those lanes merge.
 
-// the grab passes extend graphics' FramePass, which LilScript cannot extend yet (extras lane issue C1)
-import extern { FramePassColorGrab } from "../../upstream/engine/src/scene/graphics/frame-pass-color-grab.js";
-import extern { FramePassDepthGrab } from "../../upstream/engine/src/scene/graphics/frame-pass-depth-grab.js";
-// morph-instance.lil: the morph blend pass
-import extern { RenderPassShaderQuad } from "../../upstream/engine/src/scene/graphics/render-pass-shader-quad.js";
-
-export extern JsValue FramePassColorGrab;
-export extern JsValue FramePassDepthGrab;
 // Converted on main: the native classes, as the dynamic values the lane's code still uses.
 import { Debug } from "../core/debug.lil";
 import { DeviceCache as NativeDeviceCache } from "../graphics/device-cache.lil";
@@ -27,6 +19,7 @@ import { ShaderUtils as NativeShaderUtils } from "../shaderlib/shader-utils.lil"
 import { BindGroup as NativeBindGroup } from "../graphics/bind-group.lil";
 import { UniformBuffer as NativeUniformBuffer } from "../graphics/uniform-buffer.lil";
 import { UniformFormat as NativeUniformFormat } from "../graphics/uniform-buffer-format.lil";
+import { RenderPassShaderQuad as NativeRenderPassShaderQuad } from "./graphics/render-pass-shader-quad.lil";
 export JsValue UpstreamDebug = Debug as JsValue;
 export JsValue DeviceCache = NativeDeviceCache as JsValue;
 export JsValue VertexFormat = NativeVertexFormat as JsValue;
@@ -44,4 +37,5 @@ export JsValue SceneDepthMapHandle = NativeSceneDepthMapHandle as JsValue;
 export JsValue BindGroup = NativeBindGroup as JsValue;
 export JsValue UniformBuffer = NativeUniformBuffer as JsValue;
 export JsValue UniformFormat = NativeUniformFormat as JsValue;
-export extern JsValue RenderPassShaderQuad;
+// morph-instance.lil's morph blend pass, and the next lane's gsplat-sog-data.lil
+export JsValue RenderPassShaderQuad = NativeRenderPassShaderQuad as JsValue;

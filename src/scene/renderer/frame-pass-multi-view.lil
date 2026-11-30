@@ -1,0 +1,87 @@
+// Port of src/scene/renderer/frame-pass-multi-view.js (playcanvas v2.24.3).
+// Wraps the frame passes rendering once per XR view and replays them per view. The child list is native; the
+// device's XR state and back buffer are host values (WebGPU XR bridge), and the children render through their
+// JavaScript objects, as they can be JavaScript subclasses.
+import { FramePass } from "../../graphics/frame-pass.lil";
+
+JsValue orNull(JsValue value) {
+  return if (value == null) { null } else { value };
+}
+
+export class FramePassMultiView extends FramePass {
+  // ordered list of child passes executed once per XR view
+  FramePass[] children = [];
+
+  init(JsValue graphicsDevice) {
+    super(graphicsDevice);
+    this._name = "FramePassMultiView";
+  }
+
+  void addChild(FramePass pass) {
+    this.children.push(pass);
+  }
+
+  override void render() {
+    if (!this._enabled) return;
+
+    JsValue device = this.device;
+    JsValue subs = device.xrSubImages;
+    int numViews = if (subs == null) { 0 } else { subs["length"] as int };
+
+    // without per-view sub-images, the children render once into whatever the device has bound
+    if (numViews == 0) {
+      this.renderChildren();
+      return;
+    }
+
+    JsValue backBuffer = device.backBuffer;
+    JsValue impl = if (backBuffer == null) { undefined } else { backBuffer.impl };
+    bool hasImpl = impl != null;
+
+    // the XR color texture and the back buffer's color texture are restored after the views, so the next frame
+    // and the passes after the wrapper target the original back buffer
+    JsValue savedXrColorTexture = device.xrColorTexture;
+    JsValue savedColorTexture = if (hasImpl) { orNull(impl.assignedColorTexture) } else { null };
+    JsValue savedViewFormat = null;
+    if (hasImpl) {
+      JsValue attachments = impl.colorAttachments;
+      if (attachments != null) {
+        JsValue first = attachments[0];
+        if (first != null) savedViewFormat = orNull(first.format);
+      }
+    }
+
+    for (int v = 0; v < numViews; v++) {
+      JsValue sub = subs[v];
+      device.xrCurrentViewIndex = v;
+      device.xrColorTexture = sub.colorTexture;
+      device.xrColorTextureViewDescriptor = sub.viewDescriptor;
+
+      // point the back buffer's color attachment at this view's sub-image
+      if (hasImpl && impl.assignColorTexture != null) {
+        impl.assignColorTexture(sub.colorTexture, sub.viewFormat);
+      }
+      this.renderChildren();
+    }
+
+    // clears only the XR fields the wrapper owns: a second wrapper in the frame still needs the sub-images
+    device.xrCurrentViewIndex = -1;
+    device.xrColorTextureViewDescriptor = null;
+    device.xrColorTexture = orNull(savedXrColorTexture);
+
+    // restore the back buffer only if a view changed it
+    if (impl.truthy() && savedColorTexture.truthy() && savedViewFormat.truthy() &&
+        impl.assignedColorTexture !== savedColorTexture) {
+      impl.assignColorTexture(savedColorTexture, savedViewFormat);
+    }
+  }
+
+  void renderChildren() {
+    FramePass[] children = this.children;
+    int count = children.length;
+    for (int c = 0; c < count; c++) {
+      (children[c] as JsValue).render();
+    }
+  }
+}
+export constructor FramePassMultiView;

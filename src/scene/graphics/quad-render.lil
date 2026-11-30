@@ -1,0 +1,134 @@
+// Port of src/scene/graphics/quad-render.js (playcanvas v2.24.3).
+// Native on the graphics lane's Shader, UniformBuffer, BindGroup and ShaderProcessorOptions; the device stays a
+// host value. The viewport and scissor of the device are saved in locals instead of two module Vec4s.
+import { debugAssert } from "../../core/debug.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import {
+  BINDGROUP_MATERIAL, BINDGROUP_MESH, BINDGROUP_MESH_UB, BINDGROUP_VIEW, PRIMITIVE_TRIANGLES
+} from "../../constants/graphics.lil";
+import { BindGroup, DynamicBindGroup } from "../../graphics/bind-group.lil";
+import { popGpuMarker, pushGpuMarker } from "../../graphics/debug-graphics.lil";
+import { Shader } from "../../graphics/shader.lil";
+import { ShaderProcessorOptions } from "../../graphics/shader-processor-options.lil";
+import { UniformBuffer } from "../../graphics/uniform-buffer.lil";
+import { UniformBufferFormat } from "../../graphics/uniform-buffer-format.lil";
+import { processShader } from "../../shaderlib/shader-utils.lil";
+
+// the device reads the primitive by name
+JsValue quadPrimitive = object {
+  type: PRIMITIVE_TRIANGLES,
+  base: 0,
+  count: 6,
+  indexed: true
+};
+
+DynamicBindGroup dynamicBindGroup = new DynamicBindGroup();
+
+debug void nameBindGroup(BindGroup bindGroup) {
+  (bindGroup as JsValue).name = "QuadRender-MeshBindGroup_" + bindGroup.id;
+}
+
+export class QuadRender {
+  Shader shader;
+  UniformBuffer? uniformBuffer = null;
+  BindGroup? bindGroup = null;
+
+  init(Shader shader) {
+    JsValue device = shader.device;
+    this.shader = shader;
+
+    if (device.usesMeshBindGroups.truthy()) {
+      // add uniform buffer support to the shader
+      Shader processed = processShader(shader as JsValue, new ShaderProcessorOptions() as JsValue) as Shader;
+      this.shader = processed;
+
+      UniformBufferFormat? ubFormat = processed.meshUniformBufferFormat;
+      if (ubFormat != null) {
+        this.uniformBuffer = new UniformBuffer(device, ubFormat, false);
+      }
+
+      JsValue bindGroupFormat = processed.meshBindGroupFormat as JsValue;
+      debugAssert(bindGroupFormat);
+      BindGroup bindGroup = new BindGroup(device, bindGroupFormat);
+      this.bindGroup = bindGroup;
+      nameBindGroup(bindGroup);
+    }
+  }
+
+  void destroy() {
+    UniformBuffer? uniformBuffer = this.uniformBuffer;
+    if (uniformBuffer != null) uniformBuffer.destroy();
+    this.uniformBuffer = null;
+
+    BindGroup? bindGroup = this.bindGroup;
+    if (bindGroup != null) bindGroup.destroy();
+    this.bindGroup = null;
+  }
+
+  // Renders the quad; a viewport (and scissor, defaulting to the viewport) is set for the draw and the device's
+  // own restored after it. `numInstances` draws instanced; absent, a single quad.
+  void render(Vec4? viewport = null, Vec4? scissor = null, int? numInstances = null) {
+    Shader shader = this.shader;
+    JsValue device = shader.device;
+    pushGpuMarker(device, "QuadRender");
+
+    // the current settings, restored after the draw when the viewport changes
+    float vx = 0.0;
+    float vy = 0.0;
+    float vw = 0.0;
+    float vh = 0.0;
+    float sx = 0.0;
+    float sy = 0.0;
+    float sw = 0.0;
+    float sh = 0.0;
+    if (viewport != null) {
+      vx = device.vx as float;
+      vy = device.vy as float;
+      vw = device.vw as float;
+      vh = device.vh as float;
+      sx = device.sx as float;
+      sy = device.sy as float;
+      sw = device.sw as float;
+      sh = device.sh as float;
+
+      Vec4 rect = scissor ?? viewport;
+      device.setViewport(viewport.x, viewport.y, viewport.z, viewport.w);
+      device.setScissor(rect.x, rect.y, rect.z, rect.w);
+    }
+
+    device.setVertexBuffer(device.quadVertexBuffer);
+    device.setShader(shader);
+
+    if (device.usesMeshBindGroups.truthy()) {
+      // the quad uses neither the view nor the material bind group
+      device.setBindGroup(BINDGROUP_VIEW, device.emptyBindGroup);
+      device.setBindGroup(BINDGROUP_MATERIAL, device.emptyBindGroup);
+
+      BindGroup? bindGroup = this.bindGroup;
+      if (bindGroup != null) {
+        bindGroup.update();
+        device.setBindGroup(BINDGROUP_MESH, bindGroup);
+      }
+
+      UniformBuffer? uniformBuffer = this.uniformBuffer;
+      if (uniformBuffer != null) {
+        uniformBuffer.update(dynamicBindGroup as JsValue);
+        device.setBindGroup(BINDGROUP_MESH_UB, dynamicBindGroup.bindGroup, dynamicBindGroup.offsets);
+      } else {
+        device.setBindGroup(BINDGROUP_MESH_UB, device.emptyBindGroup);
+      }
+    }
+
+    // undefined, not null, draws without instancing on every device
+    JsValue instances = if (numInstances != null) { numInstances as JsValue } else { undefined };
+    device.draw(quadPrimitive, device.quadIndexBuffer, instances);
+
+    if (viewport != null) {
+      device.setViewport(vx, vy, vw, vh);
+      device.setScissor(sx, sy, sw, sh);
+    }
+
+    popGpuMarker(device);
+  }
+}
+export constructor QuadRender;

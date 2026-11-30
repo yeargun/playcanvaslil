@@ -1,0 +1,213 @@
+// Port of src/scene/graphics/env-lighting.js (playcanvas v2.24.3).
+// The statics of EnvLighting are module functions on the native Texture, reprojecting through the typed
+// `reproject` with the options upstream passes to reprojectTexture resolved in place. The user's options stay a
+// host value.
+import { Math, defMethod } from "../../host.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import {
+  ADDRESS_CLAMP_TO_EDGE, PIXELFORMAT_RGBA16F, PIXELFORMAT_RGBA32F, PIXELFORMAT_RGBA8, TEXTUREPROJECTION_EQUIRECT,
+  TEXTURETYPE_DEFAULT, TEXTURETYPE_RGBP, textureTypeAbi
+} from "../../constants/graphics.lil";
+import { popGpuMarker, pushGpuMarker } from "../../graphics/debug-graphics.lil";
+import { Texture } from "../../graphics/texture.lil";
+import { ReprojectDistribution, reproject, reprojectDistributionFrom } from "./reproject-texture.lil";
+
+// the mipmap levels of a texture of this size
+int calcLevels(float size) {
+  return 1 + Math.log2(size).floor().toInt();
+}
+
+// the lighting source is stored HDR when the device can render to it
+int lightingSourcePixelFormat(JsValue device) {
+  if (device.textureHalfFloatRenderable.truthy()) return PIXELFORMAT_RGBA16F;
+  if (device.textureFloatRenderable.truthy()) return PIXELFORMAT_RGBA32F;
+  return PIXELFORMAT_RGBA8;
+}
+
+// RGBA8 lighting is stored RGBP
+string lightingTextureType(int format) {
+  return if (format == PIXELFORMAT_RGBA8) { TEXTURETYPE_RGBP } else { TEXTURETYPE_DEFAULT };
+}
+
+JsValue optionsOrEmpty(JsValue options) {
+  return if (options !== undefined && options !== null) { options } else { object {} };
+}
+
+int intOption(JsValue value, int fallback) {
+  return if (value.truthy()) { value as int } else { fallback };
+}
+
+// The atlas texture of the options, or a new one of their size.
+Texture atlasTarget(JsValue device, JsValue opts, string name, int format, string type) {
+  JsValue target = opts.target;
+  if (target.truthy()) return target as Texture;
+  int size = intOption(opts.size, 512);
+  return new Texture(device, object {
+    name: name,
+    width: size,
+    height: size,
+    format: format,
+    type: type,
+    projection: TEXTUREPROJECTION_EQUIRECT,
+    addressU: ADDRESS_CLAMP_TO_EDGE,
+    addressV: ADDRESS_CLAMP_TO_EDGE,
+    mipmaps: false
+  });
+}
+
+// Halves the size of the rectangle, down to a pixel.
+void halveRect(Vec4 rect) {
+  rect.z = (1.0).max((rect.z * 0.5).floor());
+  rect.w = (1.0).max((rect.w * 0.5).floor());
+}
+
+// Reprojects the mipmaps of the source into the atlas: levels of halving size along its diagonal.
+void reprojectAtlasMipmaps(Texture source, Texture result, Vec4 rect, int levels, float seam) {
+  for (int i = 0; i < levels; ++i) {
+    reproject(source, result, 1.0, 1, null, ReprojectDistribution.None, rect, seam);
+    rect.x += rect.w;
+    rect.y += rect.w;
+    halveRect(rect);
+  }
+}
+
+Texture generateSkyboxCubemap(Texture source, JsValue size = undefined) {
+  JsValue device = source.device;
+  pushGpuMarker(device, "genSkyboxCubemap");
+
+  float cubemapSize = if (source._cubemap) { float(source._width) } else { float(source._width) / 4.0 };
+  if (size.truthy()) cubemapSize = size as float;
+  Texture result = new Texture(device, object {
+    name: `lighting-${cubemapSize}`,
+    cubemap: true,
+    width: cubemapSize,
+    height: cubemapSize,
+    format: PIXELFORMAT_RGBA8,
+    type: TEXTURETYPE_RGBP,
+    addressU: ADDRESS_CLAMP_TO_EDGE,
+    addressV: ADDRESS_CLAMP_TO_EDGE,
+    mipmaps: false
+  });
+  reproject(source, result, 1.0, 1024, null, ReprojectDistribution.None, null, 0.0);
+
+  popGpuMarker(device);
+  return result;
+}
+
+Texture generateLightingSource(Texture source, JsValue options = undefined) {
+  JsValue device = source.device;
+  pushGpuMarker(device, "genLightingSource");
+
+  JsValue opts = optionsOrEmpty(options);
+  int format = lightingSourcePixelFormat(device);
+  JsValue target = opts.target;
+  Texture result = if (target.truthy()) {
+    target as Texture
+  } else {
+    new Texture(device, object {
+      name: "lighting-source",
+      cubemap: true,
+      width: intOption(opts.size, 128),
+      height: intOption(opts.size, 128),
+      format: format,
+      type: lightingTextureType(format),
+      addressU: ADDRESS_CLAMP_TO_EDGE,
+      addressV: ADDRESS_CLAMP_TO_EDGE,
+      mipmaps: true
+    })
+  };
+
+  // copy into the top level
+  reproject(source, result, 1.0, if (source._mipmaps) { 1 } else { 1024 }, null, ReprojectDistribution.None, null,
+    0.0);
+
+  popGpuMarker(device);
+  return result;
+}
+
+Texture generateAtlas(Texture source, JsValue options = undefined) {
+  JsValue device = source.device;
+  JsValue opts = optionsOrEmpty(options);
+  pushGpuMarker(device, "genAtlas");
+
+  Texture result = atlasTarget(device, opts, "envAtlas", PIXELFORMAT_RGBA8, TEXTURETYPE_RGBP);
+  float s = float(result._width) / 512.0;
+  Vec4 rect = new Vec4(0.0, 0.0, 512.0 * s, 256.0 * s);
+
+  pushGpuMarker(device, "mipmaps");
+  reprojectAtlasMipmaps(source, result, rect, calcLevels(256.0) - calcLevels(4.0), s);
+  popGpuMarker(device);
+
+  // blurry reflections
+  pushGpuMarker(device, "reflections");
+  int reflectionSamples = intOption(opts.numReflectionSamples, 1024);
+  JsValue distributionName = opts.distribution;
+  ReprojectDistribution distribution = reprojectDistributionFrom(
+    if (distributionName.truthy()) { distributionName } else { "ggx" });
+  rect.set(0.0, 256.0 * s, 256.0 * s, 128.0 * s);
+  for (int i = 1; i < 7; ++i) {
+    float specularPower = float(i < 6 ? 2048 >> (i * 2) : 1);
+    reproject(source, result, specularPower, reflectionSamples, null, distribution, rect, s);
+    rect.y += rect.w;
+    halveRect(rect);
+  }
+  popGpuMarker(device);
+
+  pushGpuMarker(device, "ambient");
+  rect.set(128.0 * s, (256.0 + 128.0) * s, 64.0 * s, 32.0 * s);
+  reproject(source, result, 1.0, intOption(opts.numAmbientSamples, 2048), null, ReprojectDistribution.Lambert, rect,
+    s);
+  popGpuMarker(device);
+
+  popGpuMarker(device);
+  return result;
+}
+
+Texture generatePrefilteredAtlas(JsValue sources, JsValue options = undefined) {
+  Texture first = sources[0] as Texture;
+  JsValue device = first.device;
+  JsValue opts = optionsOrEmpty(options);
+  pushGpuMarker(device, "genPrefilteredAtlas");
+
+  Texture result = atlasTarget(device, opts, "envPrefilteredAtlas", first._format, textureTypeAbi(first._type));
+  float s = float(result._width) / 512.0;
+  Vec4 rect = new Vec4(0.0, 0.0, 512.0 * s, 256.0 * s);
+
+  pushGpuMarker(device, "mipmaps");
+  reprojectAtlasMipmaps(first, result, rect, calcLevels(512.0), s);
+  popGpuMarker(device);
+
+  // copy the blurry reflections
+  pushGpuMarker(device, "reflections");
+  rect.set(0.0, 256.0 * s, 256.0 * s, 128.0 * s);
+  int count = sources["length"] as int;
+  for (int i = 1; i < count; ++i) {
+    reproject(sources[i] as Texture, result, 1.0, 1, null, ReprojectDistribution.None, rect, s);
+    rect.y += rect.w;
+    halveRect(rect);
+  }
+  popGpuMarker(device);
+
+  pushGpuMarker(device, "ambient");
+  rect.set(128.0 * s, (256.0 + 128.0) * s, 64.0 * s, 32.0 * s);
+  if (opts.legacyAmbient.truthy()) {
+    reproject(sources[5] as Texture, result, 1.0, 1, null, ReprojectDistribution.None, rect, s);
+  } else {
+    reproject(first, result, 1.0, intOption(opts.numSamples, 2048), null, ReprojectDistribution.Lambert, rect, s);
+  }
+  popGpuMarker(device);
+
+  popGpuMarker(device);
+  return result;
+}
+
+// Generates the lighting textures of an environment: the skybox cubemap, the HDR lighting source and the
+// equirect atlas of reflections and ambient.
+export class EnvLighting {}
+export constructor EnvLighting;
+
+JsValue envLightingCtor = EnvLighting as JsValue;
+defMethod(envLightingCtor, "generateSkyboxCubemap", generateSkyboxCubemap);
+defMethod(envLightingCtor, "generateLightingSource", generateLightingSource);
+defMethod(envLightingCtor, "generateAtlas", generateAtlas);
+defMethod(envLightingCtor, "generatePrefilteredAtlas", generatePrefilteredAtlas);
