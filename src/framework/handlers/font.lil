@@ -1,0 +1,159 @@
+// Port of src/framework/handlers/font.js: loads a Font from its JSON glyph description and the texture pages that
+// come with it, for bitmap and multi-channel signed distance field fonts alike.
+import { Object } from "../../host.lil";
+import { pathGetExtension } from "../../core/path.lil";
+import { stringFromCodePoint } from "../../core/string.lil";
+import { FILTER_LINEAR } from "../../constants/graphics.lil";
+import { FONT_MSDF } from "../../constants/font.lil";
+import { http } from "../../extras/net/http.lil";
+import { Asset } from "../asset/asset.lil";
+import { Font } from "../font/font.lil";
+import { ResourceHandler } from "./handler.lil";
+import { ResourceLoader } from "./loader.lil";
+
+// Converts version 1 and 2 font data to version 3, which keys the characters by letter instead of char code.
+JsValue upgradeDataSchema(JsValue data) {
+    if (data.version < 3) {
+        bool v1 = data.version < 2;
+        if (v1) {
+            JsValue info = data.info;
+            if (!info.maps.truthy()) {
+                info.maps = [object { width: info.width, height: info.height }];
+            }
+        }
+        JsValue chars = if (data.chars.truthy()) { data.chars } else { object {} };
+        JsValue rekeyed = object {};
+        string[] codes = Object.keys(chars) as string[];
+        for (string code of codes) {
+            JsValue existing = chars[code];
+            JsValue letter = if (existing.letter !== undefined) {
+                existing.letter
+            } else {
+                stringFromCodePoint(float(code as JsValue).toInt()) as JsValue
+            };
+            if (v1) {
+                existing.map = if (existing.map.truthy()) { existing.map } else { 0 as JsValue };
+            }
+            rekeyed[letter] = existing;
+        }
+        data.chars = rekeyed;
+        data.version = 3;
+    }
+    return data;
+}
+
+// The pages of one font, loaded in parallel; the callback gets them all, or the first error.
+class FontPages {
+    JsValue[] textures = [];
+    int loaded = 0;
+    bool failed = false;
+    JsValue callback;
+
+    init(int count, JsValue callback) {
+        this.callback = callback;
+        for (int i = 0; i < count; i++) {
+            this.textures.push(null);
+        }
+    }
+
+    void onPage(int index, JsValue err, JsValue texture) {
+        if (this.failed) {
+            return;
+        }
+        if (err.truthy()) {
+            this.failed = true;
+            this.callback(err);
+            return;
+        }
+        texture.upload();
+        this.textures[index] = texture;
+        this.loaded++;
+        if (this.loaded == this.textures.length) {
+            this.callback(null, this.textures as JsValue);
+        }
+    }
+}
+
+export sealed class FontHandler extends ResourceHandler {
+    ResourceLoader _loader;
+
+    init(JsValue app) {
+        super(app, "font");
+        this._loader = app.loader as ResourceLoader;
+        this._maxRetries = 0.0;
+    }
+
+    override void load(JsValue url, JsValue callback, JsValue asset = undefined) {
+        JsValue request = if (typeof url === "string") { object { load: url, original: url } } else { url };
+        if (pathGetExtension(request.original as string) == ".json") {
+            // the JSON data, then the texture of the same name
+            (http as JsValue).get(request.load, object { retry: this._maxRetries > 0.0, maxRetries: this._maxRetries },
+                ((JsValue err, JsValue response) => {
+                    if (err.truthy()) {
+                        callback(`Error loading font resource: ${string(request.original)} [${string(err)}]`);
+                        return;
+                    }
+                    JsValue data = upgradeDataSchema(response);
+                    string pngUrl = request.load.replace(".json", ".png") as string;
+                    this._loadTextures(pngUrl, data, ((JsValue texturesErr, JsValue textures) => {
+                        if (texturesErr.truthy()) {
+                            callback(texturesErr);
+                        } else {
+                            callback(null, object { data: data, textures: textures });
+                        }
+                    }) as JsValue);
+                }) as JsValue);
+        } else {
+            bool hasData = asset.truthy() && asset.data.truthy();
+            if (hasData) {
+                asset.data = upgradeDataSchema(asset.data);
+            }
+            this._loadTextures(request.load as string, if (asset.truthy()) { asset.data } else { asset }, callback);
+        }
+    }
+
+    void _loadTextures(string url, JsValue data, JsValue callback) {
+        int count = data.info.maps.length as JsValue as int;
+        FontPages pages = new FontPages(count, callback);
+
+        // MSDF atlases must not be mipmapped: mip levels average the distance-field channels, and
+        // median(average) != average(median), so minified text samples a corrupted median. The textures are created
+        // without mipmaps (WebGPU cannot drop them after creation) through per-load options on an ephemeral asset.
+        // Bitmap fonts keep their mipmaps.
+        bool msdf = !data.type.truthy() || data.type === FONT_MSDF;
+        JsValue textureOptions = if (msdf) { object { texture: object { mipmaps: false, minFilter: FILTER_LINEAR } } } else { null };
+
+        for (int i = 0; i < count; i++) {
+            int index = i;
+            string pageUrl = if (index == 0) { url } else { (url as JsValue).replace(".png", `${index}.png`) as string };
+            JsValue pageAsset = if (msdf) {
+                new Asset(pageUrl as JsValue, "texture", object { url: pageUrl }, null, textureOptions) as JsValue
+            } else { null };
+            this._loader.load(pageUrl as JsValue, "texture", ((JsValue err, JsValue texture) => {
+                pages.onPage(index, err, texture);
+            }) as JsValue, pageAsset);
+        }
+    }
+
+    override JsValue open(JsValue url, JsValue data, JsValue asset = undefined) {
+        // data is the JSON and its textures, or the textures alone
+        Font font = if (data.textures.truthy()) { new Font(data.textures, data.data) } else { new Font(data, null) };
+        // the font releases its textures from the loader cache when its asset unloads
+        font._loader = this._loader as JsValue;
+        return font as JsValue;
+    }
+
+    override void patch(JsValue asset, JsValue assets) {
+        // the font data comes from the asset, or the asset's from the font
+        JsValue font = asset.resource;
+        if (!font.data.truthy() && asset.data.truthy()) {
+            font.data = asset.data;
+        } else if (!asset.data.truthy() && font.data.truthy()) {
+            asset.data = font.data;
+        }
+        if (asset.data.truthy()) {
+            asset.data = upgradeDataSchema(asset.data);
+        }
+    }
+}
+export constructor FontHandler;

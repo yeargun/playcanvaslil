@@ -1,0 +1,163 @@
+// Port of src/framework/parsers/texture/img.js: the parser for every image format the browser decodes. It is the
+// texture handler's catch-all. Images load as ImageBitmaps (fetched through `http`) where the device supports
+// them, else through an image element, retried with a cache-busting argument.
+import { ABSOLUTE_URL } from "../../../constants/asset.lil";
+import { PIXELFORMAT_RGBA8, TEXHINT_ASSET } from "../../../constants/graphics.lil";
+import { Tracing } from "../../../core/tracing.lil";
+import { setTimeout } from "../../../extras/host/dom.lil";
+import { http } from "../../../extras/net/http.lil";
+import { Date, Math, console, globalThis } from "../../../host.lil";
+import { Texture } from "../../../graphics/texture.lil";
+import { runImgAlphaTest } from "./img-alpha-test.lil";
+import { TextureParser } from "./texture.lil";
+
+// The total an image element's emulated progress events report: it has no progress events of its own.
+const float DUMMY_SIZE = 1048576.0;
+
+debug void traceAlphaTest(JsValue device) {
+    if ((Tracing as JsValue).get("IMG_ALPHA_TEST").truthy()) {
+        runImgAlphaTest(device);
+    }
+}
+
+void loadImageBitmapFromBlob(JsValue blob, JsValue callback) {
+    globalThis.createImageBitmap(blob, object { premultiplyAlpha: "none", colorSpaceConversion: "none" })
+        .then(((JsValue imageBitmap) => callback(null, imageBitmap)) as JsValue)
+        .catch(((JsValue e) => callback(e)) as JsValue);
+}
+
+void loadImageBitmap(string url, JsValue callback, JsValue asset, float maxRetries) {
+    JsValue options = object {
+        cache: true,
+        responseType: "blob",
+        retry: maxRetries > 0.0,
+        maxRetries: maxRetries,
+        progress: asset
+    };
+    http.get(url, options, ((JsValue err, JsValue blob) => {
+        if (err.truthy()) {
+            callback(err);
+        } else {
+            loadImageBitmapFromBlob(blob, callback);
+        }
+    }) as JsValue);
+}
+
+void loadImage(string url, JsValue originalUrl, JsValue crossOrigin, JsValue callback, JsValue asset, float maxRetries) {
+    JsValue image = new globalThis.Image();
+    if (http.withCredentials) {
+        // an <img> element cannot use the XHR `withCredentials` flag, so 'use-credentials' is the equivalent way to
+        // send credentials with a cross-origin image request
+        image.crossOrigin = "use-credentials";
+    } else if (crossOrigin.truthy()) {
+        image.crossOrigin = crossOrigin;
+    }
+
+    float retries = 0.0;
+    bool retryPending = false;
+
+    if (asset != null) {
+        asset.fire("progress", 0, DUMMY_SIZE);
+    }
+
+    image.onload = (() => {
+        if (asset != null) {
+            asset.fire("progress", DUMMY_SIZE, DUMMY_SIZE);
+        }
+        callback(null, image);
+    }) as JsValue;
+
+    image.onerror = (() => {
+        // retry a few times before failing
+        if (retryPending) {
+            return;
+        }
+        if (maxRetries > 0.0 && retries + 1.0 <= maxRetries) {
+            retries += 1.0;
+            float retryDelay = Math.pow(2.0, retries) * 100.0;
+            console.log(`Error loading Texture from: '${string(originalUrl)}' - Retrying in ${retryDelay}ms...`);
+            string separator = if (url.indexOf("?") >= 0) { "&" } else { "?" };
+            retryPending = true;
+            setTimeout(() => {
+                // a cache busting argument is needed to load an image element with the same url again
+                image.src = `${url}${separator}retry=${string(Date.now())}`;
+                retryPending = false;
+            }, retryDelay);
+        } else {
+            callback(`Error loading Texture from: '${string(originalUrl)}'`);
+        }
+    }) as JsValue;
+
+    image.src = url;
+}
+
+export class ImgParser extends TextureParser {
+    // by default cross-origin is not requested, because some browsers (e.g. safari) then send different cookies
+    JsValue crossOrigin;
+    JsValue device;
+
+    init(JsValue registry, JsValue device) {
+        super();
+        this.crossOrigin = if (registry.prefix.truthy()) { "anonymous" } else { null };
+        this.device = device;
+        traceAlphaTest(device);
+    }
+
+    // the browser can decode any image format, so this parser is the catch-all, registered first so that the
+    // format-specific parsers take precedence
+    bool canParse() {
+        return true;
+    }
+
+    override void load(JsValue url, JsValue callback, JsValue asset) {
+        JsValue contents = if (asset == null || asset.file == null) { undefined } else { asset.file.contents };
+        bool hasContents = contents.truthy();
+        bool imageBitmap = this.device.supportsImageBitmap.truthy();
+
+        string loadUrl = url.load as string;
+        if (hasContents) {
+            JsValue blob = new globalThis.Blob([contents]);
+            if (imageBitmap) {
+                loadImageBitmapFromBlob(blob, callback);
+                return;
+            }
+            loadUrl = globalThis.URL.createObjectURL(blob) as string;
+        }
+
+        JsValue done = ((JsValue err, JsValue result) => {
+            if (hasContents) {
+                globalThis.URL.revokeObjectURL(loadUrl);
+            }
+            callback(err, result);
+        }) as JsValue;
+
+        JsValue crossOrigin = undefined;
+        if (asset.truthy() && asset.options.truthy() && asset.options.hasOwnProperty("crossOrigin").truthy()) {
+            crossOrigin = asset.options.crossOrigin;
+        } else if (ABSOLUTE_URL.test(loadUrl)) {
+            crossOrigin = this.crossOrigin;
+        }
+
+        float maxRetries = this.handler.maxRetries as float;
+        if (imageBitmap) {
+            loadImageBitmap(loadUrl, done, asset, maxRetries);
+        } else {
+            loadImage(loadUrl, url.original, crossOrigin, done, asset, maxRetries);
+        }
+    }
+
+    override JsValue open(string url, JsValue data, JsValue device, JsValue textureOptions = object {}) {
+        JsValue options = object {
+            name: url,
+            profilerHint: TEXHINT_ASSET as JsValue,
+            width: data.width,
+            height: data.height,
+            format: PIXELFORMAT_RGBA8 as JsValue
+        };
+        globalThis.Object.assign(options, textureOptions);
+        Texture texture = new Texture(device, options);
+        texture.setSource(data);
+        return texture as JsValue;
+    }
+}
+export constructor ImgParser;

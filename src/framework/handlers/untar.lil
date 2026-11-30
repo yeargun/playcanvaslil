@@ -1,0 +1,170 @@
+// Port of src/framework/handlers/untar.js: untars an archive streamed from a fetch response. Files are emitted as
+// soon as their bytes have arrived, so asset parsing overlaps the download instead of waiting for the whole file.
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { DataView, globalThis } from "../../host.lil";
+
+const int BLOCK_SIZE = 512;
+const int NAME_OFFSET = 0;
+const int NAME_LENGTH = 100;
+const int SIZE_OFFSET = 124;
+const int SIZE_LENGTH = 12;
+const int TYPE_OFFSET = 156;
+const int MAGIC_OFFSET = 257;
+const int PREFIX_OFFSET = 345;
+const int PREFIX_LENGTH = 155;
+const int TYPE_REGULAR_FILE = 48;       // '0'
+
+// Strips the NUL padding of a header text field.
+string stripNuls(string text) {
+    return text.split("\0").join("");
+}
+
+// The octal number in a header field: leading blanks, then digits until the first other byte.
+int parseOctal(Uint8Array bytes, int start, int end) {
+    int i = start;
+    while (i < end && isBlank(bytes[i])) {
+        i++;
+    }
+    int value = 0;
+    while (i < end && bytes[i] >= 48 && bytes[i] <= 55) {
+        value = value * 8 + (bytes[i] - 48);
+        i++;
+    }
+    return value;
+}
+
+bool isBlank(int c) {
+    return c == 32 || (c >= 9 && c <= 13);
+}
+
+// Whether the 6 byte magic field holds "ustar" (the POSIX tar format, which adds a file name prefix).
+bool isUstar(Uint8Array bytes) {
+    for (int start = MAGIC_OFFSET; start <= MAGIC_OFFSET + 1; start++) {
+        if (bytes[start] == 117 && bytes[start + 1] == 115 && bytes[start + 2] == 116 && bytes[start + 3] == 97 &&
+            bytes[start + 4] == 114) {
+            return true;
+        }
+    }
+    return false;
+}
+
+export class Untar extends EventHandler {
+    JsValue reader;             // the response body's ReadableStreamDefaultReader
+    Uint8Array data;            // the received bytes; only the first `bytesReceived` are filled
+    int bytesRead;              // bytes consumed from `data`
+    int bytesReceived;
+    bool headerRead;
+    JsValue decoder;            // windows-1252, as tar header text is decoded
+    string prefix;
+    string fileName;
+    int fileSize;
+    int fileType;
+
+    init(JsValue fetchPromise, string assetsPrefix = "") {
+        super();
+        this.prefix = assetsPrefix;
+        this.data = new Uint8Array(0);
+        this.bytesRead = 0;
+        this.bytesReceived = 0;
+        this.headerRead = false;
+        this.decoder = null;
+        this.fileName = "";
+        this.fileSize = 0;
+        this.fileType = 0;
+        this.reader = fetchPromise.body.getReader();
+        this.readNext();
+    }
+
+    void readNext() {
+        this.reader.read().then(((JsValue res) => {
+            this.pump(res.done.truthy(), res.value);
+        }) as JsValue).catch(((JsValue err) => {
+            emit(this, "error", err);
+        }) as JsValue);
+    }
+
+    // Called for each chunk the stream provides.
+    void pump(bool done, JsValue value) {
+        if (done) {
+            emit(this, "done");
+            return;
+        }
+        int length = value.byteLength as int;
+        this.reserve(this.bytesReceived + length);
+        (this.data as JsValue).set(value, this.bytesReceived);
+        this.bytesReceived += length;
+
+        while (this.readFile()) {}
+
+        this.readNext();
+    }
+
+    // Grows the buffer to hold `total` bytes. Earlier file views keep the old buffer, which is never written again.
+    void reserve(int total) {
+        if (total <= this.data.length) {
+            return;
+        }
+        int capacity = this.data.length * 2;
+        if (capacity < total) {
+            capacity = total;
+        }
+        Uint8Array grown = new Uint8Array(capacity);
+        (grown as JsValue).set(this.data.subarray(0, this.bytesReceived) as JsValue, 0);
+        this.data = grown;
+    }
+
+    string decode(int start, int end) {
+        if (this.decoder == null) {
+            this.decoder = new globalThis.TextDecoder("windows-1252");
+        }
+        return this.decoder.decode(this.data.subarray(start, end) as JsValue) as string;
+    }
+
+    // Reads the next header or file out of the received bytes; true if more may be available.
+    bool readFile() {
+        if (!this.headerRead && this.bytesReceived > this.bytesRead + BLOCK_SIZE) {
+            this.headerRead = true;
+            this.readHeader();
+            this.bytesRead += BLOCK_SIZE;
+        }
+
+        if (!this.headerRead) {
+            return false;
+        }
+        // the file is not complete yet
+        if (this.bytesReceived < this.bytesRead + this.fileSize) {
+            return false;
+        }
+
+        if (this.fileType == TYPE_REGULAR_FILE) {
+            JsValue view = new DataView(this.data.buffer as JsValue, this.bytesRead, this.fileSize);
+            emit(this, "file", object { name: this.prefix + this.fileName, size: this.fileSize, data: view });
+        }
+
+        this.bytesRead += this.fileSize;
+        this.headerRead = false;
+
+        // files are padded to whole blocks
+        int remainder = this.bytesRead % BLOCK_SIZE;
+        if (remainder != 0) {
+            this.bytesRead += BLOCK_SIZE - remainder;
+        }
+        return true;
+    }
+
+    void readHeader() {
+        int base = this.bytesRead;
+        Uint8Array header = this.data.subarray(base, base + BLOCK_SIZE);
+        this.fileName = stripNuls(this.decode(base + NAME_OFFSET, base + NAME_OFFSET + NAME_LENGTH));
+        this.fileSize = parseOctal(header, SIZE_OFFSET, SIZE_OFFSET + SIZE_LENGTH);
+        this.fileType = header[TYPE_OFFSET];
+
+        if (isUstar(header)) {
+            string dirPrefix = stripNuls(this.decode(base + PREFIX_OFFSET, base + PREFIX_OFFSET + PREFIX_LENGTH));
+            if (dirPrefix.length > 0) {
+                this.fileName = dirPrefix.trim() + this.fileName.trim();
+            }
+        }
+    }
+}
+export constructor Untar;

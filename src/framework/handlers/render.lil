@@ -1,0 +1,261 @@
+// Port of src/framework/handlers/render.js: a render asset has no file of its own; it takes the meshes of one glTF
+// mesh from the container asset its data names, and exposes them as a Render.
+import { EventHandle } from "../../core/event-handler.lil";
+import { Render } from "../../scene/render.lil";
+import { Asset } from "../asset/asset.lil";
+import { AssetRegistry } from "../asset/asset-registry.lil";
+import { ResourceHandler } from "./handler.lil";
+
+// The Render of `renderIndex` in a container asset's resource, or undefined.
+JsValue containerRender(JsValue containerAsset, JsValue renderIndex) {
+    JsValue container = containerAsset.resource;
+    if (container == null || container.renders == null) {
+        return undefined;
+    }
+    JsValue entry = container.renders[renderIndex];
+    return if (entry == null) { undefined } else { entry.resource };
+}
+
+void offAll(EventHandle[] events) {
+    for (EventHandle event of events) {
+        event.off();
+    }
+}
+
+JsValue onRenderLoadCancel = ((this RenderLoad self) => self.cancel()) as JsValue;
+JsValue onRenderLoadContainerAdd = ((this RenderLoad self, Asset containerAsset) => self.onAdd(containerAsset)) as JsValue;
+JsValue onRenderLoadContainerLoad = ((this RenderLoad self, JsValue containerAsset) => self.onLoad(containerAsset)) as JsValue;
+JsValue onRenderLoadContainerError = ((this RenderLoad self, JsValue err) => self.fail(err)) as JsValue;
+JsValue onRenderLoadContainerRemove = ((this RenderLoad self) => {
+    self.fail(`Container asset ${string(self.containerId)} was removed` as JsValue);
+}) as JsValue;
+JsValue onRenderLoadAssetChange = ((this RenderLoad self, JsValue changedAsset, string property) => {
+    if (self.active && property == "data") {
+        self.cleanup();
+        self.handler.load(self.url, self.callback, self.asset as JsValue);
+    }
+}) as JsValue;
+
+// A render asset waiting for its container to supply the meshes. Unsubscribing does not remove callbacks from an
+// event dispatch already in progress, so every callback checks `active`.
+class RenderLoad {
+    RenderHandler handler;
+    JsValue url;
+    JsValue callback;
+    Asset asset;
+    JsValue containerId;
+    EventHandle[] events = [];
+    bool active = true;
+
+    init(RenderHandler handler, JsValue url, JsValue callback, Asset asset, JsValue containerId) {
+        this.handler = handler;
+        this.url = url;
+        this.callback = callback;
+        this.asset = asset;
+        this.containerId = containerId;
+    }
+
+    void cleanup() {
+        if (!this.active) {
+            return;
+        }
+        this.active = false;
+        offAll(this.events);
+        this.handler._pendingLoads.delete(this.asset);
+    }
+
+    void cancel() {
+        if (!this.active) {
+            return;
+        }
+        this.cleanup();
+        this.asset.loading = false;
+    }
+
+    void fail(JsValue err) {
+        if (!this.active) {
+            return;
+        }
+        this.cleanup();
+        this.callback(err);
+    }
+
+    void onLoad(JsValue containerAsset) {
+        if (!this.active) {
+            return;
+        }
+        JsValue renderIndex = this.asset._data.renderIndex;
+        JsValue render = containerRender(containerAsset, renderIndex);
+        if (render == null || !render.meshes.truthy()) {
+            this.fail(`Render ${string(renderIndex)} is unavailable in container asset ${string(this.containerId)}` as JsValue);
+            return;
+        }
+        this.cleanup();
+        this.callback(null, render);
+    }
+
+    void onAdd(Asset containerAsset) {
+        if (!this.active) {
+            return;
+        }
+        JsValue scope = this as JsValue;
+        this.events.push(containerAsset.once("load", onRenderLoadContainerLoad, scope));
+        this.events.push(containerAsset.once("error", onRenderLoadContainerError, scope));
+        this.events.push(containerAsset.once("remove", onRenderLoadContainerRemove, scope));
+
+        if (containerAsset._resources[0].truthy()) {
+            this.onLoad(containerAsset as JsValue);
+        } else if (containerAsset.loaded) {
+            this.fail(`Container asset ${string(this.containerId)} has no resource` as JsValue);
+        } else {
+            this.handler._registry.load(containerAsset);
+        }
+    }
+}
+
+
+JsValue onBindingCleanup = ((this RenderBinding self) => self.cleanup()) as JsValue;
+JsValue onBindingContainerAdd = ((this RenderBinding self, Asset containerAsset) => self.onAdd(containerAsset)) as JsValue;
+JsValue onBindingContainerLoad = ((this RenderBinding self, JsValue containerAsset) => self.onLoad(containerAsset)) as JsValue;
+JsValue onBindingContainerRemove = ((this RenderBinding self) => self.onContainerRemoved()) as JsValue;
+
+// A loaded render asset following its container: a reloaded container updates the meshes.
+class RenderBinding {
+    RenderHandler handler;
+    Asset asset;
+    AssetRegistry registry;
+    EventHandle[] events = [];
+    bool active = true;
+
+    init(RenderHandler handler, Asset asset, AssetRegistry registry) {
+        this.handler = handler;
+        this.asset = asset;
+        this.registry = registry;
+    }
+
+    void cleanup() {
+        if (!this.active) {
+            return;
+        }
+        this.active = false;
+        offAll(this.events);
+        this.handler._bindings.delete(this.asset);
+    }
+
+    void onLoad(JsValue containerAsset) {
+        if (!this.active) {
+            return;
+        }
+        JsValue render = containerRender(containerAsset, this.asset._data.renderIndex);
+        // the initial load assigned the meshes: only a changed dependency updates them
+        JsValue resource = this.asset._resources[0];
+        if (resource.truthy() && render.truthy() && resource.meshes !== render.meshes) {
+            resource.meshes = render.meshes;
+        }
+    }
+
+    void onAdd(Asset containerAsset) {
+        if (!this.active) {
+            return;
+        }
+        JsValue scope = this as JsValue;
+        this.events.push(this.registry.on(`load:${containerAsset.id}`, onBindingContainerLoad, scope));
+        this.events.push(this.registry.once(`remove:${containerAsset.id}`, onBindingContainerRemove, scope));
+        if (containerAsset._resources[0].truthy()) {
+            this.onLoad(containerAsset as JsValue);
+        } else {
+            this.registry.load(containerAsset);
+        }
+    }
+
+    void onContainerRemoved() {
+        if (!this.active) {
+            return;
+        }
+        this.cleanup();
+        JsValue resource = this.asset._resources[0];
+        if (resource != null) {
+            resource.destroy();
+        }
+    }
+}
+
+
+export sealed class RenderHandler extends ResourceHandler {
+    AssetRegistry _registry;
+    Map<Asset, RenderLoad> _pendingLoads = new Map();
+    Map<Asset, RenderBinding> _bindings = new Map();
+
+    init(JsValue app) {
+        super(app, "render");
+        this._registry = app.assets as AssetRegistry;
+    }
+
+    // Waits for the render asset's container to supply its meshes; without an asset, completes with no render data.
+    override void load(JsValue url, JsValue callback, JsValue assetValue = undefined) {
+        if (!assetValue.truthy()) {
+            callback(null, null);
+            return;
+        }
+        Asset asset = assetValue as Asset;
+        RenderLoad? previous = this._pendingLoads.get(asset);
+        if (previous != null) {
+            previous.cleanup();
+        }
+
+        JsValue containerId = asset._data.containerAsset;
+        if (!containerId.truthy()) {
+            callback(null, null);
+            return;
+        }
+
+        RenderLoad pending = new RenderLoad(this, url, callback, asset, containerId);
+        JsValue scope = pending as JsValue;
+        this._pendingLoads.set(asset, pending);
+        pending.events.push(asset.once("unload", onRenderLoadCancel, scope));
+        pending.events.push(asset.once("remove", onRenderLoadCancel, scope));
+        pending.events.push(asset.on("change", onRenderLoadAssetChange, scope));
+
+        JsValue containerAsset = this._registry.get(containerId);
+        if (containerAsset.truthy()) {
+            pending.onAdd(containerAsset as Asset);
+        } else {
+            pending.events.push(this._registry.once(`add:${string(containerId)}`, onRenderLoadContainerAdd, scope));
+        }
+    }
+
+    override JsValue open(JsValue url, JsValue data, JsValue asset = undefined) {
+        Render render = new Render();
+        if (data instanceof Render) {
+            (render as JsValue).meshes = data.meshes;
+        }
+        return render as JsValue;
+    }
+
+    override void patch(JsValue assetValue, JsValue assets) {
+        Asset asset = assetValue as Asset;
+        RenderBinding? previous = this._bindings.get(asset);
+        if (previous != null) {
+            previous.cleanup();
+        }
+        JsValue containerId = asset._data.containerAsset;
+        if (!containerId.truthy()) {
+            return;
+        }
+
+        AssetRegistry registry = assets as AssetRegistry;
+        RenderBinding binding = new RenderBinding(this, asset, registry);
+        JsValue scope = binding as JsValue;
+        this._bindings.set(asset, binding);
+        binding.events.push(asset.once("unload", onBindingCleanup, scope));
+        binding.events.push(asset.once("remove", onBindingCleanup, scope));
+
+        JsValue containerAsset = registry.get(containerId);
+        if (containerAsset.truthy()) {
+            binding.onAdd(containerAsset as Asset);
+        } else {
+            binding.events.push(registry.once(`add:${string(containerId)}`, onBindingContainerAdd, scope));
+        }
+    }
+}
+export constructor RenderHandler;

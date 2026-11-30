@@ -1,0 +1,323 @@
+// Port of src/framework/handlers/basis.js: the basis transcoder glue. Transcode jobs queue up until a worker client
+// is free; each worker runs upstream's `BasisWorker` function, stringified into a Blob next to the downloaded basis
+// glue code. The worker source stays upstream JavaScript: it is the text of a separate program, not engine code.
+import extern { BasisWorker } from "../../../upstream/engine/src/framework/handlers/basis-worker.js";
+extern JsValue BasisWorker;
+import { console, globalThis } from "../../host.lil";
+import { PIXELFORMAT_RGB565, PIXELFORMAT_RGBA4 } from "../../constants/graphics.lil";
+import { wasmGetConfig } from "../../core/wasm-module.lil";
+import { http } from "../../extras/net/http.lil";
+import { warn } from "../debug.lil";
+
+// A transcode request waiting for a worker client.
+struct BasisJob {
+    string key;
+    string url;
+    JsValue data;
+    JsValue options;
+}
+
+// A transcoder instance running on a web worker. An eager client queues itself again as soon as it is handed a
+// job; a non-eager one only once its job has finished.
+class BasisClient {
+    JsValue worker;
+    bool eager;
+
+    init(JsValue config, bool eager) {
+        this.eager = eager;
+        this.worker = new globalThis.Worker(config.workerUrl);
+        BasisClient client = this;
+        this.worker.addEventListener("message", ((JsValue message) => {
+            JsValue data = message.data;
+            handleResponse(data.key as string, data.err, data.data);
+            if (!client.eager) {
+                enqueueClient(client);
+            }
+        }) as JsValue);
+        this.worker.postMessage(object { type: "init", config: config });
+    }
+
+    void run(BasisJob job) {
+        JsValue transfer = [];
+        if (job.data instanceof globalThis.ArrayBuffer) {
+            transfer.push(job.data);
+        }
+        this.worker.postMessage(object {
+            type: "transcode",
+            key: job.key,
+            url: job.url,
+            data: job.data,
+            options: job.options
+        }, transfer);
+        if (this.eager) {
+            enqueueClient(this);
+        }
+    }
+}
+
+const int DEFAULT_NUM_WORKERS = 1;
+const float DEFAULT_MAX_RETRIES = 5.0;
+JsValue defaultRgbPriority = ["etc2", "etc1", "astc", "dxt", "pvr", "atc"];
+JsValue defaultRgbaPriority = ["astc", "dxt", "etc2", "pvr", "atc"];
+
+// The callbacks of each job in flight (requests for the same url and options share a transcode), the jobs waiting
+// for a client and the clients waiting for a job.
+Map<string, JsValue[]> jobCallbacks = new Map();
+BasisJob[] waitingJobs = [];
+BasisClient[] idleClients = [];
+JsValue lazyConfig = null;
+bool initializing = false;
+
+void enqueueJob(string url, JsValue data, JsValue callback, string key, JsValue options) {
+    JsValue[]? callbacks = jobCallbacks.get(key);
+    if (callbacks != null) {
+        // duplicate request
+        callbacks.push(callback);
+        return;
+    }
+    jobCallbacks.set(key, [callback]);
+    BasisJob job = BasisJob{key, url, data, options};
+    if (idleClients.length > 0) {
+        BasisClient client = idleClients[0];
+        idleClients.splice(0, 1);
+        client.run(job);
+    } else {
+        waitingJobs.push(job);
+    }
+}
+
+void enqueueClient(BasisClient client) {
+    if (waitingJobs.length > 0) {
+        BasisJob job = waitingJobs[0];
+        waitingJobs.splice(0, 1);
+        client.run(job);
+    } else {
+        idleClients.push(client);
+    }
+}
+
+// (Re)creates the level views over the buffers a worker returns: cubemap levels are arrays of six face buffers,
+// all other levels a single image buffer.
+JsValue levelViews(JsValue levels, JsValue viewType) {
+    JsValue views = [];
+    int count = levels["length"] as int;
+    for (int i = 0; i < count; i++) {
+        JsValue level = levels[i];
+        if (level instanceof globalThis.Array) {
+            JsValue faces = [];
+            int faceCount = level["length"] as int;
+            for (int f = 0; f < faceCount; f++) {
+                faces.push(new viewType(level[f]));
+            }
+            views.push(faces);
+        } else {
+            views.push(new viewType(level));
+        }
+    }
+    return views;
+}
+
+void handleResponse(string key, JsValue err, JsValue data) {
+    JsValue[] callbacks = jobCallbacks.get(key) ?? [];
+    if (err.truthy()) {
+        for (int i = 0; i < callbacks.length; ++i) {
+            callbacks[i](err);
+        }
+    } else {
+        int format = data.format as int;
+        bool packed16 = format == PIXELFORMAT_RGB565 || format == PIXELFORMAT_RGBA4;
+        JsValue viewType = if (packed16) { globalThis.Uint16Array } else { globalThis.Uint8Array };
+        data.levels = levelViews(data.levels, viewType);
+        for (int i = 0; i < callbacks.length; ++i) {
+            callbacks[i](null, data);
+        }
+    }
+    jobCallbacks.delete(key);
+}
+
+bool wasmSupported() {
+    try {
+        JsValue wasm = globalThis.WebAssembly;
+        if (typeof wasm === "object" && typeof wasm.instantiate === "function") {
+            JsValue module = new wasm.Module(globalThis.Uint8Array.of(0x0, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00));
+            if (module instanceof wasm.Module) {
+                return new wasm.Instance(module) instanceof wasm.Instance;
+            }
+        }
+    } catch (JsValue e) {}
+    return false;
+}
+
+JsValue workerBlob(JsValue basisCode) {
+    string code = `/* basis */\n${string(basisCode)}\n\n(${string(BasisWorker.toString())})()\n\n`;
+    return new globalThis.Blob([code], object { type: "application/javascript" });
+}
+
+// Downloads the basis code and compiles the wasm module the workers use, then reports the client configuration.
+void prepareWorkerModules(JsValue config, func(JsValue, JsValue)->void done) {
+    func(JsValue, JsValue)->void sendResponse = (JsValue basisCode, JsValue module) => {
+        done(null, object {
+            workerUrl: globalThis.URL.createObjectURL(workerBlob(basisCode)),
+            module: module,
+            rgbPriority: config.rgbPriority,
+            rgbaPriority: config.rgbaPriority
+        });
+    };
+
+    JsValue options = object {
+        cache: true,
+        responseType: "text",
+        retry: config.maxRetries > 0,
+        maxRetries: config.maxRetries
+    };
+
+    if (!(config.glueUrl.truthy() && config.wasmUrl.truthy() && wasmSupported())) {
+        http.get(config.fallbackUrl as string, options, ((JsValue err, JsValue response) => {
+            if (err.truthy()) {
+                done(err, null);
+            } else {
+                sendResponse(response, null);
+            }
+        }) as JsValue);
+        return;
+    }
+
+    // the glue script and the wasm module download in parallel; whichever arrives second sends the response
+    JsValue basisCode = null;
+    JsValue compiled = null;
+    http.get(config.glueUrl as string, options, ((JsValue err, JsValue response) => {
+        if (err.truthy()) {
+            done(err, undefined);
+        } else if (compiled.truthy()) {
+            sendResponse(response, compiled);
+        } else {
+            basisCode = response;
+        }
+    }) as JsValue);
+
+    JsValue fetchPromise = globalThis.fetch(config.wasmUrl);
+    JsValue onCompiled = ((JsValue module) => {
+        if (basisCode.truthy()) {
+            sendResponse(basisCode, module);
+        } else {
+            compiled = module;
+        }
+    }) as JsValue;
+    func()->void compileManual = () => {
+        fetchPromise
+            .then(((JsValue result) => result.arrayBuffer()) as JsValue)
+            .then(((JsValue buffer) => globalThis.WebAssembly.compile(buffer)) as JsValue)
+            .then(onCompiled)
+            .catch(((JsValue err) => {
+                done(err, null);
+            }) as JsValue);
+    };
+
+    JsValue wasm = globalThis.WebAssembly;
+    if (wasm.compileStreaming.truthy()) {
+        wasm.compileStreaming(fetchPromise)
+            .then(onCompiled)
+            .catch(((JsValue err) => {
+                warn(`compileStreaming() failed for ${string(config.wasmUrl)} (${string(err)}), falling back to arraybuffer download.`);
+                compileManual();
+            }) as JsValue);
+    } else {
+        compileManual();
+    }
+}
+
+// Initializes the basis transcode workers (public `basisInitialize`). `config` is the user's object; its missing
+// priorities and retries are filled in, as upstream does.
+export void basisInitialize(JsValue config = undefined) {
+    if (initializing) {
+        // already initializing
+        return;
+    }
+
+    if (!config.truthy()) {
+        config = if (lazyConfig.truthy()) { lazyConfig } else { object {} };
+    } else if (config.lazyInit.truthy()) {
+        lazyConfig = config;
+        return;
+    }
+
+    // if any URLs are not specified in the config, take them from the WasmModule config
+    if (!config.glueUrl.truthy() || !config.wasmUrl.truthy() || !config.fallbackUrl.truthy()) {
+        JsValue moduleConfig = wasmGetConfig("BASIS");
+        if (moduleConfig.truthy()) {
+            config = object {
+                glueUrl: moduleConfig.glueUrl,
+                wasmUrl: moduleConfig.wasmUrl,
+                fallbackUrl: moduleConfig.fallbackUrl,
+                numWorkers: moduleConfig.numWorkers
+            };
+        }
+    }
+
+    if (!(config.glueUrl.truthy() || config.wasmUrl.truthy() || config.fallbackUrl.truthy())) {
+        return;
+    }
+    initializing = true;
+
+    JsValue requested = config.numWorkers;
+    float numWorkers = (1.0).max((16.0).min(float(if (requested.truthy()) { requested } else { DEFAULT_NUM_WORKERS as JsValue })));
+    bool eagerWorkers = requested === 1 ||
+        (if (config.hasOwnProperty("eagerWorkers").truthy()) { config.eagerWorkers.truthy() } else { true });
+
+    config.rgbPriority = config.rgbPriority || defaultRgbPriority;
+    config.rgbaPriority = config.rgbaPriority || defaultRgbaPriority;
+    config.maxRetries = if (config.hasOwnProperty("maxRetries").truthy()) { config.maxRetries } else { DEFAULT_MAX_RETRIES as JsValue };
+
+    prepareWorkerModules(config, (JsValue err, JsValue clientConfig) => {
+        if (err.truthy()) {
+            console.error(`failed to initialize basis worker: ${string(err)}`);
+            return;
+        }
+        for (int i = 0; float(i) < numWorkers; ++i) {
+            enqueueClient(new BasisClient(clientConfig, eagerWorkers));
+        }
+    });
+}
+
+int bit(bool on, int index) {
+    return if (on) { 1 << index } else { 0 };
+}
+
+// Queues basis (or supercompressed KTX2) data for transcoding for `device`; `callback(err, data)` receives the
+// result. Returns whether the basis workers are initializing or initialized.
+export bool basisTranscode(JsValue device, string url, JsValue data, JsValue callback, bool isGGGR, bool isKTX2 = false,
+    bool isCubemap = false) {
+    basisInitialize();
+
+    // the capabilities of the device the texture is transcoded for, collected for each job, as textures can be
+    // loaded for multiple devices, for example WebGPU and WebGL
+    bool astc = device.extCompressedTextureASTC.truthy();
+    bool atc = device.extCompressedTextureATC.truthy();
+    bool dxt = device.extCompressedTextureS3TC.truthy();
+    bool etc1 = device.extCompressedTextureETC1.truthy();
+    bool etc2 = device.extCompressedTextureETC.truthy();
+    bool pvr = device.extCompressedTexturePVRTC.truthy();
+    bool webgpu = device.isWebGPU.truthy();
+    bool unaligned = device.extCompressedTextureUnaligned.truthy();
+    JsValue deviceDetails = object {
+        formats: object { astc: astc, atc: atc, dxt: dxt, etc1: etc1, etc2: etc2, pvr: pvr },
+        // WebGPU has no 16-bit uncompressed formats, and requires the dimensions of compressed textures to be
+        // multiples of the block size, unless it supports unaligned ones
+        webgpu: webgpu,
+        unalignedCompression: unaligned
+    };
+
+    // requests for the same url share a transcode only when the capabilities, which select the output format, and
+    // the request flags match
+    int bits = bit(astc, 0) | bit(atc, 1) | bit(dxt, 2) | bit(etc1, 3) | bit(etc2, 4) | bit(pvr, 5) |
+        bit(webgpu, 6) | bit(unaligned, 7) | bit(isGGGR, 8) | bit(isKTX2, 9) | bit(isCubemap, 10);
+
+    enqueueJob(url, data, callback, `${url}|${bits}`, object {
+        deviceDetails: deviceDetails,
+        isGGGR: isGGGR,
+        isKTX2: isKTX2,
+        isCubemap: isCubemap
+    });
+
+    return initializing;
+}

@@ -1,0 +1,22 @@
+// Port of src/framework/handlers/audio.js: decodes any audio format the browser supports into a Sound.
+import { console } from "../../host.lil";
+import { AudioParser } from "../parsers/audio.lil";
+import { ResourceHandler } from "./handler.lil";
+
+export sealed class AudioHandler extends ResourceHandler {
+    JsValue manager;        // read by AudioParser through its handler
+
+    init(JsValue app) {
+        super(app, "audio");
+        this.manager = app.soundManager;
+        assertManager(this.manager);
+        this.addParser(new AudioParser() as JsValue);
+    }
+}
+export constructor AudioHandler;
+
+debug void assertManager(JsValue manager) {
+    if (!manager.truthy()) {
+        console.error("ASSERT FAILED: ", "AudioHandler cannot be created without sound manager");
+    }
+}

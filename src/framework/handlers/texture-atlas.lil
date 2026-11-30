@@ -1,0 +1,308 @@
+// Port of src/framework/handlers/texture-atlas.js: loads a texture and its frames into a TextureAtlas. The frames
+// come from the asset data, or from a JSON file: texture atlas frames beside a PNG of the same name, or a
+// TexturePacker or Aseprite sprite sheet naming its image in `meta.image`.
+import { globalThis } from "../../host.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { pathGetBasename, pathGetDirectory, pathGetExtension, pathJoin } from "../../core/path.lil";
+import { emit } from "../../core/event-handler.lil";
+import { ABSOLUTE_URL } from "../../constants/asset.lil";
+import { TEXTURETYPE_DEFAULT, TEXTURETYPE_RGBM } from "../../constants/graphics.lil";
+import { http } from "../../extras/net/http.lil";
+import { TextureAtlas } from "../../scene/texture-atlas.lil";
+import { Asset } from "../asset/asset.lil";
+import { isSpriteSheet, parseSpriteSheet } from "../parsers/sprite-sheet.lil";
+import { ResourceHandler } from "./handler.lil";
+import { ResourceLoader } from "./loader.lil";
+
+// The JSON names of the address and filter modes, at their ADDRESS_* and FILTER_* values.
+const string[] jsonAddressModes = ["repeat", "clamp", "mirror"];
+const string[] jsonFilterModes = [
+    "nearest", "linear", "nearest_mip_nearest", "nearest_mip_linear", "linear_mip_nearest", "linear_mip_linear"
+];
+
+// The mode a JSON name stands for, or undefined for an unknown name (as upstream's lookup tables give).
+JsValue modeOf(string[] names, JsValue name) {
+    int mode = if (typeof name === "string") { names.indexOf(name as string) } else { -1 };
+    return if (mode < 0) { undefined } else { mode as JsValue };
+}
+
+// The frame data of a JSON file, between `open` and `patch`, by atlas.
+JsValue pendingFileData = new globalThis.WeakMap();
+
+// The asset data keys a JSON file's texture settings are copied into, as they are.
+const string[] fileTextureSettings = ["minfilter", "magfilter", "addressu", "addressv", "mipmaps", "anisotropy"];
+
+JsValue EMPTY_OPTIONS = object {};
+
+Regex dataFrame = new Regex("^data\\.frames\\.(\\d+)$");
+const int DATA_FRAMES_PREFIX = 12;     // "data.frames."
+
+// The url of the image a JSON file loads: the one a sprite sheet names, relative to the JSON file, or else a PNG of
+// the same name beside it with the same query, such as an access token.
+string imageUrl(string load, string original, JsValue json, bool spriteSheet) {
+    // a JSON file loaded from a blob url, such as from a bundle, has its location in the original
+    bool blob = load.startsWith("blob:") || load.startsWith("data:");
+    string base = if (blob) { original } else { load };
+    int queryStart = base.indexOf("?");
+    string location = if (queryStart < 0) { base } else { base.slice(0, queryStart) };
+    string query = if (queryStart < 0) { "" } else { base.slice(queryStart) };
+    string directory = pathGetDirectory(location);
+
+    JsValue image = if (spriteSheet && json.meta != null) { json.meta.image } else { null };
+    if (typeof image === "string") {
+        string name = image as string;
+        bool absolute = ABSOLUTE_URL.test(name) || name.startsWith("blob:") || name.startsWith("data:");
+        return if (absolute) { name } else { pathJoin(directory, name) };
+    }
+
+    string png = (pathGetBasename(original.split("?")[0]) as JsValue).replace(new Regex("\\.json$", "i"), ".png") as string;
+    return pathJoin(directory, png) + query;
+}
+
+JsValue frameOf(JsValue data) {
+    return object {
+        rect: new Vec4(data.rect) as JsValue,
+        pivot: new Vec2(data.pivot) as JsValue,
+        border: new Vec4(data.border) as JsValue
+    };
+}
+
+JsValue framesOf(JsValue source) {
+    JsValue frames = object {};
+    for (string key in source) {
+        frames[key] = frameOf(source[key]);
+    }
+    return frames;
+}
+
+JsValue onAssetChange = ((this TextureAtlasHandler self, Asset asset, string attribute, JsValue value) => {
+    JsValue resource = asset._resources[0];
+    if (attribute == "data" || attribute == "data.frames") {
+        resource.frames = framesOf(value.frames);
+        return;
+    }
+    string? frameKey = frameKeyOf(attribute);
+    if (frameKey == null) {
+        return;
+    }
+    TextureAtlas atlas = resource as TextureAtlas;
+    JsValue frames = atlas._frames;
+    JsValue frame = frames[frameKey];
+    if (value.truthy()) {
+        // add or update the frame
+        if (!frame.truthy()) {
+            frame = frameOf(value);
+            frames[frameKey] = frame;
+        } else {
+            JsValue rect = value.rect;
+            JsValue pivot = value.pivot;
+            JsValue border = value.border;
+            (frame.rect as Vec4).set(rect[0] as float, rect[1] as float, rect[2] as float, rect[3] as float);
+            (frame.pivot as Vec2).set(pivot[0] as float, pivot[1] as float);
+            (frame.border as Vec4).set(border[0] as float, border[1] as float, border[2] as float, border[3] as float);
+        }
+        emit(atlas, "set:frame", frameKey, frames[frameKey]);
+    } else if (frame.truthy()) {
+        delete frames[frameKey];
+        emit(atlas, "remove:frame", frameKey);
+    }
+}) as JsValue;
+
+export sealed class TextureAtlasHandler extends ResourceHandler {
+    ResourceLoader _loader;
+
+    init(JsValue app) {
+        super(app, "textureatlas");
+        this._loader = app.loader as ResourceLoader;
+    }
+
+    override void load(JsValue url, JsValue callback, JsValue asset = undefined) {
+        JsValue request = if (typeof url === "string") { object { load: url, original: url } } else { url };
+        // a JSON file (probably engine-only) loads its data, then the image it names or a PNG of the same name
+        if (pathGetExtension(request.original as string) == ".json") {
+            (http as JsValue).get(request.load, object { retry: this._maxRetries > 0.0, maxRetries: this._maxRetries },
+                ((JsValue err, JsValue response) => {
+                    if (err.truthy()) {
+                        callback(err);
+                    } else {
+                        this._loadFile(request, response, callback, asset);
+                    }
+                }) as JsValue);
+        } else {
+            this._loader.getHandler("texture").load(request, callback);
+        }
+    }
+
+    void _loadFile(JsValue request, JsValue response, JsValue callback, JsValue asset) {
+        bool spriteSheet = isSpriteSheet(response);
+        string textureUrl = imageUrl(request.load as string, request.original as string, response, spriteSheet);
+
+        // the texture is created with the atlas asset's texture options, such as srgb
+        JsValue textureAsset = if (asset.truthy()) {
+            new Asset(asset.name, "texture", object { url: textureUrl }, asset.data, asset.options) as JsValue
+        } else { asset };
+
+        this._loadImage(textureUrl, textureAsset, ((JsValue err, JsValue texture) => {
+            if (err.truthy()) {
+                callback(err);
+                return;
+            }
+            JsValue data = response;
+            if (spriteSheet) {
+                try {
+                    data = object { frames: parseSpriteSheet(response, texture.width as float, texture.height as float) };
+                } catch (JsValue e) {
+                    texture.destroy();
+                    callback(`Error loading texture atlas ${string(request.original)}: ${string(e.message)}`);
+                    return;
+                }
+            }
+            callback(null, object { data: data, texture: texture });
+        }) as JsValue);
+    }
+
+    // Loads the image of a JSON file into a texture of the atlas's own, as the atlas destroys its texture: the
+    // loader's cache could provide a texture another asset owns. A loaded bundle holding the image provides it.
+    void _loadImage(string textureUrl, JsValue textureAsset, JsValue callback) {
+        string file = textureUrl.split("?")[0];
+        JsValue app = this._app;
+        JsValue bundles = if (app.enableBundles.truthy()) { app.bundles } else { null };
+        if (bundles != null && bundles.hasUrl(file).truthy() && bundles.urlIsLoadedOrLoading(file).truthy()) {
+            bundles.loadUrl(file, ((JsValue err, JsValue data) => {
+                if (err.truthy()) {
+                    callback(`Error loading texture atlas image: ${textureUrl} [${string(err)}]`);
+                    return;
+                }
+                JsValue blobUrl = globalThis.URL.createObjectURL(new globalThis.Blob([data]));
+                this._loadTexture(object { load: blobUrl, original: file }, textureUrl, textureAsset, callback);
+            }) as JsValue);
+        } else {
+            this._loadTexture(object { load: textureUrl, original: textureUrl }, textureUrl, textureAsset, callback);
+        }
+    }
+
+    void _loadTexture(JsValue request, string textureUrl, JsValue textureAsset, JsValue callback) {
+        JsValue handler = this._loader.getHandler("texture");
+        handler.load(request, ((JsValue loadErr, JsValue data) => {
+            if (request.load !== textureUrl) {
+                globalThis.URL.revokeObjectURL(request.load);
+            }
+            JsValue err = loadErr;
+            JsValue texture = null;
+            if (!err.truthy()) {
+                try {
+                    texture = handler.open(textureUrl, data, textureAsset);
+                } catch (JsValue e) {
+                    err = if (e.message != null) { e.message } else { e };
+                }
+            }
+            if (err.truthy()) {
+                // name the image, as some image loads fail with only a status code
+                callback(`Error loading texture atlas image: ${textureUrl} [${string(err)}]`);
+            } else {
+                callback(null, texture);
+            }
+        }) as JsValue, textureAsset);
+    }
+
+    override JsValue open(JsValue url, JsValue data, JsValue asset = undefined) {
+        TextureAtlas atlas = new TextureAtlas();
+        JsValue resource = atlas as JsValue;
+        if (data.texture.truthy() && data.data.truthy()) {
+            resource.texture = data.texture;
+            pendingFileData.set(atlas, data.data);
+        } else {
+            JsValue texture = this._loader.getHandler("texture").open(url, data, asset);
+            if (!texture.truthy()) {
+                return null;
+            }
+            resource.texture = texture;
+        }
+        return resource;
+    }
+
+    override void patch(JsValue assetValue, JsValue assets) {
+        // during an editor update the texture is temporarily null
+        JsValue resource = assetValue.resource;
+        if (!resource.truthy()) {
+            return;
+        }
+        Asset asset = assetValue as Asset;
+        TextureAtlas atlas = resource as TextureAtlas;
+
+        // engine-only: copy the data of the JSON file into the asset
+        JsValue fileData = pendingFileData.get(atlas);
+        if (fileData !== undefined) {
+            copyFileData(fileData, asset._data);
+            pendingFileData.delete(atlas);
+        }
+
+        JsValue texture = atlas._texture;
+        if (texture.truthy()) {
+            texture.name = asset._name;
+            applyTextureSettings(asset, texture);
+        }
+        resource.texture = texture;
+        resource.frames = framesOf(asset._data.frames);
+
+        assetValue.off("change", onAssetChange, this as JsValue);
+        assetValue.on("change", onAssetChange, this as JsValue);
+    }
+}
+export constructor TextureAtlasHandler;
+
+void copyFileData(JsValue fileData, JsValue data) {
+    for (string key of fileTextureSettings) {
+        if (fileData[key] !== undefined) {
+            data[key] = fileData[key];
+        }
+    }
+    if (fileData.rgbm !== undefined) {
+        data.rgbm = fileData.rgbm.truthy();
+    }
+    data.frames = fileData.frames;
+}
+
+// Passes the texture settings of the asset data to the texture, unless the asset's per-load texture options
+// override them, as they do when the texture is created.
+void applyTextureSettings(Asset asset, JsValue texture) {
+    JsValue data = asset._data;
+    JsValue assetOptions = asset.options;
+    JsValue options = if (assetOptions != null && assetOptions.texture != null) { assetOptions.texture } else { EMPTY_OPTIONS };
+
+    if (data.hasOwnProperty("minfilter").truthy()) {
+        JsValue value = modeOf(jsonFilterModes, data.minfilter);
+        if (options.minFilter === undefined && texture.minFilter !== value) texture.minFilter = value;
+    }
+    if (data.hasOwnProperty("magfilter").truthy()) {
+        JsValue value = modeOf(jsonFilterModes, data.magfilter);
+        if (options.magFilter === undefined && texture.magFilter !== value) texture.magFilter = value;
+    }
+    if (data.hasOwnProperty("addressu").truthy()) {
+        JsValue value = modeOf(jsonAddressModes, data.addressu);
+        if (options.addressU === undefined && texture.addressU !== value) texture.addressU = value;
+    }
+    if (data.hasOwnProperty("addressv").truthy()) {
+        JsValue value = modeOf(jsonAddressModes, data.addressv);
+        if (options.addressV === undefined && texture.addressV !== value) texture.addressV = value;
+    }
+    if (data.hasOwnProperty("mipmaps").truthy()) {
+        JsValue value = data.mipmaps;
+        if (options.mipmaps === undefined && texture.mipmaps !== value) texture.mipmaps = value;
+    }
+    if (data.hasOwnProperty("anisotropy").truthy()) {
+        JsValue value = data.anisotropy;
+        if (options.anisotropy === undefined && texture.anisotropy !== value) texture.anisotropy = value;
+    }
+    if (data.hasOwnProperty("rgbm").truthy()) {
+        JsValue value = if (data.rgbm.truthy()) { TEXTURETYPE_RGBM as JsValue } else { TEXTURETYPE_DEFAULT as JsValue };
+        if (options.type === undefined && texture.type !== value) texture.type = value;
+    }
+}
+
+// The key of the frame an attribute path such as `data.frames.3` names, or null.
+string? frameKeyOf(string attribute) {
+    return if (dataFrame.test(attribute)) { attribute.slice(DATA_FRAMES_PREFIX) } else { null };
+}
+
