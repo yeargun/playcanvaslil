@@ -60,6 +60,17 @@ export class ShaderChunkMap extends HostMap {
     return this;
   }
 
+  /** Native counterpart of `add` for the engine's chunk tables (`chunks/<lang>/collections.lil`). */
+  ShaderChunkMap addChunks(string[] names, string[] code, bool override = true) {
+    for (int i = 0; i < names.length; i++) {
+      string name = names[i];
+      if (override || !this.has(name)) {
+        this.set(name, code[i]);
+      }
+    }
+    return this;
+  }
+
   bool delete(string name) {
     bool existed = this.has(name);
     bool result = bool(mapProto.delete.call(this, name));

@@ -5,8 +5,8 @@
 // information only when it appears or the depth texture is resized. The CPU depth upload views the depth
 // buffer once per buffer, not once per frame.
 //
-// RenderView is the scene lane's native class. Texture (graphics lane, not converted yet) is the upstream
-// constructor, shared through the scene lane's bridge so one copy of the class exists. The manager is upstream's
+// RenderView is the scene lane's native class. Texture is graphics' native class, as a dynamic
+// constructor through the scene lane's bridge (scene/upstream.lil). The manager is upstream's
 // XrManager or a record standing in for it (upstream tests pass `{ app, views: { supportedColor, ... } }`), so it
 // and its `views` are read as host objects.
 import { RenderView } from "../../scene/render-view.lil";

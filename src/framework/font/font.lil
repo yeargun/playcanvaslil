@@ -1,7 +1,7 @@
 // Port of src/framework/font/font.js: an MSDF or bitmap font, its textures and its glyph data. The public
 // `type` is the FONT_* string; it is kept as `FontType` and converted at the accessor.
 import { FontType, fontTypeAbi, fontTypeFrom } from "../../constants/font.lil";
-import { accessor, truthy, isNullish } from "../host.lil";
+import { accessor } from "../host.lil";
 
 export class Font {
     FontType _type;
@@ -12,10 +12,11 @@ export class Font {
     JsValue _data;
 
     init(JsValue textures, JsValue data) {
-        this._type = FontType.Msdf;
-        if (truthy(data) && truthy(data.type)) {
-            this._type = fontTypeFrom(data.type as string) ?? FontType.Msdf;
-        }
+        this._type = if (data.truthy() && data.type.truthy()) {
+            fontTypeFrom(data.type as string) ?? FontType.Msdf
+        } else {
+            FontType.Msdf
+        };
         this.em = 1.0;
         this.textures = textures;
         this.intensity = 0.0;
@@ -27,11 +28,11 @@ export class Font {
     // Frees the GPU textures and drops them from the loader cache, which keys them by their url (the name).
     void destroy() {
         JsValue textures = this.textures;
-        if (truthy(textures)) {
+        if (textures.truthy()) {
             int count = textures.length as JsValue as int;
             for (int i = 0; i < count; i++) {
                 JsValue texture = textures[i];
-                if (!isNullish(this._loader)) {
+                if (this._loader != null) {
                     this._loader.clearCache(texture.name, "texture");
                 }
                 texture.destroy();
@@ -47,19 +48,19 @@ export constructor Font;
 // Takes the font json, migrating a version 1 layout (one map) to version 2 (`info.maps`).
 void setData(Font font, JsValue value) {
     font._data = value;
-    if (!truthy(value)) {
+    if (!value.truthy()) {
         return;
     }
     if (value.intensity !== undefined) {
         font.intensity = value.intensity as float;
     }
-    if (!truthy(value.info)) {
+    if (!value.info.truthy()) {
         value.info = object {};
     }
-    if (!truthy(value.version) || value.version < 2) {
+    if (!value.version.truthy() || value.version < 2) {
         value.info.maps = [object { width: value.info.width, height: value.info.height }] as JsValue;
         JsValue chars = value.chars;
-        if (truthy(chars)) {
+        if (chars.truthy()) {
             for (string key in chars) {
                 chars[key].map = 0;
             }

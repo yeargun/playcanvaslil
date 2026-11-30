@@ -1,0 +1,34 @@
+// Port of src/platform/graphics/buffer-utils.js (playcanvas v2.24.3).
+// `arrayType` is a typed array constructor chosen by the caller, so the view is built through it.
+import { defMethod } from "../host.lil";
+import { Debug } from "../core/debug.lil";
+import { isArrayBufferView } from "./vertex-buffer.lil";
+
+export class BufferUtils {}
+export constructor BufferUtils;
+
+// A typed array view of type `arrayType` over the storage of `buffer`, from `byteOffset`, of `length` elements
+// (default: to the end of the buffer).
+JsValue createStorageView(JsValue buffer, JsValue arrayType, int byteOffset = 0, JsValue length = undefined) {
+  JsValue storage = buffer.storage;
+  bool isView = isArrayBufferView(storage);
+  JsValue arrayBuffer = if (isView) { storage.buffer } else { storage };
+  int offset = (if (isView) { storage.byteOffset as int } else { 0 }) + byteOffset;
+
+  // a typed array view requires the byte offset to be a multiple of its element size, which cannot be satisfied
+  // when the storage is a misaligned view into a larger buffer
+  int elementSize = arrayType.BYTES_PER_ELEMENT as int;
+  if (offset % elementSize != 0) {
+    (Debug as JsValue).assert(false, "Buffer storage cannot be viewed as " + arrayType.name + " at byte offset " +
+      offset + ", as it is not a multiple of " + elementSize + ".");
+  }
+
+  JsValue count = if (length == null) {
+    (((buffer.numBytes as float) - float(byteOffset)) / float(elementSize)).floor() as JsValue
+  } else {
+    length
+  };
+  return new arrayType(arrayBuffer, offset, count);
+}
+
+defMethod(BufferUtils as JsValue, "createStorageView", createStorageView);

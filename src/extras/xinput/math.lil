@@ -1,0 +1,7 @@
+// Port of src/extras/input/math.js: the damping rate of the input controllers.
+import { Math } from "../../host.lil";
+
+// The lerp rate for `damping` over `dt` seconds (upstream's `1 - Math.pow(damping, dt * 1000)`).
+export float damp(float damping, float dt) {
+  return 1.0 - Math.pow(damping, dt * 1000.0);
+}

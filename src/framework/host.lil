@@ -2,7 +2,6 @@
 export extern JsValue Object;
 export extern JsValue Array;
 export extern float Infinity;
-export extern bool Boolean(JsValue value);
 export extern bool isFinite(float value);
 
 // Installs a read-only prototype accessor, as an upstream class body `get name() {}` does.
@@ -30,12 +29,3 @@ export bool isIntegerValue(JsValue value) {
     return typeof value === "number" && isInteger(value as float);
 }
 
-// JavaScript's `!!value` for a host value.
-export bool truthy(JsValue value) {
-    return Boolean(value);
-}
-
-// JavaScript's `value == null` for a host value.
-export bool isNullish(JsValue value) {
-    return value === null || value === undefined;
-}

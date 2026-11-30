@@ -9,29 +9,29 @@ Set<string> loggedMessages = new Set();
 export class Debug {}
 export constructor Debug;
 
-export void debugDeprecated(string message) {
+export debug void debugDeprecated(string message) {
   if (!loggedMessages.has(message)) {
     loggedMessages.add(message);
     console.warn("DEPRECATED: " + message);
   }
 }
 
-export void debugRemoved(string message) {
+export debug void debugRemoved(string message) {
   if (!loggedMessages.has(message)) {
     loggedMessages.add(message);
     console.error("REMOVED: " + message);
   }
 }
 
-export void debugAssertDeprecated(JsValue assertion, string message) {
+export debug void debugAssertDeprecated(JsValue assertion, string message) {
   if (!assertion.truthy()) debugDeprecated(message);
 }
 
-export void debugAssert(JsValue assertion, JsValue... args) {
+export debug void debugAssert(JsValue assertion, JsValue... args) {
   if (!assertion.truthy()) console.error("ASSERT FAILED: ", ...args);
 }
 
-export void debugAssertDestroyed(JsValue obj) {
+export debug void debugAssertDestroyed(JsValue obj) {
   if (obj.truthy() && obj.__alreadyDestroyed.truthy()) {
     JsValue c = obj.constructor;
     JsValue cname = if (c.truthy()) { c.name } else { undefined };
@@ -43,35 +43,35 @@ export void debugAssertDestroyed(JsValue obj) {
   }
 }
 
-export void debugCall(JsValue fn) { fn(); }
-export void debugLog(JsValue... args) { console.log(...args); }
+export debug void debugCall(JsValue fn) { fn(); }
+export debug void debugLog(JsValue... args) { console.log(...args); }
 
-export void debugLogOnce(string message, JsValue... args) {
+export debug void debugLogOnce(string message, JsValue... args) {
   if (!loggedMessages.has(message)) {
     loggedMessages.add(message);
     console.log(message, ...args);
   }
 }
 
-export void debugWarn(JsValue... args) { console.warn(...args); }
+export debug void debugWarn(JsValue... args) { console.warn(...args); }
 
-export void debugWarnOnce(string message, JsValue... args) {
+export debug void debugWarnOnce(string message, JsValue... args) {
   if (!loggedMessages.has(message)) {
     loggedMessages.add(message);
     console.warn(message, ...args);
   }
 }
 
-export void debugError(JsValue... args) { console.error(...args); }
+export debug void debugError(JsValue... args) { console.error(...args); }
 
-export void debugErrorOnce(string message, JsValue... args) {
+export debug void debugErrorOnce(string message, JsValue... args) {
   if (!loggedMessages.has(message)) {
     loggedMessages.add(message);
     console.error(message, ...args);
   }
 }
 
-export void debugTrace(string channel, JsValue... args) {
+export debug void debugTrace(string channel, JsValue... args) {
   if ((Tracing as JsValue).get(channel).truthy()) {
     console.groupCollapsed(string((channel as JsValue).padEnd(20, " ")) + "|", ...args);
     if ((Tracing as JsValue).stack.truthy()) console.trace();

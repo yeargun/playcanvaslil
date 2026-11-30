@@ -1,6 +1,6 @@
 // Port of src/framework/anim/evaluator/anim-clip.js: a playing instance of an AnimTrack with its own
 // time, speed, looping, blend weight and event cursor.
-import { Object, truthy, isNullish, getter, accessor } from "../../host.lil";
+import { Object, getter, accessor } from "../../host.lil";
 import { AnimSnapshot } from "./anim-snapshot.lil";
 import { AnimTrack } from "./anim-track.lil";
 
@@ -40,14 +40,14 @@ export class AnimClip {
 
     bool nextEventAheadOfTime(float time) {
         JsValue event = nextEvent(this);
-        if (!truthy(event)) return false;
+        if (!event.truthy()) return false;
         float eventTime = event.time as float;
         return if (isReverse(this)) { eventTime <= time } else { eventTime >= time };
     }
 
     bool nextEventBehindTime(float time) {
         JsValue event = nextEvent(this);
-        if (!truthy(event)) return false;
+        if (!event.truthy()) return false;
         float eventTime = event.time as float;
         if (time == this._track._duration) {
             return if (isReverse(this)) { eventTime >= time } else { eventTime <= time };
@@ -97,7 +97,7 @@ export class AnimClip {
 
     void fireNextEvent() {
         JsValue handler = this._eventHandler;
-        if (!isNullish(handler)) {
+        if (handler != null) {
             JsValue event = nextEvent(this);
             JsValue name = event.name;
             handler.fire(name, Object.assign(object { track: this._track }, event));

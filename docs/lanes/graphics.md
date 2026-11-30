@@ -17,9 +17,10 @@ upstream `core/`, which stays an external import until the integrator converts i
 | L0+L1 leaves (round 2): blend/depth/stencil state, blend-state-utils, device-cache, draw-commands, primitive-utils, debug-graphics, gpu-profiler, mesh-instance-storage, multi-sampled-texture-cache, render-target, scope-id, shader-definition-utils, storage-buffer, texture-utils, texture-view, version, versioned-object, vertex-format, 9 null impls, 7 webgl leaves | 36 | ~180,000 | converted: full upstream suite with the lane redirected matches the baseline |
 | shader chunks (16 default-export modules) | 16 | ~30,000 | converted: `src/graphics/shader-chunks.lil`, byte-identical (`test/lanes/graphics/shader-chunks.check.mjs`) |
 | L2 resources (round 3): texture, webgl-texture, built-in-textures, scene color/depth map handles, vertex/index buffers, vertex-iterator, webgl-vertex-buffer, uniform-buffer(-format), scope-space, bind-group, dynamic-buffer(s), webgl/null dynamic buffers, compute, webgl-xr-msaa-copy | 20 | 259,233 | converted: graphics tests with the lane barrel redirected match the baseline |
-| everything else (graphics-device, webgl device, shader, shader processors, bind-group-format, render/frame/compute passes, upload streams, transform feedback, mipmap renderer, xr bridges, buffer-utils, constants, device-create) | 24 | 513,163 | todo |
+| L9–L17 device core (round 4): graphics-device, null-graphics-device, shader, bind-group-format, view-bind-group-format, shader-processor-options, shader-processor-glsl, webgl-shader-processor-glsl, webgl-shader-input, render-pass, frame-pass, compute-pass, transform-feedback, upload-stream, buffer-utils, xr-bridge | 16 | 230,773 | converted: full upstream suite with the lane redirected; GLSL processor differential 60k cases, 0 failures |
+| remaining: webgl-graphics-device, webgl-shader, webgl-render-target, webgl-mipmap-renderer, webgl-upload-stream, webgl-xr-bridge, graphics-device-create, constants (integrator's shared module) | 8 | 282,390 | todo |
 
-Total converted: **73 / 97 files, 499,346 / 1,012,509 B**.
+Total converted: **89 / 97 files, 730,119 / 1,012,509 B**.
 
 Per-file state: `docs/lanes/graphics.status.json`.
 
@@ -217,6 +218,24 @@ External (unconverted, not ours) imports, by use count: `core/debug` 35 (release
   705 (texture 60, compute 50, bind-group 49, webgl-texture 35); most are device and bind-group-format handles
   that become typed when `GraphicsDevice`/`BindGroupFormat` are native.
 
+- Round 4 (device core, 16 files, 230,773 B; three parallel engineers on disjoint slices, each on a private barrel):
+  lane barrel build 438,814 B (development, effort 4). `build-lane.sh` now builds a generated copy of the barrel
+  (`.tmp/lane-graphics-entry/index.lil`) that also exports core `Debug`, and `test-lane.mjs` always shares
+  `src/core/debug.js` from the build: without it 17 tests that stub `Debug.assert`/reset `Debug._loggedMessages`
+  differed (buffer-upload ×6, mesh-instance-storage, render-pass ×9, frame-graph, screen-size warning), all from
+  two `Debug` copies, none from the ports. GLSL processor differential
+  (`test/lanes/graphics/shader-processor-glsl.differential.mjs`: random declarations, truncated sources, engine
+  chunks; sources, attributes, uniform/bind-group formats, options key, thrown errors) seeds 1–3 × 20,000:
+  0 failures. It reproduces upstream's shared global-regex `lastIndex` carried across calls after a throw.
+  `JsValue` mentions in `src/graphics/`: 1,089 (graphics-device 120, render-pass 49, transform-feedback 34, shader
+  29, null-graphics-device 29, xr-bridge 29): the device's overridable state setters are called through the
+  instance (compiler issue 9: a sealed virtual call skips the still-JS WebGL device's overrides), and canvas,
+  option bags, GL objects and the still-upstream WebGL device's impls cross as `JsValue`.
+  Behaviour notes: `GraphicsDevice` fields upstream leaves `undefined` until the backend sets them start typed
+  (`backBufferFormat` -1, `max*`/`samples` 0, float-renderable flags false); `RenderPass.log` runs only while a
+  render-pass trace channel is on; `TransformFeedback.process` reuses one draw object; an attribute with an
+  unknown semantic is skipped by the GLSL processor (upstream emits `location = undefined`).
+
 ### Round 2 review of the slice (finished from the interrupted Antigravity round)
 
 The slice compiled only after fixes (nullable narrowing after reassignment, `float`→`int` via `.toInt()`,
@@ -278,6 +297,15 @@ device/texture handles that become typed once `GraphicsDevice`/`Texture` are nat
    passes. Measured: with the lane's barrel build (`build-lane.sh`, no scene externs) the full suite has 0
    differences.
 
+10. **(G10, round 4) Switch the remaining graphics externs to the native modules:** `Shader`, `BindGroupFormat`,
+    `BindTextureFormat`, `BindUniformBufferFormat` (+ `BindStorageTextureFormat`, `BindStorageBufferFormat`),
+    `UniformBufferFormat`/`UniformFormat`, `RenderPass`, `FramePass`, `GraphicsDevice` in `src/shaderlib/upstream.lil`,
+    `src/scene/upstream.lil` and `src/externs.lil`. Native texture declarations read the native `dimension` field.
+    Import-closed caveat: until the WebGL device is native (next round), the official build's external
+    `WebglGraphicsDevice` resolves `../graphics-device.js` inside the external closure to the `?upstream` copy, so
+    the package would hold two `GraphicsDevice` classes; keep `GraphicsDevice` external there until
+    `webgl-graphics-device` lands, or add `src/platform/graphics/graphics-device.js` to `SHARED_FROM_BUILD`.
+
 ## Compiler issues
 
 - **G-C1 External import paths follow the entry, not the output.** `import extern { X } from
@@ -296,6 +324,17 @@ device/texture handles that become typed once `GraphicsDevice`/`Texture` are nat
   (`layerCount` in `texture.lil`). Language-doc question rather than a bug, recorded so the lanes stop
   rediscovering it.
 
+- **G-C4 Typed `string.replace` takes only a `Regex`.** `src.replace("@@@", code)` on a `string` is rejected; the
+  port has `replaceMarker` (first occurrence, with JS's `$$`/`$&`/`` $` ``/`$'` expansion) in
+  `shader-processor-glsl.lil`. Expected: a string pattern overload with JS semantics.
+- **G-C5 A `T?` field of a host-shaped result crosses as `undefined` when absent**, where upstream returns `null`
+  (`ShaderProcessorGLSL.run(...).viewBindGroupFormat`). Workaround: declare `T | null`.
+- **G-C6 `match` rejects an optional enum, and a null check plus `continue` does not narrow** (issue 5).
+  Workaround: a `None` member (`Keyword.None` in `shader-processor-glsl.lil`).
+- Issue 9 (sealed virtual calls skip JS overrides) has a new repro from `GraphicsDevice` (a JS subclass overriding
+  a sealed virtual printed 1, 2 instead of 100); the device calls its overridable setters through the instance
+  until the WebGL device is native (next slice), which removes the JS subclass.
+
 ## Integrator notes
 
 - **29 Nov, round 4: merged `0c5027c`.** Core internals (`Debug`, `DebugHelper`, `StringIds`,
@@ -306,3 +345,4 @@ device/texture handles that become typed once `GraphicsDevice`/`Texture` are nat
   lanes wait on them): `Shader`, `UniformBufferFormat`/`UniformFormat`, `BindGroupFormat`/`BindTextureFormat`/
   `BindUniformBufferFormat`, `Texture`, `IndexBuffer`, `VertexBuffer`, `VertexIterator`, `SceneColorMapHandle`,
   `SceneDepthMapHandle` (see `src/externs.lil`).
+- **30 Nov, round 8.** 7 calls go through `(Debug as JsValue).assert/warnOnce(...)`, which `strip_debug` cannot drop; `core/debug.lil`'s helpers are now `debug void`, so `debugAssert`/`debugWarnOnce` vanish from release builds. Please switch.

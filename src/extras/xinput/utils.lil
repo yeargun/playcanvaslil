@@ -1,0 +1,72 @@
+// Port of src/extras/input/utils.js: pointer helpers shared by the gesture sources.
+
+// 'pen' adds support for stylus.
+export bool isTouchPointer(string pointerType) {
+  return pointerType == "touch" || pointerType == "pen";
+}
+
+// Upstream's `movementState()`: the last screen position per pointer, so a move yields the screen-space movement
+// since the previous event (https://developer.mozilla.org/en-US/docs/Web/API/MouseEvent/movementX). Few pointers
+// are down at once, so the state is three parallel arrays searched linearly; `move` writes its result to
+// `moveX`/`moveY` instead of returning an array.
+export class MovementState {
+  int[] ids;
+  float[] xs;
+  float[] ys;
+  // The movement computed by the last `move` (0, 0 for an unknown pointer).
+  float moveX;
+  float moveY;
+
+  init() {
+    this.ids = [];
+    this.xs = [];
+    this.ys = [];
+    this.moveX = 0.0;
+    this.moveY = 0.0;
+  }
+
+  // Starts (or restarts) tracking `pointerId` at the given screen position.
+  void down(int pointerId, float screenX, float screenY) {
+    int i = this.ids.indexOf(pointerId);
+    if (i < 0) {
+      this.ids.push(pointerId);
+      this.xs.push(screenX);
+      this.ys.push(screenY);
+    } else {
+      this.xs[i] = screenX;
+      this.ys[i] = screenY;
+    }
+  }
+
+  // Sets `moveX`/`moveY` to the movement since the last position of `pointerId` and stores the new position.
+  // Returns false (and a zero movement) when the pointer is not down.
+  bool move(int pointerId, float screenX, float screenY) {
+    int i = this.ids.indexOf(pointerId);
+    if (i < 0) {
+      this.moveX = 0.0;
+      this.moveY = 0.0;
+      return false;
+    }
+    this.moveX = screenX - this.xs[i];
+    this.moveY = screenY - this.ys[i];
+    this.xs[i] = screenX;
+    this.ys[i] = screenY;
+    return true;
+  }
+
+  // Stops tracking `pointerId`.
+  void up(int pointerId) {
+    int i = this.ids.indexOf(pointerId);
+    if (i < 0) {
+      return;
+    }
+    int last = this.ids.length - 1;
+    this.ids[i] = this.ids[last];
+    this.xs[i] = this.xs[last];
+    this.ys[i] = this.ys[last];
+    this.ids.pop();
+    this.xs.pop();
+    this.ys.pop();
+  }
+}
+export constructor MovementState;

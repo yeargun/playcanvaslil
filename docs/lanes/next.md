@@ -742,3 +742,4 @@ Nothing is wired yet. Planned, so other lanes can design against it:
 - Round 6 (30 Nov): `src/next/xr/xr-view.lil` takes graphics' native `Texture` (its `import extern` put a second
   upstream `Texture` closure in the package through `src/externs.lil`). Your tip `4f1a8cb` is marked WIP
   (interrupted), so it was not merged; merge `main` and commit a green tip.
+- **30 Nov, round 8: merged `f025753`.** Conflict in `xr/xr-view.lil` (header comment only) resolved to `main`. Integrator switched `gsplat/upstream-octree.lil` `UploadStream` to graphics' native class. Package externs are now 6: frame-pass grabs, `QuadRender`, `RenderPassShaderQuad`, `SortWorker` (request 1: bare worker delivery is still open), view-textures.

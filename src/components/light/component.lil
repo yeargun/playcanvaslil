@@ -1,0 +1,788 @@
+// The public LightComponent (upstream framework/components/light/component.js).
+//
+// The component wraps a scene `Light` (scene lane, still upstream), reached through the typed extern view below:
+// shape, falloff, shadow type, blur mode and shadow update mode are the shared constant enums, the mask an int of
+// MASK_* bits, distances and biases floats. The component's own state is typed fields: the `type` spelling the user
+// set (`LightTypeOption`, which keeps the `point` alias apart from `omni`), the affect/bake/cast flags, the shadow
+// bias, the cookie angle and scale and the layer list `int[]`. Setters are module functions shared by the accessors,
+// the system and `refreshProperties`, which re-applies every property in upstream's `_properties` order. Layer,
+// scene and cookie asset listeners are the prototype methods, read from the instance as upstream does, so `off`
+// finds what `on` registered.
+
+import { Light } from "../../scene/light.lil";
+import { upstreamAsset } from "../upstream.lil";
+import { defAccessor } from "../../host.lil";
+import { clamp } from "../../core/math/math.lil";
+import { Color } from "../../core/math/color.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+import { ASSET_CUBEMAP } from "../../constants/asset.lil";
+import {
+  BlurType, LightFalloff, LightShape, LightType, ShadowType, ShadowUpdate,
+  LAYERID_WORLD, MASK_AFFECT_DYNAMIC, MASK_AFFECT_LIGHTMAPPED, MASK_BAKE
+} from "../../constants/scene.lil";
+import { Component } from "../component.lil";
+
+extern class EventHandleHost { void off(); }
+
+extern class LayerHost {
+  int id;
+  void addLight(LightComponent light);
+  void removeLight(LightComponent light);
+}
+
+extern class LayerCompositionHost {
+  LayerHost? getLayerById(int id);
+  EventHandleHost on(string name, JsValue callback, JsValue scope);
+}
+
+extern class SceneHost {
+  LayerCompositionHost? layers;
+  bool clusteredLightingEnabled;
+  EventHandleHost on(string name, JsValue callback, JsValue scope);
+}
+
+extern class AssetHost {
+  float id;
+  string type;
+  bool loadFaces;
+  JsValue resource;
+  void on(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+}
+
+extern class AssetRegistryHost {
+  AssetHost? get(float id);
+  void load(AssetHost asset);
+  void on(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+}
+
+extern class AppHost {
+  SceneHost scene;
+  JsValue graphicsDevice;
+  AssetRegistryHost assets;
+}
+
+extern class LightSystemHost { AppHost app; }
+
+extern class EntityHost { bool enabled; }
+
+extern class SceneLightHost {
+  JsValue _node;
+  bool enabled;
+  LightType type;
+  LightShape shape;
+  float intensity;
+  float luminance;
+  bool affectSpecularity;
+  bool castShadows;
+  float shadowDistance;
+  BoundingBox? shadowBounds;
+  float shadowIntensity;
+  float volumetricScattering;
+  int shadowResolution;
+  float shadowBias;
+  float numCascades;
+  float cascadeBlend;
+  float bakeNumSamples;
+  float bakeArea;
+  float cascadeDistribution;
+  float normalOffsetBias;
+  float attenuationEnd;
+  float innerConeAngle;
+  float outerConeAngle;
+  LightFalloff falloffMode;
+  ShadowType shadowType;
+  int vsmBlurSize;
+  BlurType vsmBlurMode;
+  float vsmBias;
+  JsValue cookie;
+  float cookieIntensity;
+  bool cookieFalloff;
+  string cookieChannel;
+  Vec4? cookieTransform;
+  Vec2? cookieOffset;
+  ShadowUpdate shadowUpdateMode;
+  int mask;
+  bool bakeDir;
+  bool isStatic;
+  int[]? shadowUpdateOverrides;
+  int shadowSamples;
+  int shadowBlockerSamples;
+  float penumbraSize;
+  float penumbraFalloff;
+  void setColor(Color color);
+  Color getColor();
+  void layersDirty();
+  void addLayer(LayerHost layer);
+  void removeLayer(LayerHost layer);
+  void destroy();
+}
+
+// The `type` spellings the component accepts, in `LightTypeOption` order. `point` is upstream's alias of `omni`:
+// the scene light gets the same type, the getter returns what was set.
+enum LightTypeOption: int { Directional = 0, Omni = 1, Point = 2, Spot = 3, Unknown = 4 }
+const string[] lightTypeNames = ["directional", "omni", "point", "spot"];
+
+LightTypeOption lightTypeOptionFrom(JsValue value) {
+  LightTypeOption? option = LightTypeOption.from(lightTypeNames.indexOf(value as string));
+  if (option != null) return option;
+  return LightTypeOption.Unknown;
+}
+
+// The scene light type of a recognized spelling (`point` is omni).
+LightType sceneLightType(LightTypeOption option) {
+  return match (option) {
+    LightTypeOption.Directional => LightType.Directional,
+    LightTypeOption.Spot => LightType.Spot,
+    _ => LightType.Omni
+  };
+}
+
+const float DEG_TO_RAD = 3.141592653589793 / 180.0;
+
+void offHandle(EventHandleHost? handle) {
+  if (handle != null) handle.off();
+}
+
+// An asset id as a JavaScript condition: false for null, 0 and NaN.
+bool isAssetId(float? id) {
+  if (id != null) return id != 0.0 && id == id;
+  return false;
+}
+
+export class LightComponent extends Component {
+  SceneLightHost _light;
+  EventHandleHost? _evtLayersChanged = null;
+  EventHandleHost? _evtLayerAdded = null;
+  EventHandleHost? _evtLayerRemoved = null;
+  AssetHost? _cookieAsset = null;
+  float? _cookieAssetId = null;
+  bool _cookieAssetAdd = false;
+  Vec4? _cookieMatrix = null;
+  float _shadowBias = 0.05;
+  float _cookieAngle = 0.0;
+  Vec2? _cookieScale = null;
+  bool _castShadows = false;
+  // The user's value: the scene light ignores it for non-directional types, `refreshProperties` re-applies it.
+  bool _affectSpecularity = true;
+  bool _affectDynamic = true;
+  bool _affectLightmapped = false;
+  bool _bake = false;
+  int[] _layers = [LAYERID_WORLD];
+  LightTypeOption _typeOption = LightTypeOption.Directional;
+  // The value of an unrecognized `type`, returned by the getter as upstream stores it.
+  JsValue _unknownType = undefined;
+
+  init(JsValue system, JsValue entity) {
+    super(system, entity);
+    AppHost app = (system as LightSystemHost).app;
+    // The scene lane's native Light, held through the SceneLightHost view of the members the component drives.
+    this._light = new Light(app.graphicsDevice as JsValue, app.scene.clusteredLightingEnabled) as JsValue as SceneLightHost;
+    this._light._node = entity;
+
+    // Light defaults to a sRGB color of (0.8, 0.8, 0.8); the LightComponent default is (1, 1, 1)
+    (this._light as JsValue).setColor(1.0, 1.0, 1.0);
+  }
+
+  void addLightToLayers() {
+    LayerCompositionHost layers = sceneLayers(this);
+    int[] ids = this._layers;
+    for (int i = 0; i < ids.length; i++) {
+      LayerHost? layer = layers.getLayerById(ids[i]);
+      if (layer != null) {
+        layer.addLight(this);
+        this._light.addLayer(layer);
+      }
+    }
+  }
+
+  void removeLightFromLayers() {
+    LayerCompositionHost layers = sceneLayers(this);
+    int[] ids = this._layers;
+    for (int i = 0; i < ids.length; i++) {
+      LayerHost? layer = layers.getLayerById(ids[i]);
+      if (layer != null) {
+        layer.removeLight(this);
+        this._light.removeLayer(layer);
+      }
+    }
+  }
+
+  void onLayersChanged(JsValue oldComp, LayerCompositionHost newComp) {
+    if (isActive(this)) {
+      this.addLightToLayers();
+    }
+
+    // store the new handles, so that onDisable can unsubscribe from the current composition
+    JsValue self = this as JsValue;
+    offHandle(this._evtLayerAdded);
+    this._evtLayerAdded = newComp.on("add", self.onLayerAdded, self);
+    offHandle(this._evtLayerRemoved);
+    this._evtLayerRemoved = newComp.on("remove", self.onLayerRemoved, self);
+  }
+
+  void onLayerAdded(LayerHost layer) {
+    if (this._layers.indexOf(layer.id) >= 0 && isActive(this)) {
+      layer.addLight(this);
+      this._light.addLayer(layer);
+    }
+  }
+
+  void onLayerRemoved(LayerHost layer) {
+    if (this._layers.indexOf(layer.id) >= 0) {
+      layer.removeLight(this);
+      this._light.removeLayer(layer);
+    }
+  }
+
+  // Every property set to its own value, through its setter, in upstream's `_properties` order (`type` first, a
+  // no-op as its own value).
+  void refreshProperties() {
+    SceneLightHost light = this._light;
+    light.setColor(light.getColor());
+    light.intensity = light.intensity;
+    light.luminance = light.luminance;
+    light.shape = light.shape;
+    setAffectSpecularity(this, this._affectSpecularity);
+    setCastShadows(this, this._castShadows);
+    light.shadowDistance = light.shadowDistance;
+    light.shadowBounds = light.shadowBounds;
+    light.shadowIntensity = light.shadowIntensity;
+    light.shadowResolution = light.shadowResolution;
+    setShadowBias(this, this._shadowBias);
+    setNumCascades(this, light.numCascades);
+    setCascadeBlend(this, light.cascadeBlend);
+    setBakeNumSamples(this, light.bakeNumSamples);
+    setBakeArea(this, light.bakeArea);
+    setCascadeDistribution(this, light.cascadeDistribution);
+    setNormalOffsetBias(this, light.normalOffsetBias);
+    light.attenuationEnd = light.attenuationEnd;
+    light.innerConeAngle = light.innerConeAngle;
+    light.outerConeAngle = light.outerConeAngle;
+    light.falloffMode = light.falloffMode;
+    light.shadowType = light.shadowType;
+    light.vsmBlurSize = light.vsmBlurSize;
+    light.vsmBlurMode = light.vsmBlurMode;
+    setVsmBias(this, light.vsmBias);
+    setCookieAsset(this, cookieAssetValue(this));
+    light.cookie = light.cookie;
+    setCookieIntensity(this, light.cookieIntensity);
+    light.cookieFalloff = light.cookieFalloff;
+    light.cookieChannel = light.cookieChannel;
+    setCookieAngle(this, this._cookieAngle);
+    setCookieScale(this, this._cookieScale);
+    light.cookieOffset = light.cookieOffset;
+    light.shadowUpdateMode = light.shadowUpdateMode;
+    light.mask = light.mask;
+    setAffectDynamic(this, this._affectDynamic);
+    setAffectLightmapped(this, this._affectLightmapped);
+    setBake(this, this._bake);
+    light.bakeDir = light.bakeDir;
+    light.isStatic = light.isStatic;
+    setLayers(this, this._layers);
+    light.penumbraSize = light.penumbraSize;
+    light.penumbraFalloff = light.penumbraFalloff;
+    light.shadowSamples = light.shadowSamples;
+    light.shadowBlockerSamples = light.shadowBlockerSamples;
+    light.volumetricScattering = light.volumetricScattering;
+
+    if (isActive(this)) {
+      this.onEnable();
+    }
+  }
+
+  void onCookieAssetSet() {
+    AssetHost? cookieAsset = this._cookieAsset;
+    if (cookieAsset != null) {
+      bool forceLoad = false;
+
+      if (cookieAsset.type == ASSET_CUBEMAP && !cookieAsset.loadFaces) {
+        cookieAsset.loadFaces = true;
+        forceLoad = true;
+      }
+
+      if (!cookieAsset.resource.truthy() || forceLoad) assets(this).load(cookieAsset);
+
+      if (cookieAsset.resource.truthy()) {
+        this.onCookieAssetLoad();
+      }
+    }
+  }
+
+  void onCookieAssetAdd(AssetHost asset) {
+    if (this._cookieAssetId != asset.id) return;
+
+    this._cookieAsset = asset;
+
+    if (this._light.enabled) {
+      this.onCookieAssetSet();
+    }
+
+    JsValue self = this as JsValue;
+    asset.on("load", self.onCookieAssetLoad, self);
+    asset.on("remove", self.onCookieAssetRemove, self);
+  }
+
+  void onCookieAssetLoad() {
+    AssetHost? cookieAsset = this._cookieAsset;
+    if (cookieAsset != null && cookieAsset.resource.truthy()) {
+      this._light.cookie = cookieAsset.resource;
+    }
+  }
+
+  void onCookieAssetRemove() {
+    if (!isAssetId(this._cookieAssetId)) return;
+
+    JsValue self = this as JsValue;
+    if (this._cookieAssetAdd) {
+      assets(this).off(`add:${string(cookieAssetValue(this))}`, self.onCookieAssetAdd, self);
+      this._cookieAssetAdd = false;
+    }
+
+    AssetHost? cookieAsset = this._cookieAsset;
+    if (cookieAsset != null) {
+      cookieAsset.off("load", self.onCookieAssetLoad, self);
+      cookieAsset.off("remove", self.onCookieAssetRemove, self);
+      this._cookieAsset = null;
+    }
+
+    this._light.cookie = null;
+  }
+
+  override void onEnable() {
+    SceneHost scene = app(this).scene;
+    LayerCompositionHost? layers = scene.layers;
+    JsValue self = this as JsValue;
+
+    this._light.enabled = true;
+
+    offHandle(this._evtLayersChanged);
+    this._evtLayersChanged = scene.on("set:layers", self.onLayersChanged, self);
+
+    if (layers != null) {
+      offHandle(this._evtLayerAdded);
+      this._evtLayerAdded = layers.on("add", self.onLayerAdded, self);
+
+      offHandle(this._evtLayerRemoved);
+      this._evtLayerRemoved = layers.on("remove", self.onLayerRemoved, self);
+    }
+
+    if (isActive(this)) {
+      this.addLightToLayers();
+    }
+
+    if (this._cookieAsset != null && !this._light.cookie.truthy()) {
+      this.onCookieAssetSet();
+    }
+  }
+
+  override void onDisable() {
+    LayerCompositionHost? layers = app(this).scene.layers;
+
+    this._light.enabled = false;
+
+    offHandle(this._evtLayersChanged);
+    this._evtLayersChanged = null;
+
+    if (layers != null) {
+      offHandle(this._evtLayerAdded);
+      this._evtLayerAdded = null;
+      offHandle(this._evtLayerRemoved);
+      this._evtLayerRemoved = null;
+    }
+
+    this.removeLightFromLayers();
+  }
+
+  void onBeforeRemove() {
+    // remove from layers
+    this.onDisable();
+
+    // destroy light node
+    this._light.destroy();
+
+    // remove cookie asset events
+    setCookieAsset(this, null);
+  }
+}
+export constructor LightComponent;
+
+AppHost app(LightComponent component) {
+  return (component.system as LightSystemHost).app;
+}
+
+AssetRegistryHost assets(LightComponent component) {
+  return app(component).assets;
+}
+
+// Upstream dereferences `scene.layers` without a check here.
+LayerCompositionHost sceneLayers(LightComponent component) {
+  return app(component).scene.layers as JsValue as LayerCompositionHost;
+}
+
+// The component and its entity are both enabled.
+bool isActive(LightComponent component) {
+  return component._enabled && (component.entity as EntityHost).enabled;
+}
+
+export JsValue typeValue(LightComponent component) {
+  LightTypeOption option = component._typeOption;
+  if (option == LightTypeOption.Unknown) return component._unknownType;
+  return lightTypeNames[option.abi];
+}
+
+export void setType(LightComponent component, JsValue value) {
+  LightTypeOption option = lightTypeOptionFrom(value);
+  if (option == component._typeOption && (option != LightTypeOption.Unknown || value === component._unknownType)) return;
+
+  // Remove from layers first so clustered-light bookkeeping uses the OLD type. Layer#removeLight gates
+  // _clusteredLightsSet.delete on `light.type !== DIRECTIONAL`, so changing the type before the removal would leak
+  // the entry (e.g. spot -> directional).
+  component.removeLightFromLayers();
+
+  component._typeOption = option;
+  component._unknownType = if (option == LightTypeOption.Unknown) { value } else { undefined };
+  if (option == LightTypeOption.Unknown) {
+    // upstream's `lightTypes[value]` of an unknown name
+    (component._light as JsValue).type = undefined;
+  } else {
+    component._light.type = sceneLightType(option);
+  }
+  component.refreshProperties();
+}
+
+export void setAffectSpecularity(LightComponent component, bool value) {
+  component._affectSpecularity = value;
+  // a no-op on the scene light for non-directional types; refreshProperties() re-applies it on a type change
+  component._light.affectSpecularity = value;
+}
+
+export void setCastShadows(LightComponent component, bool value) {
+  component._castShadows = value;
+  component._light.castShadows = value;
+}
+
+export void setShadowBias(LightComponent component, float value) {
+  component._shadowBias = value;
+  component._light.shadowBias = -0.01 * clamp(value, 0.0, 1.0);
+}
+
+export void setNumCascades(LightComponent component, float value) {
+  component._light.numCascades = clamp(value.floor(), 1.0, 4.0);
+}
+
+export void setCascadeBlend(LightComponent component, float value) {
+  component._light.cascadeBlend = clamp(value, 0.0, 1.0);
+}
+
+export void setBakeNumSamples(LightComponent component, float value) {
+  component._light.bakeNumSamples = clamp(value.floor(), 1.0, 255.0);
+}
+
+export void setBakeArea(LightComponent component, float value) {
+  component._light.bakeArea = clamp(value, 0.0, 180.0);
+}
+
+export void setCascadeDistribution(LightComponent component, float value) {
+  component._light.cascadeDistribution = clamp(value, 0.0, 1.0);
+}
+
+export void setNormalOffsetBias(LightComponent component, float value) {
+  component._light.normalOffsetBias = clamp(value, 0.0, 1.0);
+}
+
+export void setVsmBias(LightComponent component, float value) {
+  component._light.vsmBias = clamp(value, 0.0, 1.0);
+}
+
+export void setCookieIntensity(LightComponent component, float value) {
+  component._light.cookieIntensity = clamp(value, 0.0, 1.0);
+}
+
+export JsValue cookieAssetValue(LightComponent component) {
+  float? id = component._cookieAssetId;
+  if (id != null) return id as JsValue;
+  return null;
+}
+
+// `value` is an Asset, an asset id or null.
+export void setCookieAsset(LightComponent component, JsValue value) {
+  JsValue HostAsset = upstreamAsset();
+  float? current = component._cookieAssetId;
+  if (isAssetId(current)) {
+    JsValue currentId = cookieAssetValue(component);
+    if ((value instanceof HostAsset && value.id === currentId) || value === currentId) return;
+  }
+
+  component.onCookieAssetRemove();
+  component._cookieAssetId = null;
+
+  if (value instanceof HostAsset) {
+    AssetHost asset = value as AssetHost;
+    component._cookieAssetId = asset.id;
+    component.onCookieAssetAdd(asset);
+  } else if (typeof value === "number") {
+    float id = value as float;
+    component._cookieAssetId = id;
+    AssetRegistryHost registry = assets(component);
+    AssetHost? asset = registry.get(id);
+    if (asset != null) {
+      component.onCookieAssetAdd(asset);
+    } else {
+      component._cookieAssetAdd = true;
+      JsValue self = component as JsValue;
+      registry.on(`add:${id}`, self.onCookieAssetAdd, self);
+    }
+  }
+}
+
+// The cookie rotation and scale as the scene light's 2x2 cookie transform, or none when both are the defaults.
+void applyCookieTransform(LightComponent component) {
+  Vec2? scale = component._cookieScale;
+  float angle = component._cookieAngle;
+  if (angle != 0.0 || scale != null) {
+    Vec4? existing = component._cookieMatrix;
+    Vec4 matrix;
+    if (existing != null) {
+      matrix = existing;
+    } else {
+      matrix = new Vec4();
+      component._cookieMatrix = matrix;
+    }
+    float scx = 1.0;
+    float scy = 1.0;
+    if (scale != null) {
+      scx = scale.x;
+      scy = scale.y;
+    }
+    float c = (angle * DEG_TO_RAD).cos();
+    float s = (angle * DEG_TO_RAD).sin();
+    matrix.set(c / scx, -s / scx, s / scy, c / scy);
+    component._light.cookieTransform = matrix;
+  } else {
+    component._light.cookieTransform = null;
+  }
+}
+
+export void setCookieAngle(LightComponent component, float value) {
+  if (component._cookieAngle == value) return;
+  component._cookieAngle = value;
+  applyCookieTransform(component);
+}
+
+export void setCookieScale(LightComponent component, Vec2? value) {
+  component._cookieScale = value;
+  applyCookieTransform(component);
+}
+
+export void setAffectDynamic(LightComponent component, bool value) {
+  if (component._affectDynamic == value) return;
+  component._affectDynamic = value;
+  SceneLightHost light = component._light;
+  if (value) {
+    light.mask |= MASK_AFFECT_DYNAMIC;
+  } else {
+    light.mask &= ~MASK_AFFECT_DYNAMIC;
+  }
+  light.layersDirty();
+}
+
+// Lightmapped and bake are exclusive on the mask: the bake bit stays clear while the light affects lightmapped
+// objects.
+export void setAffectLightmapped(LightComponent component, bool value) {
+  if (component._affectLightmapped == value) return;
+  component._affectLightmapped = value;
+  SceneLightHost light = component._light;
+  if (value) {
+    light.mask |= MASK_AFFECT_LIGHTMAPPED;
+    if (component._bake) light.mask &= ~MASK_BAKE;
+  } else {
+    light.mask &= ~MASK_AFFECT_LIGHTMAPPED;
+    if (component._bake) light.mask |= MASK_BAKE;
+  }
+}
+
+export void setBake(LightComponent component, bool value) {
+  if (component._bake == value) return;
+  component._bake = value;
+  SceneLightHost light = component._light;
+  if (value) {
+    light.mask |= MASK_BAKE;
+    if (component._affectLightmapped) light.mask &= ~MASK_AFFECT_LIGHTMAPPED;
+  } else {
+    light.mask &= ~MASK_BAKE;
+    if (component._affectLightmapped) light.mask |= MASK_AFFECT_LIGHTMAPPED;
+  }
+  light.layersDirty();
+}
+
+export void setLayers(LightComponent component, int[] value) {
+  LayerCompositionHost layers = sceneLayers(component);
+  SceneLightHost light = component._light;
+  int[] oldValue = component._layers;
+  for (int i = 0; i < oldValue.length; i++) {
+    LayerHost? layer = layers.getLayerById(oldValue[i]);
+    if (layer != null) {
+      layer.removeLight(component);
+      light.removeLayer(layer);
+    }
+  }
+  component._layers = value;
+  for (int i = 0; i < value.length; i++) {
+    LayerHost? layer = layers.getLayerById(value[i]);
+    if (layer != null && isActive(component)) {
+      layer.addLight(component);
+      light.addLayer(layer);
+    }
+  }
+}
+
+JsValue lightProto = (LightComponent as JsValue).prototype;
+defAccessor(lightProto, "light", (this LightComponent self) => self._light);
+defAccessor(lightProto, "type",
+  (this LightComponent self) => typeValue(self),
+  (this LightComponent self, JsValue value) => { setType(self, value); });
+defAccessor(lightProto, "color",
+  (this LightComponent self) => self._light.getColor(),
+  (this LightComponent self, Color value) => { self._light.setColor(value); });
+defAccessor(lightProto, "intensity",
+  (this LightComponent self) => self._light.intensity,
+  (this LightComponent self, float value) => { self._light.intensity = value; });
+defAccessor(lightProto, "luminance",
+  (this LightComponent self) => self._light.luminance,
+  (this LightComponent self, float value) => { self._light.luminance = value; });
+defAccessor(lightProto, "shape",
+  (this LightComponent self) => self._light.shape,
+  (this LightComponent self, LightShape value) => { self._light.shape = value; });
+defAccessor(lightProto, "affectSpecularity",
+  (this LightComponent self) => self._affectSpecularity,
+  (this LightComponent self, bool value) => { setAffectSpecularity(self, value); });
+defAccessor(lightProto, "castShadows",
+  (this LightComponent self) => self._castShadows,
+  (this LightComponent self, bool value) => { setCastShadows(self, value); });
+defAccessor(lightProto, "shadowDistance",
+  (this LightComponent self) => self._light.shadowDistance,
+  (this LightComponent self, float value) => { self._light.shadowDistance = value; });
+defAccessor(lightProto, "shadowBounds",
+  (this LightComponent self) => self._light.shadowBounds,
+  (this LightComponent self, BoundingBox? value) => { self._light.shadowBounds = value; });
+defAccessor(lightProto, "shadowIntensity",
+  (this LightComponent self) => self._light.shadowIntensity,
+  (this LightComponent self, float value) => { self._light.shadowIntensity = value; });
+defAccessor(lightProto, "volumetricScattering",
+  (this LightComponent self) => self._light.volumetricScattering,
+  (this LightComponent self, float value) => { self._light.volumetricScattering = value; });
+defAccessor(lightProto, "shadowResolution",
+  (this LightComponent self) => self._light.shadowResolution,
+  (this LightComponent self, int value) => { self._light.shadowResolution = value; });
+defAccessor(lightProto, "shadowBias",
+  (this LightComponent self) => self._shadowBias,
+  (this LightComponent self, float value) => { setShadowBias(self, value); });
+defAccessor(lightProto, "numCascades",
+  (this LightComponent self) => self._light.numCascades,
+  (this LightComponent self, float value) => { setNumCascades(self, value); });
+defAccessor(lightProto, "cascadeBlend",
+  (this LightComponent self) => self._light.cascadeBlend,
+  (this LightComponent self, float value) => { setCascadeBlend(self, value); });
+defAccessor(lightProto, "bakeNumSamples",
+  (this LightComponent self) => self._light.bakeNumSamples,
+  (this LightComponent self, float value) => { setBakeNumSamples(self, value); });
+defAccessor(lightProto, "bakeArea",
+  (this LightComponent self) => self._light.bakeArea,
+  (this LightComponent self, float value) => { setBakeArea(self, value); });
+defAccessor(lightProto, "cascadeDistribution",
+  (this LightComponent self) => self._light.cascadeDistribution,
+  (this LightComponent self, float value) => { setCascadeDistribution(self, value); });
+defAccessor(lightProto, "normalOffsetBias",
+  (this LightComponent self) => self._light.normalOffsetBias,
+  (this LightComponent self, float value) => { setNormalOffsetBias(self, value); });
+defAccessor(lightProto, "range",
+  (this LightComponent self) => self._light.attenuationEnd,
+  (this LightComponent self, float value) => { self._light.attenuationEnd = value; });
+defAccessor(lightProto, "innerConeAngle",
+  (this LightComponent self) => self._light.innerConeAngle,
+  (this LightComponent self, float value) => { self._light.innerConeAngle = value; });
+defAccessor(lightProto, "outerConeAngle",
+  (this LightComponent self) => self._light.outerConeAngle,
+  (this LightComponent self, float value) => { self._light.outerConeAngle = value; });
+defAccessor(lightProto, "falloffMode",
+  (this LightComponent self) => self._light.falloffMode,
+  (this LightComponent self, LightFalloff value) => { self._light.falloffMode = value; });
+defAccessor(lightProto, "shadowType",
+  (this LightComponent self) => self._light.shadowType,
+  (this LightComponent self, ShadowType value) => { self._light.shadowType = value; });
+defAccessor(lightProto, "vsmBlurSize",
+  (this LightComponent self) => self._light.vsmBlurSize,
+  (this LightComponent self, int value) => { self._light.vsmBlurSize = value; });
+defAccessor(lightProto, "vsmBlurMode",
+  (this LightComponent self) => self._light.vsmBlurMode,
+  (this LightComponent self, BlurType value) => { self._light.vsmBlurMode = value; });
+defAccessor(lightProto, "vsmBias",
+  (this LightComponent self) => self._light.vsmBias,
+  (this LightComponent self, float value) => { setVsmBias(self, value); });
+defAccessor(lightProto, "cookieAsset",
+  (this LightComponent self) => cookieAssetValue(self),
+  (this LightComponent self, JsValue value) => { setCookieAsset(self, value); });
+defAccessor(lightProto, "cookie",
+  (this LightComponent self) => self._light.cookie,
+  (this LightComponent self, JsValue value) => { self._light.cookie = value; });
+defAccessor(lightProto, "cookieIntensity",
+  (this LightComponent self) => self._light.cookieIntensity,
+  (this LightComponent self, float value) => { setCookieIntensity(self, value); });
+defAccessor(lightProto, "cookieFalloff",
+  (this LightComponent self) => self._light.cookieFalloff,
+  (this LightComponent self, bool value) => { self._light.cookieFalloff = value; });
+defAccessor(lightProto, "cookieChannel",
+  (this LightComponent self) => self._light.cookieChannel,
+  (this LightComponent self, string value) => { self._light.cookieChannel = value; });
+defAccessor(lightProto, "cookieAngle",
+  (this LightComponent self) => self._cookieAngle,
+  (this LightComponent self, float value) => { setCookieAngle(self, value); });
+defAccessor(lightProto, "cookieScale",
+  (this LightComponent self) => self._cookieScale,
+  (this LightComponent self, Vec2? value) => { setCookieScale(self, value); });
+defAccessor(lightProto, "cookieOffset",
+  (this LightComponent self) => self._light.cookieOffset,
+  (this LightComponent self, Vec2? value) => { self._light.cookieOffset = value; });
+defAccessor(lightProto, "shadowUpdateMode",
+  (this LightComponent self) => self._light.shadowUpdateMode,
+  (this LightComponent self, ShadowUpdate value) => { self._light.shadowUpdateMode = value; });
+defAccessor(lightProto, "mask",
+  (this LightComponent self) => self._light.mask,
+  (this LightComponent self, int value) => { self._light.mask = value; });
+defAccessor(lightProto, "affectDynamic",
+  (this LightComponent self) => self._affectDynamic,
+  (this LightComponent self, bool value) => { setAffectDynamic(self, value); });
+defAccessor(lightProto, "affectLightmapped",
+  (this LightComponent self) => self._affectLightmapped,
+  (this LightComponent self, bool value) => { setAffectLightmapped(self, value); });
+defAccessor(lightProto, "bake",
+  (this LightComponent self) => self._bake,
+  (this LightComponent self, bool value) => { setBake(self, value); });
+defAccessor(lightProto, "bakeDir",
+  (this LightComponent self) => self._light.bakeDir,
+  (this LightComponent self, bool value) => { self._light.bakeDir = value; });
+defAccessor(lightProto, "isStatic",
+  (this LightComponent self) => self._light.isStatic,
+  (this LightComponent self, bool value) => { self._light.isStatic = value; });
+defAccessor(lightProto, "layers",
+  (this LightComponent self) => self._layers,
+  (this LightComponent self, int[] value) => { setLayers(self, value); });
+defAccessor(lightProto, "shadowUpdateOverrides",
+  (this LightComponent self) => self._light.shadowUpdateOverrides,
+  (this LightComponent self, int[]? values) => { self._light.shadowUpdateOverrides = values; });
+defAccessor(lightProto, "shadowSamples",
+  (this LightComponent self) => self._light.shadowSamples,
+  (this LightComponent self, int value) => { self._light.shadowSamples = value; });
+defAccessor(lightProto, "shadowBlockerSamples",
+  (this LightComponent self) => self._light.shadowBlockerSamples,
+  (this LightComponent self, int value) => { self._light.shadowBlockerSamples = value; });
+defAccessor(lightProto, "penumbraSize",
+  (this LightComponent self) => self._light.penumbraSize,
+  (this LightComponent self, float value) => { self._light.penumbraSize = value; });
+defAccessor(lightProto, "penumbraFalloff",
+  (this LightComponent self) => self._light.penumbraFalloff,
+  (this LightComponent self, float value) => { self._light.penumbraFalloff = value; });

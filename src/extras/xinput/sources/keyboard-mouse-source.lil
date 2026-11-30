@@ -1,0 +1,282 @@
+// Port of src/extras/input/sources/keyboard-mouse-source.js: `key` deltas for the keys of `keyCode`, `button`
+// deltas for the mouse buttons, `mouse` deltas for pointer movement and `wheel` deltas for the scroll wheel.
+// Key and button state are byte tables; a DOM `code` is mapped to its key index once, as the event arrives.
+import { Array, String } from "../../../host.lil";
+import { window, document } from "../../host/dom.lil";
+import { InputSource, InputDelta, appendDelta } from "../input.lil";
+import { MovementState } from "../utils.lil";
+import { SourceEvent, SourceElement, SourceOptionsTarget, ignoreEvent } from "./dom.lil";
+
+// Indices of `keyCode` (upstream's KEY_CODES) that are not a letter or a digit.
+enum Key: int { Up = 36, Down = 37, Left = 38, Right = 39, Space = 40, Shift = 41, Ctrl = 42 }
+
+const int DIGIT_0 = 26;
+const int KEY_COUNT = 43;
+const int BUTTON_COUNT = 3;
+
+// `{ passive: false }`, one object for every add and remove, as upstream.
+JsValue PASSIVE = object { passive: false };
+
+// The public `KeyboardMouseSource.keyCode` table: A..Z are 0..25, '0'..'9' are 26..35, then the named keys.
+JsValue keyCodes() {
+  JsValue codes = object {};
+  for (int i = 0; i < 26; i++) {
+    codes[String.fromCharCode(65 + i)] = i;
+  }
+  for (int i = 0; i < 10; i++) {
+    codes[i.toString()] = DIGIT_0 + i;
+  }
+  codes.UP = Key.Up.abi;
+  codes.DOWN = Key.Down.abi;
+  codes.LEFT = Key.Left.abi;
+  codes.RIGHT = Key.Right.abi;
+  codes.SPACE = Key.Space.abi;
+  codes.SHIFT = Key.Shift.abi;
+  codes.CTRL = Key.Ctrl.abi;
+  return codes;
+}
+
+// The key index of a KeyboardEvent `code` (`KeyA`..`KeyZ`, `Digit0`..`Digit9`, arrows, space, shift, control),
+// or -1 for any other code.
+int keyIndex(JsValue code) {
+  if (typeof code !== "string") {
+    return -1;
+  }
+  string c = code as string;
+  int n = c.length;
+  if (n == 4 && c.startsWith("Key")) {
+    int ch = c.codeUnitAt(3);
+    return if (ch >= 65 && ch <= 90) { ch - 65 } else { -1 };
+  }
+  if (n == 6 && c.startsWith("Digit")) {
+    int ch = c.codeUnitAt(5);
+    return if (ch >= 48 && ch <= 57) { DIGIT_0 + ch - 48 } else { -1 };
+  }
+  Key? key = match (c) {
+    "ArrowUp" => Key.Up,
+    "ArrowDown" => Key.Down,
+    "ArrowLeft" => Key.Left,
+    "ArrowRight" => Key.Right,
+    "Space" => Key.Space,
+    "ShiftLeft" => Key.Shift,
+    "ShiftRight" => Key.Shift,
+    "ControlLeft" => Key.Ctrl,
+    "ControlRight" => Key.Ctrl,
+    _ => null
+  };
+  return if (key == null) { -1 } else { key.abi };
+}
+
+export class KeyboardMouseSource extends InputSource {
+  MovementState _movementState;
+  int _pointerId;
+  bool _pointerLock;
+  Uint8Array _keyPrev;
+  Uint8Array _keyNow;
+  // Per button: 1 pressed by this event, -1 released since the last event, 0 otherwise.
+  Int8Array _button;
+  func(JsValue)->void _onWheel = ignoreEvent;
+  func(JsValue)->void _onPointerDown = ignoreEvent;
+  func(JsValue)->void _onPointerMove = ignoreEvent;
+  func(JsValue)->void _onPointerUp = ignoreEvent;
+  func(JsValue)->void _onContextMenu = ignoreEvent;
+  func(JsValue)->void _onKeyDown = ignoreEvent;
+  func(JsValue)->void _onKeyUp = ignoreEvent;
+  func(JsValue)->void _onBlur = ignoreEvent;
+
+  // `options` is upstream's `{ pointerLock = false } = {}`: an absent bag reads as `{}`, a `null` one throws.
+  init(JsValue options = undefined) {
+    super(object {
+      key: new Array(KEY_COUNT).fill(0),
+      button: [0, 0, 0],
+      mouse: [0, 0],
+      wheel: [0]
+    });
+    JsValue opts = if (options === undefined) { object {} } else { options };
+    JsValue pointerLock = opts.pointerLock;
+    this._movementState = new MovementState();
+    this._pointerId = -1;
+    this._pointerLock = bool(pointerLock);
+    this._keyPrev = new Uint8Array(KEY_COUNT);
+    this._keyNow = new Uint8Array(KEY_COUNT);
+    this._button = new Int8Array(BUTTON_COUNT);
+    this._onWheel = (JsValue e) => onWheel(this, e as SourceEvent);
+    this._onPointerDown = (JsValue e) => onPointerDown(this, e as SourceEvent);
+    this._onPointerMove = (JsValue e) => onPointerMove(this, e as SourceEvent);
+    this._onPointerUp = (JsValue e) => onPointerUp(this, e as SourceEvent);
+    this._onContextMenu = (JsValue e) => (e as SourceEvent).preventDefault();
+    this._onKeyDown = (JsValue e) => onKeyDown(this, e as SourceEvent);
+    this._onKeyUp = (JsValue e) => onKeyUp(this, e as SourceEvent);
+    // Releases held keys, as their keyup lands in whichever window took focus. Only the current state is
+    // cleared, so the next read reports the release.
+    this._onBlur = (JsValue e) => {
+      this._keyNow.fill(0);
+    };
+  }
+
+  override void attach(JsValue element) {
+    super.attach(element);
+    this._element = element;
+    (element as SourceOptionsTarget).addEventListener("wheel", this._onWheel, PASSIVE);
+    SourceElement target = element as SourceElement;
+    target.addEventListener("pointerdown", this._onPointerDown);
+    target.addEventListener("pointermove", this._onPointerMove);
+    target.addEventListener("pointerup", this._onPointerUp);
+    target.addEventListener("pointercancel", this._onPointerUp);
+    target.addEventListener("pointerleave", this._onPointerUp);
+    target.addEventListener("lostpointercapture", this._onPointerUp);
+    target.addEventListener("contextmenu", this._onContextMenu);
+    window.addEventListener("keydown", this._onKeyDown, false);
+    window.addEventListener("keyup", this._onKeyUp, false);
+    window.addEventListener("blur", this._onBlur, false);
+  }
+
+  override void detach() {
+    if (!bool(this._element)) {
+      return;
+    }
+    (this._element as SourceOptionsTarget).removeEventListener("wheel", this._onWheel, PASSIVE);
+    SourceElement target = this._element as SourceElement;
+    target.removeEventListener("pointerdown", this._onPointerDown);
+    target.removeEventListener("pointermove", this._onPointerMove);
+    target.removeEventListener("pointerup", this._onPointerUp);
+    target.removeEventListener("pointercancel", this._onPointerUp);
+    target.removeEventListener("pointerleave", this._onPointerUp);
+    target.removeEventListener("lostpointercapture", this._onPointerUp);
+    target.removeEventListener("contextmenu", this._onContextMenu);
+    window.removeEventListener("keydown", this._onKeyDown, false);
+    window.removeEventListener("keyup", this._onKeyUp, false);
+    window.removeEventListener("blur", this._onBlur, false);
+    this._keyNow.fill(0);
+    this._keyPrev.fill(0);
+    super.detach();
+  }
+
+  // Appends every key's change since the last read to the `key` delta.
+  override JsValue read() {
+    Uint8Array now = this._keyNow;
+    Uint8Array prev = this._keyPrev;
+    float[] value = (this.deltas.key as InputDelta)._value;
+    for (int i = 0; i < value.length; i++) {
+      if (i < KEY_COUNT) {
+        value[i] += now[i] - prev[i];
+      }
+    }
+    prev.set(now);
+    return super.read();
+  }
+}
+export constructor KeyboardMouseSource;
+
+(KeyboardMouseSource as JsValue).keyCode = keyCodes();
+
+bool pointerLocked(KeyboardMouseSource s) {
+  return (document as JsValue).pointerLockElement === s._element;
+}
+
+void appendButtons(KeyboardMouseSource s) {
+  Int8Array b = s._button;
+  appendDelta(s.deltas.button as InputDelta, b[0], b[1], b[2]);
+}
+
+void clearButtons(KeyboardMouseSource s) {
+  Int8Array b = s._button;
+  for (int i = 0; i < BUTTON_COUNT; i++) {
+    b[i] = if (b[i] == 1) { -1 } else { 0 };
+  }
+}
+
+void onWheel(KeyboardMouseSource s, SourceEvent event) {
+  event.preventDefault();
+  appendDelta(s.deltas.wheel as InputDelta, event.deltaY);
+}
+
+void onPointerDown(KeyboardMouseSource s, SourceEvent event) {
+  s._movementState.down(event.pointerId, event.screenX, event.screenY);
+  if (event.pointerType != "mouse") {
+    return;
+  }
+  if (s._pointerLock) {
+    if (!pointerLocked(s) && bool(s._element)) {
+      (s._element as SourceElement).requestPointerLock();
+    }
+  } else if (bool(s._element)) {
+    (s._element as SourceElement).setPointerCapture(event.pointerId);
+  }
+  clearButtons(s);
+  // Upstream grows its array for buttons 3 and 4, but only the first three reach the delta.
+  int button = event.button;
+  if (button >= 0 && button < BUTTON_COUNT) {
+    s._button[button] = 1;
+  }
+  appendButtons(s);
+  if (s._pointerId != -1) {
+    return;
+  }
+  s._pointerId = event.pointerId;
+}
+
+void onPointerMove(KeyboardMouseSource s, SourceEvent event) {
+  // The native movement while the pointer is locked, otherwise the screen movement since the last event.
+  float movementX = 0.0;
+  float movementY = 0.0;
+  if (s._pointerLock && pointerLocked(s)) {
+    movementX = event.movementX;
+    movementY = event.movementY;
+  } else {
+    MovementState state = s._movementState;
+    state.move(event.pointerId, event.screenX, event.screenY);
+    movementX = state.moveX;
+    movementY = state.moveY;
+  }
+  if (event.pointerType != "mouse") {
+    return;
+  }
+  if (event.target !== s._element) {
+    return;
+  }
+  if (s._pointerLock) {
+    if (!pointerLocked(s)) {
+      return;
+    }
+  } else if (s._pointerId != event.pointerId) {
+    return;
+  }
+  appendDelta(s.deltas.mouse as InputDelta, movementX, movementY);
+}
+
+void onPointerUp(KeyboardMouseSource s, SourceEvent event) {
+  s._movementState.up(event.pointerId);
+  if (event.pointerType != "mouse") {
+    return;
+  }
+  if (!s._pointerLock && bool(s._element)) {
+    (s._element as SourceElement).releasePointerCapture(event.pointerId);
+  }
+  clearButtons(s);
+  appendButtons(s);
+  if (s._pointerId != event.pointerId) {
+    return;
+  }
+  s._pointerId = -1;
+}
+
+void onKeyDown(KeyboardMouseSource s, SourceEvent event) {
+  if (s._pointerLock && !pointerLocked(s)) {
+    return;
+  }
+  event.stopPropagation();
+  setKey(s, event.code, 1);
+}
+
+void onKeyUp(KeyboardMouseSource s, SourceEvent event) {
+  event.stopPropagation();
+  setKey(s, event.code, 0);
+}
+
+void setKey(KeyboardMouseSource s, JsValue code, int value) {
+  int index = keyIndex(code);
+  if (index >= 0) {
+    s._keyNow[index] = value;
+  }
+}

@@ -1,6 +1,5 @@
-// Upstream graphics classes the post-effect queue uses (platform/graphics, another lane's files). Resolved once
-// through the lane bridge; replace with native imports when that lane converts them.
-import { loadUpstream } from "../upstream.lil";
+// Classes the post-effect queue and camera use from other lanes, all native now (one class each).
+import { Texture } from "../../graphics/texture.lil";
 import { DebugGraphics } from "../../graphics/debug-graphics.lil";
 import { RenderTarget } from "../../graphics/render-target.lil";
 import { Camera } from "../../scene/camera.lil";
@@ -9,11 +8,7 @@ import { ShaderPass } from "../../shaderlib/shader-pass.lil";
 // RenderTarget and DebugGraphics are native on main (round 4 integration).
 export JsValue upstreamRenderTarget() { return RenderTarget as JsValue; }
 
-JsValue _Texture = null;
-export JsValue upstreamTexture() {
-  if (_Texture === null) _Texture = loadUpstream("./platform/graphics/texture.js", "Texture");
-  return _Texture;
-}
+export JsValue upstreamTexture() { return Texture as JsValue; }
 
 export JsValue upstreamDebugGraphics() { return DebugGraphics as JsValue; }
 

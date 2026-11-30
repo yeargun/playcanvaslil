@@ -1,7 +1,7 @@
 # Lane `framework`
 
 Upstream scope: `src/framework/**` minus `components/`, `xr/`, `gsplat/` at `v2.24.2`: **171 files, 1,238,407
-bytes**. LilScript dir: `src/framework/`. Ledger: `docs/lanes/framework.status.json` (round 4: 34 / 171 files `converted`, 153,104 B).
+bytes**. LilScript dir: `src/framework/`. Ledger: `docs/lanes/framework.status.json` (round 5: 49 / 171 files `converted`, 287,209 B).
 Upstream tests in scope: 64 files, **905 passing, 2 pending (i18n), 0 failing** in `test/upstream-baseline.json`.
 
 | Area | Files | Bytes | Baseline tests |
@@ -360,6 +360,32 @@ Levels are from the in-lane import graph (`L0` imports nothing else in the lane)
 - `Number` is now declared once by extras' `dom.lil` as `JsValue`; the lane's `host.lil` replaced its own
   `extern NumberHost Number` with native `isInteger(float)` / `isIntegerValue(JsValue)`.
 
+### Round 5 (29 Nov): the framework size row (a loss) before converting more
+
+The integrator measured the row at ratio 1.117 / 1.239 / 1.181 (round 4). Remeasured on `main` `41965f9` with the
+17-name entry (`node scripts/size-groups.mjs lane-framework`, increment over core/math, vs the best original lane
+per codec): ours +54,466 / 16,127 / 13,932 vs +43,706 / 11,847 / 10,588 (1.246 / 1.361 / 1.316).
+Class bodies are even with oxc or smaller (blend trees −2.5 KB, BundleRegistry, SceneRegistry, Font); the
+excess is in what surrounds them:
+- **The core `Debug` class (2.4 KB raw)**: the lane called `src/core/debug.lil`'s `debugWarn`/`debugError`, which are
+  plain `export void`, not `debug void`, so `strip_debug` kept the calls and the class. Now
+  `src/framework/debug.lil` holds `debug void warn/warnOnce/error` that log through `console` without importing
+  core's `Debug` (CI-framework-3: importing it keeps the class even when every call is stripped).
+  AnimController's exit-time validation loop moved into a `debug` function (it was left as an empty loop).
+- **`truthy(x)` / `isNullish(x)` helpers (100 calls)**: emitted as calls (`ra(x)` → `Boolean(x)`). They are now
+  JsValue's native `x.truthy()` / `x == null`, which lower to plain truthiness; the helpers are gone from `host.lil`.
+- **Double field writes (1.4 KB, CI-framework-2)**: compiler prefill for classes with a Map or typed-array field or
+  a conditionally assigned field. AnimTarget, AnimNode and Font now compute conditional values first.
+- Remaining, filed: accessor installs vs class `get` syntax (~1.7 KB, CI-framework-3), Map/typed-array prefill
+  (~1.1 KB left, CI-framework-2), `Kind.from` validators (CI-framework-4), `Map.get(k) ?? null` normalizations
+  (33 × 7 B).
+- **Result**: +51,843 / 15,250 / 13,224 vs +43,706 / 11,847 / 10,588, ratio **1.186 / 1.287 / 1.249** (from 1.246 /
+  1.361 / 1.316; −2,623 / 877 / 708 B). Still a loss. Next: the ~4 KB the filed items don't explain (AnimController
+  with its helpers is the largest suspect), measured per class against oxc.
+- Tests: full upstream suite with the lane redirected, 4,774 passed / 44 pending / 0 failed, same list (87 files).
+- `test/lanes/framework/check-entry.lil` type-checks the whole lane, Asset and I18n included, in ~20 s:
+  `lilc test/lanes/framework/check-entry.lil --config lilscript.toml --target js-module --check --diagnostics json`.
+
 ## Observed privates (tests or editor read them; keep the names)
 
 To be filled per slice from the upstream tests. Known so far: `ElementInput.buildHitCorners`,
@@ -368,42 +394,52 @@ To be filled per slice from the upstream tests. Known so far: `ElementInput.buil
 
 ## Requests to the integrator
 
-1. Scaffolding: `src/framework/index.lil`, re-exported from the package entry, and a lane build config
-   (`config/lanes/framework.toml`). The lane cannot convert until these exist.
-2. `scripts/test-upstream.mjs --lane framework`: redirect only the files that `docs/lanes/framework.status.json`
-   marks `converted`/`verified`.
-3. Shared enums: framework `constants.js` (FILLMODE_*, RESOLUTION_*), `asset/constants.js` (ASSET_*),
-   `anim/**/constants.js`, `script/constants.js`, `i18n/constants.js`, `font/constants.js` and
-   `physics/ammo/constants.js` are in this lane's scope. If the integrator converts every `constants.js` centrally,
-   please give them string-ABI enums (`enum AssetType: string { Animation = "animation", … }`) so the API edge
-   can use `AssetType.from`.
-4. Fold the compiler issue below into `docs/compiler-issues.md`.
-5. Upstream's `test/fixtures.mjs` server listens on the fixed port 3210, so concurrent lane test runs fail with
-   `EADDRINUSE`. `scripts/lanes/framework/test-upstream.mjs` now waits for the port and retries. A shared fix
-   (a lock in `scripts/test-upstream.mjs`, or a loader shim that picks a free port) would help every lane.
-6. When scaffolding lands: re-export `src/framework/lane.lil`'s names (`AnimData`, `AnimCurve`, `AnimCache`,
-   `AnimEvents`, `AnimSnapshot`, `AnimTrack`, `AnimClip`, `AnimTarget`, `AnimTargetValue`, `AnimEvaluator`,
-   `INTERPOLATION_*`) from `src/framework/index.lil`. The lane will do this itself once the file exists.
+Done and dropped (30 Nov, round 5): 1 scaffolding, 2 `--lane`, 3 shared enums (answered with int enums + `xxxFrom`),
+6 barrel, 7/10 extras `http` on `main`, 8 internal test entry. Still open:
 
-7. Extras: publish `Http`/`http` from `src/extras/index.lil` (and fix `http.lil` for the current compiler),
-   so the native `Asset.fetchArrayBuffer` and the upstream tests share one `http` (blocks Asset, I18n,
-   AssetRegistry, every handler).
-8. Internal classes the upstream tests import by path (`AnimCache`, `AnimTargetValue`, `getLang`,
-   `findAvailableLocale`, the anim controller nodes, later `getApplication`, `AssetFile`...) are exported from the
-   lane barrel only so the test redirect reaches them, which makes them public package names upstream does not
-   have. Please give the package a separate internal entry (or a barrel marker such as `// internal:`) that the
-   test build exports and the published entry drops.
-10. Merge `lane/extras` (its barrel exports `Http`/`http`, and its `net/http.lil` compiles) before or with this
-   lane: then the lane can export native `Asset` and `I18n` (both ready, see round 4) and move on to
-   AssetRegistry and the handlers. Overlaying `lane/extras`' whole `src/extras` on this lane's entry gave a
-   `ReferenceError: Cannot access 'a' before initialization` at extras' `SoundInstance3d` class at load (dev
-   build), so check the merged package loads.
-11. Declare `Number` (and `isFinite`, `setTimeout`, `JSON`) once in `src/host.lil`: extras' `dom.lil` and this
-   lane both need them, and the compiler accepts one extern contract per global.
-9. `import extern` from a lane module that is reached after source initializers fails in the single-file
-   package (see round 3). A bridge for upstream singletons (`http`) is needed until each is native.
+5. Upstream's `test/fixtures.mjs` port 3210: the test lock now serializes runs; keep it.
+9. `import extern` from a lane module reached after source initializers fails in the single-file package (round 3).
+11. Declare `Number`, `isFinite`, `setTimeout`, `JSON` once in `src/host.lil` (this lane still declares
+   `isFinite` in `src/framework/host.lil`).
+12. `src/core/debug.lil`: make `debugWarn`, `debugError`, `debugWarnOnce`... `debug void` so release builds drop the
+   calls and the `Debug` class (2.4 KB in every lane row that imports them).
+13. `scripts/size-groups.mjs`: run `scripts/lane-entry.mjs` before reading `src/playcanvaslil.lil` (stale entry).
+14. `src/externs.lil` adds ~580 B of dead upstream imports to each lane row.
+15. Fold CI-framework-2, -3 and -4 into `docs/compiler-issues.md`.
+16. `scripts/test-upstream.mjs --lane framework` keeps extras' `net/http.js` upstream, so the handler tests that
+   stub upstream `http` fail against the native `Asset.fetchArrayBuffer` (9 tests). With `--also
+   src/platform/net/http.js` 4 remain (upstream handlers read upstream `getFetchCredentials`); the all-lanes run
+   has none. Please redirect a lane's identity dependencies that other lanes already converted (or document
+   that lanes check with the all-lanes run, which is what this lane now does).
+17. The all-lanes run against a dev build of this checkout (`node scripts/test-upstream.mjs --build
+   .tmp/framework-test.mjs`) shows 575 diffs, all in `test/extras/**` (render-passes, mini-stats), with or without
+   this lane's files: is that the `redirect-hold.json` set, or a dev-build-only problem?
+
+18. **Components bridge, switch `upstreamAsset()` to native `Asset`** (`src/components/upstream.lil`; components lane
+   or the integrator at merge). It loads upstream `framework/asset/asset.js` through `createRequire`, which the test
+   redirect does not reach, so `value instanceof upstreamAsset()` is false for native assets: in the all-lanes run
+   3 SpriteComponent tests fail (`_spriteAsset` keeps the Asset object instead of its id). With
+   `globalThis.__pcUpstream.Asset` set to the native class the sprite file passes 10/10. Use
+   `import { Asset } from "../../framework/asset/asset.lil"` (also anim/component.lil, sound/slot.lil). Until then,
+   hold `src/framework/asset/asset.js` in `test/redirect-hold.json` for the merged run if needed.
+19. **Test loader, absolute `file:` URLs.** `test/redirect-loader.mjs` redirects only relative imports. The script
+   handler and headless tests load user module scripts that import upstream `script.js` by absolute `file:` URL, so
+   those user classes extend upstream `Script` while the registry would be native (9 tests). The native script
+   system (`src/framework/script/*.lil`, 5 files, done) stays out of the barrel until the loader also redirects
+   absolute `file:` URLs from outside upstream and the build; the 3-line change is
+   `scripts/lanes/framework/redirect-loader-abs-file-urls.patch` and gives zero new diffs.
 
 ## Compiler issues
+
+### Round 5 language gaps (worked around; minimal repros)
+
+- `new Set<string>(["a"])`: "expects 0 arguments" (no iterable constructor). `src/constants/script.lil`'s
+  `reservedScriptNames` cannot be written natively; the script system builds it with a helper.
+- A block arm in `match` (`X.A => { stmt; }`) parses as a record literal.
+- `Array.isArray(x)` through the host extern is refused; `x.isArray()` works.
+- No `string.substring`; `int` has no `.max`/`.min`; `a?.m()` is unsupported; `splice` needs both arguments.
+- Narrowing does not apply to fields (copy to a local first); float to int needs `toInt()` plus a round-trip check.
+
 
 ### CI-framework-1: JS subclass overrides of an exported `sealed` class are never called
 
@@ -442,6 +478,77 @@ console.log(m.hits); // 0: expected 0.5
 - **Cost**: unmeasured until slice C. The closed world loses inlining of script methods that only LilScript
   defines.
 
+### CI-framework-2: a class with a `Map` or typed-array field, or a field assigned in an `if`, writes every field twice
+
+Compiler `62a4d082`, `[language] field_initialization = "explicit"`, effort 4 and 16 alike:
+
+```lil
+export class R {
+    Map<string, int> m;
+    float total;
+    init(float t) { this.m = new Map<string, int>(); this.total = t; }
+}
+export constructor R;
+export class V {
+    JsValue s;
+    float t;
+    init(JsValue fn, float t) {
+        if (fn.set.truthy()) { this.s = fn.set; } else { this.s = fn; }
+        this.t = t;
+    }
+}
+export constructor V;
+```
+
+gives `constructor(a){this.m=new Map;this.total=0;this.m=new Map;this.total=a}`: every field is first written
+with a placeholder (`new Map`, `new Float32Array(0)`, `0`, `!1`, `""`), then with its value. The same happens with
+`Map<K, V> m = new Map()` as a field initializer, with `Int8Array`/`Float32Array` fields assigned from a
+parameter, and for `V` (one conditional field write prefills all fields). Classes with only scalar, array, class
+or `JsValue` fields assigned straight-line get one write each.
+- **Expected** (R3): "construction initializes each slot once in the nominal's fixed order".
+- **Cost**: 1,389 B raw in the framework size row (round 5 measurement, 11 classes: AnimController 365,
+  AnimTargetValue 194, AnimState 155, AnimTarget 154, AnimNode 152, AnimBlendTree 137, Font 106, ...), plus a second
+  `new Map`/`new Float32Array(0)` allocation per construction.
+- **Workaround in this lane**: conditional field values go through locals or if-expressions first (AnimTarget,
+  AnimNode, Font). Map and typed-array fields have none.
+
+### CI-framework-3: an unexported class stays in the bundle once a module-level statement touches it
+
+```lil
+extern class ObjectHost { void defineProperty(JsValue target, string key, JsValue desc); }
+extern ObjectHost Object;
+export class Used { float x; init(float x) { this.x = x; } }
+export constructor Used;
+export class Plain { float y; init(float y) { this.y = y; } }
+export constructor Plain;
+export class WithGetter { float z; init(float z) { this.z = z; } }
+export constructor WithGetter;
+Object.defineProperty((WithGetter as JsValue).prototype, "zz", object { get: ((this WithGetter self) => self.z), configurable: true });
+export class WithStatic { float w; init(float w) { this.w = w; } }
+export constructor WithStatic;
+(WithStatic as JsValue).KIND = "s";
+```
+
+An entry that imports only `Used` keeps `WithGetter`, `WithStatic` and their installs (effort 4 and 16); `Plain` is
+dropped. Every upstream class with a getter, setter or static is written this way (no native accessor syntax), so
+no such class is tree-shaken. Importing a module also keeps its module-level effects when every binding it
+exports is unused, e.g. after `strip_debug` removed every call (the core `Debug` class stayed in the framework
+row through a stripped `debug void` helper: 2.4 KB).
+- **Expected**: a store into, or a `defineProperty` on, a compiler-created class or prototype is dead when that class is
+  unreachable.
+- **Cost**: in the full package every public class is exported anyway. In subset rows and in closed-world apps every
+  framework class with an accessor stays: with this row's 17 names, the internal-only classes cost several KB.
+- **Related**: there is no class accessor syntax, so accessors are installed as `install(C, "name", function(){return
+  this._x})`, about 15 B each over a class body `get name(){return this._x}`. The framework row has 113 of them:
+  133 `function` keywords (1,064 B) against oxc's 1, and 1.6 KB more string literals (~1.7 KB raw in all).
+
+### CI-framework-4: `Kind.from(abi)` emits a per-enum validator
+
+`enum AnimInterruption: int` with `Kind.from(s)` over a string table gives
+`function qd(a){return a===0||a===1||a===2||a===3||a===4?a:null}` and `lb=a=>qd(ob.indexOf(a))`, one validator per
+enum (4 in the framework row, ~100 B each). `indexOf` already yields `-1` or a valid ordinal, so `a<0?null:a`
+would do.
+
 ## Integrator notes
 
 - **Round 5 (integrator), merged `72ffb3d`.** `anim-controller.lil` now imports `anim-state.lil` before
@@ -458,3 +565,4 @@ console.log(m.hits); // 0: expected 0.5
   declares `extern JsValue Number` (one contract per global), so when extras merges one of you renames. Prefer
   native code over `Number.*`. Internal names now reach the test build (request 8); lane builds are
   `.tmp/lane-framework.mjs`.
+- **30 Nov, round 8: merged `d6e166f`.** Integrator switched `font/canvas-font.lil` from upstream `Texture` (`import extern`) to graphics' native `Texture` (the package held two copies of the class). Request 12 done: `src/core/debug.lil` helpers are `debug void`, so `strip_debug` drops their calls in published builds. Request 19 done: `test/redirect-loader.mjs` now redirects absolute `file:` URLs from user scripts, so the native script system can go into the barrel. Next priority for the gallery: `Application`, `AppBase`, `Entity`, `AssetListLoader` are not in the package, so none of the 8 examples (`examples/`, `site/examples.html`) start on playcanvaslil (`pc.Application is not a constructor`).

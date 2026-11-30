@@ -1,0 +1,168 @@
+// Port of src/platform/graphics/shader.js (playcanvas v2.24.3).
+// A shader keeps a copy of its definition with pre-processed sources; the backend's implementation compiles them.
+// The definition is the caller's bag of options and stays a host object; its shader language is classified once
+// per read into the enum.
+import { Object, defAccessor, defMethod } from "../host.lil";
+import { debugAssert, debugError, debugTrace } from "../core/debug.lil";
+import { platform } from "../core/platform.lil";
+import { TRACEID_SHADER_ALLOC } from "../constants/core.lil";
+import { ShaderLanguage, shaderLanguageFrom } from "../constants/graphics.lil";
+import { BindGroupFormat } from "./bind-group-format.lil";
+import { debugGraphicsToString } from "./debug-graphics.lil";
+import { runPreprocessorWith } from "./preprocessor.lil";
+import { dispatchThreadsCS, halfTypesFS, sceneColorCS, sceneDepthCS } from "./shader-chunks.lil";
+import { ShaderDefinitionUtils } from "./shader-definition-utils.lil";
+import { UniformBufferFormat } from "./uniform-buffer-format.lil";
+
+int nextId = 0;
+
+// The shader language a definition declares, or null when it declares none.
+ShaderLanguage? languageOf(JsValue definition) {
+  JsValue language = definition.shaderLanguage;
+  return if (typeof language === "string") { shaderLanguageFrom(string(language)) } else { null };
+}
+
+// The includes a definition supplies, used as they are.
+Map<string, string>? includesOf(JsValue includes) {
+  return if (includes === undefined || includes === null) { null } else { includes as Map<string, string> };
+}
+
+// A copy of the supplied compute includes with the engine's compute chunks added where missing.
+Map<string, string> computeIncludes(JsValue supplied) {
+  Map<string, string> includes = new Map<string, string>();
+  if (supplied !== undefined && supplied !== null) {
+    for (JsValue entry of supplied) includes.set(string(entry[0]), string(entry[1]));
+  }
+  if (!includes.has("halfTypesCS")) includes.set("halfTypesCS", halfTypesFS);
+  if (!includes.has("sceneDepthCS")) includes.set("sceneDepthCS", sceneDepthCS);
+  if (!includes.has("sceneColorCS")) includes.set("sceneColorCS", sceneColorCS);
+  if (!includes.has("dispatchThreadsCS")) includes.set("dispatchThreadsCS", dispatchThreadsCS);
+  return includes;
+}
+
+export class Shader {
+  int id;
+  JsValue device;
+  JsValue definition;
+  string name;
+  bool ready = false;
+  bool failed = false;
+  // the compute definition as supplied, before its source is pre-processed: variants are created from it
+  JsValue computeDefinition = null;
+  UniformBufferFormat? meshUniformBufferFormat = null;
+  bool meshUniformBufferEmpty = false;
+  BindGroupFormat? meshBindGroupFormat = null;
+  BindGroupFormat? viewBindGroupFormat = null;
+  bool usesMeshInstanceStorage = false;
+  // vertex attribute location to attribute name
+  Map<int, string> attributes = new Map<int, string>();
+  bool _debugNormalMatrixChecked = false;
+  // the sources before pre-processing, for debugging
+  JsValue vUnmodified = undefined;
+  JsValue fUnmodified = undefined;
+  JsValue cUnmodified = undefined;
+  JsValue impl = null;
+
+  init(JsValue graphicsDevice, JsValue definition) {
+    this.id = nextId;
+    nextId++;
+    this.device = graphicsDevice;
+
+    // the sources are replaced by their pre-processed versions in a copy, the caller's object is not modified
+    JsValue copy = Object.assign(object {}, definition);
+    this.definition = copy;
+    JsValue name = copy.name;
+    this.name = if (name.truthy()) { string(name) } else { "Untitled" };
+
+    if (copy.cshader.truthy()) {
+      this.preprocessCompute(graphicsDevice, copy);
+    } else if (!this.preprocessRender(graphicsDevice, copy)) {
+      debugError("Shader: Failed to create shader " + shaderLabel(this) + ". Vertex or fragment shader source is empty.", this);
+      this.failed = true;
+      return;
+    }
+
+    this.impl = graphicsDevice.createShaderImpl(this);
+    graphicsDevice.shaders.push(this);
+    debugTrace(TRACEID_SHADER_ALLOC, "Alloc: " + shaderLabel(this) + ", stack: " + debugGraphicsToString(), object { instance: this });
+  }
+
+  void preprocessCompute(JsValue graphicsDevice, JsValue definition) {
+    debugAssert(graphicsDevice.supportsCompute, "Compute shaders are not supported on this device.");
+    debugAssert(!definition.vshader.truthy() && !definition.fshader.truthy(), "Vertex and fragment shaders are not supported when creating a compute shader.");
+    this.computeDefinition = Object.assign(object {}, definition);
+    this.cUnmodified = definition.cshader;
+
+    // enables and defines go first
+    JsValue utils = ShaderDefinitionUtils as JsValue;
+    string source = string(utils.getWGSLEnables(graphicsDevice, "compute")) + string(utils.getDefinesCode(graphicsDevice, definition.cdefines)) + string(definition.cshader);
+    definition.cshader = runPreprocessorWith(source, computeIncludes(definition.cincludes), null, false, true, "compute shader for " + shaderLabel(this));
+  }
+
+  // Pre-processes both stages; false when either is empty afterwards.
+  bool preprocessRender(JsValue graphicsDevice, JsValue definition) {
+    debugAssert(definition.vshader, "No vertex shader has been specified when creating a shader.");
+    debugAssert(definition.fshader, "No fragment shader has been specified when creating a shader.");
+    this.vUnmodified = definition.vshader;
+    this.fUnmodified = definition.fshader;
+
+    ShaderLanguage? language = languageOf(definition);
+    bool wgsl = language == ShaderLanguage.Wgsl;
+    definition.vshader = runPreprocessorWith(string(definition.vshader), includesOf(definition.vincludes), null, false, wgsl, "vertex shader for " + shaderLabel(this));
+
+    // without declared attributes, the default names are collected from the pre-processed source
+    if (language == ShaderLanguage.Glsl && (definition.attributes === undefined || definition.attributes === null)) {
+      definition.attributes = (ShaderDefinitionUtils as JsValue).collectAttributes(definition.vshader);
+    }
+
+    // iOS 15 on WebGL2 fails to link color attachments that are not written
+    bool stripUnusedColorAttachments = false;
+    if (graphicsDevice.isWebGL2.truthy()) {
+      JsValue platformName = platform.name;
+      stripUnusedColorAttachments = platformName === "osx" || platformName === "ios";
+    }
+
+    definition.fshader = runPreprocessorWith(string(definition.fshader), includesOf(definition.fincludes), null, stripUnusedColorAttachments, wgsl, "fragment shader for " + shaderLabel(this));
+    return definition.vshader.truthy() && definition.fshader.truthy();
+  }
+
+  JsValue debugReadsUniform(string name) {
+    if (!this.ready) return null;
+    JsValue reads = this.impl.debugReadsUniform;
+    if (reads === undefined || reads === null) return null;
+    JsValue result = this.impl.debugReadsUniform(this, name);
+    return if (result === undefined) { null } else { result };
+  }
+
+  void destroy() {
+    debugTrace(TRACEID_SHADER_ALLOC, "DeAlloc: Id " + this.id + " " + this.name);
+    this.device.onDestroyShader(this);
+
+    // a shader that failed to pre-process has no implementation
+    if (this.impl !== undefined && this.impl !== null) this.impl.destroy(this);
+  }
+
+  void loseContext() {
+    resetShader(this);
+    this.impl.loseContext();
+  }
+
+  void restoreContext() {
+    this.impl.restoreContext(this.device, this);
+  }
+}
+export constructor Shader;
+
+void resetShader(Shader shader) {
+  shader.ready = false;
+  shader.failed = false;
+}
+
+string shaderLabel(Shader shader) {
+  string language = if (languageOf(shader.definition) == ShaderLanguage.Wgsl) { "WGSL" } else { "GLSL" };
+  return "Shader Id " + shader.id + " (" + language + ") " + shader.name;
+}
+
+JsValue shaderProto = (Shader as JsValue).prototype;
+defMethod(shaderProto, "init", (this Shader self) => resetShader(self));
+defAccessor(shaderProto, "label", (this Shader self) => shaderLabel(self));

@@ -1,0 +1,107 @@
+// Port of src/platform/graphics/xr-bridge.js (playcanvas v2.24.3).
+// The bridge between the XR manager and the platform implementation of the device, which reads the presentation
+// state (`_session`, `_framebufferScaleFactor`, `_onBindingError`) from the bridge. The device, its implementation,
+// the XR session and frame objects are host values.
+import { defAccessor } from "../host.lil";
+import { Vec2 } from "../core/math/vec2.lil";
+import { Texture } from "./texture.lil";
+
+// Device event handlers, registered with the bridge as the receiver.
+JsValue onDeviceLost = (this XrBridge self) => { self._onDeviceLost(); };
+JsValue onDeviceRestored = (this XrBridge self) => { self._onDeviceRestored(); };
+
+export class XrBridge {
+  JsValue device;
+  JsValue eventHandler;
+  JsValue impl = undefined;
+  JsValue _evtDeviceLost = null;
+  JsValue _evtDeviceRestored = null;
+  JsValue _session = null;
+  float _framebufferScaleFactor = 1.0;
+  JsValue _onBindingError = undefined;
+
+  init(JsValue device, JsValue eventHandler) {
+    this.device = device;
+    this.eventHandler = eventHandler;
+    this.impl = device.createXrBridgeImpl(this as JsValue);
+
+    this._evtDeviceLost = device.on("devicelost", onDeviceLost, this as JsValue);
+    this._evtDeviceRestored = device.on("devicerestored", onDeviceRestored, this as JsValue);
+  }
+
+  void destroy() {
+    JsValue device = this.device;
+    if (device.truthy()) {
+      if (this._evtDeviceLost != null) this._evtDeviceLost.off();
+      this._evtDeviceLost = null;
+      if (this._evtDeviceRestored != null) this._evtDeviceRestored.off();
+      this._evtDeviceRestored = null;
+
+      this.impl.endFrame();
+      this.impl.destroy(device);
+      this.impl = null;
+
+      this._session = null;
+      this._framebufferScaleFactor = 1.0;
+      this._onBindingError = undefined;
+
+      this.device = null;
+      this.eventHandler = null;
+    }
+  }
+
+  void _onDeviceLost() {
+    this.impl.onGraphicsDeviceLost();
+  }
+
+  void _onDeviceRestored() {
+    this.impl.onGraphicsDeviceRestored();
+  }
+
+  void attachPresentation(JsValue session, JsValue options) {
+    this._session = session;
+    this._framebufferScaleFactor = options.framebufferScaleFactor as float;
+    this._onBindingError = options.onBindingError;
+
+    this.impl.attachPresentation(session, options);
+  }
+
+  void releasePresentation() {
+    this.impl.releasePresentation();
+  }
+
+  void beginFrame(JsValue frame, JsValue referenceSpace) {
+    this.impl.beginFrame(frame, referenceSpace);
+  }
+
+  void endFrame() {
+    this.impl.endFrame();
+  }
+
+  void getFramebufferSize(JsValue frame, Vec2 out) {
+    this.impl.getFramebufferSize(frame, out);
+  }
+
+  JsValue getViewport(JsValue frame, JsValue xrView) {
+    return this.impl.getViewport(frame, xrView);
+  }
+
+  // The camera textures are synchronized only by implementations which support them.
+  void syncCameraColorTexture(JsValue xrCamera, Texture texture) {
+    JsValue impl = this.impl;
+    if (impl != null && impl.syncCameraColorTexture != null) {
+      impl.syncCameraColorTexture(xrCamera, texture);
+    }
+  }
+
+  void syncCameraDepthTexture(JsValue depthInfo, Texture texture, int depthPixelFormat) {
+    JsValue impl = this.impl;
+    if (impl != null && impl.syncCameraDepthTexture != null) {
+      impl.syncCameraDepthTexture(depthInfo, texture, depthPixelFormat);
+    }
+  }
+}
+export constructor XrBridge;
+
+defAccessor((XrBridge as JsValue).prototype, "presentationLayer", (this XrBridge self) => self.impl.presentationLayer ?? null);
+defAccessor((XrBridge as JsValue).prototype, "graphicsBinding", (this XrBridge self) => self.impl.graphicsBinding ?? null);

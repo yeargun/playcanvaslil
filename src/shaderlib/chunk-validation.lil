@@ -48,25 +48,57 @@ JsValue removedChunks = object {
   gsplatCustomizeVS: "2.16"
 };
 
-int parsePart(string s, int start, int end) {
-  int val = 0;
-  for (int i = start; i < end; i++) {
-    int c = s.codeUnitAt(i) - 48;
-    if (c < 0 || c > 9) break;
-    val = val * 10 + c;
-  }
-  return val;
+// One "major.minor" component as upstream's `parseInt(part, 10)` reads it: leading white space and a
+// sign are skipped, then the digits; `valid` is false where parseInt gives NaN or the part is missing,
+// and such a part compares false with anything.
+struct VersionPart {
+  bool valid;
+  float value;
 }
 
+bool isJsSpace(int c) {
+  return (c >= 9 && c <= 13) || c == 32 || c == 160 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) ||
+    c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF;
+}
+
+VersionPart versionPart(string[] parts, int index) {
+  if (index >= parts.length) return VersionPart{false, 0.0};
+  string s = parts[index];
+  int n = s.length;
+  int i = 0;
+  while (i < n && isJsSpace(s.codeUnitAt(i))) i++;
+  float sign = 1.0;
+  if (i < n && (s.codeUnitAt(i) == 43 || s.codeUnitAt(i) == 45)) {
+    if (s.codeUnitAt(i) == 45) sign = -1.0;
+    i++;
+  }
+  int digitsStart = i;
+  float value = 0.0;
+  while (i < n) {
+    int digit = s.codeUnitAt(i) - 48;
+    if (digit < 0 || digit > 9) break;
+    value = value * 10.0 + digit;
+    i++;
+  }
+  if (i == digitsStart) return VersionPart{false, 0.0};
+  return VersionPart{true, sign * value};
+}
+
+bool partLess(VersionPart a, VersionPart b) {
+  return a.valid && b.valid && a.value < b.value;
+}
+
+bool partEqual(VersionPart a, VersionPart b) {
+  return a.valid && b.valid && a.value == b.value;
+}
+
+// true if "major.minor" version `a` is older than `b`
 bool semverLess(string a, string b) {
-  int da = a.indexOf(".");
-  int db = b.indexOf(".");
-  int a0 = parsePart(a, 0, if (da < 0) { a.length } else { da });
-  int b0 = parsePart(b, 0, if (db < 0) { b.length } else { db });
-  if (a0 != b0) return a0 < b0;
-  int a1 = if (da < 0) { 0 } else { parsePart(a, da + 1, a.length) };
-  int b1 = if (db < 0) { 0 } else { parsePart(b, db + 1, b.length) };
-  return a1 < b1;
+  string[] av = a.split(".");
+  string[] bv = b.split(".");
+  VersionPart aMajor = versionPart(av, 0);
+  VersionPart bMajor = versionPart(bv, 0);
+  return partLess(aMajor, bMajor) || (partEqual(aMajor, bMajor) && partLess(versionPart(av, 1), versionPart(bv, 1)));
 }
 
 export void validateUserChunks(JsValue userChunks, JsValue userAPIVersion) {
