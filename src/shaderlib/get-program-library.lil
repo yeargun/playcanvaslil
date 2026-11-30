@@ -1,9 +1,9 @@
 // Port of upstream scene/shader-lib/get-program-library.js: the program library of each device.
 // The library stays a dynamic value until program-library is converted.
 
-import { DeviceCache } from "./upstream";
+import { DeviceCache } from "../graphics/device-cache";
 
-JsValue programLibraries = new DeviceCache();
+DeviceCache programLibraries = new DeviceCache();
 
 /** The program library assigned to `device` (undefined before `setProgramLibrary`). */
 export JsValue getProgramLibrary(JsValue device) {

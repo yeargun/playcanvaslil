@@ -14,7 +14,11 @@ import {
   BLEND_MULTIPLICATIVE, BLEND_ADDITIVEALPHA, BLEND_MULTIPLICATIVE2X, BLEND_SCREEN,
   BLEND_MIN, BLEND_MAX, BLEND_SUBTRACTIVE
 } from "../constants/scene";
-import { BlendState, BindGroup, UniformBuffer, isViewTexture } from "./upstream";
+import { isViewTexture } from "./upstream";
+import { BlendState } from "../graphics/blend-state";
+import { BindGroup } from "../graphics/bind-group";
+import { UniformBuffer } from "../graphics/uniform-buffer";
+import { UniformBufferFormat, UniformFormat } from "../graphics/uniform-buffer-format";
 import { DepthState } from "../graphics/depth-state";
 import { getMaterialLayout, MaterialUniformBufferLayout } from "./material-uniform-buffer-layout";
 import { Convert, MaterialProperty } from "./material-property";
@@ -113,7 +117,7 @@ export sealed class Material {
   JsValue parameters = object {};
   float _alphaTest = 0.0;
   bool alphaToCoverage = false;
-  JsValue _blendState;
+  BlendState _blendState = new BlendState();
   JsValue _sceneTexturesWrite = undefined;
   DepthState _depthState = new DepthState();
   int cull = CULLFACE_BACK;
@@ -133,8 +137,8 @@ export sealed class Material {
   // comparing). Both are read by the debug report of unapplied changes.
   Set<MaterialProperty>? _modifiedProperties = null;
   Map<MaterialProperty, JsValue>? _mutableProperties = null;
-  JsValue _uniformBuffer = null;
-  JsValue _uniformBufferBindGroup = null;
+  UniformBuffer? _uniformBuffer = null;
+  BindGroup? _uniformBufferBindGroup = null;
   MaterialUniformBufferLayout? _layout = null;
   int _textureAssignmentVersion = 0;
   int _resolvedTextureVersion = -1;
@@ -145,7 +149,6 @@ export sealed class Material {
 
   init() {
     this.id = nextMaterialId++;
-    this._blendState = new BlendState();
     if ((this as JsValue).constructor === (Material as JsValue)) {
       debugError("Material class cannot be instantiated, use ShaderMaterial instead");
     }
@@ -175,8 +178,8 @@ export sealed class Material {
   }
 
   int getTextureSlot(string name) {
-    JsValue bg = this._uniformBufferBindGroup;
-    if (!bool(bg)) return -1;
+    BindGroup? bg = this._uniformBufferBindGroup;
+    if (bg == null) return -1;
     JsValue slot = bg.format.textureFormatsMap.get(name);
     return if (slot === undefined) { -1 } else { slot as int };
   }
@@ -186,7 +189,7 @@ export sealed class Material {
   }
 
   void _updateTransparency() {
-    bool transparent = bool(this._blendState.blend);
+    bool transparent = bool((this._blendState as JsValue).blend);
     for (JsValue meshInstance of this.meshInstances) meshInstance.transparent = transparent;
   }
 
@@ -247,15 +250,16 @@ export sealed class Material {
     }
 
     Set<MaterialProperty>? modified = this._modifiedProperties;
-    JsValue uniformBuffer = this._uniformBuffer;
-    if (modified != null && modified.size > 0 && bool(uniformBuffer)) {
-      Float32Array storage = uniformBuffer.storageFloat32 as Float32Array;
-      JsValue format = uniformBuffer.format;
+    UniformBuffer? uniformBuffer = this._uniformBuffer;
+    Float32Array? storageOpt = if (uniformBuffer == null) { null } else { uniformBuffer.storageFloat32 };
+    if (modified != null && modified.size > 0 && uniformBuffer != null && storageOpt != null) {
+      Float32Array storage = storageOpt;
+      UniformBufferFormat format = uniformBuffer.format;
       for (MaterialProperty property of modified) {
         // a uniform not in the buffer yet is written when the next preparation moves the values to
         // the buffer of the changed layout, which writes every property
-        JsValue uniform = format.get(property.uniformName);
-        if (bool(uniform)) writeUniform(this, property, storage, uniform.offset as int);
+        UniformFormat? uniform = format.map.get(property.uniformName);
+        if (uniform != null) writeUniform(this, property, storage, uniform.offset);
       }
       modified.clear();
       this._uniformDataVersion++;
@@ -273,24 +277,26 @@ export sealed class Material {
       this._layoutDirty = true;
     }
 
-    JsValue uniformBuffer = this._uniformBuffer;
-    if (!bool(uniformBuffer) || this._layoutDirty) {
+    UniformBuffer? uniformBuffer = this._uniformBuffer;
+    if (uniformBuffer == null || this._layoutDirty) {
       this._layoutDirty = false;
       MaterialUniformBufferLayout layout = getMaterialLayout(device, descriptors, (this as JsValue).getTextureDescriptors(device));
       this._layout = layout;
 
-      JsValue curBg = this._uniformBufferBindGroup;
-      bool slotsChanged = bool(curBg) && curBg.format !== layout.bindGroupFormat;
+      BindGroup? curBg = this._uniformBufferBindGroup;
+      JsValue bindGroupFormat = layout.bindGroupFormat as JsValue;
+      bool slotsChanged = curBg != null && curBg.format !== bindGroupFormat;
 
-      bool ubMismatch = !bool(uniformBuffer) || uniformBuffer.format !== layout.uniformBufferFormat;
-      bool bgMismatch = !bool(curBg) || curBg.format !== layout.bindGroupFormat;
+      bool ubMismatch = uniformBuffer == null || uniformBuffer.format != layout.uniformBufferFormat;
+      bool bgMismatch = curBg == null || curBg.format !== bindGroupFormat;
       if (ubMismatch || bgMismatch) {
-        if (bool(curBg)) curBg.destroy();
-        if (bool(uniformBuffer)) uniformBuffer.destroy();
+        if (curBg != null) curBg.destroy();
+        if (uniformBuffer != null) uniformBuffer.destroy();
 
-        uniformBuffer = new UniformBuffer(device, layout.uniformBufferFormat, true);
-        this._uniformBuffer = uniformBuffer;
-        this._uniformBufferBindGroup = new BindGroup(device, layout.bindGroupFormat, uniformBuffer);
+        UniformBuffer created = new UniformBuffer(device, layout.uniformBufferFormat, true);
+        uniformBuffer = created;
+        this._uniformBuffer = created;
+        this._uniformBufferBindGroup = new BindGroup(device, bindGroupFormat, created as JsValue);
 
         this._layoutVersion++;
 
@@ -306,17 +312,18 @@ export sealed class Material {
       }
     }
 
-    if (this._uniformUploadedVersion != this._uniformDataVersion) {
+    if (this._uniformUploadedVersion != this._uniformDataVersion && uniformBuffer != null) {
       uniformBuffer.upload();
       this._uniformUploadedVersion = this._uniformDataVersion;
     }
 
     MaterialUniformBufferLayout? layoutOpt = this._layout;
-    if (layoutOpt != null) {
+    BindGroup? bgOpt = this._uniformBufferBindGroup;
+    if (layoutOpt != null && bgOpt != null) {
       JsValue textures = layoutOpt.textures;
       float tLen = textures.length;
       JsValue selfJs = this as JsValue;
-      JsValue bg = this._uniformBufferBindGroup;
+      BindGroup bg = bgOpt;
       for (int i = 0; i < tLen; i++) {
         JsValue tex = selfJs[textures[i].mapName];
         bg.setTextureAt(i, if (tex == null) { device.builtInTextures.white } else { tex });
@@ -550,9 +557,11 @@ export void materialUpdate(Material self) {
 
 export void materialDestroy(Material self) {
   self.variants.clear();
-  if (bool(self._uniformBufferBindGroup)) self._uniformBufferBindGroup.destroy();
+  BindGroup? bg = self._uniformBufferBindGroup;
+  if (bg != null) bg.destroy();
   self._uniformBufferBindGroup = null;
-  if (bool(self._uniformBuffer)) self._uniformBuffer.destroy();
+  UniformBuffer? uniformBuffer = self._uniformBuffer;
+  if (uniformBuffer != null) uniformBuffer.destroy();
   self._uniformBuffer = null;
 
   for (JsValue meshInstance of self.meshInstances) {
@@ -601,8 +610,8 @@ void setBlendType(Material self, JsValue value) {
   debugAssert(if (type >= 0) { true as JsValue } else { undefined }, `Unknown blend mode ${value}`);
   // upstream reads the mode's fields from the missing table entry
   if (type < 0) throw new TypeError("Cannot read properties of undefined (reading 'op')");
-  JsValue bs = self._blendState;
-  bool wasDualSource = bool(bs.usesDualSourceBlending);
+  BlendState bs = self._blendState;
+  bool wasDualSource = bs.getUsesDualSourceBlending();
   int src = blendSrc[type];
   int dst = blendDst[type];
   int op = blendOp[type];
@@ -611,18 +620,18 @@ void setBlendType(Material self, JsValue value) {
   bs.setColorBlend(op, src, dst);
   bs.setAlphaBlend(op, aSrc, dst);
   bool blend = type != BLEND_NONE;
-  if (bool(bs.blend) != blend) {
-    bs.blend = blend;
+  if (bool((bs as JsValue).blend) != blend) {
+    (bs as JsValue).blend = blend;
     self._updateTransparency();
   }
   self._updateMeshInstanceKeys();
-  if (wasDualSource != bool(bs.usesDualSourceBlending)) {
+  if (wasDualSource != bs.getUsesDualSourceBlending()) {
     self.clearVariants();
   }
 }
 
-int getBlendType(Material self) {
-  JsValue bs = self._blendState;
+export int getBlendType(Material self) {
+  JsValue bs = self._blendState as JsValue;
   if (!bool(bs.blend)) return BLEND_NONE;
   int colorOp = bs.colorOp as int;
   int colorSrc = bs.colorSrcFactor as int;
@@ -686,28 +695,28 @@ void installMaterialAccessors() {
     configurable: true
   });
   defAccessor(proto, "redWrite",
-    (this Material self) => self._blendState.redWrite,
-    (this Material self, bool v) => { self._blendState.redWrite = v; });
+    (this Material self) => (self._blendState as JsValue).redWrite,
+    (this Material self, bool v) => { (self._blendState as JsValue).redWrite = v; });
   defAccessor(proto, "greenWrite",
-    (this Material self) => self._blendState.greenWrite,
-    (this Material self, bool v) => { self._blendState.greenWrite = v; });
+    (this Material self) => (self._blendState as JsValue).greenWrite,
+    (this Material self, bool v) => { (self._blendState as JsValue).greenWrite = v; });
   defAccessor(proto, "blueWrite",
-    (this Material self) => self._blendState.blueWrite,
-    (this Material self, bool v) => { self._blendState.blueWrite = v; });
+    (this Material self) => (self._blendState as JsValue).blueWrite,
+    (this Material self, bool v) => { (self._blendState as JsValue).blueWrite = v; });
   defAccessor(proto, "alphaWrite",
-    (this Material self) => self._blendState.alphaWrite,
-    (this Material self, bool v) => { self._blendState.alphaWrite = v; });
-  Object.defineProperty(proto, "transparent", object { get: (this Material self) => self._blendState.blend, configurable: true });
+    (this Material self) => (self._blendState as JsValue).alphaWrite,
+    (this Material self, bool v) => { (self._blendState as JsValue).alphaWrite = v; });
+  Object.defineProperty(proto, "transparent", object { get: (this Material self) => (self._blendState as JsValue).blend, configurable: true });
   defAccessor(proto, "sceneTexturesWrite",
-    (this Material self) => if (self._sceneTexturesWrite == null) { !bool(self._blendState.blend) } else { bool(self._sceneTexturesWrite) },
+    (this Material self) => if (self._sceneTexturesWrite == null) { !bool((self._blendState as JsValue).blend) } else { bool(self._sceneTexturesWrite) },
     (this Material self, JsValue v) => { self._sceneTexturesWrite = v; });
   defAccessor(proto, "blendState",
     (this Material self) => self._blendState,
     (this Material self, JsValue v) => {
-      bool wasDual = bool(self._blendState.usesDualSourceBlending);
-      self._blendState.copy(v);
+      bool wasDual = self._blendState.getUsesDualSourceBlending();
+      self._blendState.copy(v as BlendState);
       self._updateTransparency();
-      if (wasDual != bool(self._blendState.usesDualSourceBlending)) self.clearVariants();
+      if (wasDual != self._blendState.getUsesDualSourceBlending()) self.clearVariants();
     });
   defAccessor(proto, "blendType",
     (this Material self) => getBlendType(self),
@@ -729,10 +738,10 @@ void installMaterialAccessors() {
     (this Material self) => { debugRemoved("Material#shader was removed. Use ShaderMaterial instead."); return null; },
     (this Material self, JsValue _v) => { debugRemoved("Material#shader was removed. Use ShaderMaterial instead."); });
   defAccessor(proto, "blend",
-    (this Material self) => self._blendState.blend,
+    (this Material self) => (self._blendState as JsValue).blend,
     (this Material self, bool v) => {
       debugDeprecated("Material#blend is deprecated, use Material.blendState.");
-      self._blendState.blend = v;
+      (self._blendState as JsValue).blend = v;
     });
 }
 installMaterialAccessors();

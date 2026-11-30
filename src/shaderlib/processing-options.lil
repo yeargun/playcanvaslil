@@ -1,0 +1,17 @@
+// The ShaderProcessorOptions every material builds per variant: the view's uniform buffer format and
+// vertex format from the render params, and optionally the view's textures.
+
+import { getViewTextures } from "./upstream";
+import { ShaderProcessorOptions } from "../graphics/shader-processor-options";
+import { UniformBufferFormat } from "../graphics/uniform-buffer-format";
+
+export ShaderProcessorOptions createProcessingOptions(JsValue params, bool withViewTextures) {
+  JsValue viewFormat = params.viewUniformFormat;
+  UniformBufferFormat? view = if (viewFormat === undefined || viewFormat === null) { null } else { viewFormat as UniformBufferFormat };
+  Set<string>? viewTextures = null;
+  if (withViewTextures) {
+    JsValue textures = getViewTextures(viewFormat);
+    if (textures !== undefined && textures !== null) viewTextures = textures as Set<string>;
+  }
+  return new ShaderProcessorOptions(view, params.vertexFormat, viewTextures);
+}

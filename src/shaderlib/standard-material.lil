@@ -18,7 +18,8 @@ import {
   CUBEPROJ_NONE, DETAILMODE_MUL, DITHER_NONE, FRESNEL_NONE, FRESNEL_SCHLICK, PARALLAX_OFFSET, SHADER_PICK,
   SHADER_PREPASS, SPECOCC_AO, TONEMAP_NONE, tonemapNames
 } from "../constants/scene";
-import { ShaderProcessorOptions, getViewTextures } from "./upstream";
+import { createProcessingOptions } from "./processing-options";
+import { ShaderProcessorOptions } from "../graphics/shader-processor-options";
 import { debugGraphicsToString } from "../graphics/debug-graphics";
 import { shaderPassOf, ShaderPassInfo } from "./shader-pass";
 import { getProgramLibrary } from "./get-program-library";
@@ -29,6 +30,9 @@ import { getMaterialLayout, MaterialUniformBufferLayout } from "./material-unifo
 import { getTextureDescriptors, getTextureIdentifiers, getTextureSharing } from "./standard-material-textures";
 import { StandardMaterialMapTransforms } from "./standard-material-map-transforms";
 import { StandardMaterialOptionsBuilder } from "./standard-material-options-builder";
+import { registerTexOptions } from "./standard-material-tex-options";
+import { StandardMaterialOptions } from "./standard-material-options";
+import { CameraShaderParams } from "./camera-shader-params";
 import { standardMaterialCubemapParameters, standardMaterialTextureParameters } from "./standard-material-parameters";
 import { getCoreDefines } from "./shader-utils";
 
@@ -633,18 +637,21 @@ export class StandardMaterial extends Material {
     ShaderPassInfo passInfo = shaderPassOf(device).getByIndex(pass);
     bool outlinePass = passInfo.defines.has("PCOUTLINE_PASS");
     bool minimal = pass == SHADER_PICK || pass == SHADER_PREPASS || passInfo.isShadow || outlinePass;
-    JsValue options = if (minimal) { standard.optionsContextMin as JsValue } else { standard.optionsContext as JsValue };
+    StandardMaterialOptions context = if (minimal) { standard.optionsContextMin } else { standard.optionsContext };
+    JsValue options = context as JsValue;
     options.defines = getCoreDefines(this as JsValue, params);
 
+    // `objDefs` may be undefined; the builder writes it back as upstream does
+    int objDefs = params.objDefs as int;
     if (minimal) {
-      this.shaderOptBuilder.updateMinRef(options, params.scene, this as JsValue, params.objDefs, pass, params.lightList, params.vertexFormat, outlinePass);
+      this.shaderOptBuilder.updateMinRef(context, params.scene, this, objDefs, pass, params.lightList, params.vertexFormat, outlinePass);
     } else {
-      this.shaderOptBuilder.updateRef(options, params.scene, params.cameraShaderParams, this as JsValue, params.objDefs, pass, params.lightList, params.vertexFormat);
+      this.shaderOptBuilder.updateRef(context, params.scene, params.cameraShaderParams as CameraShaderParams, this, objDefs, pass, params.lightList, params.vertexFormat);
     }
 
     // upstream's `isForward && usesDualSourceBlending` is undefined outside the forward pass, whose
     // info is the only one with `isForward`, and the generation key spells it
-    JsValue dualSource = if (passInfo.isForward) { this._blendState.usesDualSourceBlending } else { undefined };
+    JsValue dualSource = if (passInfo.isForward) { this._blendState.getUsesDualSourceBlending() as JsValue } else { undefined };
     options.useDualSourceBlending = dualSource;
     if (!this._useFog) options.defines.set("FOG", "NONE");
     int toneMap = if (minimal) { TONEMAP_NONE } else { options.litOptions.toneMap as int };
@@ -654,14 +661,14 @@ export class StandardMaterial extends Material {
     options.useDualSourceBlending = dualSource;
     if ((options.litOptions.fresnelModel as int) == FRESNEL_NONE) options.litOptions.fresnelModel = FRESNEL_SCHLICK;
 
-    JsValue processingOptions = new ShaderProcessorOptions(params.viewUniformFormat, params.vertexFormat, getViewTextures(params.viewUniformFormat));
+    ShaderProcessorOptions processingOptions = createProcessingOptions(params, true);
     MaterialUniformBufferLayout layout = getMaterialLayout(device, this._mapTransforms.getDescriptors(propertyList), this.getTextureDescriptors(device));
     processingOptions.uniformFormats[BINDGROUP_MATERIAL] = layout.uniformBufferFormat;
     processingOptions.bindGroupFormats[BINDGROUP_MATERIAL] = layout.bindGroupFormat;
 
     JsValue library = getProgramLibrary(device);
     library.register("standard", standard);
-    return library.getProgram("standard", options, processingOptions, this.userId);
+    return library.getProgram("standard", options, processingOptions as JsValue, this.userId);
   }
 
   override void destroy() {
@@ -1100,6 +1107,7 @@ void defineFlag(JsValue proto, string name) {
 
 void defineTex2D(JsValue proto, string name, string channel, bool vertexColor) {
   _matTex2D.set(name, if (channel.length > 0) { channel.length } else { -1 });
+  registerTexOptions(name, channel.length > 0, vertexColor);
   defineProp(proto, `${name}Map`, false, ShaderRule.Texture, SetHook.TextureAssigned, false);
   defineProp(proto, `${name}MapTiling`, true, ShaderRule.Never, SetHook.TransformsDirty, true);
   defineProp(proto, `${name}MapOffset`, true, ShaderRule.Never, SetHook.TransformsDirty, true);

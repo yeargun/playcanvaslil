@@ -1,0 +1,71 @@
+// The texture maps of StandardMaterial (upstream `_matTex2D`, same order) as the options builder
+// walks them, with the option and material property names of each computed once. Its own module,
+// with no imports: StandardMaterial fills it while it installs its accessors, which runs before
+// the options builder module initializes (they import each other).
+
+// The maps whose options upstream special-cases by name.
+export enum TexKind: int { Plain, Opacity, Light, Height }
+
+// Per map, struct-of-arrays: its name, the option names it writes, and the material keys it reads
+// (the backing field where the material has the accessor, else the public name, which then reads
+// whatever the user assigned).
+export TexKind[] texKinds = [];
+export string[] texNames = [];
+export string[] mapOptions = [];
+export string[] identifierOptions = [];
+export string[] channelOptions = [];
+export string[] transformOptions = [];
+export string[] uvOptions = [];
+export string[] vertexColorOptions = [];
+export string[] vertexColorChannelOptions = [];
+export string[] mapFields = [];
+export string[] uvFields = [];
+export string[] channelFields = [];
+export string[] vertexColorFields = [];
+export string[] vertexColorChannelFields = [];
+// the maps StandardMaterial registered, which `_updateUVOptions` walks; any later entries come
+// from direct `_updateTexOptions` calls with other names
+int registeredTexCount = 0;
+export Map<string, int> texIndexByName = new Map<string, int>();
+
+TexKind texKindOf(string name) {
+  if (name == "opacity") return TexKind.Opacity;
+  if (name == "light") return TexKind.Light;
+  if (name == "height") return TexKind.Height;
+  return TexKind.Plain;
+}
+
+// `hasAccessors`: StandardMaterial defines the map's accessors (`<name>Map`, `<name>MapUv`), and
+// `hasChannel` / `hasVertexColor` the channel and vertex color ones.
+export int addTexEntry(string name, bool hasAccessors, bool hasChannel, bool hasVertexColor) {
+  string map = `${name}Map`;
+  string vertexColor = `${name}VertexColor`;
+  string vertexColorChannel = `${name}VertexColorChannel`;
+  int index = texNames.length;
+  texKinds.push(texKindOf(name));
+  texNames.push(name);
+  mapOptions.push(map);
+  identifierOptions.push(`${map}Identifier`);
+  channelOptions.push(`${map}Channel`);
+  transformOptions.push(`${map}Transform`);
+  uvOptions.push(`${map}Uv`);
+  vertexColorOptions.push(vertexColor);
+  vertexColorChannelOptions.push(vertexColorChannel);
+  mapFields.push(if (hasAccessors) { `_${map}` } else { map });
+  uvFields.push(if (hasAccessors) { `_${map}Uv` } else { `${map}Uv` });
+  channelFields.push(if (hasChannel) { `_${map}Channel` } else { `${map}Channel` });
+  vertexColorFields.push(if (hasVertexColor) { `_${vertexColor}` } else { vertexColor });
+  vertexColorChannelFields.push(if (hasVertexColor) { `_${vertexColorChannel}` } else { vertexColorChannel });
+  texIndexByName.set(name, index);
+  return index;
+}
+
+/** Internal API: StandardMaterial registers each map as it defines its accessors (`_defineTex2D`). */
+export void registerTexOptions(string name, bool hasChannel, bool hasVertexColor) {
+  addTexEntry(name, true, hasChannel, hasChannel && hasVertexColor);
+  registeredTexCount++;
+}
+
+export int registeredTexMapCount() {
+  return registeredTexCount;
+}

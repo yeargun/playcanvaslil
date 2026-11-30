@@ -1,6 +1,7 @@
 // Port of upstream scene/materials/lit-material.js.
 import { DITHER_NONE, FRESNEL_SCHLICK, SPECOCC_AO } from "../constants/scene";
-import { ShaderProcessorOptions, getViewTextures } from "./upstream";
+import { createProcessingOptions } from "./processing-options";
+import { ShaderProcessorOptions } from "../graphics/shader-processor-options";
 import { Material } from "./material";
 import { LitMaterialOptions } from "./lit-material-options";
 import { updateLitMaterialOptions } from "./lit-material-options-builder";
@@ -68,10 +69,10 @@ export class LitMaterial extends Material {
     opts.defines = getCoreDefines(this as JsValue, params);
 
     updateLitMaterialOptions(opts.litOptions, this as JsValue, params.scene, params.cameraShaderParams, params.objDefs, params.pass as int, params.lightList);
-    JsValue processingOptions = new ShaderProcessorOptions(params.viewUniformFormat, params.vertexFormat, getViewTextures(params.viewUniformFormat));
+    ShaderProcessorOptions processingOptions = createProcessingOptions(params, true);
     JsValue library = getProgramLibrary(params.device);
     library.register("lit", lit);
-    return library.getProgram("lit", opts, processingOptions, this.userId);
+    return library.getProgram("lit", opts, processingOptions as JsValue, this.userId);
   }
 }
 export constructor LitMaterial;
