@@ -18,6 +18,7 @@ import {dirname, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {execFileSync, spawnSync} from 'node:child_process'
 import {copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
+import {createHash} from 'node:crypto'
 import {buildPackage, compilerPath} from './compiler-package.mjs'
 import {acquire} from './lib/lock.mjs'
 import {updateEntry} from './lane-entry.mjs'
@@ -60,23 +61,34 @@ function buildEngine({dev, entry, target}) {
   }
   // The service default memory ceiling (256 MB) is below what the merged engine needs; the project policy
   // (lilscript.toml [policy.resources]) still bounds it.
+  const c0 = performance.now()
   const r = spawnSync(compiler, ['--config', config, '--target', 'js-module', '--mode', dev ? 'development' : 'production', '--retained-bytes', '12000000000', '--out-dir', out],
     {cwd:root, stdio:['ignore', 'inherit', 'pipe'], encoding:'utf8', maxBuffer:1 << 28})
   const status = r.status ?? 1
   const err = (r.stderr ?? '').split('\n').filter(l => !(dev && /policy\.tactics/.test(l))).join('\n').trim()
   if (err) console.error(err)
   if (!status) { mkdirSync(dirname(target), {recursive:true}); copyFileSync(resolve(out, 'playcanvaslil.mjs'), target) }
+  // A published objective build leaves a receipt next to its output: the exact config, compile seconds and compiler
+  // identity (scripts/write-comparison.mjs reads these).
+  if (!status && !dev && !entry) {
+    const base = target.replace(/\.mjs$/, '')
+    copyFileSync(config, `${base}.toml`)
+    writeFileSync(`${base}.build.json`, JSON.stringify({codec: codec ?? 'brotli', seconds: (performance.now() - c0) / 1000,
+      builtAt: new Date().toISOString(), compiler, revision: compilerRevision(),
+      binarySha256: createHash('sha256').update(readFileSync(compiler)).digest('hex')}, null, 1) + '\n')
+  }
   rmSync(out, {recursive:true, force:true})
   if (entry || codec) rmSync(config, {force:true})
   return status
 }
 
 const compiler = await compilerPath(root)
+const compilerRevision = () => spawnSync('git', ['-C', resolve(compiler, '../../..'), 'rev-parse', 'HEAD'], {encoding:'utf8'}).stdout.trim()
 // The lanes' `lilc` wrapper takes the compiler lock per call; holding it here as well would deadlock.
 const lock = /eddocu-work\/playcanvaslil\/lilc$/.test(compiler) ? {waitedMs: 0, release() {}} : acquire('compiler')
 waited = lock.waitedMs
 try {
-  const revision = spawnSync('git', ['-C', resolve(compiler, '../../..'), 'rev-parse', 'HEAD'], {encoding:'utf8'}).stdout.trim()
+  const revision = compilerRevision()
   if (argv.includes('--dev') || argv.includes('--engine')) {
     const opt = name => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : null }
     status = buildEngine({dev: argv.includes('--dev'), entry: opt('--entry'), target: resolve(root, opt('--out') ?? 'dist/playcanvaslil.mjs')})

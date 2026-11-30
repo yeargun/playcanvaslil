@@ -163,18 +163,22 @@ export void updateImageMesh(ImageElement image, Mesh? mesh) {
   (image as JsValue)._updateMesh(mesh);
 }
 
-// The last descendant of `node` with an element, following the last element child at each level.
+// The last descendant of `node` with an element, following the last element child at each level. Upstream recurses;
+// the loop form avoids compiler issue 23 (production builds fold the recursive result to null).
 GraphNode? lastElementChild(GraphNode node) {
-  GraphNode[] children = node._children;
-  if (children.length == 0) return null;
-  GraphNode? last = null;
-  for (int i = 0; i < children.length; i++) {
-    if (elementOf(children[i]) != null) last = children[i];
+  GraphNode? found = null;
+  GraphNode? current = node;
+  while (current != null) {
+    GraphNode[] children = current._children;
+    GraphNode? last = null;
+    for (int i = 0; i < children.length; i++) {
+      if (elementOf(children[i]) != null) last = children[i];
+    }
+    if (last == null) break;
+    found = last;
+    current = last;
   }
-  if (last == null) return null;
-  GraphNode? child = lastElementChild(last);
-  if (child != null) return child;
-  return last;
+  return found;
 }
 
 // The quad as upstream creates it, before _updateMesh positions it.
