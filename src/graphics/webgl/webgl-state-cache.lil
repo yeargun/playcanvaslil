@@ -1,0 +1,47 @@
+// The GL state the WebGL device shadows to skip redundant GL calls (upstream keeps each as a device field; here they
+// are one Int32Array, booleans as 0/1, and one Float64Array for the clear values). The device's setters compare
+// against these before each GL call, in upstream's order.
+
+export enum GlState: int {
+  StencilTest = 0,
+  StencilFuncFront = 1, StencilFuncBack = 2,
+  StencilRefFront = 3, StencilRefBack = 4,
+  StencilMaskFront = 5, StencilMaskBack = 6,
+  StencilFailFront = 7, StencilFailBack = 8,
+  StencilZfailFront = 9, StencilZfailBack = 10,
+  StencilZpassFront = 11, StencilZpassBack = 12,
+  StencilWriteMaskFront = 13, StencilWriteMaskBack = 14,
+  // the GL enum last passed to gl.cullFace
+  CullFace = 15,
+  Raster = 16,
+  DepthBiasEnabled = 17,
+  UnpackFlipY = 18,
+  UnpackPremultiplyAlpha = 19,
+  UnpackAlignment = 20,
+  ClearStencil = 21,
+  Count = 22
+}
+
+export enum GlClearState: int { Red = 0, Green = 1, Blue = 2, Alpha = 3, Depth = 4, Count = 5 }
+
+export int bit(bool value) {
+  return if (value) { 1 } else { 0 };
+}
+
+// Stores `value` in `slot` and reports whether it differed.
+export bool updateState(Int32Array state, GlState slot, int value) {
+  int i = slot.abi;
+  if (state[i] == value) return false;
+  state[i] = value;
+  return true;
+}
+
+// The front and back halves of a stencil pair both hold `value`.
+export bool pairHolds(Int32Array state, GlState front, GlState back, int value) {
+  return state[front.abi] == value && state[back.abi] == value;
+}
+
+export void setPair(Int32Array state, GlState front, GlState back, int value) {
+  state[front.abi] = value;
+  state[back.abi] = value;
+}

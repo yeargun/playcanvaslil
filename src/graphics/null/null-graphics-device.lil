@@ -3,6 +3,7 @@
 import { DEVICETYPE_NULL } from "../../constants/graphics.lil";
 import { BlendState } from "../blend-state.lil";
 import { DepthState } from "../depth-state.lil";
+import { DrawCommands } from "../draw-commands.lil";
 import { GraphicsDevice } from "../graphics-device.lil";
 import { RenderTarget } from "../render-target.lil";
 import { NullDynamicBuffers } from "./null-dynamic-buffers.lil";
@@ -109,8 +110,8 @@ export class NullGraphicsDevice extends GraphicsDevice {
 
   void setBindGroup(int index, JsValue bindGroup, JsValue offsets = undefined) {}
 
-  override void draw(JsValue primitive, JsValue indexBuffer, int numInstances, JsValue drawCommands, bool first = true,
-    bool last = true, int firstInstance = 0) {}
+  override void draw(JsValue primitive, JsValue indexBuffer, int? numInstances = null, DrawCommands? drawCommands = null,
+    bool first = true, bool last = true, int firstInstance = 0) {}
 
   void setShader(JsValue shader, bool asyncCompile = false) {}
 

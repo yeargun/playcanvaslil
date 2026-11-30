@@ -34,6 +34,8 @@ export class WebglShaderInput {
   JsValue value = [null, null, null, null];
   // texture units of a sampler array
   int[] array = [];
+  // texture unit last committed to a single sampler, -1 before the first draw
+  int slot = -1;
 
   init(JsValue graphicsDevice, string name, int type, JsValue locationId) {
     this.locationId = locationId;
