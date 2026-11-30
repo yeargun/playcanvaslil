@@ -12,7 +12,9 @@ import { hashCode } from "../../core/hash.lil";
 import { pixelFormatFlags, PIXELFORMAT_RGBA16F, PIXELFORMAT_RGBA32F, SAMPLETYPE_FLOAT, SAMPLETYPE_INT,
   SAMPLETYPE_UINT, SHADERSTAGE_COMPUTE } from "../../constants/graphics.lil";
 import { GsplatData, GsplatStream, gsplatDataAbi, gsplatDataFrom } from "../../constants/scene.lil";
-import { BindTextureFormat } from "../../shaderlib/upstream.lil";
+import { BindTextureFormat as NativeBindTextureFormat } from "../../graphics/bind-group-format.lil";
+// Shaderlib's bridge dropped this export (round 9 merge); the call below still passes upstream's int sample type.
+JsValue BindTextureFormat = NativeBindTextureFormat as JsValue;
 import { glslStreamDecl, glslStreamOutput } from "../../shaderlib/chunks/glsl/gsplat-vert.lil";
 import { wgslStreamDecl, wgslStreamOutput, wgslComputeStreamDecl } from "../../shaderlib/chunks/wgsl/gsplat-vert.lil";
 import { gsplatContainerFloatReadVS as glslContainerFloatRead, glslContainerSimpleRead }

@@ -540,6 +540,15 @@ Stable once slice A lands. Everything here is also reachable as upstream's JS su
 
 ## Integrator notes
 
+- **Round 9 (integrator): `3fcc919` (native TextElement) not merged.** With it, the production test build
+  (`node scripts/build.mjs --internal`, effort 16) stops with `Candidate(Budget(WorkExhausted(Baseline)))` at
+  `logical_work = 1e11`: main plus shaderlib builds in 70 s, main plus shaderlib plus components exhausts the
+  baseline in 45 s, and at 1e12 it ran 36 minutes without finishing. Please find what in the TextElement slice
+  blows up the baseline (bisect it with production builds; lane builds are development mode and skip the search)
+  and reshape it, or file the repro in this doc. Separately, main's `element/image-element.lil` has a loop form of
+  `lastElementChild`: the recursive one is miscompiled in production (its `GraphNode?` result folds to `null`,
+  compiler issue 23), which failed `ElementComponent Draw Order Unmask drawOrder`. Merge main and keep the loop.
+
 - **Round 5 (integrator), merged `dcaf40a`.** Resolved `anim/upstream-anim.lil` and `camera/upstream-camera.lil`
   to native classes where main has them: `AnimEvaluator`, `AnimStateGraph`, `AnimController` (framework lane),
   `Camera` (scene), `ShaderPass` (shaderlib); `DefaultAnimBinder` and `Entity` still go through `loadUpstream`.

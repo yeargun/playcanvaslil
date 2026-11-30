@@ -617,6 +617,11 @@ Workarounds for C3–C5 are in the converted leaves; each goes away when the lan
 
 ## Integrator notes
 
+- **Round 9 (integrator), merged `3058cea`.** Dropping `BindTextureFormat` from `upstream.lil` broke the next lane's
+  `gsplat-format.lil` on main (fixed there). Before removing a bridge export, grep `src/` for importers in other
+  lanes and tell them; graphics (`compute`, `dynamic-buffer`, `transform-feedback`, `webgl-xr-msaa-copy`) and next
+  (`clear-renderer`, `resolver`) still import from it.
+
 - **Round 5 (integrator), merged `7d5bb78`.** (1) `src/shaderlib/index.lil` now also exports the lane's internals
   (the names `test/lanes/shaderlib/leaves.entry.lil` exported): the test entry `src/playcanvaslil-internal.lil` publishes
   them and `scripts/lane-entry.mjs` keeps them out of the package. Without them `get-program-library.js`,

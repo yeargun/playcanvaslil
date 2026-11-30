@@ -202,7 +202,7 @@ key, as JavaScript's own NamedEvaluation does for class members.
     `b=a=>{...if(!a)return;b(a)}, hasLastTagged=function(a){b(a);return!1}`: `hasLastTagged` is always false
     although `return last` returns a non-null node. Effect on the port: `ImageRenderable.setUnmaskDrawOrder` (UI
     masks) put every unmask mesh at its own element's draw order + 0.5, so one upstream test failed
-    (`ElementComponent Draw Order Unmask drawOrder`) and nested UI masks unmask in the wrong order. Development
-    builds are correct, which is why the lane suite passed. Worked around: `lastElementChild` in
+    (`ElementComponent Draw Order Unmask drawOrder`) and nested UI masks unmask in the wrong order. The lane's
+    development-mode builds did not show it. Worked around: `lastElementChild` in
     `src/components/element/image-element.lil` is a loop (the loop form compiles correctly). Cost: none. Other
     recursive functions returning `T?` may be affected; repro and output in `.tmp/repro23` on the round-9 machine.
