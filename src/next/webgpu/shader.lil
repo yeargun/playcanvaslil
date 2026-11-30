@@ -1,7 +1,8 @@
 // Port of src/platform/graphics/webgpu/webgpu-shader.js (playcanvas v2.24.3).
 // The WebGPU side of a Shader: WGSL source (as given, or processed for the engine's uniforms and resources),
 // GLSL transpiled to WGSL, or a compute shader with its reflected bind group, and the GPUShaderModules made from
-// it. The WGSL processor is the lane's native one; the GLSL processor is upstream's (./upstream-shader.lil).
+// it. Both processors (the lane's WGSL one, graphics' GLSL one) are native and called through their public
+// statics, which applications and tests patch as with upstream.
 import { ShaderLanguage, shaderLanguageFrom } from "../../constants/graphics.lil";
 import { debugAssert } from "../../core/debug.lil";
 import { StringIds } from "../../core/string-ids.lil";
@@ -9,9 +10,11 @@ import { debugGraphicsToString } from "../../graphics/debug-graphics.lil";
 import { console, defAccessor } from "../../host.lil";
 import { GpuShaderModule, WebgpuDeviceHost, setGpuLabel } from "./gpu-host.lil";
 import { endShader, validate } from "./debug.lil";
-import { ShaderProcessorGLSL } from "./upstream-shader.lil";
-import { run as processWgsl, runCompute as processComputeWgsl, getWorkgroupSize as wgslWorkgroupSize }
-  from "./shader-processor-wgsl.lil";
+import { ShaderProcessorGLSL } from "../../graphics/shader-processor-glsl.lil";
+import { WebgpuShaderProcessorWGSL } from "./shader-processor-wgsl.lil";
+
+JsValue wgslProcessor = WebgpuShaderProcessorWGSL as JsValue;
+JsValue glslProcessor = ShaderProcessorGLSL as JsValue;
 
 // The keys of compute shaders, by their source and entry point.
 StringIds computeShaderIds = new StringIds();
@@ -151,7 +154,7 @@ export class WebgpuShader {
     assertNotOwned(this.ownedMeshBindGroupFormat);
     ShaderOwnerHost shader = this.shader;
     JsValue definition = shader.definition;
-    JsValue processed = ShaderProcessorGLSL.run(shader.device as JsValue, definition, shader as JsValue);
+    JsValue processed = glslProcessor.run(shader.device as JsValue, definition, shader as JsValue);
 
     this.vertexSource = this.transpile(processed.vshader, "vertex", definition.vshader);
     this.fragmentSource = this.transpile(processed.fshader, "fragment", definition.fshader);
@@ -176,7 +179,7 @@ export class WebgpuShader {
     JsValue callerBindGroupFormat = definition.computeBindGroupFormat;
     if (callerBindGroupFormat === undefined) callerBindGroupFormat = null;
     int reflectedGroupIndex = if (callerBindGroupFormat.truthy()) { 1 } else { 0 };
-    JsValue processed = processComputeWgsl(shader.device as JsValue, definition.cshader as string, definition,
+    JsValue processed = wgslProcessor.runCompute(shader.device as JsValue, definition.cshader as string, definition,
       shader as JsValue, reflectedGroupIndex);
 
     this.computeSource = optionalSource(processed.cshader);
@@ -191,7 +194,7 @@ export class WebgpuShader {
   void processWGSL() {
     assertNotOwned(this.ownedMeshBindGroupFormat);
     ShaderOwnerHost shader = this.shader;
-    JsValue processed = processWgsl(shader.device as JsValue, shader.definition, shader as JsValue);
+    JsValue processed = wgslProcessor.run(shader.device as JsValue, shader.definition, shader as JsValue);
 
     this.vertexSource = optionalSource(processed.vshader);
     this.fragmentSource = optionalSource(processed.fshader);
@@ -258,7 +261,7 @@ JsValue workgroupSizeOf(WebgpuShader shader) {
   if (shader.workgroupSize === undefined) {
     string? code = shader.computeSource;
     shader.workgroupSize = if (code == null) { null } else {
-      wgslWorkgroupSize(code, shader.computeEntryPoint) as JsValue
+      wgslProcessor.getWorkgroupSize(code, shader.computeEntryPoint)
     };
   }
   return shader.workgroupSize;

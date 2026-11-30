@@ -10,7 +10,7 @@ import { Vec3 } from "../../core/math/vec3.lil";
 import { Vec4 } from "../../core/math/vec4.lil";
 import { Quat } from "../../core/math/quat.lil";
 import { BoundingBox } from "../../core/shape/bounding-box.lil";
-import { defAccessor, defMethod } from "../../host.lil";
+import { defAccessor } from "../../host.lil";
 import { GSplatData, SH_C0 } from "./gsplat-data.lil";
 
 const float SQRT2 = 1.4142135623730951;
@@ -92,7 +92,7 @@ export class SplatCompressedIterator {
     this.shCoeffs = shCoeffsOf(data.shBands);
   }
 
-  void readSplat(int i) {
+  void read(int i) {
     Float32Array cd = this.chunkData;
     Uint32Array vd = this.vertexData;
     int ci = (i >> 8) * this.chunkSize;
@@ -380,4 +380,5 @@ defAccessor(compressedProto, "numChunks", (this GSplatCompressedData self) => nu
 defAccessor(compressedProto, "chunkSize", (this GSplatCompressedData self) => chunkSizeOf(self));
 
 // createIter's result is not a published class, so its one public method is installed under upstream's name.
-defMethod((SplatCompressedIterator as JsValue).prototype, "read", (this SplatCompressedIterator self, int i) => self.readSplat(i));
+// JavaScript callers get the iterator from createIter and call `read`: reflecting the class keeps that name.
+JsValue splatCompressedIteratorClass = SplatCompressedIterator as JsValue;

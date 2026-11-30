@@ -79,19 +79,26 @@ New native files, each with a bit-exact differential (fake GPU device logging ev
 
 | Slice | Files | Differential | Entries | Perturbations |
 | --- | --- | --- | --- | --- |
-| WGSL processor | `shader-processor-wgsl` (+ `wgsl-upstream` bridge: storage formats, view bind group format) | `wgsl.differential.mjs` (slice `slice-wgsl`) | 57,441 over 16,915 cases incl. the 29 upstream test shaders | 7/7 |
-| Texture family | `texture`, `render-target`, `mipmap-renderer`, `shader` (+ `upstream-shader`: GLSL processor) | `webgpu-c.differential.mjs` (slice `slice-webgpu-c`) | 163,418 | 4/4 |
+| WGSL processor | `shader-processor-wgsl` (graphics' native bind formats and view bind group format) | `wgsl.differential.mjs` (slice `slice-wgsl`) | 57,441 over 16,915 cases incl. the 29 upstream test shaders | 7/7 |
+| Texture family | `texture`, `render-target`, `mipmap-renderer`, `shader` (graphics' native GLSL processor) | `webgpu-c.differential.mjs` (slice `slice-webgpu-c`) | 163,418 | 4/4 |
 | Pipelines | `render-pipeline`, `compute`, `xr-bridge` | `webgpu-d.differential.mjs` (slice `slice-webgpu-d`) | 137,116 | 3/3 |
-| Unified gsplat | `info`, `placement`, `frustum-culler`, `interval-compaction`, `params`, `unified-sorter`, `alloc-id` (+ `upstream-unified`: PrefixSumKernel, GSplatVaryings, unified sort worker text) | `gsplat-u.differential.mjs` (slice `slice-gsplat-u`) | 192,169 | 6/6 |
+| Unified gsplat | `info`, `placement`, `frustum-culler`, `interval-compaction`, `params`, `unified-sorter`, `alloc-id` (+ `upstream-unified`: PrefixSumKernel (scene), GSplatVaryings, unified sort worker text) | `gsplat-u.differential.mjs` (slice `slice-gsplat-u`) | 192,169 | 6/6 |
 
-`WebgpuShader` calls the native WGSL processor directly (`run`/`runCompute`/`getWorkgroupSize` are module
-functions; the class only carries upstream's static facade).
+`WebgpuShader` calls both processors through their public statics (`WebgpuShaderProcessorWGSL.run`/`runCompute`/
+`getWorkgroupSize`, `ShaderProcessorGLSL.run`): upstream's context-restore test stubs `run`, so the statics are
+patchable behaviour, not a facade. The round-9 tip was interrupted before commit; this round (still round 9) merged
+`main`, swapped the bridges to graphics' native classes (upstream storage formats in a native `BindGroupFormat`
+were dropped by its `as?` checks: 11 upstream tests), and re-ran everything.
 
 - Bench (lane/upstream time, release slices, medians of fresh runs, loaded Mac): WGSL `run` 0.44, `extract` 0.39,
   `runCompute` 0.95; render pipeline `get` hit 0.70–0.73, miss 0.53–0.64; frustum culler 0.92–1.00, compaction
-  upload 0.90, info intervals 0.91. **SOG iterator still 1.02 (min) – 1.12 (median)**, down from 1.39: codebooks
-  hoisted; the rest is V8 specialising upstream's one closure (0.69–0.77 once a second iterator is alive). Still a
-  losing row: next round.
+  upload 0.90, info intervals 0.91.
+- SOG iterator (`gsplat-oct.bench.mjs`): the three iterators (`GSplatData`, compressed, SOG) now name their method
+  `read` (the class is reflected, so the name stays) instead of a `defMethod` facade calling `readSplat`: the facade
+  was a second, non-inlined call per splat (the body is over V8's inlining budget). One iterator alive: 1.00–1.05
+  median, min 0.98–1.01 (parity: identical float operations; stripping every per-read branch from the emitted code
+  measured no gain, so the remainder is V8 context-specialising upstream's single closure). Two SOG files alive
+  (any scene with two splat assets): 0.67–0.70. Decompress 0.76–0.88.
 - Deviations (documented in the harnesses): `getSampler` with no sample type caches under 0 (upstream
   "undefined"); `ColorAttachment/DepthAttachment.format` is a prototype accessor; `multisampledDepthBufferKey`
   starts `null` (upstream `undefined`); a failed transpile leaves `null` code; mipmap view labels are debug-only;
@@ -102,8 +109,8 @@ functions; the class only carries upstream's static facade).
 - Open for the owner's rules: the alpha-to-coverage check in `render-pipeline.lil` still compares GPU format
   strings (should be a `PixelFormat` flag table); the WGSL processor keeps `resource.access`/`resource.type` as
   parsed strings (should be `StorageAccess`/`WgslType` enums on the resource struct).
-- Full lane build needs `--retained-bytes` above the CLI's 256 MB (request 13); the lane uses
-  `scripts/lanes/next/lilc-big`.
+- Full lane build: main's build.mjs passes `--retained-bytes` (request 13 done); `scripts/lanes/next/lilc-big` is
+  kept for the slice builds.
 
 ### XR, converted in round 5 (`src/next/xr/`)
 
@@ -636,6 +643,11 @@ Nothing is wired yet. Planned, so other lanes can design against it:
 14. **Graphics: export `calcDispatchSize`** from `src/graphics/compute.lil`; `interval-compaction.lil` calls it
     through `(Compute as JsValue)` until then. Native `UniformFormat` stores 0 where upstream has NaN for an invalid
     uniform (cache key `:0` vs `:NaN`), and native Texture height for 0 elements is 0 (upstream NaN).
+
+15. **Graphics: `getViewBindGroupFormat(device, BindBaseFormat[])`.** Upstream's view group also takes the mesh
+    instance storage buffer (the WGSL processor passes it), but `src/graphics/view-bind-group-format.lil` types the
+    list `BindTextureFormat[]`; the WGSL processor passes its list through `as JsValue as BindTextureFormat[]`
+    until then (only common fields are read).
 
 ## Compiler issues
 

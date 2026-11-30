@@ -3,14 +3,22 @@
 // before the first source initializer (compiler issue 18). Each goes away when its owner lane converts it.
 import extern { FramePassColorGrab } from "../upstream/engine/src/scene/graphics/frame-pass-color-grab.js";
 import extern { FramePassDepthGrab } from "../upstream/engine/src/scene/graphics/frame-pass-depth-grab.js";
+import extern { PrefixSumKernel } from "../upstream/engine/src/scene/graphics/prefix-sum-kernel.js";
 import extern { QuadRender } from "../upstream/engine/src/scene/graphics/quad-render.js";
 import extern { RenderPassShaderQuad } from "../upstream/engine/src/scene/graphics/render-pass-shader-quad.js";
+import extern { GSplatSortBinWeights } from "../upstream/engine/src/scene/gsplat-unified/gsplat-sort-bin-weights.js";
+import extern { UnifiedSortWorker } from "../upstream/engine/src/scene/gsplat-unified/gsplat-unified-sort-worker.js";
+import extern { GSplatVaryings } from "../upstream/engine/src/scene/gsplat-unified/gsplat-varyings.js";
 import extern { SortWorker } from "../upstream/engine/src/scene/gsplat/gsplat-sort-worker.js";
 import extern { getViewTextures, isViewTexture } from "../upstream/engine/src/scene/renderer/view-textures.js";
 extern JsValue FramePassColorGrab;
 extern JsValue FramePassDepthGrab;
+extern JsValue PrefixSumKernel;
 extern JsValue QuadRender;
 extern JsValue RenderPassShaderQuad;
+extern JsValue GSplatSortBinWeights;
+extern JsValue UnifiedSortWorker;
+extern JsValue GSplatVaryings;
 extern JsValue SortWorker;
 extern JsValue getViewTextures(JsValue viewUniformFormat);
 extern bool isViewTexture(string name);

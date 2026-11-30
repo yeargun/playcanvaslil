@@ -175,7 +175,7 @@ export class SplatIterator {
     this.ca = ca;
   }
 
-  void readSplat(int i) {
+  void read(int i) {
     Vec3? p = this.p;
     if (p != null) {
       p.x = this.x[i];
@@ -434,7 +434,7 @@ export class GSplatData {
     for (int i = 0; i < this.numSplats; ++i) {
       if (hasPred && !pred(i).truthy()) continue;
 
-      iter.readSplat(i);
+      iter.read(i);
 
       if (first) {
         first = false;
@@ -508,7 +508,7 @@ export class GSplatData {
     SplatIterator iter = this.createIter(p, r, s, null);
 
     for (int i = 0; i < this.numSplats; ++i) {
-      iter.readSplat(i);
+      iter.read(i);
 
       calcSplatMat(mat4, p, r);
       mat4.mul2(worldMat, mat4);
@@ -577,4 +577,5 @@ defAccessor(gsplatDataCtor.prototype, "isCompressed", (this GSplatData self) => 
 defAccessor(gsplatDataCtor.prototype, "shBands", (this GSplatData self) => shBandsOf(self));
 
 // createIter's result is not a published class, so its one public method is installed under upstream's name.
-defMethod((SplatIterator as JsValue).prototype, "read", (this SplatIterator self, int i) => self.readSplat(i));
+// JavaScript callers get the iterator from createIter and call `read`: reflecting the class keeps that name.
+JsValue splatIteratorClass = SplatIterator as JsValue;

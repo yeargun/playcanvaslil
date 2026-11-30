@@ -111,6 +111,16 @@ function sogIter(m) {
     };
 }
 
+// Two SOG files loaded, as in any scene with more than one splat asset: upstream's per-iterator closure is no longer
+// context-specialised by V8 once a second one exists.
+function sogIterTwo(m) {
+    const p = new m.Vec3(), q = new m.Quat(), s = new m.Vec3(), c = new m.Vec4();
+    const a = makeSog(m, false).createIter(p, q, s, c), b = makeSog(m, false).createIter(p, q, s, c);
+    return () => {
+        for (let i = 0; i < SOG_COUNT; i += 2) { a.read(i); b.read(i + 1); }
+    };
+}
+
 function sogDecompress(m) {
     return () => makeSog(m, true).decompress();
 }
@@ -124,12 +134,13 @@ async function bench(name, make, runs = 30) {
         let t = performance.now(); await fu(); tu.push(performance.now() - t);
         t = performance.now(); await fl(); tl.push(performance.now() - t);
     }
-    const mu = median(tu), ml = median(tl);
-    console.log(`${name.padEnd(28)} upstream ${mu.toFixed(3)} ms   lane ${ml.toFixed(3)} ms   lane/upstream ${(ml / mu).toFixed(2)}`);
+    const mu = median(tu), ml = median(tl), nu = Math.min(...tu), nl = Math.min(...tl);
+    console.log(`${name.padEnd(28)} upstream ${mu.toFixed(3)} ms   lane ${ml.toFixed(3)} ms   lane/upstream ${(ml / mu).toFixed(2)}   (min ${(nl / nu).toFixed(2)})`);
 }
 
 await bench('octree build (5461 nodes)', octreeBuild);
 await bench('octree submit+flush', octreeRequests, 200);
 await bench('world state 2000 splats', worldState);
 await bench('sog iterator 100k reads', sogIter);
+await bench('sog iterator, 2 files', sogIterTwo);
 await bench('sog decompress 100k', sogDecompress);

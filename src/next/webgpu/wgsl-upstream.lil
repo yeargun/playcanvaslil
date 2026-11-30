@@ -1,9 +1,0 @@
-// Unconverted upstream modules the WGSL shader processor builds formats with. The package entry imports every
-// `import extern` before the first source initializer (src/externs.lil, compiler issue 18); a slice imports this
-// module first. Replaced with native imports once the graphics lane converts them.
-import extern { BindStorageBufferFormat, BindStorageTextureFormat } from "../../../upstream/engine/src/platform/graphics/bind-group-format.js";
-import extern { getViewBindGroupFormat } from "../../../upstream/engine/src/platform/graphics/view-bind-group-format.js";
-
-export extern JsValue BindStorageBufferFormat;
-export extern JsValue BindStorageTextureFormat;
-export extern JsValue getViewBindGroupFormat(JsValue device, JsValue[] textureFormats);

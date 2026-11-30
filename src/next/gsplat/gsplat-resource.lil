@@ -150,7 +150,7 @@ export class GSplatResource extends GSplatResourceBase {
     SplatIterator iter = gsplatData.createIter(p, r, s, null);
     int n = gsplatData.numSplats;
     for (int i = 0; i < n; i++) {
-      iter.readSplat(i);
+      iter.read(i);
       r.normalize();
       if (r.w < 0.0) {
         r.mulScalar(-1.0);

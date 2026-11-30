@@ -170,7 +170,7 @@ class GSplatSogIterator {
   // Decodes splat i into the outputs the iterator was created with. The common layout (v2 codebooks, smallest-three
   // rotations) decodes in this one body, which the engine optimizes as a unit; v1 ranges, v3 rotations and the
   // spherical harmonics are their own methods.
-  void readSplat(int i) {
+  void read(int i) {
     int t = i * 4;
 
     Vec3? p = this.p;
@@ -488,7 +488,7 @@ class GSplatSogData {
     Vec4 c = new Vec4();
     GSplatSogIterator iter = this.createIter(p, r, s, c, sh);
     for (int i = 0; i < n; i++) {
-      iter.readSplat(i);
+      iter.read(i);
       x[i] = p.x;
       y[i] = p.y;
       z[i] = p.z;
@@ -700,7 +700,8 @@ void patchCodebook(JsValue entry) {
 JsValue sogProto = (GSplatSogData as JsValue).prototype;
 defAccessor(sogProto, "isSog", (this GSplatSogData self) => true);
 defMethod(GSplatSogData as JsValue, "calcBands", (float centroidsWidth) => calcBands(centroidsWidth));
-defMethod((GSplatSogIterator as JsValue).prototype, "read", (this GSplatSogIterator self, int i) => self.readSplat(i));
+// JavaScript callers get the iterator from createIter and call `read`: reflecting the class keeps that name.
+JsValue gSplatSogIteratorClass = GSplatSogIterator as JsValue;
 
 export { GSplatSogData };
 export constructor GSplatSogData;

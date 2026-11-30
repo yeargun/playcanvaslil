@@ -11,14 +11,16 @@
 import { globalThis, TypeError, defMethod } from "../../host.lil";
 import { debugAssert, debugDeprecated, debugError, debugWarn } from "../../core/debug.lil";
 import {
-  BINDGROUP_MESH, BINDGROUP_MESH_UB, BINDGROUP_VIEW, SHADERSTAGE_COMPUTE, SHADERSTAGE_FRAGMENT, SHADERSTAGE_VERTEX,
-  SampleType, TextureDimension, TYPE_FLOAT16, TYPE_FLOAT32, TYPE_INT16, TYPE_INT32, TYPE_INT8, UNIFORMTYPE_FLOAT,
+  BINDGROUP_MESH, BINDGROUP_MESH_UB, BINDGROUP_VIEW, PIXELFORMAT_RGBA8, SampleType, ShaderStage, TextureDimension, TYPE_FLOAT16, TYPE_FLOAT32, TYPE_INT16, TYPE_INT32, TYPE_INT8, UNIFORMTYPE_FLOAT,
   UNUSED_UNIFORM_NAME, UniformType, bindGroupNames, semanticToLocation, textureDimensionAbi, textureDimensionFrom,
   uniformTypeToNameMapWGSL, uniformTypeToNameWGSL
 } from "../../constants/graphics.lil";
 import { UniformBufferFormat, UniformFormat } from "../../graphics/uniform-buffer-format.lil";
-import { BindGroupFormat, BindTextureFormat, BindUniformBufferFormat } from "../../shaderlib/upstream.lil";
-import { BindStorageBufferFormat, BindStorageTextureFormat, getViewBindGroupFormat } from "./wgsl-upstream.lil";
+import {
+  BindBaseFormat, BindGroupFormat, BindStorageBufferFormat, BindStorageTextureFormat, BindTextureFormat,
+  BindUniformBufferFormat
+} from "../../graphics/bind-group-format.lil";
+import { getViewBindGroupFormat } from "../../graphics/view-bind-group-format.lil";
 import { gpuTextureFormats, pixelFormatOfGpuFormat } from "./constants.lil";
 
 // ---------------------------------------------------------------------------------------------------
@@ -64,10 +66,6 @@ extern class BindGroupFormatView {
   TextureFormatView[] textureFormats;
   StorageBufferFormatView[] storageBufferFormats;
   StorageTextureFormatView[] storageTextureFormats;
-}
-
-extern class BindFormatView {
-  int slot;
 }
 
 extern class VertexElementView {
@@ -1042,8 +1040,8 @@ bool isSamplerAt(ResourceLine[] resources, int index) {
 }
 
 // The bind formats of resources in declaration order; a texture takes the sampler following it.
-JsValue[] buildResourceFormats(ResourceLine[] resources, int visibility) {
-  JsValue[] formats = [];
+BindBaseFormat[] buildResourceFormats(ResourceLine[] resources, ShaderStage visibility) {
+  BindBaseFormat[] formats = [];
   for (int i = 0; i < resources.length; i++) {
     ResourceLine resource = resources[i];
     if (resource.kind == ResourceKind.Texture) {
@@ -1060,31 +1058,32 @@ JsValue[] buildResourceFormats(ResourceLine[] resources, int visibility) {
   return formats;
 }
 
-JsValue textureFormat(ResourceLine[] resources, int i, int visibility) {
+BindTextureFormat textureFormat(ResourceLine[] resources, int i, ShaderStage visibility) {
   ResourceLine resource = resources[i];
   bool followed = isSamplerAt(resources, i + 1);
   debugAssert(!resource.multisampled || !followed,
     "Sampler uniform cannot follow a multisampled texture '" + resource.name + "' on line [" + resource.line + "]");
   bool hasSampler = followed && !resource.multisampled;
-  JsValue samplerName = if (hasSampler) { resources[i + 1].name as JsValue } else { null };
+  string? samplerName = if (hasSampler) { resources[i + 1].name } else { null };
   return new BindTextureFormat(resource.name, visibility, textureDimensionAbi(resource.dimension),
-    resource.sampleType.abi, hasSampler, samplerName, resource.multisampled);
+    resource.sampleType, hasSampler, samplerName, resource.multisampled);
 }
 
-JsValue storageBufferFormat(ResourceLine resource, int visibility) {
-  JsValue format = new BindStorageBufferFormat(resource.name, visibility, resource.bufferAccess != StorageAccess.ReadWrite);
+BindStorageBufferFormat storageBufferFormat(ResourceLine resource, ShaderStage visibility) {
+  BindStorageBufferFormat format = new BindStorageBufferFormat(resource.name, visibility, resource.bufferAccess != StorageAccess.ReadWrite);
   format.format = resource.type;
   return format;
 }
 
 // Storage textures are compute-only: BindStorageTextureFormat sets the visibility itself.
-JsValue storageTextureFormat(ResourceLine resource) {
+BindStorageTextureFormat storageTextureFormat(ResourceLine resource) {
   TextureDimension dimension = if (resource.type == "texture_storage_2d_array") { TextureDimension.D2Array } else { TextureDimension.D2 };
   int pixelFormat = pixelFormatOfGpuFormat(resource.format);
   debugAssert(pixelFormat >= 0, "Unsupported storage texture format '" + resource.format + "' on line [" + resource.line + "]");
   bool write = resource.access == "write" || resource.access == "read_write";
   bool read = resource.access == "read" || resource.access == "read_write";
-  JsValue format = if (pixelFormat >= 0) { pixelFormat as JsValue } else { undefined };
+  // an unknown format takes the constructor's default, as upstream's undefined does
+  int format = if (pixelFormat >= 0) { pixelFormat } else { PIXELFORMAT_RGBA8 };
   return new BindStorageTextureFormat(resource.name, format, textureDimensionAbi(dimension), write, read);
 }
 
@@ -1205,7 +1204,7 @@ struct ResourcesData {
 }
 
 ResourcesData processResources(JsValue device, ResourceLine[] resources, ProcessingOptionsView options, JsValue shader) {
-  int visibility = SHADERSTAGE_VERTEX | SHADERSTAGE_FRAGMENT;
+  ShaderStage visibility = ShaderStage.Vertex | ShaderStage.Fragment;
 
   // resources a supplied group contains are declared from that group
   ResourceLine[] meshResources = filterSuppliedResources(resources, options, shader);
@@ -1215,7 +1214,10 @@ ResourcesData processResources(JsValue device, ResourceLine[] resources, Process
   if (options.uniformFormats[BINDGROUP_VIEW].truthy()) {
     ResourceLine[] viewResources = splitViewResources(meshResources, options.viewTextures);
     if (viewResources.length > 0) {
-      viewBindGroupFormat = getViewBindGroupFormat(device, buildResourceFormats(viewResources, visibility));
+      // the view textures and the mesh instance storage buffer; graphics types the list as textures although it
+      // reads only the common fields (lane request 15 asks for BindBaseFormat[])
+      BindBaseFormat[] formats = buildResourceFormats(viewResources, visibility);
+      viewBindGroupFormat = getViewBindGroupFormat(device, formats as JsValue as BindTextureFormat[]) as JsValue;
     }
   }
 
@@ -1226,7 +1228,7 @@ ResourcesData processResources(JsValue device, ResourceLine[] resources, Process
   }
 
   // the mesh bind group holds the textures; its uniform buffer is a separate binding
-  JsValue meshBindGroupFormat = new BindGroupFormat(device, buildResourceFormats(meshResources, visibility));
+  JsValue meshBindGroupFormat = new BindGroupFormat(device, buildResourceFormats(meshResources, visibility)) as JsValue;
 
   string code = "";
   JsValue groups = options.bindGroupFormats;
@@ -1571,22 +1573,23 @@ export JsValue runCompute(JsValue device, string source, JsValue shaderDefinitio
   if (uniforms.length > 0) uniformFormat = new UniformBufferFormat(device, computeUniforms, object { pack: true }) as JsValue;
 
   ResourceLine[] resources = mergeResources(extracted.resources, [], shader);
-  JsValue[] formats = buildResourceFormats(resources, SHADERSTAGE_COMPUTE);
-  JsValue ubBindFormat = null;
+  BindBaseFormat[] formats = buildResourceFormats(resources, ShaderStage.Compute);
+  BindUniformBufferFormat? ubBindFormat = null;
   if (uniformFormat.truthy()) {
-    ubBindFormat = new BindUniformBufferFormat("ub_compute", SHADERSTAGE_COMPUTE);
-    formats.push(ubBindFormat);
+    BindUniformBufferFormat ub = new BindUniformBufferFormat("ub_compute", ShaderStage.Compute);
+    ubBindFormat = ub;
+    formats.push(ub);
   }
 
   string cshader = source;
   JsValue bindGroupFormat = null;
   if (formats.length > 0) {
     // the group assigns the slots the declarations use
-    bindGroupFormat = new BindGroupFormat(device, formats);
+    bindGroupFormat = new BindGroupFormat(device, formats) as JsValue;
     string code = textureShaderDeclaration(bindGroupFormat, reflectedGroupIndex);
     if (unknownType) throwRead("undefined", "0");
-    if (uniformFormat.truthy()) {
-      code += uniformShaderDeclaration(uniformFormat, reflectedGroupIndex, (ubBindFormat as BindFormatView).slot, "compute");
+    if (ubBindFormat != null) {
+      code += uniformShaderDeclaration(uniformFormat, reflectedGroupIndex, ubBindFormat.slot, "compute");
     }
     string src = renameUniformAccess(extracted.src, uniforms, ubNames);
     cshader = if (src.includes(MARKER)) { replaceMarker(src, code) } else { code + "\n" + src };

@@ -5,15 +5,16 @@
 // count into indirect draw and dispatch arguments. WebGPU only.
 import { debugAssert, DebugHelper } from "../../core/debug.lil";
 import { Vec2 } from "../../core/math/vec2.lil";
-import { BUFFERUSAGE_COPY_DST, BUFFERUSAGE_COPY_SRC, SHADERLANGUAGE_WGSL, SHADERSTAGE_COMPUTE, UNIFORMTYPE_FLOAT,
+import { BUFFERUSAGE_COPY_DST, BUFFERUSAGE_COPY_SRC, SHADERLANGUAGE_WGSL, ShaderStage, UNIFORMTYPE_FLOAT,
   UNIFORMTYPE_UINT, UNIFORMTYPE_VEC3, UNIFORMTYPE_VEC4, UNIFORMTYPE_UVEC4 } from "../../constants/graphics.lil";
 import { Compute } from "../../graphics/compute.lil";
 import { StorageBuffer } from "../../graphics/storage-buffer.lil";
 import { UniformBufferFormat, UniformFormat } from "../../graphics/uniform-buffer-format.lil";
-import { BindGroupFormat, BindUniformBufferFormat, Shader } from "../../shaderlib/upstream.lil";
+import { BindGroupFormat, BindStorageBufferFormat, BindUniformBufferFormat } from "../../graphics/bind-group-format.lil";
+import { Shader } from "../../shaderlib/upstream.lil";
 import { computeGsplatIntervalCullSource, computeGsplatIntervalScatterSource, computeGsplatWriteIndirectArgsSource }
   from "../../shaderlib/chunks/wgsl/gsplat.lil";
-import { BindStorageBufferFormat, PrefixSumKernel } from "./upstream-unified.lil";
+import { PrefixSumKernel } from "./upstream-unified.lil";
 import { SPLAT_INSTANCE_SIZE } from "./gsplat-resource-base.lil";
 import { GSplatFrustumCuller } from "./frustum-culler.lil";
 import { IntervalWorldState, INTERVAL_STRIDE, buildGSplatIntervalData } from "./interval-data.lil";
@@ -32,7 +33,7 @@ const int INDEX_COUNT = 6 * SPLAT_INSTANCE_SIZE;
 class CullPass {
   bool fisheye;
   JsValue shader = null;
-  JsValue bindGroupFormat = null;
+  BindGroupFormat? bindGroupFormat = null;
   Compute?[] computes = [];
 
   init(bool fisheye) {
@@ -46,13 +47,14 @@ class CullPass {
   }
 
   void createShader(JsValue device) {
-    this.bindGroupFormat = new BindGroupFormat(device, [
-      new BindUniformBufferFormat("uniforms", SHADERSTAGE_COMPUTE),
-      new BindStorageBufferFormat("intervals", SHADERSTAGE_COMPUTE, true),
-      new BindStorageBufferFormat("countBuffer", SHADERSTAGE_COMPUTE, false),
-      new BindStorageBufferFormat("boundsBuffer", SHADERSTAGE_COMPUTE, true),
-      new BindStorageBufferFormat("transformsBuffer", SHADERSTAGE_COMPUTE, true)
+    BindGroupFormat format = new BindGroupFormat(device, [
+      new BindUniformBufferFormat("uniforms", ShaderStage.Compute),
+      new BindStorageBufferFormat("intervals", ShaderStage.Compute, true),
+      new BindStorageBufferFormat("countBuffer", ShaderStage.Compute, false),
+      new BindStorageBufferFormat("boundsBuffer", ShaderStage.Compute, true),
+      new BindStorageBufferFormat("transformsBuffer", ShaderStage.Compute, true)
     ]);
+    this.bindGroupFormat = format;
     Map<string, JsValue> cdefines = new Map<string, JsValue>();
     cdefines.set("{WORKGROUP_SIZE}", WORKGROUP_SIZE.toString());
     if (this.fisheye) {
@@ -73,7 +75,7 @@ class CullPass {
     };
     string suffix = if (this.fisheye) { "Fisheye" } else { "" };
     this.shader = createComputeShader(device, "GSplatIntervalCull" + suffix, computeGsplatIntervalCullSource,
-      cdefines, this.bindGroupFormat, uniforms);
+      cdefines, format, uniforms);
   }
 
   void destroy() {
@@ -86,7 +88,7 @@ class CullPass {
 }
 
 JsValue createComputeShader(JsValue device, string name, string source, Map<string, JsValue> cdefines,
-                            JsValue bindGroupFormat, UniformBufferFormat uniforms) {
+                            BindGroupFormat bindGroupFormat, UniformBufferFormat uniforms) {
   return new Shader(device, object {
     name: name,
     shaderLanguage: SHADERLANGUAGE_WGSL,
@@ -148,8 +150,8 @@ export class GSplatIntervalCompaction {
   JsValue scatterShader = null;
   Vec2 scatterDispatchSize = new Vec2(1.0, 1.0);
   Compute? writeIndirectArgsCompute = null;
-  JsValue scatterBindGroupFormat = null;
-  JsValue writeArgsBindGroupFormat = null;
+  BindGroupFormat? scatterBindGroupFormat = null;
+  BindGroupFormat? writeArgsBindGroupFormat = null;
   UniformBufferFormat? scatterUniformBufferFormat = null;
   UniformBufferFormat? writeArgsUniformBufferFormat = null;
 
@@ -218,34 +220,36 @@ export class GSplatIntervalCompaction {
 
   void createScatterShader(UniformBufferFormat uniforms) {
     JsValue device = this.device;
-    this.scatterBindGroupFormat = new BindGroupFormat(device, [
-      new BindUniformBufferFormat("uniforms", SHADERSTAGE_COMPUTE),
-      new BindStorageBufferFormat("intervals", SHADERSTAGE_COMPUTE, true),
-      new BindStorageBufferFormat("prefixSumBuffer", SHADERSTAGE_COMPUTE, true),
-      new BindStorageBufferFormat("compactedOutput", SHADERSTAGE_COMPUTE, false)
+    BindGroupFormat format = new BindGroupFormat(device, [
+      new BindUniformBufferFormat("uniforms", ShaderStage.Compute),
+      new BindStorageBufferFormat("intervals", ShaderStage.Compute, true),
+      new BindStorageBufferFormat("prefixSumBuffer", ShaderStage.Compute, true),
+      new BindStorageBufferFormat("compactedOutput", ShaderStage.Compute, false)
     ]);
+    this.scatterBindGroupFormat = format;
     Map<string, JsValue> cdefines = new Map<string, JsValue>();
     cdefines.set("{WORKGROUP_SIZE}", WORKGROUP_SIZE.toString());
     this.scatterShader = createComputeShader(device, "GSplatIntervalScatter", computeGsplatIntervalScatterSource,
-      cdefines, this.scatterBindGroupFormat, uniforms);
+      cdefines, format, uniforms);
   }
 
   void createWriteIndirectArgsCompute(UniformBufferFormat uniforms) {
     JsValue device = this.device;
-    this.writeArgsBindGroupFormat = new BindGroupFormat(device, [
-      new BindStorageBufferFormat("prefixSumBuffer", SHADERSTAGE_COMPUTE, true),
-      new BindStorageBufferFormat("indirectDrawArgs", SHADERSTAGE_COMPUTE, false),
-      new BindStorageBufferFormat("numSplatsBuf", SHADERSTAGE_COMPUTE, false),
-      new BindStorageBufferFormat("indirectDispatchArgs", SHADERSTAGE_COMPUTE, false),
-      new BindStorageBufferFormat("sortElementCountBuf", SHADERSTAGE_COMPUTE, false),
-      new BindUniformBufferFormat("uniforms", SHADERSTAGE_COMPUTE)
+    BindGroupFormat format = new BindGroupFormat(device, [
+      new BindStorageBufferFormat("prefixSumBuffer", ShaderStage.Compute, true),
+      new BindStorageBufferFormat("indirectDrawArgs", ShaderStage.Compute, false),
+      new BindStorageBufferFormat("numSplatsBuf", ShaderStage.Compute, false),
+      new BindStorageBufferFormat("indirectDispatchArgs", ShaderStage.Compute, false),
+      new BindStorageBufferFormat("sortElementCountBuf", ShaderStage.Compute, false),
+      new BindUniformBufferFormat("uniforms", ShaderStage.Compute)
     ]);
+    this.writeArgsBindGroupFormat = format;
     Map<string, JsValue> cdefines = new Map<string, JsValue>();
     cdefines.set("{INSTANCE_SIZE}", SPLAT_INSTANCE_SIZE);
     cdefines.set("{KEYGEN_THREADS_PER_WORKGROUP}", 256);
     cdefines.set("{MAX_WORKGROUPS_PER_DIM}", maxWorkgroupsPerDimension(device));
     JsValue shader = createComputeShader(device, "GSplatIntervalWriteIndirectArgs",
-      computeGsplatWriteIndirectArgsSource, cdefines, this.writeArgsBindGroupFormat, uniforms);
+      computeGsplatWriteIndirectArgsSource, cdefines, format, uniforms);
     this.writeIndirectArgsCompute = new Compute(device, shader, "GSplatIntervalWriteIndirectArgs");
   }
 
