@@ -1,0 +1,30 @@
+// Port of src/framework/handlers/scene.js: loads a scene JSON file, instantiates its entity hierarchy as the root
+// of the app's scene and applies the scene's settings.
+import { SceneParser } from "../parsers/scene.lil";
+import { ResourceHandler } from "./handler.lil";
+import { SceneUtils } from "./scene-utils.lil";
+
+export sealed class SceneHandler extends ResourceHandler {
+    init(JsValue app) {
+        super(app, "scene");
+    }
+
+    override void load(JsValue url, JsValue callback, JsValue asset = undefined) {
+        (SceneUtils as JsValue).load(url, this._maxRetries, callback);
+    }
+
+    override JsValue open(JsValue url, JsValue data, JsValue asset = undefined) {
+        // prevent script initialization until the entire scene is open
+        this._app.systems.script.preloading = true;
+
+        JsValue root = new SceneParser(this._app, false).parse(data) as JsValue;
+
+        JsValue scene = this._app.scene;
+        scene.root = root;
+        this._app.applySceneSettings(data.settings);
+
+        this._app.systems.script.preloading = false;
+        return scene;
+    }
+}
+export constructor SceneHandler;

@@ -1,0 +1,1315 @@
+// Port of src/framework/app-base.js: the application. It owns the registries, the scene, the renderer and the frame
+// loop (`tick`), and tears all of it down in a fixed order. The graphics device, the scene, the renderer, the stats,
+// the input devices and the user's options are host values; the registries, the root entity and the default layers
+// are native. Fill and resolution modes are enums, converted from upstream's strings at the setters.
+import { defMethod, globalThis, Object, parseInt } from "../host.lil";
+import { EventHandler, emit } from "../core/event-handler.lil";
+import { version, revision } from "../core/core.lil";
+import { now } from "../core/time.lil";
+import { pathJoin } from "../core/path.lil";
+import { clamp } from "../core/math/math.lil";
+import { debugAssert, debugCall, debugDeprecated, debugLog, debugRemoved, debugTrace, debugWarn, Debug } from "../core/debug.lil";
+import { TRACEID_RENDER_FRAME, TRACEID_RENDER_FRAME_TIME } from "../constants/core.lil";
+import { SHADERLANGUAGE_GLSL, SHADERLANGUAGE_WGSL } from "../constants/graphics.lil";
+import { LAYERID_DEPTH, LAYERID_IMMEDIATE, LAYERID_SKYBOX, LAYERID_UI, LAYERID_WORLD, SORTMODE_MANUAL, SORTMODE_NONE } from "../constants/scene.lil";
+import { FillMode, ResolutionMode, fillModeAbi, fillModeFrom, resolutionModeAbi, resolutionModeFrom } from "../constants/framework.lil";
+import { clearGpuMarkers } from "../graphics/debug-graphics.lil";
+import { http } from "../extras/net/http.lil";
+import { Layer } from "../scene/layer.lil";
+import { LayerComposition } from "../scene/composition/layer-composition.lil";
+import { createAreaLightLutPlaceholder, setAreaLightLuts as applyAreaLightLuts } from "../scene/area-light-luts.lil";
+import { StandardMaterial } from "../shaderlib/standard-material.lil";
+import { setDefaultMaterial } from "../shaderlib/default-material.lil";
+import { ProgramLibrary } from "../shaderlib/program-library.lil";
+import { setProgramLibrary } from "../shaderlib/get-program-library.lil";
+import { chunksOf } from "../shaderlib/shader-chunks.lil";
+import { ShaderChunkMap } from "../shaderlib/shader-chunk-map.lil";
+import { shaderChunkNamesGLSL, shaderChunkCodeGLSL } from "../shaderlib/chunks/glsl/collections.lil";
+import { shaderChunkNamesWGSL, shaderChunkCodeWGSL } from "../shaderlib/chunks/wgsl/collections.lil";
+import { Asset } from "./asset/asset.lil";
+import { AssetKind, AssetRegistry, assetKindOf } from "./asset/asset-registry.lil";
+import { BundleRegistry } from "./bundle/bundle-registry.lil";
+import { ComponentSystemRegistry } from "../components/registry.lil";
+import { BundleHandler } from "./handlers/bundle.lil";
+import { ResourceLoader } from "./handlers/loader.lil";
+import { I18n } from "./i18n/i18n.lil";
+import { ScriptRegistry } from "./script/script-registry.lil";
+import { Entity, destroyEntity } from "./entity.lil";
+import { SceneRegistry } from "./scene/scene-registry.lil";
+import { script } from "./script/script-namespace.lil";
+import { getApplication, setApplication } from "./globals.lil";
+import { getter } from "./host.lil";
+
+// The application most recently created or ticked (upstream's module-scoped `app`).
+export JsValue app = null;
+
+const int DEVTOOLS_PROTOCOL = 1;
+// The key a devtools extension (the PlayCanvas Inspector) defines its hook under, before the page runs.
+JsValue devtoolsHookKey = globalThis.Symbol["for"]("playcanvas.inspector");
+
+Regex absoluteHttpUrl = new Regex("^https?:\\/\\/");
+
+// --- Classes other lanes have not converted yet
+// Scene, ForwardRenderer, FrameGraph and AppStats here; the device, lightmapper, batcher, XR manager, two handlers and
+// a component system in application.lil. They load from upstream on first use through Node's module loader, which
+// resolves their own imports to this package's converted modules: one copy of every registry (shader chunks, program
+// library, default material) and of every `instanceof` class. `import extern` would give them upstream copies of all
+// of those. Node only, until the owning lanes convert them.
+JsValue upstreamRequire = createUpstreamRequire();
+
+JsValue createUpstreamRequire() {
+    JsValue proc = globalThis.process;
+    if (isNullish(proc) || typeof proc.getBuiltinModule !== "function") {
+        return null;
+    }
+    string cwd = string(proc.cwd());
+    string entry = cwd + "/src/index.js";
+    if (!bool(proc.getBuiltinModule("fs").existsSync(entry))) {
+        entry = cwd + "/upstream/engine/src/index.js";
+    }
+    return proc.getBuiltinModule("module").createRequire(entry);
+}
+
+// An export of an unconverted upstream module, by its path under upstream's `src/`.
+export JsValue upstreamExport(string path, string name) {
+    return upstreamRequire(path)[name];
+}
+
+bool isNullish(JsValue value) {
+    return value === null || value === undefined;
+}
+
+// --- Event callbacks, one function each so `off` finds them again (the application is their scope)
+
+func(this: AppBase)->void onSkyboxChanged = (this AppBase self) => applySkybox(self);
+func(this: AppBase)->void onSkyboxRemoved = (this AppBase self) => self.setSkybox(null);
+func(this: AppBase, JsValue)->void onSkyboxAdded = (this AppBase self, JsValue asset) => self.setSkybox(asset);
+func(this: AppBase)->void firstBake = (this AppBase self) => {
+    JsValue lightmapper = self.lightmapper;
+    if (!isNullish(lightmapper)) {
+        lightmapper.bake(null, self.scene.lightmapMode);
+    }
+};
+func(this: AppBase)->void firstBatch = (this AppBase self) => {
+    JsValue batcher = batcherOf(self);
+    if (!isNullish(batcher)) {
+        batcher.generate();
+    }
+};
+
+export class AppBase extends EventHandler {
+    JsValue _batcher = null;
+    bool _destroyRequested = false;
+    bool _inFrameUpdate = false;
+    bool _devtoolsRegistered = false;
+    bool _librariesLoaded = false;
+    FillMode _fillMode = FillMode.KeepAspect;
+    ResolutionMode _resolutionMode = ResolutionMode.Fixed;
+    bool _allowResize = true;
+    Asset? _skyboxAsset = null;
+    JsValue _soundManager = undefined;
+    JsValue _visibilityChangeHandler = undefined;
+    JsValue _gsplatSortedEvt = null;
+    // guid -> entity, written by Entity (observed by the editor)
+    JsValue _entityIndex = object {};
+    bool _inTools = false;
+    string _scriptPrefix = "";
+    float _time = 0.0;
+    JsValue _width = undefined;
+    JsValue _height = undefined;
+    bool enableBundles = typeof globalThis.TextDecoder !== "undefined";
+    JsValue frameRequestId = undefined;
+    // the frame callback handed to requestAnimationFrame: one function per application
+    JsValue tick;
+    float timeScale = 1.0;
+    float maxDeltaTime = 0.1;
+    int frame = 0;
+    JsValue frameGraph;
+    JsValue renderer = undefined;
+    JsValue scriptsOrder = [];
+    JsValue _stats = undefined;
+    bool autoRender = true;
+    bool renderNextFrame = false;
+    JsValue graphicsDevice = undefined;
+    Entity? root;
+    JsValue scene = undefined;
+    JsValue lightmapper = null;
+    ResourceLoader? loader;
+    AssetRegistry? assets;
+    BundleRegistry? bundles = null;
+    SceneRegistry? scenes;
+    ScriptRegistry? scripts;
+    ComponentSystemRegistry? systems;
+    I18n? i18n;
+    JsValue keyboard = null;
+    JsValue mouse = null;
+    JsValue touch = null;
+    JsValue gamepads = null;
+    JsValue elementInput = null;
+    JsValue xr = null;
+    Layer? defaultLayerWorld = null;
+    Layer? defaultLayerDepth = null;
+    Layer? defaultLayerSkybox = null;
+    Layer? defaultLayerUi = null;
+    Layer? defaultLayerImmediate = null;
+
+    init(JsValue canvas) {
+        super();
+        AppBase self = this;
+        this.tick = ((JsValue timestamp, JsValue xrFrame) => tickFrame(self, timestamp, xrFrame)) as JsValue;
+        this.frameGraph = new (upstreamExport("./scene/frame-graph.js", "FrameGraph"))();
+        ResourceLoader loader = new ResourceLoader(this as JsValue);
+        this.loader = loader;
+        this.assets = new AssetRegistry(loader as JsValue);
+        this.scenes = new SceneRegistry(this as JsValue);
+        this.scripts = new ScriptRegistry(this as JsValue);
+        this.systems = new ComponentSystemRegistry();
+        this.i18n = new I18n(this as JsValue);
+
+        debugLog(`Powered by PlayCanvas ${version} ${revision}`);
+
+        (AppBase as JsValue)._applications[canvas.id] = this;
+        setApplication(this as JsValue);
+        app = this as JsValue;
+
+        Entity root = new Entity();
+        root._enabledInHierarchy = true;
+        this.root = root;
+    }
+
+    configure(string url, JsValue callback) {
+        AppBase self = this;
+        (http as JsValue).get(url, ((JsValue err, JsValue response) => {
+            if (err.truthy()) {
+                callback(err);
+                return;
+            }
+            JsValue scenes = response.scenes;
+            JsValue assets = response.assets;
+            self._parseApplicationProperties(response.application_properties, ((JsValue propsErr) => {
+                self._parseScenes(scenes);
+                self._parseAssets(assets);
+                if (!propsErr.truthy()) {
+                    callback(null);
+                } else {
+                    callback(propsErr);
+                }
+            }) as JsValue);
+        }) as JsValue);
+    }
+
+    // Loads every asset marked for preloading, then calls `callback`.
+    void preload(JsValue callback) {
+        emit(this, "preload:start");
+        AssetRegistry registry = this.assets as AssetRegistry;
+        Asset[] assets = registry.list(object { preload: true });
+        float total = assets.length;
+        if (total == 0.0) {
+            emit(this, "preload:end");
+            callback();
+            return;
+        }
+
+        AppBase self = this;
+        float loadedCount = 0.0;
+        JsValue onAssetLoadOrError = (() => {
+            loadedCount++;
+            emit(self, "preload:progress", loadedCount / total);
+            if (loadedCount == total) {
+                emit(self, "preload:end");
+                callback();
+            }
+        }) as JsValue;
+
+        for (int i = 0; i < assets.length; i++) {
+            Asset asset = assets[i];
+            if (!asset.loaded) {
+                warnMissingContainer(registry, asset);
+                asset.once("load", onAssetLoadOrError);
+                asset.once("error", onAssetLoadOrError);
+                registry.load(asset);
+            } else {
+                onAssetLoadOrError();
+            }
+        }
+    }
+
+    // An override point: the Editor's launcher preloads the scripts of a scene here.
+    void _preloadScripts(JsValue sceneData, JsValue callback) {
+        callback();
+    }
+
+    void _parseApplicationProperties(JsValue props, JsValue callback) {
+        ResourceLoader loader = this.loader as ResourceLoader;
+        JsValue maxRetries = props.maxAssetRetries;
+        if (typeof maxRetries === "number" && maxRetries > 0) {
+            loader.enableRetry(maxRetries as float);
+        }
+        // 0 is valid: no limit
+        JsValue maxRequests = props.maxConcurrentRequests;
+        if (typeof maxRequests === "number" && maxRequests >= 0) {
+            (loader as JsValue).maxConcurrentRequests = maxRequests;
+        }
+        // applied before preloading, so preloaded assets pick it up
+        if (typeof props.withCredentials === "boolean") {
+            (loader as JsValue).withCredentials = props.withCredentials;
+        }
+
+        // the older snake case property names
+        if (!props.useDevicePixelRatio.truthy()) {
+            props.useDevicePixelRatio = props.use_device_pixel_ratio;
+        }
+        if (!props.resolutionMode.truthy()) {
+            props.resolutionMode = props.resolution_mode;
+        }
+        if (!props.fillMode.truthy()) {
+            props.fillMode = props.fill_mode;
+        }
+
+        this._width = props.width;
+        this._height = props.height;
+        if (props.useDevicePixelRatio.truthy()) {
+            this.graphicsDevice.maxPixelRatio = globalThis.window.devicePixelRatio;
+        }
+
+        this.setCanvasResolution(props.resolutionMode, this._width, this._height);
+        this.setCanvasFillMode(props.fillMode, this._width, this._height);
+
+        if (props.layers.truthy() && props.layerOrder.truthy()) {
+            this.scene.layers = createLayerComposition(props.layers, props.layerOrder) as JsValue;
+        }
+
+        JsValue batchGroups = props.batchGroups;
+        if (batchGroups.truthy()) {
+            JsValue batcher = batcherOf(this);
+            if (batcher.truthy()) {
+                int count = batchGroups.length as int;
+                for (int i = 0; i < count; i++) {
+                    JsValue group = batchGroups[i];
+                    batcher.addGroup(group.name, group.dynamic, group.maxAabbSize, group.id, group.layers);
+                }
+            }
+        }
+
+        if (props.i18nAssets.truthy()) {
+            (this.i18n as JsValue).assets = props.i18nAssets;
+        }
+
+        this._loadLibraries(props.libraries, callback);
+    }
+
+    void _loadLibraries(JsValue urls, JsValue callback) {
+        int len = urls.length as int;
+        if (len == 0) {
+            this.onLibrariesLoaded();
+            callback(null);
+            return;
+        }
+
+        AppBase self = this;
+        int count = len;
+        JsValue onLoad = ((JsValue err, JsValue loaded) => {
+            count--;
+            if (err.truthy()) {
+                callback(err);
+            } else if (count == 0) {
+                self.onLibrariesLoaded();
+                callback(null);
+            }
+        }) as JsValue;
+
+        ResourceLoader loader = this.loader as ResourceLoader;
+        for (int i = 0; i < len; ++i) {
+            string url = urls[i] as string;
+            if (!absoluteHttpUrl.test(url.toLowerCase()) && this._scriptPrefix != "") {
+                url = pathJoin(this._scriptPrefix, url);
+            }
+            loader.load(url, "script", onLoad);
+        }
+    }
+
+    void _parseScenes(JsValue scenes) {
+        if (!scenes.truthy()) {
+            return;
+        }
+        SceneRegistry registry = this.scenes as SceneRegistry;
+        int count = scenes.length as int;
+        for (int i = 0; i < count; i++) {
+            registry.add(scenes[i].name as string, scenes[i].url as string);
+        }
+    }
+
+    // Adds the assets of a project's config: scripts in their loading order first, then bundles, then the rest.
+    void _parseAssets(JsValue assets) {
+        JsValue[] list = [];
+        Set<string> listed = new Set();
+
+        int scriptCount = this.scriptsOrder.length as int;
+        for (int i = 0; i < scriptCount; i++) {
+            JsValue id = this.scriptsOrder[i];
+            if (!assets[id].truthy()) {
+                continue;
+            }
+            listed.add(string(id));
+            list.push(assets[id]);
+        }
+
+        string[] ids = Object.keys(assets) as string[];
+        if (this.enableBundles) {
+            for (int i = 0; i < ids.length; i++) {
+                JsValue data = assets[ids[i]];
+                if (assetKindOf(string(data.type)) == AssetKind.Bundle) {
+                    listed.add(ids[i]);
+                    list.push(data);
+                }
+            }
+        }
+        for (int i = 0; i < ids.length; i++) {
+            if (!listed.has(ids[i])) {
+                list.push(assets[ids[i]]);
+            }
+        }
+
+        AssetRegistry registry = this.assets as AssetRegistry;
+        for (int i = 0; i < list.length; i++) {
+            registry.add(assetFromData(list[i]));
+        }
+    }
+
+    // Starts the application: initializes the systems and the scripts, then schedules the first frame.
+    void start() {
+        assertStartedOnce(this);
+        this.frame = 0;
+        emit(this, "start", object { timestamp: now(), target: this });
+
+        if (!this._librariesLoaded) {
+            this.onLibrariesLoaded();
+        }
+
+        ComponentSystemRegistry systems = this.systems as ComponentSystemRegistry;
+        JsValue root = this.root as JsValue;
+        emit(systems, "initialize", root);
+        emit(this, "initialize");
+        emit(systems, "postInitialize", root);
+        emit(systems, "postPostInitialize", root);
+        emit(this, "postinitialize");
+
+        this.requestAnimationFrame();
+    }
+
+    // Schedules the next `tick`: through the XR session while one runs, otherwise through the window's frame loop.
+    void requestAnimationFrame() {
+        JsValue session = xrSession(this.xr);
+        if (session.truthy()) {
+            this.frameRequestId = session.requestAnimationFrame(this.tick);
+        } else {
+            // without requestAnimationFrame, as in Node.js (even with jsdom), there is no main loop and the
+            // application is driven by calling update directly. A pending frame is canceled on each tick and on
+            // destroy, so both functions are required.
+            bool hasFrameLoop = typeof globalThis.requestAnimationFrame === "function" &&
+                typeof globalThis.cancelAnimationFrame === "function";
+            this.frameRequestId = if (hasFrameLoop) { globalThis.requestAnimationFrame(this.tick) } else { null };
+        }
+    }
+
+    void inputUpdate(float dt) {
+        if (this.mouse.truthy()) {
+            this.mouse.update();
+        }
+        if (this.keyboard.truthy()) {
+            this.keyboard.update();
+        }
+        if (this.gamepads.truthy()) {
+            this.gamepads.update();
+        }
+    }
+
+    // Updates the systems, the scripts and the input devices by `dt` seconds.
+    void update(float dt) {
+        this.frame++;
+        logAssets(this.assets as AssetRegistry);
+
+        this.graphicsDevice.update();
+
+        JsValue timings = this._stats.frame;
+        timings.updateStart = now();
+
+        ComponentSystemRegistry systems = this.systems as ComponentSystemRegistry;
+        timings.scriptUpdateStart = now();
+        emit(systems, if (this._inTools) { "toolsUpdate" } else { "update" }, dt);
+        timings.scriptUpdate = now() - timings.scriptUpdateStart;
+
+        timings.animUpdateStart = now();
+        emit(systems, "animationUpdate", dt);
+        timings.animUpdate = now() - timings.animUpdateStart;
+
+        timings.scriptPostUpdateStart = now();
+        emit(systems, "postUpdate", dt);
+        timings.scriptPostUpdate = now() - timings.scriptPostUpdateStart;
+
+        emit(this, "update", dt);
+        this.inputUpdate(dt);
+
+        timings.updateTime = now() - timings.updateStart;
+    }
+
+    // Renders the scene's layer composition.
+    void render() {
+        this.updateCanvasSize();
+        this.graphicsDevice.frameStart();
+
+        JsValue timings = this._stats.frame;
+        timings.renderStart = now();
+
+        emit(this, "prerender");
+        (this.root as Entity).syncHierarchy();
+        if (this._batcher.truthy()) {
+            this._batcher.updateAll();
+        }
+        resetSkipRenderCounter(this.renderer);
+
+        this.renderComposition(this.scene.layers);
+        emit(this, "postrender");
+
+        timings.renderTime = now() - timings.renderStart;
+        this.graphicsDevice.frameEnd();
+    }
+
+    void renderComposition(JsValue layerComposition) {
+        clearGpuMarkers();
+        JsValue renderer = this.renderer;
+        // composition and light visibility, atlas slots for clustered lighting
+        renderer.update(layerComposition);
+        // the frame graph is built from the composition before culling, which fills what its passes read
+        renderer.buildFrameGraph(this.frameGraph, layerComposition);
+        renderer.cull(layerComposition);
+        this.frameGraph.render(this.graphicsDevice);
+    }
+
+    void setCanvasFillMode(JsValue mode, JsValue width = undefined, JsValue height = undefined) {
+        this._fillMode = fillModeFrom(string(mode)) ?? FillMode.None;
+        this.resizeCanvas(width, height);
+    }
+
+    void setCanvasResolution(JsValue mode, JsValue width = undefined, JsValue height = undefined) {
+        ResolutionMode resolution = resolutionModeFrom(string(mode)) ?? ResolutionMode.Fixed;
+        this._resolutionMode = resolution;
+        // in AUTO mode the resolution is the canvas size, unless given
+        if (resolution == ResolutionMode.Auto && width === undefined) {
+            JsValue canvas = this.graphicsDevice.canvas;
+            width = canvas.clientWidth;
+            height = canvas.clientHeight;
+        }
+        this.graphicsDevice.resizeCanvas(width, height);
+    }
+
+    bool isHidden() {
+        return bool(globalThis.document.hidden);
+    }
+
+    void onVisibilityChange() {
+        JsValue soundManager = this._soundManager;
+        if (!soundManager.truthy()) {
+            return;
+        }
+        if (this.isHidden()) {
+            soundManager.suspend();
+        } else {
+            soundManager.resume();
+        }
+    }
+
+    // Sizes the canvas element for the fill mode; returns the size it chose, or undefined while resizing is off.
+    JsValue resizeCanvas(JsValue width = undefined, JsValue height = undefined) {
+        // off while presenting, as in a VR headset or an XR session
+        if (!this._allowResize || xrSession(this.xr).truthy()) {
+            return undefined;
+        }
+
+        JsValue window = globalThis.window;
+        float windowWidth = window.innerWidth as float;
+        float windowHeight = window.innerHeight as float;
+        JsValue canvas = this.graphicsDevice.canvas;
+        match (this._fillMode) {
+            FillMode.KeepAspect => {
+                float r = (canvas.width as float) / (canvas.height as float);
+                float winR = windowWidth / windowHeight;
+                if (r > winR) {
+                    width = windowWidth;
+                    height = windowWidth / r;
+                } else {
+                    height = windowHeight;
+                    width = windowHeight * r;
+                }
+            }
+            FillMode.FillWindow => {
+                width = windowWidth;
+                height = windowHeight;
+            }
+            // NONE keeps the given size
+            FillMode.None => {}
+        }
+
+        canvas.style.width = `${width}px`;
+        canvas.style.height = `${height}px`;
+        this.updateCanvasSize();
+        return object { width: width, height: height };
+    }
+
+    // In AUTO mode, matches the resolution to the canvas element's size.
+    void updateCanvasSize() {
+        JsValue xr = this.xr;
+        if (!this._allowResize || (xr.truthy() && xr.active.truthy())) {
+            return;
+        }
+        if (this._resolutionMode == ResolutionMode.Auto) {
+            JsValue canvas = this.graphicsDevice.canvas;
+            this.graphicsDevice.resizeCanvas(canvas.clientWidth, canvas.clientHeight);
+        }
+    }
+
+    void onLibrariesLoaded() {
+        this._librariesLoaded = true;
+        JsValue rigidbody = (this.systems as JsValue).rigidbody;
+        if (rigidbody.truthy()) {
+            rigidbody.onLibraryLoaded();
+        }
+    }
+
+    void applySceneSettings(JsValue settings) {
+        // gravity is engine state: the physics backend applies it when present
+        JsValue rigidbody = (this.systems as JsValue).rigidbody;
+        if (rigidbody.truthy()) {
+            JsValue gravity = settings.physics.gravity;
+            rigidbody.gravity.set(gravity[0], gravity[1], gravity[2]);
+        }
+
+        this.scene.applySettings(settings);
+
+        JsValue render = settings.render;
+        if (render.hasOwnProperty("skybox").truthy()) {
+            JsValue skybox = render.skybox;
+            if (skybox.truthy()) {
+                AssetRegistry assets = this.assets as AssetRegistry;
+                JsValue asset = assets.get(skybox);
+                if (asset.truthy()) {
+                    this.setSkybox(asset);
+                } else {
+                    assets.once(`add:${skybox}`, onSkyboxAdded as JsValue, this as JsValue);
+                }
+            } else {
+                this.setSkybox(null);
+            }
+        }
+    }
+
+    void setAreaLightLuts(JsValue ltcMat1, JsValue ltcMat2) {
+        if (ltcMat1.truthy() && ltcMat2.truthy()) {
+            applyAreaLightLuts(this.graphicsDevice, ltcMat1, ltcMat2);
+        } else {
+            debugWarn("setAreaLightLuts: LUTs for area light are not valid");
+        }
+    }
+
+    // Sets the cubemap asset the scene's skybox shows, following its loads, changes and removal.
+    void setSkybox(JsValue value) {
+        Asset? asset = value as Asset?;
+        if (asset == this._skyboxAsset) {
+            return;
+        }
+        AssetRegistry assets = this.assets as AssetRegistry;
+        JsValue scope = this as JsValue;
+        Asset? previous = this._skyboxAsset;
+        if (previous != null) {
+            assets.off(`load:${previous.id}`, onSkyboxChanged as JsValue, scope);
+            assets.off(`remove:${previous.id}`, onSkyboxRemoved as JsValue, scope);
+            previous.off("change", onSkyboxChanged as JsValue, scope);
+        }
+
+        this._skyboxAsset = asset;
+        if (asset != null) {
+            assets.on(`load:${asset.id}`, onSkyboxChanged as JsValue, scope);
+            assets.once(`remove:${asset.id}`, onSkyboxRemoved as JsValue, scope);
+            asset.on("change", onSkyboxChanged as JsValue, scope);
+            JsValue host = asset as JsValue;
+            if (this.scene.skyboxMip === 0 && !host.loadFaces.truthy()) {
+                host.loadFaces = true;
+            }
+            assets.load(asset);
+        }
+        applySkybox(this);
+    }
+
+    // An override point: maps the timestamp `tick` receives to the frame time in milliseconds.
+    JsValue _processTimestamp(JsValue timestamp) {
+        return timestamp;
+    }
+
+    void drawLine(JsValue start, JsValue end, JsValue color, JsValue depthTest, JsValue layer) {
+        this.scene.drawLine(start, end, color, depthTest, layer);
+    }
+
+    void drawLines(JsValue positions, JsValue colors, JsValue depthTest = true, JsValue layer = undefined) {
+        this.scene.drawLines(positions, colors, depthTest, drawLayerOr(this.scene, layer));
+    }
+
+    void drawLineArrays(JsValue positions, JsValue colors, JsValue depthTest = true, JsValue layer = undefined) {
+        this.scene.drawLineArrays(positions, colors, depthTest, drawLayerOr(this.scene, layer));
+    }
+
+    void drawWireSphere() {
+        debugRemoved("AppBase#drawWireSphere is removed. Use WireRenderer#sphere instead.");
+    }
+
+    void drawWireAlignedBox() {
+        debugRemoved("AppBase#drawWireAlignedBox is removed. Use WireRenderer#boxMinMax instead.");
+    }
+
+    void drawMeshInstance() {
+        debugRemoved("AppBase#drawMeshInstance is removed. Use Layer#addMeshInstances instead.");
+    }
+
+    void drawMesh() {
+        debugRemoved("AppBase#drawMesh is removed. Create a MeshInstance and use Layer#addMeshInstances instead.");
+    }
+
+    void drawQuad() {
+        debugRemoved("AppBase#drawQuad is removed. Create a quad MeshInstance and use Layer#addMeshInstances, or use TextureRenderer#draw for texture previews.");
+    }
+
+    void drawTexture() {
+        debugRemoved("AppBase#drawTexture is removed. Use TextureRenderer#draw instead.");
+    }
+
+    void drawDepthTexture() {
+        debugRemoved("AppBase#drawDepthTexture is removed. Use TextureRenderer#sceneDepth instead.");
+    }
+
+    // Destroys the application and everything it owns. Called during a frame, it runs once the frame ends.
+    void destroy() {
+        if (this._inFrameUpdate) {
+            this._destroyRequested = true;
+            return;
+        }
+        // only an app that announced itself withdraws
+        if (this._devtoolsRegistered) {
+            this._devtoolsRegistered = false;
+            unregisterDevtools(this);
+        }
+
+        JsValue canvasId = this.graphicsDevice.canvas.id;
+        emit(this, "destroy", this);
+        this.off("librariesloaded", undefined, undefined);
+
+        JsValue gsplatSorted = this._gsplatSortedEvt;
+        if (!isNullish(gsplatSorted)) {
+            gsplatSorted.off();
+        }
+        this._gsplatSortedEvt = null;
+
+        JsValue document = globalThis.document;
+        if (document !== undefined) {
+            document.removeEventListener("visibilitychange", this._visibilityChangeHandler, false);
+        }
+        this._visibilityChangeHandler = null;
+
+        destroyEntity(this.root as Entity);
+        this.root = null;
+        this.destroyInput();
+
+        ComponentSystemRegistry systems = this.systems as ComponentSystemRegistry;
+        systems.destroy();
+        (this.bundles as BundleRegistry).destroy();
+        this.bundles = null;
+        (this.i18n as I18n).destroy();
+        this.i18n = null;
+
+        ResourceLoader loader = this.loader as ResourceLoader;
+        JsValue scriptHandler = loader.getHandler("script");
+        if (!isNullish(scriptHandler)) {
+            scriptHandler.clearCache();
+        }
+        loader.destroy();
+        this.loader = null;
+        this.systems = null;
+        (this as JsValue).context = null;
+
+        (this.scripts as ScriptRegistry).destroy();
+        this.scripts = null;
+        (this.scenes as SceneRegistry).destroy();
+        this.scenes = null;
+
+        if (!isNullish(this.lightmapper)) {
+            this.lightmapper.destroy();
+        }
+        this.lightmapper = null;
+        if (this._batcher.truthy()) {
+            this._batcher.destroy();
+            this._batcher = null;
+        }
+        this._entityIndex = object {};
+
+        Layer depth = this.defaultLayerDepth as Layer;
+        depth.onDisable = null;
+        depth.onEnable = null;
+        this.defaultLayerDepth = null;
+        this.defaultLayerWorld = null;
+
+        JsValue xr = this.xr;
+        if (!isNullish(xr)) {
+            xr.end();
+            xr.destroy();
+        }
+
+        this.renderer.destroy();
+        this.renderer = null;
+
+        // unload every resource once the managers are gone
+        AssetRegistry assets = this.assets as AssetRegistry;
+        Asset[] list = assets.list();
+        for (int i = 0; i < list.length; i++) {
+            list[i].unload();
+            list[i].off(undefined, undefined, undefined);
+        }
+        assets.destroy();
+        this.assets = null;
+
+        // the scene goes after the assets: components need scene.layers while their assets clean up
+        this.scene.destroy();
+        this.scene = null;
+        this.graphicsDevice.destroy();
+        this.graphicsDevice = null;
+
+        this.off(undefined, undefined, undefined);
+
+        if (!isNullish(this._soundManager)) {
+            this._soundManager.destroy();
+        }
+        this._soundManager = null;
+        script.app = null;
+
+        // another application registered under the same canvas id since keeps its entry
+        JsValue self = this as JsValue;
+        JsValue applications = (AppBase as JsValue)._applications;
+        if (applications[canvasId] === self) {
+            applications[canvasId] = null;
+        }
+        if (getApplication() === self) {
+            setApplication(null);
+        }
+        // the module-scoped reference would keep the destroyed application alive, unless another took over
+        if (app === self) {
+            app = null;
+        }
+        cancelTick(self);
+    }
+
+    void destroyInput() {
+        if (this.mouse.truthy()) {
+            this.mouse.off();
+            this.mouse.detach();
+            this.mouse = null;
+        }
+        if (this.keyboard.truthy()) {
+            this.keyboard.off();
+            this.keyboard.detach();
+            this.keyboard = null;
+        }
+        if (this.touch.truthy()) {
+            this.touch.off();
+            this.touch.detach();
+            this.touch = null;
+        }
+        if (this.elementInput.truthy()) {
+            this.elementInput.detach();
+            this.elementInput = null;
+        }
+        if (this.gamepads.truthy()) {
+            this.gamepads.destroy();
+            this.gamepads = null;
+        }
+    }
+
+    JsValue getEntityFromIndex(JsValue guid) {
+        return this._entityIndex[guid];
+    }
+
+    bool isFullscreen() {
+        debugDeprecated("AppBase#isFullscreen is deprecated. Use the Fullscreen API directly.");
+        return bool(globalThis.document.fullscreenElement);
+    }
+
+    void enableFullscreen(JsValue element = undefined, JsValue success = undefined, JsValue error = undefined) {
+        debugDeprecated("AppBase#enableFullscreen is deprecated. Use the Fullscreen API directly.");
+        JsValue target = element || this.graphicsDevice.canvas;
+        JsValue document = globalThis.document;
+        JsValue onChange = undefined;
+        onChange = (() => {
+            success();
+            document.removeEventListener("fullscreenchange", onChange);
+        }) as JsValue;
+        JsValue onError = undefined;
+        onError = (() => {
+            error();
+            document.removeEventListener("fullscreenerror", onError);
+        }) as JsValue;
+        if (success.truthy()) {
+            document.addEventListener("fullscreenchange", onChange, false);
+        }
+        if (error.truthy()) {
+            document.addEventListener("fullscreenerror", onError, false);
+        }
+        if (target.requestFullscreen.truthy()) {
+            target.requestFullscreen(globalThis.Element.ALLOW_KEYBOARD_INPUT);
+        } else {
+            error();
+        }
+    }
+
+    void disableFullscreen(JsValue success = undefined) {
+        debugDeprecated("AppBase#disableFullscreen is deprecated. Use the Fullscreen API directly.");
+        JsValue document = globalThis.document;
+        JsValue onChange = undefined;
+        onChange = (() => {
+            success();
+            document.removeEventListener("fullscreenchange", onChange);
+        }) as JsValue;
+        if (success.truthy()) {
+            document.addEventListener("fullscreenchange", onChange, false);
+        }
+        document.exitFullscreen();
+    }
+
+    JsValue getSceneUrl(string name) {
+        debugDeprecated("AppBase#getSceneUrl is deprecated. Use AppBase#scenes and SceneRegistry#find instead.");
+        let entry = (this.scenes as SceneRegistry).find(name);
+        if (entry != null) {
+            return entry.url;
+        }
+        return null;
+    }
+
+    void loadScene(string url, JsValue callback) {
+        debugDeprecated("AppBase#loadScene is deprecated. Use AppBase#scenes and SceneRegistry#loadScene instead.");
+        (this.scenes as SceneRegistry).loadScene(url, callback);
+    }
+
+    void loadSceneHierarchy(JsValue url, JsValue callback) {
+        debugDeprecated("AppBase#loadSceneHierarchy is deprecated. Use AppBase#scenes and SceneRegistry#loadSceneHierarchy instead.");
+        (this.scenes as SceneRegistry).loadSceneHierarchy(url, callback);
+    }
+
+    void loadSceneSettings(JsValue url, JsValue callback) {
+        debugDeprecated("AppBase#loadSceneSettings is deprecated. Use AppBase#scenes and SceneRegistry#loadSceneSettings instead.");
+        (this.scenes as SceneRegistry).loadSceneSettings(url, callback);
+    }
+}
+export constructor AppBase;
+
+// --- Setup
+
+// Upstream's public `init(appOptions)`, installed on the prototype below (`init` names the constructor here): sets
+// the application up from its options, called once by the constructor of a subclass.
+void setupApp(AppBase self, JsValue appOptions) {
+    JsValue device = appOptions.graphicsDevice;
+    debugAssert(device, "The application cannot be created without a valid GraphicsDevice");
+    self.graphicsDevice = device;
+
+    (chunksOf(device, SHADERLANGUAGE_GLSL) as ShaderChunkMap).addChunks(shaderChunkNamesGLSL, shaderChunkCodeGLSL);
+    (chunksOf(device, SHADERLANGUAGE_WGSL) as ShaderChunkMap).addChunks(shaderChunkNamesWGSL, shaderChunkCodeWGSL);
+
+    initDefaultMaterial(device);
+    setProgramLibrary(device, new ProgramLibrary(device) as JsValue);
+    self._stats = new (upstreamExport("./framework/app-stats.js", "AppStats"))(self);
+
+    self._soundManager = appOptions.soundManager;
+    JsValue scene = new (upstreamExport("./scene/scene.js", "Scene"))(device);
+    self.scene = scene;
+    registerSceneImmediate(self, scene);
+
+    AssetRegistry assets = self.assets as AssetRegistry;
+    JsValue assetPrefix = appOptions.assetPrefix;
+    if (assetPrefix.truthy()) {
+        assets.prefix = assetPrefix as string;
+    }
+    self.bundles = new BundleRegistry(assets as JsValue);
+    JsValue scriptsOrder = appOptions.scriptsOrder;
+    self.scriptsOrder = if (scriptsOrder.truthy()) { scriptsOrder } else { [] as JsValue };
+
+    scene.layers = createDefaultLayers(self) as JsValue;
+    createAreaLightLutPlaceholder(device);
+
+    JsValue forwardRenderer = upstreamExport("./scene/renderer/forward-renderer.js", "ForwardRenderer");
+    patchForwardRenderer(forwardRenderer);
+    self.renderer = new forwardRenderer(device, scene);
+
+    Entity root = self.root as Entity;
+    JsValue lightmapper = appOptions.lightmapper;
+    if (lightmapper.truthy()) {
+        self.lightmapper = new lightmapper(device, root, scene, self.renderer, assets);
+        self.once("prerender", firstBake as JsValue, self as JsValue);
+    }
+    JsValue batchManager = appOptions.batchManager;
+    if (batchManager.truthy()) {
+        self._batcher = new batchManager(device, root, scene);
+        self.once("prerender", firstBatch as JsValue, self as JsValue);
+    }
+
+    self.keyboard = appOptions.keyboard || null;
+    self.mouse = appOptions.mouse || null;
+    self.touch = appOptions.touch || null;
+    self.gamepads = appOptions.gamepads || null;
+    JsValue elementInput = appOptions.elementInput;
+    if (elementInput.truthy()) {
+        self.elementInput = elementInput;
+        elementInput.app = self;
+    }
+
+    JsValue xr = appOptions.xr;
+    self.xr = if (xr.truthy()) { new xr(self) } else { null };
+    if (self.elementInput.truthy()) {
+        self.elementInput.attachSelectEvents();
+    }
+
+    JsValue scriptPrefix = appOptions.scriptPrefix;
+    self._scriptPrefix = if (scriptPrefix.truthy()) { scriptPrefix as string } else { "" };
+
+    addResourceHandlers(self, appOptions.resourceHandlers);
+    addComponentSystems(self, appOptions.componentSystems, appOptions.physicsWorld);
+
+    self._visibilityChangeHandler = (() => self.onVisibilityChange()) as JsValue;
+    JsValue document = globalThis.document;
+    if (document !== undefined) {
+        document.addEventListener("visibilitychange", self._visibilityChangeHandler, false);
+    }
+
+    if (appOptions.devtools !== false) {
+        registerDevtools(self);
+    }
+}
+
+// --- The frame
+
+// One frame: time step, update, render. Runs from the window's (or the XR session's) frame loop.
+void tickFrame(AppBase self, JsValue timestamp, JsValue xrFrame) {
+    JsValue device = self.graphicsDevice;
+    if (!device.truthy()) {
+        return;
+    }
+
+    // cancel any hanging rAF to avoid multiple rAF callbacks per frame
+    JsValue pending = self.frameRequestId;
+    if (pending.truthy()) {
+        JsValue session = xrSession(self.xr);
+        if (!isNullish(session)) {
+            session.cancelAnimationFrame(pending);
+        }
+        globalThis.cancelAnimationFrame(pending);
+        self.frameRequestId = null;
+    }
+
+    setApplication(self as JsValue);
+    app = self as JsValue;
+
+    JsValue processed = (self as JsValue)._processTimestamp(timestamp);
+    float currentTime = if (processed.truthy()) { processed as float } else { now() as float };
+    float previous = if (self._time != 0.0) { self._time } else { currentTime };
+    float ms = currentTime - previous;
+    float dt = ms / 1000.0;
+    dt = clamp(dt, 0.0, self.maxDeltaTime);
+    dt *= self.timeScale;
+    self._time = currentTime;
+
+    // queue up the next frame first
+    self.requestAnimationFrame();
+
+    if (device.contextLost.truthy()) {
+        return;
+    }
+
+    // set after the context lost check, which returns before the deferred destroy at the end of the frame: while
+    // the context is lost no frame work runs, so destroy() acts at once instead of waiting for a restore
+    self._inFrameUpdate = true;
+
+    JsValue stats = self._stats;
+    stats.updateBasic(currentTime, dt, ms, self.renderer, device);
+    updateDetailedStats(stats, self.renderer, device);
+
+    emit(self, "frameupdate", ms);
+
+    bool skipUpdate = false;
+    if (xrFrame.truthy()) {
+        JsValue xr = self.xr;
+        skipUpdate = isNullish(xr) || !xr.update(xrFrame).truthy();
+    }
+
+    if (!skipUpdate) {
+        traceFrameStart(self.frame);
+        self.update(dt);
+        emit(self, "framerender");
+
+        if (self.autoRender || self.renderNextFrame) {
+            traceFrameTime("RenderStart");
+            self.render();
+            self.renderNextFrame = false;
+            traceFrameTime("RenderEnd");
+        }
+
+        emit(self, "frameend");
+        stats.frameEnd();
+    }
+
+    self._inFrameUpdate = false;
+    if (self._destroyRequested) {
+        self.destroy();
+    }
+}
+
+JsValue xrSession(JsValue xr) {
+    return if (isNullish(xr)) { undefined } else { xr.session };
+}
+
+// Cancels the frame `app` has requested.
+void cancelTick(JsValue app) {
+    JsValue pending = app.frameRequestId;
+    if (pending.truthy()) {
+        globalThis.cancelAnimationFrame(pending);
+        app.frameRequestId = undefined;
+    }
+}
+
+// --- Setup parts
+
+void initDefaultMaterial(JsValue device) {
+    StandardMaterial material = new StandardMaterial();
+    material.name = "Default Material";
+    setDefaultMaterial(device, material as JsValue);
+}
+
+// The immediate renderer draws after each frame; the stats collect the time gaussian splats spend sorting.
+void registerSceneImmediate(AppBase self, JsValue scene) {
+    JsValue immediate = scene.immediate;
+    self.on("postrender", immediate.onPostRender, immediate);
+    self._gsplatSortedEvt = scene.on("gsplat:sorted", ((JsValue sortTime) => {
+        JsValue timings = self._stats.frame;
+        timings.gsplatSort = timings.gsplatSort + sortTime;
+    }) as JsValue);
+}
+
+// The five default layers, in their default composition.
+LayerComposition createDefaultLayers(AppBase self) {
+    Layer world = new Layer(object { name: "World", id: LAYERID_WORLD });
+    Layer depth = new Layer(object { name: "Depth", id: LAYERID_DEPTH, enabled: false, opaqueSortMode: SORTMODE_NONE });
+    Layer skybox = new Layer(object { name: "Skybox", id: LAYERID_SKYBOX, opaqueSortMode: SORTMODE_NONE });
+    Layer ui = new Layer(object { name: "UI", id: LAYERID_UI, transparentSortMode: SORTMODE_MANUAL });
+    Layer immediate = new Layer(object { name: "Immediate", id: LAYERID_IMMEDIATE, opaqueSortMode: SORTMODE_NONE });
+    self.defaultLayerWorld = world;
+    self.defaultLayerDepth = depth;
+    self.defaultLayerSkybox = skybox;
+    self.defaultLayerUi = ui;
+    self.defaultLayerImmediate = immediate;
+
+    LayerComposition composition = new LayerComposition("default");
+    composition.pushOpaque(world);
+    composition.pushOpaque(depth);
+    composition.pushOpaque(skybox);
+    composition.pushTransparent(world);
+    composition.pushOpaque(immediate);
+    composition.pushTransparent(immediate);
+    composition.pushTransparent(ui);
+    return composition;
+}
+
+// The layer composition of a project's config: its layers by id, in their sublayer order.
+LayerComposition createLayerComposition(JsValue layersData, JsValue layerOrder) {
+    LayerComposition composition = new LayerComposition("application");
+    Map<string, Layer> layers = new Map();
+    string[] keys = Object.keys(layersData) as string[];
+    for (int i = 0; i < keys.length; i++) {
+        string key = keys[i];
+        JsValue data = layersData[key];
+        float id = parseInt(key, 10);
+        data.id = id;
+        // the depth layer is enabled only when needed, by incrementing its ref counter
+        data.enabled = id != LAYERID_DEPTH;
+        layers.set(key, new Layer(data));
+    }
+
+    int count = layerOrder.length as int;
+    for (int i = 0; i < count; i++) {
+        JsValue sublayer = layerOrder[i];
+        Layer? layer = layers.get(string(sublayer.layer));
+        if (layer == null) {
+            continue;
+        }
+        if (sublayer.transparent.truthy()) {
+            composition.pushTransparent(layer);
+        } else {
+            composition.pushOpaque(layer);
+        }
+        composition.subLayerEnabled[i] = sublayer.enabled as bool;
+    }
+    return composition;
+}
+
+void addResourceHandlers(AppBase self, JsValue handlerTypes) {
+    ResourceLoader loader = self.loader as ResourceLoader;
+    if (self.enableBundles) {
+        loader.addHandler("bundle", new BundleHandler(self as JsValue) as JsValue);
+    }
+    int count = handlerTypes.length as int;
+    for (int i = 0; i < count; i++) {
+        JsValue handler = new (handlerTypes[i])(self);
+        loader.addHandler(handler.handlerType as string, handler);
+    }
+    // retrying failed loads makes apps resilient to transient network errors
+    loader.enableRetry();
+}
+
+void addComponentSystems(AppBase self, JsValue systemTypes, JsValue physicsWorld) {
+    ComponentSystemRegistry systems = self.systems as ComponentSystemRegistry;
+    int count = systemTypes.length as int;
+    for (int i = 0; i < count; i++) {
+        systems.add(new (systemTypes[i])(self));
+    }
+    // a user-supplied physics backend; without one, the rigid body system detects Ammo once the libraries load
+    if (physicsWorld.truthy()) {
+        JsValue rigidbody = (systems as JsValue).rigidbody;
+        debugAssert(rigidbody, "AppOptions.physicsWorld requires RigidBodyComponentSystem to be included in AppOptions.componentSystems.");
+        if (!isNullish(rigidbody)) {
+            rigidbody.setPhysicsWorld(physicsWorld);
+        }
+    }
+}
+
+// Announces the app to a devtools extension. A broken or outdated extension must not break the app.
+void registerDevtools(AppBase self) {
+    JsValue hook = globalThis[devtoolsHookKey];
+    if (isNullish(hook) || !hook.register.truthy()) {
+        return;
+    }
+    self._devtoolsRegistered = true;
+    try {
+        hook.register(self, object { version: version, revision: revision, protocol: DEVTOOLS_PROTOCOL });
+    } catch (JsValue e) {
+        debugWarn("The devtools hook failed to register the app.", e);
+    }
+}
+
+void unregisterDevtools(AppBase self) {
+    try {
+        JsValue hook = globalThis[devtoolsHookKey];
+        if (!isNullish(hook) && !isNullish(hook.unregister)) {
+            hook.unregister(self);
+        }
+    } catch (JsValue e) {
+        debugWarn("The devtools hook failed to unregister the app.", e);
+    }
+}
+
+// --- Assets
+
+// An asset of a project's config.
+Asset assetFromData(JsValue data) {
+    Asset asset = new Asset(data.name, data.type as string, data.file, data.data);
+    JsValue host = asset as JsValue;
+    host.id = parseInt(string(data.id), 10);
+    host.preload = if (data.preload.truthy()) { data.preload } else { false };
+    // a script asset already embedded in the page is loaded
+    JsValue info = data.data;
+    asset.loaded = assetKindOf(string(data.type)) == AssetKind.Script && info.truthy() && info.loadingType > 0;
+    asset.tags.add(data.tags);
+    JsValue i18n = data.i18n;
+    if (i18n.truthy()) {
+        string[] locales = Object.keys(i18n) as string[];
+        for (int i = 0; i < locales.length; i++) {
+            asset.addLocalizedAssetId(locales[i], i18n[locales[i]]);
+        }
+    }
+    return asset;
+}
+
+// The skybox shows the resources of the skybox asset, or nothing.
+void applySkybox(AppBase self) {
+    Asset? asset = self._skyboxAsset;
+    self.scene.setSkybox(if (asset != null) { asset._resources as JsValue } else { null });
+}
+
+JsValue batcherOf(AppBase self) {
+    debugAssert(self._batcher, "BatchManager has not been created and is required for correct functionality.");
+    return self._batcher;
+}
+
+JsValue drawLayerOr(JsValue scene, JsValue layer) {
+    return if (layer === undefined) { scene.defaultDrawLayer } else { layer };
+}
+
+// ForwardRenderer#renderComposition is deprecated and patched here, rather than on the class, because it needs the
+// current application and scene code must not import from framework.
+bool forwardRendererPatched = false;
+
+void patchForwardRenderer(JsValue forwardRenderer) {
+    if (forwardRendererPatched) {
+        return;
+    }
+    forwardRendererPatched = true;
+    forwardRenderer.prototype.renderComposition = ((JsValue composition) => {
+        debugDeprecated("ForwardRenderer#renderComposition is deprecated. Use AppBase.renderComposition instead.");
+        getApplication().renderComposition(composition);
+    }) as JsValue;
+}
+
+// --- Debug and profiler builds only
+
+debug void assertStartedOnce(AppBase self) {
+    JsValue host = self as JsValue;
+    debugAssert(!host._alreadyStarted.truthy(), "The application can be started only one time.");
+    host._alreadyStarted = true;
+}
+
+debug void logAssets(AssetRegistry assets) {
+    assets.log();
+}
+
+debug void updateDetailedStats(JsValue stats, JsValue renderer, JsValue device) {
+    stats.updateDetailed(renderer, device);
+}
+
+debug void resetSkipRenderCounter(JsValue renderer) {
+    renderer.constructor._skipRenderCounter = 0;
+}
+
+debug void traceFrameStart(int frame) {
+    debugTrace(TRACEID_RENDER_FRAME, `---- Frame ${frame}`);
+    traceFrameTime("UpdateStart");
+}
+
+debug void traceFrameTime(string label) {
+    debugTrace(TRACEID_RENDER_FRAME_TIME, `-- ${label} ${string((now() as JsValue).toFixed(2))}ms`);
+}
+
+// A render asset waiting for a container that is never registered keeps preload from completing. The warning goes
+// through `Debug.warnOnce`, which tests stub.
+debug void warnMissingContainer(AssetRegistry registry, Asset asset) {
+    if (assetKindOf(asset._type) != AssetKind.Render) {
+        return;
+    }
+    JsValue containerId = asset._data.containerAsset;
+    if (containerId.truthy() && !registry.get(containerId).truthy()) {
+        (Debug as JsValue).warnOnce(`Preloaded render asset '${asset._name}' (${asset.id}) is waiting for container asset ${containerId}, which is not registered. Preload completes only after it is registered and loaded.`);
+    }
+}
+
+// --- The public statics and accessors
+
+JsValue appBaseCtor = AppBase as JsValue;
+appBaseCtor._applications = object {};
+appBaseCtor.getApplication = ((JsValue id) => if (id.truthy()) { appBaseCtor._applications[id] } else { getApplication() }) as JsValue;
+appBaseCtor.cancelTick = cancelTick as JsValue;
+defMethod(appBaseCtor.prototype, "init", ((this AppBase self, JsValue appOptions) => setupApp(self, appOptions)) as JsValue);
+
+getter(appBaseCtor, "soundManager", (this AppBase self) => self._soundManager);
+getter(appBaseCtor, "batcher", (this AppBase self) => batcherOf(self));
+getter(appBaseCtor, "fillMode", (this AppBase self) => fillModeAbi(self._fillMode));
+getter(appBaseCtor, "stats", (this AppBase self) => self._stats);
+getter(appBaseCtor, "resolutionMode", (this AppBase self) => resolutionModeAbi(self._resolutionMode));

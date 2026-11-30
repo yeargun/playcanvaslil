@@ -184,3 +184,43 @@ export constructor RenderHandler;
 export constructor SpriteHandler;
 export constructor TextureHandler;
 export constructor TextureAtlasHandler;
+
+// round 8 slice S: scene/template/hierarchy/model handlers
+import { Template } from "./template.lil";
+import { SceneParser } from "./parsers/scene.lil";
+import { TemplateParser } from "./parsers/template.lil";
+import { HierarchyHandler } from "./handlers/hierarchy.lil";
+import { SceneHandler } from "./handlers/scene.lil";
+import { SceneSettingsHandler } from "./handlers/scene-settings.lil";
+import { TemplateHandler } from "./handlers/template.lil";
+import { ModelHandler } from "./handlers/model.lil";
+export { Template, SceneParser, TemplateParser, HierarchyHandler, SceneHandler, SceneSettingsHandler, TemplateHandler, ModelHandler };
+export constructor Template;
+export constructor SceneParser;
+export constructor TemplateParser;
+export constructor HierarchyHandler;
+export constructor SceneHandler;
+export constructor SceneSettingsHandler;
+export constructor TemplateHandler;
+export constructor ModelHandler;
+
+// round 8 slice M: material/cubemap/script handlers, primitive cache
+import { JsonStandardMaterialParser } from "./parsers/material/json-standard-material.lil";
+import { PlaceholderTextures } from "./handlers/placeholder-textures.lil";
+import { MaterialHandler } from "./handlers/material.lil";
+import { CubemapHandler } from "./handlers/cubemap.lil";
+import { ScriptHandler } from "./handlers/script.lil";
+import { PrimitiveShape, getShapePrimitive, getPrimitive } from "./graphics/primitive-cache.lil";
+export { JsonStandardMaterialParser, PlaceholderTextures, MaterialHandler, CubemapHandler, ScriptHandler, PrimitiveShape, getShapePrimitive, getPrimitive };
+export constructor JsonStandardMaterialParser;
+export constructor PlaceholderTextures;
+export constructor MaterialHandler;
+export constructor CubemapHandler;
+export constructor ScriptHandler;
+
+// round 8 slice APP: AppBase, Application
+import { app, AppBase } from "./app-base.lil";
+import { Application } from "./application.lil";
+export { app, AppBase, Application };
+export constructor AppBase;
+export constructor Application;

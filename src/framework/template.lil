@@ -1,0 +1,36 @@
+// Port of src/framework/template.js: a template resource, built from raw database data and instantiated into
+// entities on demand.
+import { Entity, cloneEntity } from "./entity.lil";
+import { SceneParser } from "./parsers/scene.lil";
+import { accessor } from "./host.lil";
+
+export class Template {
+    JsValue _app;
+    JsValue _data;
+    Entity? _templateRoot = null;
+
+    init(JsValue app, JsValue data) {
+        this._app = app;
+        this._data = data;
+    }
+
+    // Creates an instance of this template and returns its root entity.
+    Entity instantiate() {
+        Entity? root = this._templateRoot;
+        if (root == null) {
+            // at first use, after scripts are loaded
+            root = new SceneParser(this._app, true).parse(this._data);
+            this._templateRoot = root;
+        }
+        return cloneEntity(root);
+    }
+}
+export constructor Template;
+
+JsValue templateCtor = Template as JsValue;
+accessor(templateCtor, "data", (this Template self) => self._data,
+    (this Template self, JsValue value) => {
+        self._data = value;
+        // cache invalidation: the next instantiate() parses the new data
+        self._templateRoot = null;
+    });

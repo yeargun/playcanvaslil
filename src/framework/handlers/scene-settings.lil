@@ -1,0 +1,18 @@
+// Port of src/framework/handlers/scene-settings.js: loads a scene JSON file and returns only its settings block.
+import { ResourceHandler } from "./handler.lil";
+import { SceneUtils } from "./scene-utils.lil";
+
+export sealed class SceneSettingsHandler extends ResourceHandler {
+    init(JsValue app) {
+        super(app, "scenesettings");
+    }
+
+    override void load(JsValue url, JsValue callback, JsValue asset = undefined) {
+        (SceneUtils as JsValue).load(url, this._maxRetries, callback);
+    }
+
+    override JsValue open(JsValue url, JsValue data, JsValue asset = undefined) {
+        return data.settings;
+    }
+}
+export constructor SceneSettingsHandler;

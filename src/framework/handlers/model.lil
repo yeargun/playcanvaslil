@@ -1,0 +1,106 @@
+// Port of src/framework/handlers/model.js: loads legacy PlayCanvas JSON models and GLB files into a Model, and
+// follows the material mapping of the model asset's data.
+import extern { GlbModelParser } from "../../../upstream/engine/src/framework/parsers/glb-model.js";
+import extern { JsonModelParser } from "../../../upstream/engine/src/framework/parsers/json-model.js";
+import { getDefaultMaterial } from "../../shaderlib/default-material.lil";
+import { ResourceHandler } from "./handler.lil";
+
+extern JsValue GlbModelParser;
+extern JsValue JsonModelParser;
+
+JsValue onMaterialAsset = ((this MaterialBinding self, JsValue asset) => self.apply(asset)) as JsValue;
+JsValue onMaterialRemove = ((this MaterialBinding self, JsValue asset) => {
+    if (self.meshInstance.material === asset.resource) {
+        self.meshInstance.material = self.defaultMaterial;
+    }
+}) as JsValue;
+
+// Keeps one mesh instance's material in step with a material asset.
+class MaterialBinding {
+    JsValue meshInstance;
+    JsValue defaultMaterial;
+    JsValue assets;
+
+    init(JsValue meshInstance, JsValue defaultMaterial, JsValue assets) {
+        this.meshInstance = meshInstance;
+        this.defaultMaterial = defaultMaterial;
+        this.assets = assets;
+    }
+
+    void apply(JsValue asset) {
+        JsValue scope = this as JsValue;
+        if (asset.resource.truthy()) {
+            this.meshInstance.material = asset.resource;
+        } else {
+            asset.once("load", onMaterialAsset, scope);
+            this.assets.load(asset);
+        }
+        asset.once("remove", onMaterialRemove, scope);
+    }
+}
+
+export sealed class ModelHandler extends ResourceHandler {
+    JsValue device;
+    JsValue assets;
+    JsValue defaultMaterial;
+
+    init(JsValue app) {
+        super(app, "model");
+        this.device = app.graphicsDevice;
+        this.assets = app.assets;
+        this.defaultMaterial = getDefaultMaterial(this.device);
+
+        // parsers fetch through this handler and produce a Model; the base handler selects one
+        this.addParser(new JsonModelParser(this as JsValue));
+        this.addParser(new GlbModelParser(this as JsValue));
+    }
+
+    override void patch(JsValue asset, JsValue assets) {
+        if (!asset.resource.truthy()) {
+            return;
+        }
+
+        JsValue data = asset.data;
+        JsValue meshInstances = asset.resource.meshInstances;
+        int count = meshInstances.length as int;
+        for (int i = 0; i < count; i++) {
+            JsValue meshInstance = meshInstances[i];
+            JsValue mapping = data.mapping;
+            if (!mapping.truthy()) {
+                continue;
+            }
+            JsValue entry = mapping[i];
+            if (!entry.truthy()) {
+                meshInstance.material = this.defaultMaterial;
+                continue;
+            }
+
+            MaterialBinding binding = new MaterialBinding(meshInstance, this.defaultMaterial, assets);
+            JsValue scope = binding as JsValue;
+            JsValue id = entry.material;
+            if (id !== undefined) {
+                // id mapping
+                if (!id.truthy()) {
+                    meshInstance.material = this.defaultMaterial;
+                } else {
+                    JsValue material = assets.get(id);
+                    if (material.truthy()) {
+                        binding.apply(material);
+                    } else {
+                        assets.once(`add:${string(id)}`, onMaterialAsset, scope);
+                    }
+                }
+            } else if (entry.path.truthy()) {
+                // url mapping
+                string path = asset.getAbsoluteUrl(entry.path) as string;
+                JsValue material = assets.getByUrl(path);
+                if (material.truthy()) {
+                    binding.apply(material);
+                } else {
+                    assets.once(`add:url:${path}`, onMaterialAsset, scope);
+                }
+            }
+        }
+    }
+}
+export constructor ModelHandler;

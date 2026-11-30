@@ -1,0 +1,129 @@
+// Port of src/framework/parsers/scene.js: builds the entity hierarchy of scene or template data.
+import { Object } from "../../host.lil";
+import { Decompress } from "../../scene/compress/decompress.lil";
+import { setCompressedPRS } from "../../scene/compress/compress-utils.lil";
+import { warn } from "../debug.lil";
+import { Entity, setEntityGuid, entityGuid } from "../entity.lil";
+
+export class SceneParser {
+    JsValue _app;
+    bool _isTemplate;
+
+    init(JsValue app, bool isTemplate) {
+        this._app = app;
+        this._isTemplate = isTemplate;
+    }
+
+    // The root entity of `data` (the one without a parent), or null when the data has none.
+    Entity? parse(JsValue data) {
+        Map<string, Entity> entities = new Map();
+        Entity? parent = null;
+
+        JsValue compressed = data.compressedFormat;
+        if (compressed.truthy() && !data.entDecompressed.truthy()) {
+            data.entDecompressed = true;
+            data.entities = new Decompress(data.entities, compressed).run();
+        }
+
+        JsValue entityData = data.entities;
+        string[] ids = Object.keys(entityData) as string[];
+
+        // instantiate entities
+        for (string id of ids) {
+            JsValue curData = entityData[id];
+            Entity curEnt = this._createEntity(curData, compressed);
+            entities.set(id, curEnt);
+            if (curData.parent === null) {
+                parent = curEnt;
+            }
+        }
+
+        // put entities into hierarchy
+        for (string id of ids) {
+            Entity? curEnt = entities.get(id);
+            if (curEnt == null) {
+                continue;
+            }
+            JsValue children = entityData[id].children;
+            int len = children.length as int;
+            for (int i = 0; i < len; i++) {
+                Entity? childEnt = entities.get(children[i] as string);
+                if (childEnt != null) {
+                    curEnt.addChild(childEnt);
+                }
+            }
+        }
+
+        if (parent != null) {
+            this._openComponentData(parent, entityData);
+        }
+        return parent;
+    }
+
+    Entity _createEntity(JsValue data, JsValue compressed) {
+        Entity entity = new Entity(data.name as string, this._app);
+
+        setEntityGuid(entity, data.resource_id as string);
+        this._setPosRotScale(entity, data, compressed);
+        JsValue enabled = data.enabled;
+        entity._enabled = if (enabled == null) { true } else { enabled.truthy() };
+
+        if (this._isTemplate) {
+            entity._template = true;
+        } else {
+            entity._enabledInHierarchy = entity._enabled;
+        }
+
+        entity.template = data.template;
+
+        JsValue tags = data.tags;
+        if (tags.truthy()) {
+            for (int i = 0; i < tags.length as int; i++) {
+                entity.tags.add(tags[i]);
+            }
+        }
+
+        return entity;
+    }
+
+    void _setPosRotScale(Entity entity, JsValue data, JsValue compressed) {
+        if (compressed.truthy()) {
+            setCompressedPRS(entity as JsValue, data, compressed);
+            return;
+        }
+        JsValue p = data.position;
+        JsValue r = data.rotation;
+        JsValue s = data.scale;
+
+        entity.setLocalPosition(p[0], p[1] as float, p[2] as float);
+        entity.setLocalEulerAngles(r[0], r[1] as float, r[2] as float);
+        entity.setLocalScale(s[0], s[1] as float, s[2] as float);
+    }
+
+    // Creates the components of `entity` and of its descendants, in system order.
+    void _openComponentData(Entity entity, JsValue entities) {
+        JsValue systemsList = this._app.systems.list;
+        JsValue entityData = entities[entityGuid(entity)];
+        JsValue componentsData = entityData.components;
+
+        int systemCount = systemsList.length as int;
+        for (int i = 0; i < systemCount; i++) {
+            JsValue system = systemsList[i];
+            JsValue componentData = componentsData[system.id];
+            if (componentData.truthy()) {
+                system.addComponent(entity, componentData);
+            }
+        }
+
+        // open all children
+        int len = entityData.children.length as int;
+        for (int i = 0; i < len; i++) {
+            if (i < entity._children.length) {
+                this._openComponentData(entity._children[i] as Entity, entities);
+            } else {
+                warn(`Scene data is invalid where a child under "${entity.name}" Entity doesn't exist. Please check the scene data.`);
+            }
+        }
+    }
+}
+export constructor SceneParser;

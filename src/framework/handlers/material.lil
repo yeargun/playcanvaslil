@@ -1,0 +1,351 @@
+// Port of src/framework/handlers/material.js: the handler of `material` assets. It loads material JSON into a
+// StandardMaterial and binds the texture and cubemap assets the material references; a custom parser may produce
+// another kind of Material. The materials and assets are user-visible host objects, so they stay host values.
+import { globalThis } from "../../host.lil";
+import { standardMaterialCubemapParameters, standardMaterialTextureParameters } from "../../shaderlib/standard-material-parameters.lil";
+import { StandardMaterial } from "../../shaderlib/standard-material.lil";
+import { AssetReference } from "../asset/asset-reference.lil";
+import { JsonStandardMaterialParser } from "../parsers/material/json-standard-material.lil";
+import { ResourceHandler } from "./handler.lil";
+import { PlaceholderMap, PlaceholderTextures } from "./placeholder-textures.lil";
+import { getTextureAssetEncoding } from "./texture.lil";
+
+// A WeakMap from a material to the names of its texture parameters which hold a placeholder.
+extern class PendingMaps {
+    Set<string>? get(JsValue material);
+    void set(JsValue material, Set<string> names);
+}
+
+// Whether a reference of a material is to a texture asset - to the asset itself, or by the id or url it keeps when the
+// asset is removed from the registry, as the references of a material learn of the removal one after another.
+bool referencesAsset(JsValue reference, JsValue asset) {
+    JsValue file = asset.file;
+    return reference.asset === asset ||
+        (reference.id !== null && reference.id === asset.id) ||
+        (reference.url !== null && file != null && reference.url === file.url);
+}
+
+func(this: MaterialHandler, string, JsValue, JsValue)->void onTextureLoad =
+    (this MaterialHandler self, string name, JsValue materialAsset, JsValue textureAsset) => self._onTextureLoad(name, materialAsset, textureAsset);
+func(this: MaterialHandler, string, JsValue, JsValue)->void onTextureAdd =
+    (this MaterialHandler self, string name, JsValue materialAsset, JsValue textureAsset) => self._assets.load(textureAsset);
+func(this: MaterialHandler, string, JsValue, JsValue)->void onTextureRemoveOrUnload =
+    (this MaterialHandler self, string name, JsValue materialAsset, JsValue textureAsset) => self._onTextureRemoveOrUnload(name, materialAsset, textureAsset);
+func(this: MaterialHandler, string, JsValue, JsValue)->void onCubemapLoad =
+    (this MaterialHandler self, string name, JsValue materialAsset, JsValue cubemapAsset) => self._onCubemapLoad(name, materialAsset, cubemapAsset);
+func(this: MaterialHandler, string, JsValue, JsValue)->void onCubemapAdd =
+    (this MaterialHandler self, string name, JsValue materialAsset, JsValue cubemapAsset) => self._assets.load(cubemapAsset);
+func(this: MaterialHandler, string, JsValue, JsValue)->void onCubemapRemoveOrUnload =
+    (this MaterialHandler self, string name, JsValue materialAsset, JsValue cubemapAsset) => self._onCubemapRemoveOrUnload(name, materialAsset, cubemapAsset);
+func(this: MaterialHandler, JsValue)->void onAssetUnload =
+    (this MaterialHandler self, JsValue asset) => self._onAssetUnload(asset);
+
+JsValue textureCallbacks() {
+    return object {
+        load: onTextureLoad as JsValue,
+        add: onTextureAdd as JsValue,
+        remove: onTextureRemoveOrUnload as JsValue,
+        unload: onTextureRemoveOrUnload as JsValue
+    };
+}
+
+JsValue cubemapCallbacks() {
+    return object {
+        load: onCubemapLoad as JsValue,
+        add: onCubemapAdd as JsValue,
+        remove: onCubemapRemoveOrUnload as JsValue,
+        unload: onCubemapRemoveOrUnload as JsValue
+    };
+}
+
+export sealed class MaterialHandler extends ResourceHandler {
+    JsValue _assets;
+    // the textures assigned to the texture parameters of materials while their textures load
+    PlaceholderTextures _placeholders;
+    // the texture parameters of each material which hold a placeholder until their texture is assigned; the material
+    // waits for its textures while any remain
+    PendingMaps _pendingMaps;
+    // the json parser is the catch-all for material assets; the handler keeps it as patch uses its migrate/initialize
+    // when binding standard material assets
+    JsonStandardMaterialParser _parser;
+
+    init(JsValue app) {
+        super(app, "material");
+        this._assets = app.assets;
+        this._placeholders = new PlaceholderTextures(app.graphicsDevice);
+        this._pendingMaps = new globalThis.WeakMap() as PendingMaps;
+        this._parser = new JsonStandardMaterialParser();
+        this.addParser(this._parser as JsValue);
+    }
+
+    override void patch(JsValue asset, JsValue assets) {
+        // patching (the engine-only _data handoff, the name sync and the asset binding below) is specific to
+        // StandardMaterial, the built-in json parser's output; materials produced by user-registered parsers manage
+        // their own data and asset references
+        if (!(asset.resource instanceof (StandardMaterial as JsValue))) {
+            return;
+        }
+
+        // in an engine-only environment we manually copy the source data into the asset
+        if (asset.resource._data.truthy()) {
+            asset._data = asset.resource._data; // use _data to avoid firing events
+            delete asset.resource._data; // remove from temp storage
+        }
+
+        // patch the name of the asset over the material name property
+        asset.data.name = asset.name;
+        asset.resource.name = asset.name;
+
+        this._bindAndAssignAssets(asset, assets);
+
+        asset.off("unload", onAssetUnload as JsValue, this as JsValue);
+        asset.on("unload", onAssetUnload as JsValue, this as JsValue);
+    }
+
+    void _onAssetUnload(JsValue asset) {
+        // remove the parameter block we created which includes texture references
+        delete asset.data.parameters;
+        delete asset.data.chunks;
+        delete asset.data.name;
+    }
+
+    void _assignTexture(string parameterName, JsValue materialAsset, JsValue texture) {
+        // NB removed swapping out asset id for resource here
+        materialAsset.resource[parameterName] = texture;
+        this._forgetPending(materialAsset.resource, parameterName);
+    }
+
+    void _forgetPending(JsValue material, string parameterName) {
+        Set<string>? pending = this._pendingMaps.get(material);
+        if (pending != null) {
+            pending.delete(parameterName);
+        }
+    }
+
+    bool _isWaiting(JsValue material) {
+        Set<string>? pending = this._pendingMaps.get(material);
+        return pending != null && pending.size > 0;
+    }
+
+    // The placeholder texture for a texture parameter of a material while its texture asset loads. The placeholder
+    // decodes like the texture of the asset, and the parameters of the material which reference the same texture asset
+    // get the same placeholder, as they get the same texture, so the material is drawn with the same shader before and
+    // after the texture loads.
+    JsValue _getPlaceholderTexture(string parameterName, JsValue materialAsset, JsValue textureAsset) {
+        JsValue material = materialAsset.resource;
+        JsValue references = material._assetReferences;
+
+        // the parameters referencing the texture asset, each with the channels of it they sample
+        PlaceholderMap[] maps = [];
+        for (string name of standardMaterialTextureParameters) {
+            JsValue reference = references[name];
+            if (name == parameterName || (reference.truthy() && referencesAsset(reference, textureAsset))) {
+                JsValue channel = material[`${name}Channel`];
+                maps.push(PlaceholderMap{ name: name, channel: if (channel.truthy()) { channel as string } else { "rgba" } });
+            }
+        }
+
+        JsValue encoding = getTextureAssetEncoding(textureAsset);
+        return this._placeholders.get(maps, encoding.srgb as bool, encoding.type) as JsValue;
+    }
+
+    // assign a placeholder texture while waiting for one to load
+    void _assignPlaceholderTexture(string parameterName, JsValue materialAsset, JsValue textureAsset) {
+        JsValue material = materialAsset.resource;
+        material[parameterName] = this._getPlaceholderTexture(parameterName, materialAsset, textureAsset);
+
+        Set<string>? existing = this._pendingMaps.get(material);
+        Set<string> pending = existing ?? new Set();
+        if (existing == null) {
+            this._pendingMaps.set(material, pending);
+        }
+        pending.add(parameterName);
+
+        // track the copies made of the material while it waits, see StandardMaterial#copy
+        if (material._pendingCopies == null) {
+            material._pendingCopies = new globalThis.Set();
+        }
+    }
+
+    // stop tracking the copies of a material once it waits for no more textures
+    void _releasePendingCopies(JsValue material) {
+        JsValue copies = material._pendingCopies;
+        if (copies.truthy() && !this._isWaiting(material)) {
+            for (JsValue ref of copies) {
+                JsValue copy = ref.deref();
+                if (copy.truthy() && copy._pendingSource === material) {
+                    copy._pendingSource = null;
+                }
+            }
+            material._pendingCopies = null;
+        }
+    }
+
+    void _onTextureLoad(string parameterName, JsValue materialAsset, JsValue textureAsset) {
+        JsValue material = materialAsset.resource;
+        JsValue texture = textureAsset.resource;
+        this._assignTexture(parameterName, materialAsset, texture);
+        material.update();
+
+        // the copies made of the material while it waited receive the texture in the map, unless a texture was assigned
+        // to the map of the copy since
+        JsValue copies = material._pendingCopies;
+        if (copies.truthy()) {
+            for (JsValue ref of copies) {
+                JsValue copy = ref.deref();
+
+                // the copy is collected, destroyed, or copied from another material since
+                if (!copy.truthy() || copy._pendingSource !== material) {
+                    copies.delete(ref);
+                    continue;
+                }
+
+                if (this._placeholders.has(copy[parameterName])) {
+                    copy[parameterName] = texture;
+                    copy.update();
+                }
+            }
+
+            this._releasePendingCopies(material);
+        }
+    }
+
+    void _onTextureRemoveOrUnload(string parameterName, JsValue materialAsset, JsValue textureAsset) {
+        JsValue material = materialAsset.resource;
+        if (material.truthy() && material[parameterName] === textureAsset.resource) {
+            this._assignPlaceholderTexture(parameterName, materialAsset, textureAsset);
+            material.update();
+        }
+    }
+
+    void _assignCubemap(string parameterName, JsValue materialAsset, JsValue textures) {
+        // the primary cubemap texture
+        materialAsset.resource[parameterName] = textures[0];
+
+        // set prefiltered textures
+        if (parameterName == "cubeMap") {
+            JsValue prefiltered = textures.slice(1);
+            bool all = true;
+            for (int i = 0; i < (prefiltered["length"] as int); i++) {
+                all = all && prefiltered[i].truthy();
+            }
+            if (all) {
+                materialAsset.resource.prefilteredCubemaps = prefiltered;
+            } else if (prefiltered[0].truthy()) {
+                materialAsset.resource.envAtlas = prefiltered[0];
+            }
+        }
+    }
+
+    void _onCubemapLoad(string parameterName, JsValue materialAsset, JsValue cubemapAsset) {
+        this._assignCubemap(parameterName, materialAsset, cubemapAsset.resources);
+        this._parser.initialize(materialAsset.resource, materialAsset.data);
+    }
+
+    void _onCubemapRemoveOrUnload(string parameterName, JsValue materialAsset, JsValue cubemapAsset) {
+        if (materialAsset.data.prefilteredCubeMap128 === cubemapAsset.resources[1]) {
+            this._assignCubemap(parameterName, materialAsset, [null, null, null, null, null, null, null]);
+            materialAsset.resource.update();
+        }
+    }
+
+    // Binds the texture and cubemap assets a material references, assigns the textures that are loaded (and
+    // placeholders for those that are not), and re-initializes the material.
+    void _bindAndAssignAssets(JsValue materialAsset, JsValue assets) {
+        // always migrate before updating material from asset data
+        JsValue data = this._parser.migrate(materialAsset.data);
+        JsValue material = materialAsset.resource;
+        bool pathMapping = data.mappingFormat === "path";
+        string[] boundTextures = [];
+
+        // iterate through all texture parameters
+        for (string name of standardMaterialTextureParameters) {
+            JsValue assetReference = material._assetReferences[name];
+
+            // data[name] contains an asset id for a texture: if we have an asset id and nothing is assigned to the
+            // texture resource or the placeholder texture is assigned or the data has changed
+            JsValue dataAssetId = data[name];
+            JsValue materialTexture = material[name];
+            bool isPlaceholderTexture = this._placeholders.has(materialTexture);
+
+            if (dataAssetId.truthy() && (!materialTexture.truthy() || !data.validated.truthy() || isPlaceholderTexture)) {
+                if (!assetReference.truthy()) {
+                    assetReference = new AssetReference(name, materialAsset, assets, textureCallbacks(), this as JsValue) as JsValue;
+                    material._assetReferences[name] = assetReference;
+                }
+
+                if (pathMapping) {
+                    // texture paths are measured from the material directory
+                    assetReference.url = materialAsset.getAbsoluteUrl(dataAssetId);
+                } else {
+                    assetReference.id = dataAssetId;
+                }
+
+                if (assetReference.asset.truthy()) {
+                    boundTextures.push(name);
+                }
+            } else if (assetReference.truthy()) {
+                // texture has been removed
+                if (pathMapping) {
+                    assetReference.url = null;
+                } else {
+                    assetReference.id = null;
+                }
+
+                // so its load is no longer waited for
+                this._forgetPending(material, name);
+            }
+        }
+
+        // the textures are assigned once all the parameters reference their assets, as the placeholder of a texture
+        // asset is shared by all the parameters referencing it
+        for (string name of boundTextures) {
+            JsValue textureAsset = material._assetReferences[name].asset;
+            if (textureAsset.resource.truthy()) {
+                // asset is already loaded
+                this._assignTexture(name, materialAsset, textureAsset.resource);
+            } else {
+                this._assignPlaceholderTexture(name, materialAsset, textureAsset);
+            }
+
+            assets.load(textureAsset);
+        }
+
+        // iterate through all cubemap parameters
+        for (string name of standardMaterialCubemapParameters) {
+            JsValue assetReference = material._assetReferences[name];
+
+            // data[name] contains an asset id for a cubemap: if we have an asset id and the prefiltered cubemap data is
+            // not set
+            if (data[name].truthy() && !materialAsset.data.prefilteredCubeMap128.truthy()) {
+                if (!assetReference.truthy()) {
+                    assetReference = new AssetReference(name, materialAsset, assets, cubemapCallbacks(), this as JsValue) as JsValue;
+                    material._assetReferences[name] = assetReference;
+                }
+
+                if (pathMapping) {
+                    assetReference.url = data[name];
+                } else {
+                    assetReference.id = data[name];
+                }
+
+                if (assetReference.asset.truthy()) {
+                    if (assetReference.asset.loaded.truthy()) {
+                        // asset loaded
+                        this._assignCubemap(name, materialAsset, assetReference.asset.resources);
+                    }
+
+                    assets.load(assetReference.asset);
+                }
+            }
+        }
+
+        // call to re-initialize material after all textures assigned
+        this._parser.initialize(material, data);
+
+        // binding again can leave the material waiting for no more textures, by no longer referencing those it waited
+        // for, or referencing loaded ones instead, without a load
+        this._releasePendingCopies(material);
+    }
+}
+export constructor MaterialHandler;

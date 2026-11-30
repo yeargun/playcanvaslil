@@ -1,0 +1,207 @@
+// Port of src/framework/parsers/material/json-standard-material.js: converts incoming JSON data into a
+// StandardMaterial. The data is user JSON (and the asset data the editor owns), so it stays a host value; the type of
+// each material parameter is read from the parameter table once, as an enum.
+import { Object } from "../../../host.lil";
+import { Color } from "../../../core/math/color.lil";
+import { Vec2 } from "../../../core/math/vec2.lil";
+import { Vec3 } from "../../../core/math/vec3.lil";
+import { BoundingBox } from "../../../core/shape/bounding-box.lil";
+import { Texture } from "../../../graphics/texture.lil";
+import { StandardMaterial } from "../../../shaderlib/standard-material.lil";
+import { StandardMaterialValidator } from "../../../shaderlib/standard-material-validator.lil";
+import { standardMaterialParameterTypes } from "../../../shaderlib/standard-material-parameters.lil";
+import { ResourceHandler } from "../../handlers/handler.lil";
+
+// How a material parameter is built from its data. Numbers, booleans, strings and enums need no construction.
+enum ParameterKind: int { Plain = 0, Vec2 = 1, Rgb = 2, Texture = 3, Cubemap = 4, BoundingBox = 5 }
+
+// The kind of each parameter by name (parameter names are user data), converted once from the public type names.
+Map<string, ParameterKind> parameterKinds = buildParameterKinds();
+
+Map<string, ParameterKind> buildParameterKinds() {
+    string[] kindNames = ["", "vec2", "rgb", "texture", "cubemap", "boundingbox"];
+    Map<string, ParameterKind> kinds = new Map();
+    string[] keys = Object.keys(standardMaterialParameterTypes) as string[];
+    for (string key of keys) {
+        ParameterKind? kind = ParameterKind.from(kindNames.indexOf(standardMaterialParameterTypes[key] as string));
+        if (kind != null) {
+            kinds.set(key, kind);
+        }
+    }
+    return kinds;
+}
+
+// The properties renamed in StandardMaterial, which may still exist in data in the old format: old name, new name.
+const string[] RENAMED_PROPERTIES = [
+    "bumpMapFactor", "bumpiness",
+    "aoUvSet", "aoMapUv",
+    "aoMapVertexColor", "aoVertexColor",
+    "diffuseMapVertexColor", "diffuseVertexColor",
+    "emissiveMapVertexColor", "emissiveVertexColor",
+    "specularMapVertexColor", "specularVertexColor",
+    "metalnessMapVertexColor", "metalnessVertexColor",
+    "opacityMapVertexColor", "opacityVertexColor",
+    "glossMapVertexColor", "glossVertexColor",
+    "lightMapVertexColor", "lightVertexColor",
+    "metalnessMapTint", "metalnessTint",
+    "clearCoatGlossiness", "clearCoatGloss"
+];
+
+// Properties that may exist in input data, but are now ignored.
+const string[] DEPRECATED_PROPERTIES = ["fresnelFactor", "shadowSampleType"];
+
+bool isTexture(JsValue value) {
+    return value instanceof (Texture as JsValue);
+}
+
+// The material value a parameter's data stands for; numbers, booleans, strings and enums need no construction.
+JsValue parameterValue(ParameterKind kind, JsValue value) {
+    return match (kind) {
+        ParameterKind.Vec2 => new Vec2(value[0], value[1] as float) as JsValue,
+        ParameterKind.Rgb => new Color(value[0], value[1] as float, value[2] as float) as JsValue,
+        ParameterKind.BoundingBox => new BoundingBox(
+            new Vec3(value.center[0], value.center[1] as float, value.center[2] as float),
+            new Vec3(value.halfExtents[0], value.halfExtents[1] as float, value.halfExtents[2] as float)
+        ) as JsValue,
+        _ => value
+    };
+}
+
+export class JsonStandardMaterialParser {
+    ResourceHandler? handler;   // assigned by the owning handler's addParser
+    StandardMaterialValidator? _validator = null;
+
+    init() {
+        this.handler = null;
+    }
+
+    // json is the only built-in material format; it acts as the catch-all, so any material asset resolves to it unless
+    // a more specific parser is registered
+    bool canParse() {
+        return true;
+    }
+
+    void load(JsValue url, JsValue callback, JsValue asset = undefined) {
+        ResourceHandler? handler = this.handler;
+        if (handler == null) {
+            return;
+        }
+        handler.fetch(url, "json", ((JsValue err, JsValue response) => {
+            if (err.truthy()) {
+                callback(`Error loading material: ${string(url.original)} [${string(err)}]`);
+            } else {
+                // loading from a url is an engine-only path - tag the data so open/patch can copy it into the asset
+                // (in the editor, material data always comes from the asset)
+                response._engine = true;
+                callback(null, response);
+            }
+        }) as JsValue, asset);
+    }
+
+    JsValue open(JsValue url, JsValue data) {
+        JsValue material = this.parse(data);
+
+        // temp storage for engine-only as we need this during patching
+        if (data._engine.truthy()) {
+            material._data = data;
+            delete data._engine;
+        }
+        return material;
+    }
+
+    JsValue parse(JsValue input) {
+        JsValue validated = this._validate(this.migrate(input));
+        JsValue material = new StandardMaterial() as JsValue;
+        this.initialize(material, validated);
+        return material;
+    }
+
+    // Initializes the material properties from the material data block, e.g. when loading from a server.
+    void initialize(JsValue material, JsValue input) {
+        // usual flow is that data is validated in resource loader, but if not, validate here
+        JsValue data = if (input.validated.truthy()) { input } else { this._validate(input) };
+
+        if (data.chunks.truthy()) {
+            JsValue chunks = data.chunks;
+            string[] names = Object.keys(chunks) as string[];
+            JsValue destination = material.shaderChunks.glsl;
+            for (string name of names) {
+                destination.set(name, chunks[name]);
+            }
+        }
+
+        // initialize material values from the input data
+        string[] keys = Object.keys(data) as string[];
+        for (string key of keys) {
+            JsValue value = data[key];
+            ParameterKind kind = parameterKinds.get(key) ?? ParameterKind.Plain;
+            if (kind == ParameterKind.Texture || kind == ParameterKind.Cubemap) {
+                // OTHERWISE: the data references a texture (or cubemap) asset - by its id, which is negative for an asset
+                // created at runtime, or by its path - and the material already has the texture assigned: the asset's
+                // texture, or a placeholder until it loads. Leave it.
+                assignTexture(material, key, value);
+                // clearing the cubemap must also clear the prefiltered data
+                if (kind == ParameterKind.Cubemap && key == "cubeMap" && !value.truthy()) {
+                    material.prefilteredCubemaps = null;
+                }
+            } else {
+                material[key] = parameterValue(kind, value);
+            }
+        }
+
+        material.update();
+    }
+
+    // Converts any properties that are out of date, or from old versions, into the current version.
+    JsValue migrate(JsValue data) {
+        if (data.shader.truthy()) {
+            delete data.shader;
+        }
+
+        // make JS style
+        if (data.mapping_format.truthy()) {
+            data.mappingFormat = data.mapping_format;
+            delete data.mapping_format;
+        }
+
+        // if an old property name exists without a new one, move the property into the new name and delete the old one
+        for (int i = 0; i < RENAMED_PROPERTIES.length; i += 2) {
+            string oldName = RENAMED_PROPERTIES[i];
+            string newName = RENAMED_PROPERTIES[i + 1];
+            if (data[oldName] !== undefined) {
+                if (data[newName] === undefined) {
+                    data[newName] = data[oldName];
+                }
+                delete data[oldName];
+            }
+        }
+
+        for (string name of DEPRECATED_PROPERTIES) {
+            if (data.hasOwnProperty(name).truthy()) {
+                delete data[name];
+            }
+        }
+        return data;
+    }
+
+    // Validates the data once, which flags it as validated.
+    JsValue _validate(JsValue data) {
+        if (!data.validated.truthy()) {
+            StandardMaterialValidator validator = this._validator ?? new StandardMaterialValidator();
+            this._validator = validator;
+            validator.validate(data);
+        }
+        return data;
+    }
+}
+export constructor JsonStandardMaterialParser;
+
+// Assigns a texture, or clears the parameter unless the data references a texture asset the material already has the
+// texture of.
+void assignTexture(JsValue material, string key, JsValue value) {
+    if (isTexture(value)) {
+        material[key] = value;
+    } else if (!(isTexture(material[key]) && value.truthy())) {
+        material[key] = null;
+    }
+}

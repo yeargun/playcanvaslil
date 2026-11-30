@@ -1,0 +1,108 @@
+// Port of src/framework/graphics/primitive-cache.js: the primitive shapes (box, sphere...) shared by the model and
+// render components, one mesh per shape and graphics device.
+import { Error, Math } from "../../host.lil";
+import { DeviceCache } from "../../graphics/device-cache.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { BoxGeometry } from "../../scene/geometry/box-geometry.lil";
+import { CapsuleGeometry } from "../../scene/geometry/capsule-geometry.lil";
+import { ConeGeometry } from "../../scene/geometry/cone-geometry.lil";
+import { CylinderGeometry } from "../../scene/geometry/cylinder-geometry.lil";
+import { PlaneGeometry } from "../../scene/geometry/plane-geometry.lil";
+import { SphereGeometry } from "../../scene/geometry/sphere-geometry.lil";
+import { TorusGeometry } from "../../scene/geometry/torus-geometry.lil";
+import { Mesh, meshFromGeometry } from "../../scene/mesh.lil";
+
+// The primitive shapes, at the order of their public names.
+export enum PrimitiveShape: int { Box = 0, Capsule = 1, Cone = 2, Cylinder = 3, Plane = 4, Sphere = 5, Torus = 6 }
+
+const string[] SHAPE_NAMES = ["box", "capsule", "cone", "cylinder", "plane", "sphere", "torus"];
+
+// The surface area of a shape along each axis, and of its UV layout.
+export struct PrimitiveArea {
+    float x;
+    float y;
+    float z;
+    float uv;
+}
+
+export class PrimitiveData {
+    Mesh mesh;
+    PrimitiveArea area;
+
+    init(Mesh mesh, PrimitiveArea area) {
+        this.mesh = mesh;
+        this.area = area;
+    }
+}
+
+// Holds the primitives of a device, and destroys them with it.
+class PrimitivesCache {
+    PrimitiveData?[] shapes = [null, null, null, null, null, null, null];
+
+    void destroy(JsValue device) {
+        for (PrimitiveData? data of this.shapes) {
+            if (data != null) {
+                data.mesh.destroy();
+            }
+        }
+    }
+}
+
+DeviceCache primitivesCache = new DeviceCache();
+
+Mesh createMesh(JsValue device, PrimitiveShape shape) {
+    return meshFromGeometry(device, match (shape) {
+        PrimitiveShape.Box => new BoxGeometry() as JsValue,
+        PrimitiveShape.Capsule => new CapsuleGeometry(object { radius: 0.5, height: 2 }) as JsValue,
+        PrimitiveShape.Cone => new ConeGeometry(object { baseRadius: 0.5, peakRadius: 0, height: 1 }) as JsValue,
+        PrimitiveShape.Cylinder => new CylinderGeometry(object { radius: 0.5, height: 1 }) as JsValue,
+        PrimitiveShape.Plane => new PlaneGeometry(object {
+            halfExtents: new Vec2(0.5, 0.5) as JsValue, widthSegments: 1, lengthSegments: 1
+        }) as JsValue,
+        PrimitiveShape.Sphere => new SphereGeometry(object { radius: 0.5 }) as JsValue,
+        PrimitiveShape.Torus => new TorusGeometry(object { tubeRadius: 0.2, ringRadius: 0.3 }) as JsValue
+    });
+}
+
+PrimitiveArea createArea(PrimitiveShape shape) {
+    float pi = Math.PI;
+    return match (shape) {
+        PrimitiveShape.Box => PrimitiveArea{ x: 2.0, y: 2.0, z: 2.0, uv: 2.0 / 3.0 },
+        PrimitiveShape.Capsule => PrimitiveArea{
+            x: pi * 2.0, y: pi, z: pi * 2.0, uv: 1.0 / 3.0 + ((1.0 / 3.0) / 3.0) * 2.0
+        },
+        PrimitiveShape.Cone => PrimitiveArea{ x: 2.54, y: 2.54, z: 2.54, uv: 1.0 / 3.0 + (1.0 / 3.0) / 3.0 },
+        PrimitiveShape.Cylinder => PrimitiveArea{
+            x: pi, y: 0.79 * 2.0, z: pi, uv: 1.0 / 3.0 + ((1.0 / 3.0) / 3.0) * 2.0
+        },
+        PrimitiveShape.Plane => PrimitiveArea{ x: 0.0, y: 1.0, z: 0.0, uv: 1.0 },
+        PrimitiveShape.Sphere => PrimitiveArea{ x: pi, y: pi, z: pi, uv: 1.0 },
+        PrimitiveShape.Torus => PrimitiveArea{ x: pi * 0.5 * 0.5 - pi * 0.1 * 0.1, y: 0.4, z: 0.4, uv: 1.0 }
+    };
+}
+
+// The mesh and area of a primitive shape on a device, created on first use. Used by ModelComponent and
+// RenderComponent.
+export PrimitiveData getPrimitive(JsValue device, PrimitiveShape shape) {
+    PrimitivesCache cache = primitivesCache.get(device, () => new PrimitivesCache() as JsValue) as PrimitivesCache;
+    PrimitiveData? existing = cache.shapes[shape.abi];
+    if (existing != null) {
+        return existing;
+    }
+
+    Mesh mesh = createMesh(device, shape);
+    // keep the primitive alive
+    mesh.incRefCount();
+    PrimitiveData data = new PrimitiveData(mesh, createArea(shape));
+    cache.shapes[shape.abi] = data;
+    return data;
+}
+
+// `getShapePrimitive`: the primitive of a shape by its public name.
+export PrimitiveData getShapePrimitive(JsValue device, string type) {
+    PrimitiveShape? shape = PrimitiveShape.from(SHAPE_NAMES.indexOf(type));
+    if (shape == null) {
+        throw Error(`Invalid primitive type: ${type}`);
+    }
+    return getPrimitive(device, shape);
+}

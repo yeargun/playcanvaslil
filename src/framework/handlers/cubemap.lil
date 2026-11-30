@@ -1,0 +1,404 @@
+// Port of src/framework/handlers/cubemap.js: the handler of `cubemap` assets. It assembles a cube map Texture from six
+// face texture assets, from a prefiltered environment file, or both, and stores the results in `Asset#resources`. The
+// asset, its registry and its dependent assets are user-visible host objects, so they stay host values.
+import { globalThis } from "../../host.lil";
+import { pathGetExtension } from "../../core/path.lil";
+import { setTimeout } from "../../extras/host/dom.lil";
+import {
+    ADDRESS_CLAMP_TO_EDGE, PIXELFORMAT_RGB8, PIXELFORMAT_RGBA8, TEXTURETYPE_DEFAULT, TEXTURETYPE_RGBM
+} from "../../constants/graphics.lil";
+import { Texture } from "../../graphics/texture.lil";
+import { Asset } from "../asset/asset.lil";
+import { ResourceHandler } from "./handler.lil";
+
+// The dependent assets of a cubemap: the prefiltered cubemap, then the six faces.
+const int ASSET_COUNT = 7;
+
+JsValue[] emptyAssets() {
+    return [null, null, null, null, null, null, null];
+}
+
+// The texture type of the faces and prelit cubemaps, as the data of the cubemap asset specifies it, or null when it
+// doesn't.
+JsValue getAssetDataType(JsValue assetData) {
+    if (assetData.hasOwnProperty("type").truthy()) {
+        return assetData.type;
+    }
+    if (assetData.hasOwnProperty("rgbm").truthy()) {
+        return if (assetData.rgbm.truthy()) { TEXTURETYPE_RGBM as JsValue } else { TEXTURETYPE_DEFAULT as JsValue };
+    }
+    return null;
+}
+
+bool cmpArrays(JsValue a, JsValue b) {
+    int length = a["length"] as int;
+    if (length != (b["length"] as int)) {
+        return false;
+    }
+    for (int i = 0; i < length; ++i) {
+        if (a[i] !== b[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool includes(JsValue array, JsValue item) {
+    for (int i = 0; i < (array["length"] as int); ++i) {
+        if (array[i] === item) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Converts a string id to an int.
+JsValue resolveId(JsValue value) {
+    JsValue valueInt = globalThis.parseInt(value, 10);
+    return if (valueInt === value || valueInt.toString() === value) { valueInt } else { value };
+}
+
+bool isAssetId(JsValue value) {
+    return globalThis.parseInt(value, 10) === value;
+}
+
+// Tests whether two asset ids are the same.
+bool compareAssetIds(JsValue assetIdA, JsValue assetIdB) {
+    if (assetIdA.truthy() && assetIdB.truthy()) {
+        if (isAssetId(assetIdA) || typeof assetIdA === "string") {
+            return assetIdA === assetIdB;           // id or url
+        }
+        return assetIdA.url === assetIdB.url;       // file/url structure with url and filename
+    }
+    return (assetIdA !== null) == (assetIdB !== null);
+}
+
+// One load of the dependent assets of a cubemap asset: it waits for all seven, then updates the cubemap resources.
+class CubemapLoad {
+    CubemapHandler handler;
+    JsValue cubemapAsset;
+    JsValue assetIds;
+    JsValue[] assets = emptyAssets();
+    int awaiting = ASSET_COUNT;
+    JsValue callback;
+
+    init(CubemapHandler handler, JsValue cubemapAsset, JsValue assetIds, JsValue callback) {
+        this.handler = handler;
+        this.cubemapAsset = cubemapAsset;
+        this.assetIds = assetIds;
+        this.callback = callback;
+    }
+
+    // one of the dependent assets has finished loading
+    void onLoad(int index, JsValue asset) {
+        this.assets[index] = asset;
+        this.awaiting--;
+
+        if (this.awaiting == 0) {
+            // all dependent assets are finished loading, set them as the active resources
+            this.handler.update(this.cubemapAsset, this.assetIds, this.assets as JsValue);
+            this.callback(null, this.cubemapAsset.resources);
+        }
+    }
+
+    // a dependent asset failed to load
+    void onError(JsValue err) {
+        this.callback(err);
+    }
+}
+
+// Waits for the load of one dependent asset of a cubemap.
+class DependencyRequest {
+    CubemapLoad load;
+    int index;
+
+    init(CubemapLoad load, int index) {
+        this.load = load;
+        this.index = index;
+    }
+
+    void onLoad(JsValue asset) {
+        this.load.onLoad(this.index, asset);
+    }
+
+    void onError(JsValue err, JsValue asset) {
+        this.load.onError(err);
+    }
+}
+
+func(this: DependencyRequest, JsValue)->void onDependencyLoad = (this DependencyRequest self, JsValue asset) => self.onLoad(asset);
+func(this: DependencyRequest, JsValue, JsValue)->void onDependencyError =
+    (this DependencyRequest self, JsValue err, JsValue asset) => self.onError(err, asset);
+
+export sealed class CubemapHandler extends ResourceHandler {
+    JsValue _device;
+    JsValue _registry;
+
+    init(JsValue app) {
+        super(app, "cubemap");
+        this._device = app.graphicsDevice;
+        this._registry = app.assets;
+    }
+
+    override void load(JsValue url, JsValue callback, JsValue asset = undefined) {
+        this.loadAssets(asset, callback);
+    }
+
+    // The caller sets our return value as `asset.resources[0]`. We've already set resources[0], but we must return it
+    // again here so it doesn't get overwritten.
+    override JsValue open(JsValue url, JsValue data, JsValue asset = undefined) {
+        return if (asset.truthy()) { asset.resource } else { null };
+    }
+
+    override void patch(JsValue asset, JsValue registry) {
+        this.loadAssets(asset, ((JsValue err, JsValue result) => {
+            if (err.truthy()) {
+                // fire error event if patch failed
+                registry.fire("error", asset);
+                registry.fire(`error:${string(asset.id)}`, err, asset);
+                asset.fire("error", asset);
+            }
+            // nothing to do since asset:change would have been raised if resources were changed
+        }) as JsValue);
+    }
+
+    // The list of dependent asset ids for the cubemap: the prefiltered cubemap, then the faces.
+    JsValue[] getAssetIds(JsValue cubemapAsset) {
+        JsValue[] result = emptyAssets();
+
+        // prefiltered cubemap is stored at index 0
+        result[0] = cubemapAsset.file;
+
+        // faces are stored at index 1..6
+        if ((cubemapAsset.loadFaces.truthy() || !cubemapAsset.file.truthy()) &&
+            cubemapAsset.data.truthy() && cubemapAsset.data.textures.truthy()) {
+            for (int i = 0; i < 6; ++i) {
+                result[i + 1] = cubemapAsset.data.textures[i];
+            }
+        }
+        return result;
+    }
+
+    // Updates the cubemap resources given a newly loaded set of assets with their corresponding ids.
+    void update(JsValue cubemapAsset, JsValue assetIds, JsValue assets) {
+        JsValue assetData = cubemapAsset.data || object {};
+        JsValue oldAssets = cubemapAsset._handlerState.assets;
+        JsValue oldResources = cubemapAsset._resources;
+
+        // faces, prelit cubemap 128, 64, 32, 16, 8, 4
+        JsValue[] resources = emptyAssets();
+
+        JsValue type = getAssetDataType(assetData);
+
+        // handle the prelit data
+        if (!cubemapAsset.loaded.truthy() || assets[0] !== oldAssets[0]) {
+            // prelit asset changed
+            if (assets[0].truthy()) {
+                JsValue tex = assets[0].resource;
+                if (tex.cubemap.truthy()) {
+                    for (int i = 0; i < 6; ++i) {
+                        int size = tex.width as int;
+                        resources[i + 1] = new Texture(this._device, object {
+                            name: `${string(cubemapAsset.name)}_prelitCubemap${size >> i}`,
+                            cubemap: true,
+                            // assume prefiltered data has same encoding as the faces asset
+                            type: type || tex.type,
+                            width: size >> i,
+                            height: (tex.height as int) >> i,
+                            format: tex.format,
+                            levels: [tex._levels[i]],
+                            addressU: ADDRESS_CLAMP_TO_EDGE as JsValue,
+                            addressV: ADDRESS_CLAMP_TO_EDGE as JsValue,
+                            // generate cubemaps on the top level only
+                            mipmaps: i == 0
+                        }) as JsValue;
+                    }
+                } else {
+                    // prefiltered data is an env atlas
+                    resources[1] = tex;
+                }
+            }
+        } else {
+            // prelit asset didn't change so keep the existing cubemap resources
+            for (int i = 1; i < ASSET_COUNT; ++i) {
+                resources[i] = oldResources[i] || null;
+            }
+        }
+
+        JsValue faceAssets = assets.slice(1);
+        if (!cubemapAsset.loaded.truthy() || !cmpArrays(faceAssets, oldAssets.slice(1))) {
+            // face assets have changed
+            if (!includes(faceAssets, null)) {
+                resources[0] = this._createFaces(cubemapAsset, assetData, type, faceAssets) as JsValue;
+            }
+        } else {
+            // no faces changed so keep existing faces cubemap
+            resources[0] = oldResources[0] || null;
+        }
+
+        // check if any resource changed
+        if (!cmpArrays(resources as JsValue, oldResources)) {
+            // set the new resources, change events will fire
+            cubemapAsset.resources = resources as JsValue;
+            cubemapAsset._handlerState.assetIds = assetIds;
+            cubemapAsset._handlerState.assets = assets;
+
+            // destroy the old cubemap resources that are not longer needed
+            for (int i = 0; i < (oldResources["length"] as int); ++i) {
+                if (oldResources[i] !== null && !includes(resources as JsValue, oldResources[i])) {
+                    oldResources[i].destroy();
+                }
+            }
+        }
+
+        // destroy old assets which have been replaced
+        for (int i = 0; i < (oldAssets["length"] as int); ++i) {
+            if (oldAssets[i] !== null && !includes(assets, oldAssets[i])) {
+                oldAssets[i].unload();
+            }
+        }
+    }
+
+    // The cubemap texture of the six face texture assets, with the level data extracted from the face textures.
+    Texture _createFaces(JsValue cubemapAsset, JsValue assetData, JsValue type, JsValue faceAssets) {
+        JsValue faceTextures = [];
+        for (int i = 0; i < 6; ++i) {
+            faceTextures.push(faceAssets[i].resource);
+        }
+        JsValue first = faceTextures[0];
+
+        JsValue faceLevels = [];
+        for (int mip = 0; mip < (first._levels["length"] as int); ++mip) {
+            JsValue level = [];
+            for (int i = 0; i < 6; ++i) {
+                level.push(faceTextures[i]._levels[mip]);
+            }
+            faceLevels.push(level);
+        }
+
+        // Force RGBA8 if we are loading a RGB8 texture due to a bug on M1 Macs Monterey and Chrome not rendering the face
+        // on right of the cubemap (`faceAssets[0]` and `resources[1]`). Using a RGBA8 texture works around the issue
+        // https://github.com/playcanvas/engine/issues/4091
+        JsValue format = if (first.format === PIXELFORMAT_RGB8) { PIXELFORMAT_RGBA8 as JsValue } else { first.format };
+
+        return new Texture(this._device, object {
+            name: `${string(cubemapAsset.name)}_faces`,
+            cubemap: true,
+            type: type || first.type,
+            width: first.width,
+            height: first.height,
+            format: format,
+            mipmaps: if (assetData.mipmaps == null) { true as JsValue } else { assetData.mipmaps },
+            levels: faceLevels,
+            minFilter: if (assetData.hasOwnProperty("minFilter").truthy()) { assetData.minFilter } else { first.minFilter },
+            magFilter: if (assetData.hasOwnProperty("magFilter").truthy()) { assetData.magFilter } else { first.magFilter },
+            anisotropy: if (assetData.hasOwnProperty("anisotropy").truthy()) { assetData.anisotropy } else { 1 as JsValue },
+            addressU: ADDRESS_CLAMP_TO_EDGE as JsValue,
+            addressV: ADDRESS_CLAMP_TO_EDGE as JsValue
+        });
+    }
+
+    // Loads the dependent assets of a cubemap asset, then updates its resources.
+    void loadAssets(JsValue cubemapAsset, JsValue callback) {
+        // initialize asset structures for tracking load requests
+        if (!cubemapAsset.hasOwnProperty("_handlerState").truthy()) {
+            cubemapAsset._handlerState = object {
+                // the list of requested asset ids in order of [prelit cubemap, 6 faces]
+                assetIds: emptyAssets() as JsValue,
+                // the dependent (loaded, active) texture assets
+                assets: emptyAssets() as JsValue
+            };
+        }
+
+        JsValue[] assetIds = this.getAssetIds(cubemapAsset);
+        JsValue loadedAssetIds = cubemapAsset._handlerState.assetIds;
+        JsValue loadedAssets = cubemapAsset._handlerState.assets;
+        CubemapLoad load = new CubemapLoad(this, cubemapAsset, assetIds as JsValue, callback);
+
+        for (int i = 0; i < ASSET_COUNT; ++i) {
+            JsValue assetId = resolveId(assetIds[i]);
+
+            if (!assetId.truthy()) {
+                // no asset
+                load.onLoad(i, null);
+            } else if (compareAssetIds(assetId, loadedAssetIds[i])) {
+                // asset id hasn't changed from what is currently set
+                this._processTextureAsset(load, i, loadedAssets[i]);
+            } else if (isAssetId(assetId)) {
+                this._processAssetById(load, i, assetId);
+            } else {
+                this._processTextureAsset(load, i, this._createTextureAsset(cubemapAsset, i, assetId));
+            }
+        }
+    }
+
+    // The texture asset of an asset id (an int): it can be unknown, then the lookup is retried once.
+    void _processAssetById(CubemapLoad load, int index, JsValue assetId) {
+        JsValue texAsset = this._registry.get(assetId);
+        if (texAsset.truthy()) {
+            this._processTextureAsset(load, index, texAsset);
+            return;
+        }
+
+        // if we are unable to find the dependent asset, then we introduce here an asynchronous step. this gives the
+        // caller (for example the scene loader) a chance to add the dependent scene texture to registry before we
+        // attempt to get the asset again.
+        setTimeout(() => {
+            JsValue retried = this._registry.get(assetId);
+            if (retried.truthy()) {
+                this._processTextureAsset(load, index, retried);
+            } else {
+                load.onError(`failed to find dependent cubemap asset=${string(assetId)}` as JsValue);
+            }
+        }, 0.0);
+    }
+
+    // The texture asset created for a url or file object, which the cubemap is responsible for.
+    JsValue _createTextureAsset(JsValue cubemapAsset, int index, JsValue assetId) {
+        JsValue file = if (typeof assetId === "string") { object { url: assetId, filename: assetId } } else { assetId };
+
+        JsValue data = null;
+        if (index == 0) {
+            // if the referenced prefiltered texture is not a dds file, then we're loading an envAtlas. In this case we
+            // must specify the correct texture state.
+            if (pathGetExtension(string(file.url)).toLowerCase() != ".dds") {
+                data = object { type: "rgbp", addressu: "clamp", addressv: "clamp", mipmaps: false };
+            }
+        } else {
+            // a face is a color image, which is sRGB unless the cubemap specifies an encoding for it (such as rgbm), as
+            // encoded data is decoded from linear values
+            JsValue type = getAssetDataType(cubemapAsset.data || object {});
+            data = object { srgb: !type.truthy() || type === TEXTURETYPE_DEFAULT };
+        }
+
+        JsValue texAsset = new Asset(`${string(cubemapAsset.name)}_part_${index}`, "texture", file, data) as JsValue;
+        this._registry.add(texAsset);
+        return texAsset;
+    }
+
+    // Takes a loaded dependent texture asset, or waits for it to load.
+    void _processTextureAsset(CubemapLoad load, int index, JsValue texAsset) {
+        // the cubemap can share the resource of a dependent texture asset (the env atlas), in which case unloading the
+        // cubemap destroys that resource while the dependent asset stays marked as loaded - unload it to force a reload
+        // of valid data
+        if (texAsset.loaded.truthy() && texAsset.resource.truthy() && !texAsset.resource.device.truthy()) {
+            texAsset.unload();
+        }
+
+        if (texAsset.loaded.truthy()) {
+            // asset already exists
+            load.onLoad(index, texAsset);
+            return;
+        }
+
+        // asset is not loaded, register for load and error events
+        DependencyRequest request = new DependencyRequest(load, index);
+        this._registry.once(`load:${string(texAsset.id)}`, onDependencyLoad as JsValue, request as JsValue);
+        this._registry.once(`error:${string(texAsset.id)}`, onDependencyError as JsValue, request as JsValue);
+        if (!texAsset.loading.truthy()) {
+            // kick off load if it's not already
+            this._registry.load(texAsset);
+        }
+    }
+}
+export constructor CubemapHandler;

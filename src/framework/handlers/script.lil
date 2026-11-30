@@ -1,0 +1,191 @@
+// Port of src/framework/handlers/script.js: loads JavaScript files dynamically. Two kinds can be loaded, PlayCanvas
+// scripts which register script types (classic scripts through `createScript`, ES modules by exporting Script
+// classes), and regular JavaScript files such as third-party libraries. Both are host code, loaded through the DOM
+// (script elements) and the host's dynamic `import`.
+import { Object, console, globalThis } from "../../host.lil";
+import { platform } from "../../core/platform.lil";
+import { warnOnce } from "../debug.lil";
+import { script } from "../script/script-namespace.lil";
+import { Script, getDeclaredScriptName, getScriptRegistryName, toLowerCamelCase } from "../script/script.lil";
+import { registerScript } from "../script/script-create.lil";
+import { ScriptTypes } from "../script/script-types.lil";
+import { ResourceHandler } from "./handler.lil";
+import { ResourceLoader } from "./loader.lil";
+
+// The host's `import(specifier)`, which a LilScript `import()` cannot be: that takes a literal specifier, while a
+// script's URL is only known at run time.
+JsValue importModule = new globalThis.Function("specifier", "return import(specifier)");
+
+debug void reportUnresolvableScript(string key, string url) {
+    console.error(`Script class exported as '${key}' from '${url}' has no resolvable name and was skipped. Add a static "scriptName" property.`);
+}
+
+// The URL a relative module URL is resolved against: the page in a browser, and the working directory in Node.js,
+// rather than the location of the engine module.
+JsValue moduleBaseUrl() {
+    JsValue location = globalThis.location;
+    if (platform.browser as bool && location.origin !== "null") {
+        return location.origin + location.pathname;
+    }
+    if (platform.environment === "node") {
+        JsValue cwdUrl = new globalThis.URL("file:///");
+        cwdUrl.pathname = `${string(globalThis.process.cwd())}/`;
+        return cwdUrl.href;
+    }
+    return if (location == null) { undefined } else { location.href };
+}
+
+// A script type declared by an exported class: registers it (with the schema the script asset gives it).
+void registerModuleScript(ResourceHandler handler, JsValue app, string key, JsValue scriptClass, string url, JsValue scriptSchema) {
+    // the name declared on THIS class, as a static field or through the setter; an inherited one belongs to a base
+    JsValue declaredName = getDeclaredScriptName(scriptClass);
+
+    // a base class extended by scripts declares a null name, and is not a script itself
+    if (declaredName === null) {
+        return;
+    }
+
+    if (!declaredName.truthy()) {
+        string className = string(scriptClass.name);
+        warnOnce(`The Script class "${className}" must have a static "scriptName" property: \`${className}.scriptName = "${string(toLowerCamelCase(className as JsValue))}";\`. This will be an error in future versions of PlayCanvas.`);
+    }
+
+    JsValue scriptName = getScriptRegistryName(scriptClass);
+
+    // skip exports whose name cannot be resolved rather than registering under an invalid key
+    if (!scriptName.truthy()) {
+        reportUnresolvableScript(key, url);
+        return;
+    }
+
+    registerScript(scriptClass, scriptName, app);
+
+    // store any schema associated with the script
+    if (scriptSchema.truthy()) {
+        app.scripts.addSchema(scriptName, scriptSchema[scriptName]);
+    }
+}
+
+export sealed class ScriptHandler extends ResourceHandler {
+    ResourceLoader _loader;
+    // the script elements, by the URL they were loaded from
+    Map<string, JsValue> _cache = new Map();
+    // the file hash each module script was first imported with, by its URL without the query
+    Map<string, string> _modules = new Map();
+
+    init(JsValue app) {
+        super(app, "script");
+        this._loader = app.loader as ResourceLoader;
+    }
+
+    void clearCache() {
+        this._cache.forEach((JsValue element, string url) => {
+            JsValue parent = element.parentNode;
+            if (parent.truthy()) {
+                parent.removeChild(element);
+            }
+        });
+        this._cache.clear();
+    }
+
+    override void load(JsValue request, JsValue callback, JsValue asset = undefined) {
+        // scripts don't support bundling since we concatenate them; below is for consistency
+        JsValue url = if (typeof request === "string") { object { load: request, original: request } } else { request };
+        string loadUrl = url.load as string;
+        script.app = this._app;
+
+        // the key the loader cached this script under, cleared once loaded so an edit loads it again
+        string key = (ResourceLoader as JsValue).makeKey(loadUrl, "script") as string;
+
+        func(JsValue, JsValue, JsValue)->void onScriptLoad = (JsValue err, JsValue scriptUrl, JsValue extra) => {
+            if (err.truthy()) {
+                callback(err);
+                return;
+            }
+            JsValue types = (ScriptTypes as JsValue)._types;
+            JsValue loaded = object {};
+            for (int i = 0; i < (types["length"] as int); i++) {
+                loaded[types[i].name as string] = types[i];
+            }
+            types["length"] = 0;
+            callback(null, loaded, extra);
+
+            // no cache for scripts
+            this._loader._cache.delete(key);
+        };
+
+        // check if we're loading a module or a classic script
+        string basePath = loadUrl.split("?")[0];
+        if (!basePath.endsWith(".mjs")) {
+            this._loadScript(loadUrl, onScriptLoad);
+            return;
+        }
+
+        // the first import uses the plain URL, so it is the same module that other scripts import. the browser keeps a
+        // module for as long as the page, so a file edited since then is imported under a new URL to evaluate its new
+        // code
+        JsValue hash = if (asset.truthy() && asset.file.truthy()) { asset.file.hash } else { undefined };
+        string? first = this._modules.get(basePath);
+        if (first == null) {
+            this._modules.set(basePath, if (hash == null) { "" } else { string(hash) });
+        }
+        bool edited = first != null && hash.truthy() && string(hash) != first;
+        this._loadModule(if (edited) { `${basePath}?t=${string(hash)}` } else { basePath }, onScriptLoad);
+    }
+
+    override JsValue open(JsValue url, JsValue data, JsValue asset = undefined) {
+        return data;
+    }
+
+    override void patch(JsValue asset, JsValue assets) {}
+
+    void _loadScript(string url, func(JsValue, JsValue, JsValue)->void callback) {
+        JsValue element = globalThis.document.createElement("script");
+        this._cache.set(url, element);
+
+        // use async=false to force scripts to execute in order
+        element.async = false;
+
+        element.addEventListener("error", ((JsValue e) => {
+            callback(`Script: ${string(e.target.src)} failed to load` as JsValue, undefined, undefined);
+        }) as JsValue, false);
+
+        bool done = false;
+        func(JsValue)->void onLoaded = (JsValue event) => {
+            JsValue readyState = element.readyState;
+            if (!done && (!readyState.truthy() || readyState === "loaded" || readyState === "complete")) {
+                done = true; // prevent double event firing
+                callback(null, url as JsValue, element);
+            }
+        };
+        element.onload = onLoaded as JsValue;
+        element.onreadystatechange = onLoaded as JsValue;
+        // set the src attribute after the onload callback is set, to avoid an instant loading failing to fire the callback
+        element.src = url;
+
+        globalThis.document.head.appendChild(element);
+    }
+
+    void _loadModule(string url, func(JsValue, JsValue, JsValue)->void callback) {
+        JsValue importUrl = new globalThis.URL(url, moduleBaseUrl());
+        string importHref = string(importUrl.toString());
+
+        importModule(importHref).then(((JsValue module) => {
+            string filename = (string(importUrl.pathname).split("/").pop() ?? "");
+            JsValue scriptAsset = this._app.assets.find(filename, "script");
+            JsValue scriptSchema = if (scriptAsset.truthy() && scriptAsset.data.truthy()) { scriptAsset.data.scripts } else { undefined };
+
+            string[] keys = Object.keys(module) as string[];
+            for (string key of keys) {
+                JsValue scriptClass = module[key];
+                if (scriptClass.prototype instanceof (Script as JsValue)) {
+                    registerModuleScript(this, this._app, key, scriptClass, url, scriptSchema);
+                }
+            }
+            callback(null, url as JsValue, null);
+        }) as JsValue).catch(((JsValue err) => {
+            callback(err, undefined, undefined);
+        }) as JsValue);
+    }
+}
+export constructor ScriptHandler;

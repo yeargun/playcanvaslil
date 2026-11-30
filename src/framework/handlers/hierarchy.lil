@@ -1,0 +1,26 @@
+// Port of src/framework/handlers/hierarchy.js: loads a scene JSON file and instantiates its entity hierarchy,
+// returning the root entity without making it the active scene.
+import { SceneParser } from "../parsers/scene.lil";
+import { ResourceHandler } from "./handler.lil";
+import { SceneUtils } from "./scene-utils.lil";
+
+export sealed class HierarchyHandler extends ResourceHandler {
+    init(JsValue app) {
+        super(app, "hierarchy");
+    }
+
+    override void load(JsValue url, JsValue callback, JsValue asset = undefined) {
+        (SceneUtils as JsValue).load(url, this._maxRetries, callback);
+    }
+
+    override JsValue open(JsValue url, JsValue data, JsValue asset = undefined) {
+        // prevent script initialization until the entire hierarchy is open
+        this._app.systems.script.preloading = true;
+
+        JsValue root = new SceneParser(this._app, false).parse(data) as JsValue;
+
+        this._app.systems.script.preloading = false;
+        return root;
+    }
+}
+export constructor HierarchyHandler;

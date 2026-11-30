@@ -1,0 +1,27 @@
+// Port of src/framework/handlers/template.js: loads template JSON into a Template.
+import { JSON } from "../../extras/host/dom.lil";
+import { TemplateParser } from "../parsers/template.lil";
+import { Template } from "../template.lil";
+import { ResourceHandler } from "./handler.lil";
+import { decodeUtf8 } from "./text.lil";
+
+export sealed class TemplateHandler extends ResourceHandler {
+    init(JsValue app) {
+        super(app, "template");
+        this.addParser(new TemplateParser() as JsValue);
+    }
+
+    JsValue openBinary(JsValue data) {
+        return new Template(this._app, JSON.parse(decodeUtf8(data))) as JsValue;
+    }
+
+    override void patch(JsValue asset, JsValue registry) {
+        // only process data that looks like template data
+        if (!asset.truthy() || !asset.resource.truthy() || !asset.data.truthy() || !asset.data.entities.truthy()) {
+            return;
+        }
+        // the `data` setter invalidates the template's cache
+        asset.resource.data = asset.data;
+    }
+}
+export constructor TemplateHandler;

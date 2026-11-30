@@ -1,0 +1,245 @@
+// Port of src/framework/handlers/placeholder-textures.js: the 1x1 textures the MaterialHandler assigns to a texture
+// parameter of a material while its texture asset loads. A placeholder decodes like the texture it stands in for (it
+// is sRGB and of the type that texture is), so the shader generated for it is the one the loaded texture needs.
+import { Math, console } from "../../host.lil";
+import {
+    ADDRESS_CLAMP_TO_EDGE, FILTER_NEAREST, PIXELFORMAT_RGBA8, TextureType, textureTypeFrom
+} from "../../constants/graphics.lil";
+import { Texture } from "../../graphics/texture.lil";
+
+// What a texture parameter shows while its texture loads.
+enum PlaceholderColor: int { White = 0, Gray = 1, Black = 2, Normal = 3 }
+
+// The placeholder color of each texture parameter of a standard material (parameter names are user data).
+Map<string, PlaceholderColor> placeholderColors = new Map();
+
+void addColors(PlaceholderColor color, string[] names) {
+    for (string name of names) {
+        placeholderColors.set(name, color);
+    }
+}
+
+addColors(PlaceholderColor.White, [
+    "aoMap", "aoDetailMap", "specularityFactorMap", "diffuseTransmissionMap", "diffuseTransmissionColorMap",
+    "refractionMap", "lightMap"
+]);
+addColors(PlaceholderColor.Gray, [
+    "diffuseMap", "diffuseDetailMap", "specularMap", "glossMap", "sheenGlossMap", "clearCoatGlossMap",
+    "emissiveMap", "heightMap", "opacityMap", "sphereMap"
+]);
+addColors(PlaceholderColor.Black, [
+    "metalnessMap", "sheenMap", "clearCoatMap", "thicknessMap", "iridescenceMap", "iridescenceThicknessMap",
+    "envAtlas", "anisotropyMap"
+]);
+addColors(PlaceholderColor.Normal, ["clearCoatNormalMap", "normalMap", "normalDetailMap"]);
+
+// The texture parameters a shader samples as a color, decoding it by the encoding of the texture, where the other
+// parameters use the sampled value as it is.
+Set<string> colorParameters = new Set([
+    "diffuseMap", "diffuseDetailMap", "emissiveMap", "lightMap", "specularMap", "sheenMap", "sphereMap", "envAtlas",
+    "diffuseTransmissionColorMap"
+]);
+
+const string CHANNELS = "rgba";
+
+// A texture parameter a placeholder stands in for, with the channels of the texture it samples ("rgba" for all).
+export struct PlaceholderMap {
+    string name;
+    string channel;
+}
+
+// The texel of a color, in a texture of the default type.
+float[] colorTexel(PlaceholderColor color) {
+    return match (color) {
+        PlaceholderColor.White => [255.0, 255.0, 255.0, 255.0],
+        PlaceholderColor.Gray => [128.0, 128.0, 128.0, 255.0],
+        PlaceholderColor.Black => [0.0, 0.0, 0.0, 255.0],
+        PlaceholderColor.Normal => [128.0, 128.0, 255.0, 255.0]
+    };
+}
+
+// A tangent space normal pointing straight out of the surface, as a swizzled normal map stores it: its x and y in the
+// alpha and green channels.
+float[] swizzledNormalTexel() {
+    return [128.0, 128.0, 128.0, 128.0];
+}
+
+// A linear value in the range 0..1 as an sRGB texture stores it, which sampling decodes.
+float linearToSrgb(float c) {
+    return if (c <= 0.0031308) { c * 12.92 } else { 1.055 * Math.pow(c, 1.0 / 2.4) - 0.055 };
+}
+
+// The linear value of an sRGB encoded one in the range 0..1, as sampling an sRGB texture decodes it.
+float srgbToLinear(float c) {
+    return if (c <= 0.04045) { c / 12.92 } else { Math.pow((c + 0.055) / 1.055, 2.4) };
+}
+
+bool isEncoded(TextureType type) {
+    return type == TextureType.Rgbm || type == TextureType.Rgbp || type == TextureType.Rgbe;
+}
+
+// The channels of a linear color as the encodings of the texture types store them, the same as the encode functions
+// of the shader chunks.
+float[] encodeRgbm(float[] linear) {
+    float r = Math.sqrt(linear[0]) / 8.0;
+    float g = Math.sqrt(linear[1]) / 8.0;
+    float b = Math.sqrt(linear[2]) / 8.0;
+    float a = (r.max(g).max(b).max(1.0 / 255.0).min(1.0) * 255.0).ceil() / 255.0;
+    return [r / a, g / a, b / a, a];
+}
+
+float[] encodeRgbp(float[] linear) {
+    float r = Math.sqrt(linear[0]);
+    float g = Math.sqrt(linear[1]);
+    float b = Math.sqrt(linear[2]);
+    float maxVal = (1.0).max(r).max(g).max(b).min(8.0);
+    float v = ((1.0 - (maxVal - 1.0) / 7.0) * 255.0).ceil() / 255.0;
+    float scale = 8.0 - 7.0 * v;
+    return [r / scale, g / scale, b / scale, v];
+}
+
+float[] encodeRgbe(float[] linear) {
+    float maxVal = linear[0].max(linear[1]).max(linear[2]);
+    if (maxVal < 1e-32) {
+        return [0.0, 0.0, 0.0, 0.0];
+    }
+    float e = Math.log2(maxVal).ceil();
+    float scale = Math.pow(2.0, e);
+    return [linear[0] / scale, linear[1] / scale, linear[2] / scale, (e + 128.0) / 255.0];
+}
+
+debug void assertPlaceholderColor(bool found, string name) {
+    if (!found) {
+        console.error("ASSERT FAILED: ", `No placeholder texture found for parameter: ${name}`);
+    }
+}
+
+// The texel standing in for a texture parameter, in a texture of the given encoding.
+float[] parameterTexel(string name, bool srgb, TextureType type) {
+    PlaceholderColor? color = placeholderColors.get(name);
+    assertPlaceholderColor(color != null, name);
+    PlaceholderColor shown = color ?? PlaceholderColor.Gray;
+    float[] texel = if (type == TextureType.Swizzlegggr && shown == PlaceholderColor.Normal) {
+        swizzledNormalTexel()
+    } else {
+        colorTexel(shown)
+    };
+    if (srgb && !isEncoded(type) && !colorParameters.has(name)) {
+        return [
+            (linearToSrgb(texel[0] / 255.0) * 255.0).round(),
+            (linearToSrgb(texel[1] / 255.0) * 255.0).round(),
+            (linearToSrgb(texel[2] / 255.0) * 255.0).round(),
+            texel[3]
+        ];
+    }
+    return texel;
+}
+
+// The texel of a placeholder texture which stands in for one texture referenced by the given texture parameters, its
+// four channels in the range 0..255. Each parameter shows its color in the channels it samples, so a texture packing
+// several maps into its channels shows the color of each. Where two parameters sample the same channel, one value
+// serves both, as it does once the texture loads, and the lower value wins: a channel sampled by the metalness and
+// the ambient occlusion maps is black, for no metalness, rather than white, for no occlusion. Channels no parameter
+// samples show the color of the first parameter.
+//
+// Sampling an sRGB texture decodes its color channels, so the channels of an sRGB placeholder a parameter uses as a
+// value rather than a color store the value gamma encoded, to sample the value the texel of the default type holds. A
+// texel of an encoded type shows the color the texel of the default type shows when a shader decodes it from gamma
+// space, as the color textures a texture of an encoded type stands in for are.
+float[] getTexel(PlaceholderMap[] maps, bool srgb, TextureType type) {
+    float[] texel = parameterTexel(maps[0].name, srgb, type).slice();
+    bool[] sampled = [false, false, false, false];
+    for (PlaceholderMap map of maps) {
+        float[] mapTexel = parameterTexel(map.name, srgb, type);
+        for (int c = 0; c < map.channel.length; c++) {
+            int i = CHANNELS.indexOf(map.channel.charAt(c));
+            texel[i] = if (sampled[i]) { texel[i].min(mapTexel[i]) } else { mapTexel[i] };
+            sampled[i] = true;
+        }
+    }
+
+    if (!isEncoded(type)) {
+        return texel;
+    }
+    float[] linear = [
+        srgbToLinear(texel[0] / 255.0), srgbToLinear(texel[1] / 255.0), srgbToLinear(texel[2] / 255.0)
+    ];
+    float[] encoded = match (type) {
+        TextureType.Rgbm => encodeRgbm(linear),
+        TextureType.Rgbp => encodeRgbp(linear),
+        _ => encodeRgbe(linear)
+    };
+    for (int i = 0; i < 4; i++) {
+        encoded[i] = (encoded[i].min(1.0) * 255.0).round();
+    }
+    return encoded;
+}
+
+string hexByte(int value) {
+    string hex = value.toString(16);
+    return if (hex.length < 2) { "0" + hex } else { hex };
+}
+
+export class PlaceholderTextures {
+    JsValue device;
+    Map<string, Texture> _textures = new Map();
+    // the placeholders, to recognize one
+    Set<Texture> _set = new Set();
+
+    // The graphics device the textures are created on, and destroyed with.
+    init(JsValue device) {
+        this.device = device;
+        device.on("destroy", this.destroy, this as JsValue);
+    }
+
+    void destroy() {
+        this.device.off("destroy", this.destroy, this as JsValue);
+        this._textures.forEach((Texture texture, string name) => texture.destroy());
+        this._textures.clear();
+        this._set.clear();
+    }
+
+    bool has(JsValue texture) {
+        return texture instanceof (Texture as JsValue) && this._set.has(texture as Texture);
+    }
+
+    // The placeholder standing in for one texture referenced by the given texture parameters of a material, created on
+    // the first request. The first of the parameters names it. `type` is the public texture type of the texture it
+    // stands in for.
+    Texture get(PlaceholderMap[] maps, bool srgb, JsValue type) {
+        TextureType? known = if (typeof type === "string") { textureTypeFrom(type as string) } else { null };
+        float[] texel = getTexel(maps, srgb, known ?? TextureType.Default);
+        string hex = "";
+        for (float channel of texel) {
+            hex += hexByte(channel.toInt());
+        }
+        string name = `placeholder-${maps[0].name}-${if (srgb) { "srgb" } else { "linear" }}-${string(type)}-${hex}`;
+        Texture? existing = this._textures.get(name);
+        if (existing != null) {
+            return existing;
+        }
+
+        Uint8Array levels = new Uint8Array(4);
+        for (int i = 0; i < 4; i++) {
+            levels[i] = texel[i].toInt();
+        }
+        Texture texture = new Texture(this.device, object {
+            name: name,
+            width: 1,
+            height: 1,
+            format: PIXELFORMAT_RGBA8 as JsValue,
+            srgb: srgb,
+            type: type,
+            mipmaps: false,
+            minFilter: FILTER_NEAREST as JsValue,
+            magFilter: FILTER_NEAREST as JsValue,
+            addressU: ADDRESS_CLAMP_TO_EDGE as JsValue,
+            addressV: ADDRESS_CLAMP_TO_EDGE as JsValue,
+            levels: [levels]
+        });
+        this._textures.set(name, texture);
+        this._set.add(texture);
+        return texture;
+    }
+}
+export constructor PlaceholderTextures;

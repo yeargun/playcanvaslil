@@ -1,0 +1,38 @@
+// Port of src/framework/parsers/template.js: fetches template JSON and wraps it in a Template.
+import { ResourceHandler } from "../handlers/handler.lil";
+import { Template } from "../template.lil";
+
+export class TemplateParser {
+    ResourceHandler? handler;   // assigned by the owning handler's addParser
+
+    init() {
+        this.handler = null;
+    }
+
+    // json is the only built-in template format, so this parser is the catch-all
+    bool canParse() {
+        return true;
+    }
+
+    void load(JsValue url, JsValue callback, JsValue asset = undefined) {
+        JsValue original = if (typeof url === "string") { url } else { url.original };
+        ResourceHandler? handler = this.handler;
+        if (handler == null) {
+            return;     // never registered: there is no handler to fetch with
+        }
+        handler.fetch(url, "json", ((JsValue err, JsValue response) => {
+            if (err.truthy()) {
+                callback(`Error requesting template: ${string(original)}`);
+            } else {
+                callback(null, response);
+            }
+        }) as JsValue, asset);
+    }
+
+    JsValue open(JsValue url, JsValue data) {
+        ResourceHandler? handler = this.handler;
+        JsValue app = if (handler != null) { handler._app } else { undefined };
+        return new Template(app, data) as JsValue;
+    }
+}
+export constructor TemplateParser;

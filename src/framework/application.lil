@@ -1,0 +1,160 @@
+// Port of src/framework/application.js: the application with every built-in component system and resource handler.
+// Subclasses customize it through the three override points `createDevice`, `addComponentSystems` and
+// `addResourceHandles`, which the constructor calls dynamically.
+import { globalThis } from "../host.lil";
+import { platform } from "../core/platform.lil";
+import { SoundManager } from "../extras/sound/manager.lil";
+import { AnimComponentSystem } from "../components/anim/system.lil";
+import { AnimationComponentSystem } from "../components/animation/system.lil";
+import { AudioListenerComponentSystem } from "../components/audio-listener/system.lil";
+import { ButtonComponentSystem } from "../components/button/system.lil";
+import { CameraComponentSystem } from "../components/camera/system.lil";
+import { CollisionComponentSystem } from "../components/collision/system.lil";
+import { ElementComponentSystem } from "../components/element/system.lil";
+import { JointComponentSystem } from "../components/joint/system.lil";
+import { LayoutChildComponentSystem } from "../components/layout-child/system.lil";
+import { LayoutGroupComponentSystem } from "../components/layout-group/system.lil";
+import { LightComponentSystem } from "../components/light/system.lil";
+import { ModelComponentSystem } from "../components/model/system.lil";
+import { ParticleSystemComponentSystem } from "../components/particle-system/system.lil";
+import { RenderComponentSystem } from "../components/render/system.lil";
+import { RigidBodyComponentSystem } from "../components/rigid-body/system.lil";
+import { ScreenComponentSystem } from "../components/screen/system.lil";
+import { ScriptComponentSystem } from "../components/script/system.lil";
+import { ScrollViewComponentSystem } from "../components/scroll-view/system.lil";
+import { ScrollbarComponentSystem } from "../components/scrollbar/system.lil";
+import { SoundComponentSystem } from "../components/sound/system.lil";
+import { SpriteComponentSystem } from "../components/sprite/system.lil";
+import { ZoneComponentSystem } from "../components/zone/system.lil";
+import { AnimClipHandler } from "./handlers/anim-clip.lil";
+import { AnimStateGraphHandler } from "./handlers/anim-state-graph.lil";
+import { AnimationHandler } from "./handlers/animation.lil";
+import { AudioHandler } from "./handlers/audio.lil";
+import { BinaryHandler } from "./handlers/binary.lil";
+import { CssHandler } from "./handlers/css.lil";
+import { CubemapHandler } from "./handlers/cubemap.lil";
+import { FolderHandler } from "./handlers/folder.lil";
+import { FontHandler } from "./handlers/font.lil";
+import { HierarchyHandler } from "./handlers/hierarchy.lil";
+import { HtmlHandler } from "./handlers/html.lil";
+import { JsonHandler } from "./handlers/json.lil";
+import { MaterialHandler } from "./handlers/material.lil";
+import { ModelHandler } from "./handlers/model.lil";
+import { RenderHandler } from "./handlers/render.lil";
+import { SceneHandler } from "./handlers/scene.lil";
+import { ScriptHandler } from "./handlers/script.lil";
+import { ShaderHandler } from "./handlers/shader.lil";
+import { SpriteHandler } from "./handlers/sprite.lil";
+import { TemplateHandler } from "./handlers/template.lil";
+import { TextHandler } from "./handlers/text.lil";
+import { TextureAtlasHandler } from "./handlers/texture-atlas.lil";
+import { TextureHandler } from "./handlers/texture.lil";
+import { AppOptions } from "./app-options.lil";
+import { AppBase, upstreamExport } from "./app-base.lil";
+
+export class Application extends AppBase {
+    init(JsValue canvas, JsValue options = object {}) {
+        super(canvas);
+        AppOptions appOptions = new AppOptions();
+        JsValue self = this as JsValue;
+
+        JsValue device = options.graphicsDevice;
+        appOptions.graphicsDevice = if (device === null || device === undefined) { self.createDevice(canvas, options) } else { device };
+        self.addComponentSystems(appOptions);
+        self.addResourceHandles(appOptions);
+
+        appOptions.elementInput = options.elementInput;
+        appOptions.keyboard = options.keyboard;
+        appOptions.mouse = options.mouse;
+        appOptions.touch = options.touch;
+        appOptions.gamepads = options.gamepads;
+        appOptions.scriptPrefix = options.scriptPrefix;
+        appOptions.assetPrefix = options.assetPrefix;
+        appOptions.scriptsOrder = options.scriptsOrder;
+        appOptions.physicsWorld = options.physicsWorld;
+        JsValue devtools = options.devtools;
+        appOptions.devtools = if (devtools === null || devtools === undefined) { true } else { bool(devtools) };
+
+        appOptions.soundManager = new SoundManager() as JsValue;
+        appOptions.lightmapper = upstreamExport("./framework/lightmapper/lightmapper.js", "Lightmapper");
+        appOptions.batchManager = upstreamExport("./scene/batching/batch-manager.js", "BatchManager");
+        appOptions.xr = upstreamExport("./framework/xr/xr-manager.js", "XrManager");
+
+        self.init(appOptions);
+    }
+
+    // An override point: the device the application renders with, unless the options give one.
+    JsValue createDevice(JsValue canvas, JsValue options) {
+        if (!options.graphicsDeviceOptions.truthy()) {
+            options.graphicsDeviceOptions = object {};
+        }
+        JsValue deviceOptions = options.graphicsDeviceOptions;
+        if (bool(platform.browser) && bool(globalThis.navigator.xr)) {
+            deviceOptions.xrCompatible = true;
+        }
+        deviceOptions.alpha = deviceOptions.alpha || false;
+        JsValue webglDevice = upstreamExport("./platform/graphics/webgl/webgl-graphics-device.js", "WebglGraphicsDevice");
+        return new webglDevice(canvas, deviceOptions);
+    }
+
+    // An override point: the component systems, in the order they update.
+    void addComponentSystems(AppOptions appOptions) {
+        appOptions.componentSystems = [
+            RigidBodyComponentSystem as JsValue,
+            CollisionComponentSystem as JsValue,
+            JointComponentSystem as JsValue,
+            AnimationComponentSystem as JsValue,
+            AnimComponentSystem as JsValue,
+            ModelComponentSystem as JsValue,
+            RenderComponentSystem as JsValue,
+            CameraComponentSystem as JsValue,
+            LightComponentSystem as JsValue,
+            ScriptComponentSystem as JsValue,
+            SoundComponentSystem as JsValue,
+            AudioListenerComponentSystem as JsValue,
+            ParticleSystemComponentSystem as JsValue,
+            ScreenComponentSystem as JsValue,
+            ElementComponentSystem as JsValue,
+            ButtonComponentSystem as JsValue,
+            ScrollViewComponentSystem as JsValue,
+            ScrollbarComponentSystem as JsValue,
+            SpriteComponentSystem as JsValue,
+            LayoutGroupComponentSystem as JsValue,
+            LayoutChildComponentSystem as JsValue,
+            ZoneComponentSystem as JsValue,
+            upstreamExport("./framework/components/gsplat/system.js", "GSplatComponentSystem")
+        ];
+    }
+
+    // An override point: the resource handlers, one per asset type.
+    void addResourceHandles(AppOptions appOptions) {
+        appOptions.resourceHandlers = [
+            RenderHandler as JsValue,
+            AnimationHandler as JsValue,
+            AnimClipHandler as JsValue,
+            AnimStateGraphHandler as JsValue,
+            ModelHandler as JsValue,
+            MaterialHandler as JsValue,
+            TextureHandler as JsValue,
+            TextHandler as JsValue,
+            JsonHandler as JsValue,
+            AudioHandler as JsValue,
+            ScriptHandler as JsValue,
+            SceneHandler as JsValue,
+            CubemapHandler as JsValue,
+            HtmlHandler as JsValue,
+            CssHandler as JsValue,
+            ShaderHandler as JsValue,
+            HierarchyHandler as JsValue,
+            FolderHandler as JsValue,
+            FontHandler as JsValue,
+            BinaryHandler as JsValue,
+            TextureAtlasHandler as JsValue,
+            SpriteHandler as JsValue,
+            TemplateHandler as JsValue,
+            upstreamExport("./framework/handlers/container.js", "ContainerHandler"),
+            upstreamExport("./framework/handlers/gsplat.js", "GSplatHandler")
+        ];
+    }
+}
+export constructor Application;
