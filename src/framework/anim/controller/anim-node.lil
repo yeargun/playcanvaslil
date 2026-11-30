@@ -2,7 +2,7 @@
 // tree. A leaf AnimNode holds one animation track; an AnimBlendTree weights its children from the current
 // values of its parameters. The weight algorithms of the four tree types are module functions chosen by
 // `NodeKind` (no virtual dispatch); the subclass modules only construct the trees.
-import { Array, truthy, getter, accessor } from "../../host.lil";
+import { Array, getter, accessor } from "../../host.lil";
 import { between, clamp } from "../../../core/math/math.lil";
 import { Vec2 } from "../../../core/math/vec2.lil";
 import { AnimTrack } from "../evaluator/anim-track.lil";
@@ -29,14 +29,10 @@ export sealed class AnimNode {
         this._state = state;
         this._parent = parent;
         this._name = name;
-        if (point instanceof Array) {
-            Vec2 vec = new Vec2(point[0] as float, point[1] as float);
-            this._point = vec;
-            this._pointLength = vec.length();
-        } else {
-            this._point = null;
-            this._pointLength = point as float;
-        }
+        // a 2D blend tree child's [x, y], or a 1D child's threshold
+        Vec2? vec = if (point instanceof Array) { new Vec2(point[0] as float, point[1] as float) } else { null };
+        this._point = vec;
+        this._pointLength = if (vec != null) { vec.length() } else { point as float };
         this._speed = speed;
         this._weightedSpeed = 1.0;
         this._weight = 1.0;
@@ -125,8 +121,8 @@ export sealed class AnimBlendTree extends AnimNode {
         this._syncAnimations = syncAnimations !== false;
         this._pointCache = new Map<int, Vec2>();
         for (JsValue child of children) {
-            if (truthy(child.children)) {
-                JsValue childParameters = if (truthy(child.parameter)) { [child.parameter] } else { child.parameters };
+            if (child.children.truthy()) {
+                JsValue childParameters = if (child.parameter.truthy()) { [child.parameter] } else { child.parameters };
                 AnimBlendTree? tree = state._createTree(string(child.type), state, this, child.name as string, 1.0,
                     childParameters as string[], child.children, child.syncAnimations, createTree, findParameter);
                 if (tree != null) {

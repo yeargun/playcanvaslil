@@ -1,0 +1,131 @@
+// The public ModelComponentSystem (upstream framework/components/model/system.js).
+//
+// Options are applied in upstream's `_properties` order through the same module setters as the public accessors.
+// Cloning copies the source's properties in that order, then picks the material or material asset to carry over and
+// copies the per-mesh-instance state of the source model.
+
+import { extend } from "../../core/core.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+import { ComponentSystem, baseInitComponentData } from "../system.lil";
+import { ModelType } from "../enums.lil";
+import {
+  ModelComponent, ModelHost, setAsset, setBatchGroupId, setCastShadows, setCustomAabb, setLayers, setLightmapped,
+  setMapping, setMaterial, setMaterialAsset, setModel, setReceiveShadows, setType
+} from "./component.lil";
+import { MaterialHost, MeshInstanceHost } from "../render/upstream-render.lil";
+import { getDefaultMaterial } from "../../shaderlib/default-material.lil";
+
+bool hasOwn(JsValue data, string name) {
+  return data.hasOwnProperty(name) as bool;
+}
+
+export class ModelComponentSystem extends ComponentSystem {
+  MaterialHost defaultMaterial;
+
+  init(JsValue app) {
+    super(app);
+    this.id = "model";
+    this.ComponentType = ModelComponent as JsValue;
+    // consumed to build customAabb, not settable component properties
+    this.extraDataProperties = ["aabbCenter", "aabbHalfExtents"];
+    this.defaultMaterial = getDefaultMaterial(app.graphicsDevice) as MaterialHost;
+
+    JsValue self = this as JsValue;
+    this.on("beforeremove", self.onBeforeRemove, self);
+  }
+
+  override void initializeComponentData(JsValue component, JsValue data = undefined, JsValue properties = undefined) {
+    ModelComponent c = component as ModelComponent;
+    if (data.batchGroupId == null) data.batchGroupId = -1;
+
+    // duplicate layer list
+    if (data.layers.truthy() && data.layers.length > 0.0) data.layers = data.layers.slice(0);
+
+    if (hasOwn(data, "material")) setMaterial(c, data.material as MaterialHost?);
+    if (hasOwn(data, "materialAsset")) setMaterialAsset(c, data.materialAsset);
+    if (hasOwn(data, "asset")) setAsset(c, data.asset);
+    if (hasOwn(data, "castShadows")) setCastShadows(c, data.castShadows as bool);
+    if (hasOwn(data, "receiveShadows")) setReceiveShadows(c, data.receiveShadows as bool);
+    if (hasOwn(data, "castShadowsLightmap")) c._castShadowsLightmap = data.castShadowsLightmap as bool;
+    if (hasOwn(data, "lightmapped")) setLightmapped(c, data.lightmapped as bool);
+    if (hasOwn(data, "lightmapSizeMultiplier")) c._lightmapSizeMultiplier = data.lightmapSizeMultiplier as float;
+    if (hasOwn(data, "type")) setType(c, data.type as string);
+    if (hasOwn(data, "mapping")) setMapping(c, data.mapping);
+    if (hasOwn(data, "layers")) setLayers(c, data.layers as int[]);
+    if (hasOwn(data, "isStatic")) c.isStatic = data.isStatic as bool;
+    if (hasOwn(data, "batchGroupId")) setBatchGroupId(c, data.batchGroupId as int);
+
+    if (data.aabbCenter.truthy() && data.aabbHalfExtents.truthy()) {
+      setCustomAabb(c, new BoundingBox(new Vec3(data.aabbCenter), new Vec3(data.aabbHalfExtents)));
+    }
+
+    baseInitComponentData(this, component, data);
+  }
+
+  override JsValue cloneComponent(JsValue entity, JsValue clone) {
+    ModelComponent source = entity.model as ModelComponent;
+    JsValue src = source as JsValue;
+
+    // the properties in upstream's order, read through the getters; material and materialAsset are chosen below
+    JsValue data = object {
+      enabled: source._enabled,
+      asset: source._asset,
+      castShadows: source._castShadows,
+      receiveShadows: source._receiveShadows,
+      castShadowsLightmap: source._castShadowsLightmap,
+      lightmapped: source._lightmapped,
+      lightmapSizeMultiplier: source._lightmapSizeMultiplier,
+      type: src.type,
+      mapping: extend(object {}, source._mapping),
+      layers: source._layers,
+      isStatic: source.isStatic,
+      batchGroupId: source._batchGroupId
+    };
+
+    // if original has a different material than the assigned materialAsset then make sure we clone that one
+    // instead of the materialAsset one
+    JsValue materialAsset = source._materialAsset;
+    if (materialAsset != null) materialAsset = this.app.assets.get(materialAsset);
+
+    MaterialHost? material = source._material;
+    if (material == null || material == this.defaultMaterial || !materialAsset.truthy() ||
+        (material as JsValue) === materialAsset.resource) {
+      data.materialAsset = materialAsset;
+    }
+
+    ModelComponent component = this.addComponent(clone, data) as ModelComponent;
+
+    // clone the original model if the original model component is of type asset but has no specified asset
+    ModelHost? sourceModel = source._model;
+    if (sourceModel != null && source._type == ModelType.Asset && !source._asset.truthy()) {
+      setModel(component, sourceModel.clone());
+      component._clonedModel = true;
+    }
+
+    if (!data.materialAsset.truthy()) setMaterial(component, material);
+
+    // TODO: we should copy all relevant mesh instance properties here
+    ModelHost? clonedModel = component._model;
+    if (sourceModel != null && clonedModel != null) {
+      MeshInstanceHost[] meshInstances = sourceModel.meshInstances;
+      MeshInstanceHost[] meshInstancesClone = clonedModel.meshInstances;
+      for (int i = 0; i < meshInstances.length; i++) {
+        meshInstancesClone[i].mask = meshInstances[i].mask;
+        meshInstancesClone[i].material = meshInstances[i].material;
+        meshInstancesClone[i].layer = meshInstances[i].layer;
+        meshInstancesClone[i].receiveShadows = meshInstances[i].receiveShadows;
+      }
+    }
+
+    BoundingBox? customAabb = source._customAabb;
+    if (customAabb != null) setCustomAabb(component, customAabb.clone());
+
+    return component as JsValue;
+  }
+
+  void onBeforeRemove(JsValue entity, ModelComponent component) {
+    component.onBeforeRemove();
+  }
+}
+export constructor ModelComponentSystem;

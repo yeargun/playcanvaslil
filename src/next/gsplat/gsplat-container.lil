@@ -1,0 +1,63 @@
+// Port of src/scene/gsplat/gsplat-container.js (playcanvas v2.24.3).
+//
+// A user-filled splat resource: textures for `maxSplats` splats in a given format, of which the first
+// `numSplats` render. The user writes the stream textures and, for CPU sorting, the lazily allocated centers.
+import { defAccessor } from "../../host.lil";
+import { debugAssert } from "../../core/debug.lil";
+import { clamp } from "../../core/math/math.lil";
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+import { GSplatFormat } from "./gsplat-format.lil";
+import { GSplatResourceBase, ResourceKind } from "./gsplat-resource-base.lil";
+
+// The container's stand-in data: no centers, and an empty bounding box.
+BoundingBox emptyBox = new BoundingBox();
+
+JsValue containerData(int maxSplats) {
+  return object {
+    numSplats: maxSplats,
+    getCenters: () => null,
+    calcAabb: (BoundingBox box) => box.copy(emptyBox)
+  };
+}
+
+export class GSplatContainer extends GSplatResourceBase {
+  int capacity = 0;      // public as `maxSplats`
+  float count = 0.0;       // public as `numSplats`
+
+  init(JsValue device, int maxSplats, GSplatFormat format) {
+    super(device, containerData(maxSplats), object { prepareCenters: false });
+    debugAssert(format);
+    this.kind = ResourceKind.Container;
+    this.splatFormat = format;
+    this.capacity = maxSplats;
+    this.count = float(maxSplats);
+    this.streams.setup(format, maxSplats);
+  }
+
+  // The centers buffer, allocated on first access.
+  Float32Array ensureCenters() {
+    Float32Array? centers = this.centerData;
+    if (centers != null) return centers;
+    Float32Array created = new Float32Array(this.capacity * 3);
+    this.centerData = created;
+    this.centersVersion++;
+    return created;
+  }
+
+  // Sets the number of splats to render, and whether the centers changed.
+  void update(float? numSplats = null, bool centersUpdated = true) {
+    this.count = clamp(numSplats ?? this.count, 0.0, float(this.capacity));
+    if (centersUpdated) {
+      this.centersVersion++;
+    }
+  }
+}
+export constructor GSplatContainer;
+
+JsValue containerProto = (GSplatContainer as JsValue).prototype;
+defAccessor(containerProto, "aabb", (this GSplatContainer self) => self.bounds,
+  (this GSplatContainer self, BoundingBox value) => { self.bounds = value; });
+defAccessor(containerProto, "centers", (this GSplatContainer self) => self.ensureCenters(),
+  (this GSplatContainer self, JsValue value) => { self.centerData = value as Float32Array?; });
+defAccessor(containerProto, "maxSplats", (this GSplatContainer self) => self.capacity);
+defAccessor(containerProto, "numSplats", (this GSplatContainer self) => self.count);

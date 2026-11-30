@@ -1,0 +1,61 @@
+// Port of src/extras/mini-stats/cpu-timer.js: the update and render durations of the previous frame, in ms.
+// The application's frame events are subscribed with the prototype methods, as upstream, so `app.off` with them works.
+import { now } from "../../core/time.lil";
+import { defAccessor } from "../../host.lil";
+
+export class CpuTimer {
+  JsValue app = null;
+  string unitsName = "";
+  int decimalPlaces = 0;
+  bool enabled = false;
+  // [update, render] of the frame in progress, and of the last completed frame (the displayed timings).
+  Float64Array _pending = new Float64Array(0);
+  Float64Array _timings = new Float64Array(0);
+  float _updateStart = 0.0;
+  float _renderStart = 0.0;
+
+  init(JsValue app) {
+    this.app = app;
+    this.unitsName = "ms";
+    this.decimalPlaces = 1;
+    this.enabled = true;
+    this._pending = new Float64Array(2);
+    this._timings = new Float64Array(2);
+    this._updateStart = 0.0;
+    this._renderStart = 0.0;
+    JsValue self = this as JsValue;
+    app.on("frameupdate", self.begin, self);
+    app.on("framerender", self.mark, self);
+    app.on("frameend", self.end, self);
+  }
+
+  void begin() {
+    if (this.enabled) {
+      this._timings.set(this._pending);
+      this._updateStart = now() as float;
+    }
+  }
+
+  void mark() {
+    if (this.enabled) {
+      this._renderStart = now() as float;
+      this._pending[0] = this._renderStart - this._updateStart;
+    }
+  }
+
+  void end() {
+    if (this.enabled) {
+      this._pending[1] = (now() as float) - this._renderStart;
+    }
+  }
+
+  void destroy() {
+    JsValue self = this as JsValue;
+    this.app.off("frameupdate", self.begin, self);
+    this.app.off("framerender", self.mark, self);
+    this.app.off("frameend", self.end, self);
+  }
+}
+export constructor CpuTimer;
+
+defAccessor((CpuTimer as JsValue).prototype, "timings", (this CpuTimer self) => self._timings);

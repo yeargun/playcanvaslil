@@ -1,0 +1,20 @@
+--- test/redirect-loader.mjs	2026-11-30 00:06:28
++++ .tmp/fw-loader/redirect-loader.mjs	2026-11-30 00:51:15
+@@ -9,9 +9,9 @@
+ import { readFileSync } from 'node:fs';
+ import { resolve as resolvePath } from 'node:path';
+ import { pathToFileURL, fileURLToPath } from 'node:url';
+ 
+ const config = process.env.PLAYCANVASLIL_REDIRECT ? JSON.parse(readFileSync(process.env.PLAYCANVASLIL_REDIRECT, 'utf8')) : null;
+ const upstreamSrc = pathToFileURL(resolvePath(root, 'upstream/engine')).href + '/';
+ const redirected = new Set((config?.files ?? []).map((f) => upstreamSrc + f));
+@@ -44,6 +44,9 @@
+       }
+       if (redirected.has(url)) return { url: `${SHIM}${url.slice(upstreamSrc.length)}`, shortCircuit: true };
+     }
++    if (specifier.startsWith('file:') && !(context.parentURL ?? '').startsWith(upstreamSrc) && context.parentURL !== buildUrl) {
++      if (redirected.has(specifier)) return { url: `${SHIM}${specifier.slice(upstreamSrc.length)}`, shortCircuit: true };
++    }
+   }
+   return nextResolve(specifier, context);
+ }

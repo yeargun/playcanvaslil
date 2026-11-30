@@ -1,0 +1,72 @@
+// Classes the sprite component, its system and its clips use from other lanes: typed extern views of the scene
+// objects still upstream (MeshInstance), and the native StandardMaterial and Texture constructors.
+import { StandardMaterial } from "../../shaderlib/standard-material.lil";
+import { Texture } from "../../graphics/texture.lil";
+import { loadUpstream } from "../upstream.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+
+export extern class EventHandleHost { void off(); }
+
+export extern class TextureHost {
+  float width;
+  float height;
+  JsValue lock();
+  void unlock();
+  void destroy();
+}
+
+// One frame of a texture atlas, as the atlas parser stores it.
+export extern class AtlasFrameHost {
+  Vec4 rect;
+  Vec2 pivot;
+  Vec4 border;
+}
+
+export extern class TextureAtlasHost {
+  JsValue texture;
+  JsValue frames;
+  void on(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+}
+
+export extern class SpriteHost {
+  JsValue[] frameKeys;
+  TextureAtlasHost? atlas;
+  int renderMode;
+  float pixelsPerUnit;
+  JsValue meshes;
+  EventHandleHost on(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+}
+
+// Any material: the component stores, compares and assigns it, the system clones its default one.
+export extern class MaterialHost {
+  JsValue clone();
+  void update();
+}
+
+export extern class MeshInstanceHost {
+  MaterialHost? material;
+  JsValue mesh;
+  bool visible;
+  bool castShadows;
+  bool receiveShadows;
+  float drawOrder;
+  int _aabbVer;
+  JsValue _updateAabbFunc;
+  BoundingBox aabb;
+  void setParameter(string name, JsValue data);
+  void deleteParameter(string name);
+}
+
+JsValue _MeshInstance = null;
+export JsValue upstreamMeshInstance() {
+  if (_MeshInstance === null) _MeshInstance = loadUpstream("./scene/mesh-instance.js", "MeshInstance");
+  return _MeshInstance;
+}
+
+export JsValue upstreamStandardMaterial() { return StandardMaterial as JsValue; }
+
+export JsValue upstreamTexture() { return Texture as JsValue; }

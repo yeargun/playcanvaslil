@@ -15,9 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Install the pinned upstream package for the gallery
+        run: npm ci --ignore-scripts
       - name: Verify committed bundles and assemble package download
         run: node scripts/build-site.mjs
       - name: Check comparison hashes, objectives and public data

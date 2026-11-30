@@ -1,0 +1,19 @@
+// Port of src/platform/graphics/webgpu/webgpu-utils.js (playcanvas v2.24.3).
+import { ShaderStage } from "../../constants/graphics.lil";
+import { GPU_SHADER_STAGE_COMPUTE, GPU_SHADER_STAGE_FRAGMENT, GPU_SHADER_STAGE_VERTEX } from "./gpu-host.lil";
+import { defMethod } from "../../host.lil";
+
+// Converts a combination of SHADERSTAGE_* into GPUShaderStage bits.
+export int gpuShaderStage(int stage) {
+  int ret = 0;
+  if ((stage & ShaderStage.Vertex.abi) != 0) ret |= GPU_SHADER_STAGE_VERTEX;
+  if ((stage & ShaderStage.Fragment.abi) != 0) ret |= GPU_SHADER_STAGE_FRAGMENT;
+  if ((stage & ShaderStage.Compute.abi) != 0) ret |= GPU_SHADER_STAGE_COMPUTE;
+  return ret;
+}
+
+// Upstream's class only carries the static `shaderStage`.
+export class WebgpuUtils {}
+export constructor WebgpuUtils;
+
+defMethod(WebgpuUtils as JsValue, "shaderStage", gpuShaderStage);

@@ -1,0 +1,43 @@
+// Port of src/scene/gsplat-unified/gsplat-hybrid-renderer-scratch.js (playcanvas v2.24.3): GPU scratch shared by
+// the GPU-sort (hybrid) forward and shadow renderers of one GSplatManager. It holds the compacted candidate-index
+// list, which only ever grows.
+import { StorageBuffer } from "../../graphics/storage-buffer.lil";
+import { BUFFERUSAGE_COPY_SRC } from "../../constants/graphics.lil";
+
+debug void nameBuffer(StorageBuffer buffer) {
+  (buffer as JsValue).name = "GSplatHybridRendererScratch.compactedSplatIds";
+}
+
+class GSplatHybridRendererScratch {
+  JsValue device;
+  // Dense compacted work-buffer index list (the coarse-cull survivors), sized to the active splat count.
+  StorageBuffer? compactedSplatIds = null;
+  int allocatedCompacted = 0;
+
+  init(JsValue device) {
+    this.device = device;
+  }
+
+  // Grows the candidate-index scratch to at least `capacity` u32 entries and returns it.
+  StorageBuffer? ensureCompactedSplatIds(int capacity) {
+    if (capacity > this.allocatedCompacted) {
+      StorageBuffer? old = this.compactedSplatIds;
+      if (old != null) old.destroy();
+      this.allocatedCompacted = capacity;
+      StorageBuffer buffer = new StorageBuffer(this.device, capacity * 4, BUFFERUSAGE_COPY_SRC);
+      nameBuffer(buffer);
+      this.compactedSplatIds = buffer;
+    }
+    return this.compactedSplatIds;
+  }
+
+  void destroy() {
+    StorageBuffer? buffer = this.compactedSplatIds;
+    if (buffer != null) buffer.destroy();
+    this.compactedSplatIds = null;
+    this.allocatedCompacted = 0;
+  }
+}
+
+export { GSplatHybridRendererScratch };
+export constructor GSplatHybridRendererScratch;

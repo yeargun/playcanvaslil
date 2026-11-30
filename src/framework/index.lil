@@ -58,12 +58,17 @@ export constructor AnimState;
 export constructor AnimTransition;
 export constructor AnimController;
 
-// globals and asset files (internal upstream). Asset (asset/asset.lil) and I18n (i18n/i18n.lil) are native but
-// not exported yet: the handler tests stub upstream's `http`, which stays upstream until extras exports it.
+// globals, assets and i18n (getApplication, AssetFile, I18nParser are internal upstream)
 import { getApplication, setApplication } from "./globals.lil";
 import { AssetFile } from "./asset/asset-file.lil";
-export { getApplication, setApplication, AssetFile };
+import { Asset } from "./asset/asset.lil";
+import { I18nParser } from "./i18n/i18n-parser.lil";
+import { I18n } from "./i18n/i18n.lil";
+export { getApplication, setApplication, AssetFile, Asset, I18nParser, I18n };
 export constructor AssetFile;
+export constructor Asset;
+export constructor I18nParser;
+export constructor I18n;
 
 // scene registry, bundles, fonts, the script namespace (ScriptTypes is internal upstream)
 import { SceneRegistryItem } from "./scene/scene-registry-item.lil";
@@ -80,3 +85,21 @@ export constructor Bundle;
 export constructor BundleRegistry;
 export constructor Font;
 export constructor ScriptTypes;
+
+// asset registry, list loader, references, localized assets, app options, canvas fonts (all public upstream)
+import { AssetRegistry } from "./asset/asset-registry.lil";
+import { AssetListLoader } from "./asset/asset-list-loader.lil";
+import { AssetReference } from "./asset/asset-reference.lil";
+import { LocalizedAsset } from "./asset/asset-localized.lil";
+import { AppOptions } from "./app-options.lil";
+import { CanvasFont } from "./font/canvas-font.lil";
+export { AssetRegistry, AssetListLoader, AssetReference, LocalizedAsset, AppOptions, CanvasFont };
+export constructor AssetRegistry;
+export constructor AssetListLoader;
+export constructor AssetReference;
+export constructor LocalizedAsset;
+export constructor AppOptions;
+export constructor CanvasFont;
+
+// script/ (script, script-type, script-attributes, script-registry, script-create) is native but not exported yet:
+// the upstream tests' user module scripts import upstream script.js by absolute file: URL (request 18).

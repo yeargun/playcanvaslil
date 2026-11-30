@@ -1,0 +1,110 @@
+// Port of src/scene/gsplat/gsplat-sog-resource.js (playcanvas v2.24.3).
+//
+// The resource of SOG data. Its textures belong to the data (and stay registered there across a resource
+// rebuild), so they are registered in the streams by name instead of being created from the format, and
+// removed again before the streams destroy what they own. The data is reached as a JavaScript object: it is
+// the data class's public surface, and upstream's own tests build stand-ins for it.
+import { defAccessor } from "../../host.lil";
+import { debugAssert } from "../../core/debug.lil";
+import { PIXELFORMAT_RGBA8, PIXELFORMAT_RGBA32F } from "../../constants/graphics.lil";
+import { GSplatFormat, streamDesc } from "./gsplat-format.lil";
+import { GSplatResourceBase, ResourceKind } from "./gsplat-resource-base.lil";
+import { BlindField, readBlindFields, blindFieldAccessors } from "./gsplat-sog-blind.lil";
+
+// The data's textures, by stream name; SH and codebook textures only where present.
+const string[] baseTextures = ["means_l", "means_u", "quats", "scales", "sh0"];
+const string[] shTextures = ["sh_labels", "sh_centroids"];
+const string CODEBOOK = "sogCodebook";
+
+export class GSplatSogResource extends GSplatResourceBase {
+  init(JsValue device, JsValue gsplatData, JsValue options = undefined) {
+    super(device, gsplatData, options);
+    this.kind = ResourceKind.Sog;
+    JsValue meta = gsplatData.meta;
+    bool isV2 = meta.version >= 2;
+    bool hasSH = gsplatData.shBands > 0;
+    JsValue meansL = gsplatData.means_l;
+    if (meansL.truthy()) {
+      this.streams.dimensions.set(meansL.width as float, meansL.height as float);
+    }
+
+    Map<string, JsValue> textures = this.streams.textures;
+    // the data owns these textures: unregistered before the streams destroy what they own
+    string[] borrowed = ["means_l", "means_u", "quats", "scales", "sh0", "sh_labels", "sh_centroids", CODEBOOK];
+    this.borrowedTextures = borrowed;
+    JsValue[] streams = [];
+    for (string name of baseTextures) {
+      textures.set(name, gsplatData[name]);
+      streams.push(streamDesc(name, PIXELFORMAT_RGBA8));
+    }
+    if (hasSH) {
+      for (string name of shTextures) {
+        textures.set(name, gsplatData[name]);
+        streams.push(streamDesc(name, PIXELFORMAT_RGBA8));
+      }
+    }
+    JsValue blind = gsplatData.blind;
+    int numBlind = blind.length.toInt();
+    for (int i = 0; i < numBlind; i++) {
+      string name = "blind" + i;
+      borrowed.push(name);
+      textures.set(name, blind[i]);
+      streams.push(streamDesc(name, PIXELFORMAT_RGBA8));
+    }
+    if (isV2) {
+      debugAssert(gsplatData.codebookTexture,
+        "GSplatSogResource: V2 asset is missing codebookTexture - prepareCodebook() must be called first.");
+      textures.set(CODEBOOK, gsplatData.codebookTexture);
+      streams.push(streamDesc(CODEBOOK, PIXELFORMAT_RGBA32F));
+    }
+
+    BlindField[] fields = readBlindFields(meta);
+    string[] defines = [];
+    for (BlindField f of fields) {
+      defines.push("SOG_BLIND_" + f.id);
+    }
+    this.blindDefines = defines;
+    string read = "#include \"gsplatSogVS\"" + blindFieldAccessors(fields, device.isWebGPU.truthy());
+    this.splatFormat = new GSplatFormat(device, streams, object { readGLSL: read, readWGSL: read });
+    this.populateParameters(meta);
+  }
+
+  // Lets the data's textures drop their CPU-side sources once uploaded.
+  void releaseTextureSources() {
+    JsValue d = this.gsplatData;
+    for (string name of baseTextures) {
+      releaseSource(d[name]);
+    }
+    releaseSource(d.sh_centroids);
+    releaseSource(d.sh_labels);
+    for (JsValue texture of d.blind) {
+      texture.setReleaseSourceAfterUpload();
+    }
+  }
+
+  // The dequantization ranges of the meta as material parameters (v1 also stores scale and color ranges).
+  void populateParameters(JsValue meta) {
+    this.setRange("means", meta.means);
+    if (!(meta.version >= 2)) {
+      this.setRange("scales", meta.scales);
+      this.setRange("sh0", meta.sh0);
+      this.setRange("shN", meta.shN);
+    }
+  }
+
+  void setRange(string name, JsValue range) {
+    if (range.truthy()) {
+      this.parameters.set(name + "_mins", range.mins);
+      this.parameters.set(name + "_maxs", range.maxs);
+    }
+  }
+}
+export constructor GSplatSogResource;
+
+void releaseSource(JsValue texture) {
+  if (texture != null) texture.setReleaseSourceAfterUpload();
+}
+
+JsValue sogProto = (GSplatSogResource as JsValue).prototype;
+defAccessor(sogProto, "supportsWorkBufferGeometry", (this GSplatSogResource self) => true);
+defAccessor(sogProto, "extras", (this GSplatSogResource self) => self.gsplatData.meta.extras);

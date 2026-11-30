@@ -49,13 +49,18 @@ function buildEngine({dev, entry, target}) {
     config = resolve(root, '.tmp', `entry-${process.pid}.toml`)
     let toml = readFileSync(resolve(root, 'lilscript.toml'), 'utf8').replace(/^public = ".*"$/m, `public = ${JSON.stringify(resolve(root, entry ?? 'src/playcanvaslil.lil'))}`)
     if (codec) toml = toml.replace(/^codecs = .*$/m, `codecs = ${JSON.stringify(codec)}`)
+    // Raw is the speed build: literals stay inline (a pooled literal is a module binding read; compiler issue 21's
+    // TDZ comes from the pool's declaration order).
+    if (codec === 'raw') toml = toml.replace(/^pool_strings = true$/m, 'pool_strings = false')
     // --no-host: an entry that doesn't reach the extended host classes (the compiler rejects unused host bindings).
     if (argv.includes('--no-host')) toml = toml.replace(/^\[host\.javascript\]\n(?:[A-Za-z]\w* = .*\n)*/m, '')
     // The test entry keeps `debug` declarations: upstream's tests run against its debug sources (warnings, asserts).
     if (entry === INTERNAL_ENTRY) toml = toml.replace(/^strip_debug = true$/m, 'strip_debug = false')
     writeFileSync(config, toml)
   }
-  const r = spawnSync(compiler, ['--config', config, '--target', 'js-module', '--mode', dev ? 'development' : 'production', '--out-dir', out],
+  // The service default memory ceiling (256 MB) is below what the merged engine needs; the project policy
+  // (lilscript.toml [policy.resources]) still bounds it.
+  const r = spawnSync(compiler, ['--config', config, '--target', 'js-module', '--mode', dev ? 'development' : 'production', '--retained-bytes', '12000000000', '--out-dir', out],
     {cwd:root, stdio:['ignore', 'inherit', 'pipe'], encoding:'utf8', maxBuffer:1 << 28})
   const status = r.status ?? 1
   const err = (r.stderr ?? '').split('\n').filter(l => !(dev && /policy\.tactics/.test(l))).join('\n').trim()

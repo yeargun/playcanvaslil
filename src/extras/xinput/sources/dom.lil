@@ -1,0 +1,37 @@
+// The DOM surface the input sources use: typed views of the events they handle and of the element they attach to.
+// The listener calls keep upstream's argument counts (two arguments, or three with the wheel's options bag).
+
+// A PointerEvent (or the MouseEvent/WheelEvent/KeyboardEvent fields the sources read).
+export extern class SourceEvent {
+  JsValue target;
+  string pointerType;
+  int pointerId;
+  int button;
+  float clientX;
+  float clientY;
+  float screenX;
+  float screenY;
+  float movementX;
+  float movementY;
+  float deltaY;
+  JsValue code;
+  void preventDefault();
+  void stopPropagation();
+}
+
+// The HTMLElement a source is attached to.
+export extern class SourceElement {
+  void addEventListener(string type, func(JsValue)->void callback);
+  void removeEventListener(string type, func(JsValue)->void callback);
+  void setPointerCapture(int pointerId);
+  void releasePointerCapture(int pointerId);
+  void requestPointerLock();
+}
+
+// The same element, for listeners registered with an options bag.
+export extern class SourceOptionsTarget {
+  void addEventListener(string type, func(JsValue)->void callback, JsValue options);
+  void removeEventListener(string type, func(JsValue)->void callback, JsValue options);
+}
+
+export void ignoreEvent(JsValue event) {}

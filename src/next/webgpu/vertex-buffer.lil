@@ -1,0 +1,29 @@
+// Port of src/platform/graphics/webgpu/webgpu-vertex-buffer.js (playcanvas v2.24.3).
+import { BUFFERUSAGE_STORAGE, BUFFERUSAGE_VERTEX } from "../../constants/graphics.lil";
+import { WebgpuDeviceHost } from "./gpu-host.lil";
+import { WebgpuBuffer, uploadLength, uploadOffset } from "./buffer.lil";
+
+// The upstream VertexBuffer this implements.
+extern class VertexBufferHost {
+  WebgpuDeviceHost device;
+  // an ArrayBuffer
+  JsValue storage;
+}
+
+// Whether the buffer creation options (user supplied) ask for a buffer bindable as a storage buffer.
+export bool bindsAsStorage(JsValue options) {
+  return options !== undefined && options !== null && options.storage.truthy();
+}
+
+export class WebgpuVertexBuffer extends WebgpuBuffer {
+  init(JsValue vertexBuffer, JsValue format, JsValue options = undefined) {
+    super(BUFFERUSAGE_VERTEX | (if (bindsAsStorage(options)) { BUFFERUSAGE_STORAGE } else { 0 }));
+  }
+
+  void unlock(VertexBufferHost vertexBuffer, JsValue byteOffset = undefined, JsValue byteLength = undefined) {
+    JsValue storage = vertexBuffer.storage;
+    int offset = uploadOffset(byteOffset);
+    this.upload(vertexBuffer.device, storage, offset, uploadLength(storage, offset, byteLength));
+  }
+}
+export constructor WebgpuVertexBuffer;

@@ -336,9 +336,11 @@ export class Quat {
     float iy = qw * y + qz * x - qx * z;
     float iz = qw * z + qx * y - qy * x;
     float iw = -qx * x - qy * y - qz * z;
-    r.x = ix * qw + iw * -qx + iy * -qz - iz * -qy;
-    r.y = iy * qw + iw * -qy + iz * -qx - ix * -qz;
-    r.z = iz * qw + iw * -qz + ix * -qy - iy * -qx;
+    // Upstream's `iw * -qx + iy * -qz - iz * -qy`, without the negations (IEEE negation is exact, so the
+    // result is bit-identical).
+    r.x = ix * qw - iw * qx - iy * qz + iz * qy;
+    r.y = iy * qw - iw * qy - iz * qx + ix * qz;
+    r.z = iz * qw - iw * qz - ix * qy + iy * qx;
     return r;
   }
 

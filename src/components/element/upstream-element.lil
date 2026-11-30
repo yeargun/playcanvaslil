@@ -1,0 +1,26 @@
+// Classes the element component and system need from elsewhere. The image and text elements are still upstream
+// (this lane, converting); StandardMaterial (shaderlib) and Texture (graphics) are native, so their getters return
+// the native classes (one class for `instanceof` and the shared caches).
+import { StandardMaterial } from "../../shaderlib/standard-material.lil";
+import { Texture } from "../../graphics/texture.lil";
+import { loadUpstream } from "../upstream.lil";
+
+JsValue _ImageElement = null;
+export JsValue upstreamImageElement() {
+  if (_ImageElement === null) {
+    _ImageElement = loadUpstream("./framework/components/element/image-element.js", "ImageElement");
+  }
+  return _ImageElement;
+}
+
+JsValue _TextElement = null;
+export JsValue upstreamTextElement() {
+  if (_TextElement === null) {
+    _TextElement = loadUpstream("./framework/components/element/text-element.js", "TextElement");
+  }
+  return _TextElement;
+}
+
+export JsValue upstreamStandardMaterial() { return StandardMaterial as JsValue; }
+
+export JsValue upstreamTexture() { return Texture as JsValue; }

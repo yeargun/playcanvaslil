@@ -1,0 +1,167 @@
+// Port of src/extras/mini-stats/graph.js: one counter row. It averages its timer over the text refresh window and
+// writes one history sample per frame into its row of the shared RGBA8 graph texture (red: value, alpha: budget).
+import { Math } from "../../host.lil";
+import { isFinite } from "../host/dom.lil";
+
+// The row's section. The values are upstream's group numbers (public `graph.group`, `collapsedGroups` members).
+export enum StatGroup: int { None = 0, Cpu = 1, Gpu = 2, Vram = 3, User = 4, Engine = 5, Resources = 6 }
+
+// Bits `update` returns: the average text changed, the peak text changed.
+export const int TEXT_AVERAGE_CHANGED = 1;
+export const int TEXT_PEAK_CHANGED = 2;
+
+export class Graph {
+  string name = "";
+  string label = "";
+  // The sampled timer (CpuTimer, GpuTimer, StatsTimer or any object with `timings`, `decimalPlaces` and `unitsName`).
+  JsValue timer = null;
+  float watermark = 0.0;
+  bool enabled = false;
+  float textRefreshRate = 0.0;
+  float avgTotal = 0.0;
+  float avgTimer = 0.0;
+  int avgCount = 0;
+  float maxValue = 0.0;
+  string timingText = "";
+  string maxText = "";
+  // The shared history texture (anything with `width` in tests), null until MiniStats assigns it.
+  JsValue texture = null;
+  int yOffset = 0;
+  int cursor = 0;
+  bool needsClear = false;
+  int quad = 0;
+  float renderWidth = 0.0;
+  Graph? parent;
+  StatGroup group;
+  bool headerOnly = false;
+  bool countOnly = false;
+  float count = 0.0;
+  float historyRange = 0.0;
+  float headerTop = 0.0;
+  float headerBottom = 0.0;
+  int lastNonZeroFrame = 0;
+  string statName = "";
+
+  // `app` is unused, as upstream; `watermark` is `?? 100`.
+  init(string name, JsValue app, JsValue watermark, float textRefreshRate, JsValue timer) {
+    this.name = name;
+    this.label = if (name == "DrawCalls") { "Draw calls" } else { name };
+    this.timer = timer;
+    this.watermark = if (watermark === undefined || watermark === null) { 100.0 } else { watermark as float };
+    this.enabled = false;
+    this.textRefreshRate = textRefreshRate;
+    this.avgTotal = 0.0;
+    this.avgTimer = 0.0;
+    this.avgCount = 0;
+    this.maxValue = 0.0;
+    this.timingText = "—";
+    this.maxText = "—";
+    this.texture = null;
+    this.yOffset = 0;
+    this.cursor = 0;
+    this.needsClear = true;
+    this.quad = -1;
+    this.renderWidth = 0.0;
+    this.parent = null;
+    this.group = StatGroup.None;
+    this.headerOnly = false;
+    this.countOnly = false;
+    this.count = 0.0;
+    this.historyRange = 0.0;
+    this.headerTop = 0.0;
+    this.headerBottom = 0.0;
+    this.lastNonZeroFrame = 0;
+    this.statName = "";
+  }
+
+  void destroy() {
+    if (typeof this.timer.destroy === "function") {
+      this.timer.destroy();
+    }
+  }
+
+  void loseContext() {
+    if (typeof this.timer.loseContext === "function") {
+      this.timer.loseContext();
+    }
+  }
+
+  // Returns the TEXT_*_CHANGED bits. MiniStats locks the shared texture once, so every row is written before one
+  // unlock and upload; `data` is null when no history is shown.
+  int update(float ms, Uint8Array? data) {
+    if (this.headerOnly) {
+      return 0;
+    }
+    if (this.countOnly) {
+      if (data != null && this.enabled) {
+        this.updateHistory(this.count, data);
+      }
+      return 0;
+    }
+    JsValue timings = this.timer.timings;
+    int n = timings.length.toInt();
+    float total = 0.0;
+    for (int i = 0; i < n; i++) {
+      total += timings[i] as float;
+    }
+    if (!isFinite(total)) {
+      total = 0.0;
+    }
+    this.avgTotal += total;
+    this.avgTimer += ms;
+    this.avgCount++;
+    this.maxValue = this.maxValue.max(total);
+    int changed = 0;
+    if (this.avgTimer >= this.textRefreshRate) {
+      JsValue decimalPlaces = this.timer.decimalPlaces;
+      string timingText = string(((this.avgTotal / this.avgCount) as JsValue).toFixed(decimalPlaces));
+      string maxText = string((this.maxValue as JsValue).toFixed(decimalPlaces));
+      if (this.timingText != timingText) {
+        changed |= TEXT_AVERAGE_CHANGED;
+      }
+      if (this.maxText != maxText) {
+        changed |= TEXT_PEAK_CHANGED;
+      }
+      this.timingText = timingText;
+      this.maxText = maxText;
+      this.avgTotal = 0.0;
+      this.avgTimer = 0.0;
+      this.avgCount = 0;
+      this.maxValue = 0.0;
+    }
+    if (data != null && this.enabled) {
+      this.updateHistory(total, data);
+    }
+    return changed;
+  }
+
+  void updateHistory(float value, Uint8Array data) {
+    int width = this.texture.width as int;
+    int rowOffset = this.yOffset * width * 4;
+    int rowEnd = rowOffset + width * 4;
+    float range = 0.0;
+    if (this.countOnly) {
+      float grown = if (value > this.historyRange) { Math.pow(2.0, Math.log2(value).ceil()) } else { 0.0 };
+      range = (16.0).max(this.historyRange.max(grown));
+    } else {
+      range = 1.5 * (if (this.watermark > 0.0) { this.watermark } else { 100.0 });
+    }
+    if (this.needsClear) {
+      data.fill(0, rowOffset, rowEnd);
+      this.needsClear = false;
+    } else if (this.countOnly && range > this.historyRange) {
+      // Resource categories have no fixed budget. Their scale grows as needed, and the existing samples are
+      // rescaled so that a change of scale does not look like resources being destroyed.
+      float scale = this.historyRange / range;
+      for (int i = rowOffset; i < rowEnd; i += 4) {
+        data[i] = (data[i] * scale).round().toInt();
+      }
+    }
+    this.historyRange = range;
+    int offset = rowOffset + this.cursor * 4;
+    data[offset] = (255.0).min((0.0).max((value / range * 255.0).round())).toInt();
+    data[offset + 3] = if (this.countOnly) { 255 } else { 170 };
+    this.cursor = (this.cursor + 1) % width;
+  }
+}
+export constructor Graph;

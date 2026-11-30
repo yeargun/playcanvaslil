@@ -1,0 +1,36 @@
+// Entry of the gsplat resource slice (scripts/lanes/next/build-internals.mjs --entry): the native splat formats,
+// streams and resources, for test/lanes/next/gsplat-res.differential.mjs. The foreign bridges go first.
+import "../../../src/externs.lil";
+import "../../../src/scene/upstream.lil";
+import "../../../src/shaderlib/upstream.lil";
+import { GSplatFormat } from "../../../src/next/gsplat/gsplat-format.lil";
+import { GSplatStreams } from "../../../src/next/gsplat/gsplat-streams.lil";
+import { GSplatResourceCleanup } from "../../../src/next/gsplat/gsplat-resource-cleanup.lil";
+import { GSplatResourceBase } from "../../../src/next/gsplat/gsplat-resource-base.lil";
+import { GSplatResource } from "../../../src/next/gsplat/gsplat-resource.lil";
+import { GSplatCompressedResource } from "../../../src/next/gsplat/gsplat-compressed-resource.lil";
+import { GSplatSogResource } from "../../../src/next/gsplat/gsplat-sog-resource.lil";
+import { GSplatContainer } from "../../../src/next/gsplat/gsplat-container.lil";
+import { parseBlindFields, blindAccessors } from "../../../src/next/gsplat/gsplat-sog-blind.lil";
+import { GSplatData } from "../../../src/next/gsplat/gsplat-data.lil";
+import { GSplatCompressedData } from "../../../src/next/gsplat/gsplat-compressed-data.lil";
+import { Vec2 } from "../../../src/core/math/vec2.lil";
+import { Vec3 } from "../../../src/core/math/vec3.lil";
+import { BoundingBox } from "../../../src/core/shape/bounding-box.lil";
+
+export { GSplatFormat, GSplatStreams, GSplatResourceCleanup, GSplatResourceBase, GSplatResource,
+  GSplatCompressedResource, GSplatSogResource, GSplatContainer, parseBlindFields, blindAccessors, GSplatData,
+  GSplatCompressedData, Vec2, Vec3, BoundingBox };
+export constructor GSplatFormat;
+export constructor GSplatStreams;
+export constructor GSplatResourceCleanup;
+export constructor GSplatResourceBase;
+export constructor GSplatResource;
+export constructor GSplatCompressedResource;
+export constructor GSplatSogResource;
+export constructor GSplatContainer;
+export constructor GSplatData;
+export constructor GSplatCompressedData;
+export constructor Vec2;
+export constructor Vec3;
+export constructor BoundingBox;

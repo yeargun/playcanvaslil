@@ -260,11 +260,13 @@ for (const lang of LANGUAGES) {
             body.push(
                 `// ${rel(file)}: ${exportName}\n` +
                 `export const string[] ${base}Names${suffix} = [\n${keys.map(k => `  ${lit(k)}`).join(',\n')}\n];\n` +
-                `export const string[] ${base}Code${suffix} = [\n${code.map(c => `  ${c}`).join(',\n')}\n];\n`
+                `export const string[] ${base}Code${suffix} = [\n${code.map(c => `  ${c}`).join(',\n')}\n];\n` +
+                `export JsValue ${exportName} = chunkCollection(${base}Names${suffix}, ${base}Code${suffix});\n`
             );
         }
     }
     const importLines = [...imports].sort().map(([m, set]) => `import {\n  ${[...set].sort().join(',\n  ')}\n} from "./${path.basename(m)}";\n`);
+    importLines.push('import { chunkCollection } from "../../chunk-collection";\n');
     files.set(`${lang}/collections.lil`, header(`scene/shader-lib/${lang}/collections`) + `\n${importLines.join('')}\n${body.join('\n')}`);
 }
 

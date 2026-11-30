@@ -1,0 +1,126 @@
+// The public RenderComponentSystem (upstream framework/components/render/system.js).
+//
+// Options are applied in upstream's `_properties` order through the same module setters as the public accessors,
+// so mesh instances, layers and events change in upstream's order. Cloning reads the source's typed fields and
+// rebuilds the mesh instances from its meshes.
+
+import { Vec3 } from "../../core/math/vec3.lil";
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+import { RenderStyle } from "../../constants/scene.lil";
+import { ClipPlanes } from "../../scene/clip-planes.lil";
+import { ComponentSystem, baseInitComponentData } from "../system.lil";
+import {
+  RenderComponent, cloneMeshes, setAsset, setBatchGroupId, setCastShadows, setClipIntersection, setClippingPlanes,
+  setCustomAabb, setLayers, setLightmapped, setMaterial, setMaterialAssets, setMeshInstances, setReceiveShadows,
+  setRenderStyle, setRootBone, setShadowCascadeMask, setType
+} from "./component.lil";
+import { MaterialHost, MeshHost, MeshInstanceHost } from "./upstream-render.lil";
+import { getDefaultMaterial } from "../../shaderlib/default-material.lil";
+
+bool hasOwn(JsValue data, string name) {
+  return data.hasOwnProperty(name) as bool;
+}
+
+export class RenderComponentSystem extends ComponentSystem {
+  MaterialHost defaultMaterial;
+
+  init(JsValue app) {
+    super(app);
+    this.id = "render";
+    this.ComponentType = RenderComponent as JsValue;
+    // consumed to build customAabb, not settable component properties
+    this.extraDataProperties = ["aabbCenter", "aabbHalfExtents"];
+    this.defaultMaterial = getDefaultMaterial(app.graphicsDevice) as MaterialHost;
+
+    JsValue self = this as JsValue;
+    this.on("beforeremove", self.onBeforeRemove, self);
+  }
+
+  override void initializeComponentData(JsValue component, JsValue data = undefined, JsValue properties = undefined) {
+    RenderComponent c = component as RenderComponent;
+    if (data.batchGroupId == null) data.batchGroupId = -1;
+
+    // duplicate layer list
+    if (data.layers.truthy() && data.layers.length > 0.0) data.layers = data.layers.slice(0);
+
+    if (hasOwn(data, "material")) setMaterial(c, data.material as MaterialHost?);
+    if (hasOwn(data, "meshInstances")) setMeshInstances(c, data.meshInstances as MeshInstanceHost[]);
+    if (hasOwn(data, "asset")) setAsset(c, data.asset);
+    if (hasOwn(data, "materialAssets")) setMaterialAssets(c, data.materialAssets);
+    if (hasOwn(data, "castShadows")) setCastShadows(c, data.castShadows as bool);
+    if (hasOwn(data, "shadowCascadeMask")) setShadowCascadeMask(c, data.shadowCascadeMask as int);
+    if (hasOwn(data, "receiveShadows")) setReceiveShadows(c, data.receiveShadows as bool);
+    if (hasOwn(data, "clippingPlanes")) setClippingPlanes(c, data.clippingPlanes);
+    if (hasOwn(data, "clipIntersection")) setClipIntersection(c, data.clipIntersection as bool);
+    if (hasOwn(data, "castShadowsLightmap")) c._castShadowsLightmap = data.castShadowsLightmap as bool;
+    if (hasOwn(data, "lightmapped")) setLightmapped(c, data.lightmapped as bool);
+    if (hasOwn(data, "lightmapSizeMultiplier")) c._lightmapSizeMultiplier = data.lightmapSizeMultiplier as float;
+    if (hasOwn(data, "renderStyle")) setRenderStyle(c, data.renderStyle as RenderStyle);
+    if (hasOwn(data, "type")) setType(c, data.type as string);
+    if (hasOwn(data, "layers")) setLayers(c, data.layers as int[]);
+    if (hasOwn(data, "isStatic")) c.isStatic = data.isStatic as bool;
+    if (hasOwn(data, "batchGroupId")) setBatchGroupId(c, data.batchGroupId as int);
+    if (hasOwn(data, "rootBone")) setRootBone(c, data.rootBone);
+
+    if (data.aabbCenter.truthy() && data.aabbHalfExtents.truthy()) {
+      setCustomAabb(c, new BoundingBox(new Vec3(data.aabbCenter), new Vec3(data.aabbHalfExtents)));
+    }
+
+    baseInitComponentData(this, component, data);
+  }
+
+  override JsValue cloneComponent(JsValue entity, JsValue clone) {
+    RenderComponent source = entity.render as RenderComponent;
+    JsValue src = source as JsValue;
+
+    // the properties in upstream's order, read through the getters; the clipping planes as assigned, without
+    // changes to the returned planes that are not assigned. Mesh instances are cloned below.
+    ClipPlanes? clipPlanes = source._clipPlanes;
+    JsValue assignedPlanes = if (clipPlanes != null) { clipPlanes.assigned as JsValue } else { null };
+    JsValue data = object {
+      material: source._material,
+      asset: source._reference().id,
+      materialAssets: src.materialAssets,
+      castShadows: source._castShadows,
+      shadowCascadeMask: source._shadowCascadeMask,
+      receiveShadows: source._receiveShadows,
+      clipIntersection: src.clipIntersection,
+      castShadowsLightmap: source._castShadowsLightmap,
+      lightmapped: source._lightmapped,
+      lightmapSizeMultiplier: source._lightmapSizeMultiplier,
+      renderStyle: source._renderStyle,
+      type: src.type,
+      layers: source._layers,
+      isStatic: source.isStatic,
+      batchGroupId: source._batchGroupId,
+      rootBone: source._rootBone,
+      clippingPlanes: assignedPlanes,
+      enabled: source._enabled
+    };
+
+    RenderComponent component = this.addComponent(clone, data) as RenderComponent;
+
+    // clone mesh instances
+    MeshInstanceHost[] srcMeshInstances = source._meshInstances;
+    MeshHost[] meshes = [];
+    for (int i = 0; i < srcMeshInstances.length; i++) {
+      meshes.push(srcMeshInstances[i].mesh);
+    }
+    cloneMeshes(component, meshes);
+
+    // assign materials
+    for (int m = 0; m < srcMeshInstances.length; m++) {
+      component._meshInstances[m].material = srcMeshInstances[m].material;
+    }
+
+    BoundingBox? customAabb = source._customAabb;
+    if (customAabb != null) setCustomAabb(component, customAabb.clone());
+
+    return component as JsValue;
+  }
+
+  void onBeforeRemove(JsValue entity, RenderComponent component) {
+    component.onBeforeRemove();
+  }
+}
+export constructor RenderComponentSystem;

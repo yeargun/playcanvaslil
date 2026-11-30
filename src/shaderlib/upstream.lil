@@ -8,18 +8,9 @@
 // reaches `ShaderPass` and the program library, so it is installed late instead (see
 // `setEnvLighting` in standard-material.lil).
 
-// Graphics lane, not converted yet.
-import extern { Shader } from "../../upstream/engine/src/platform/graphics/shader.js";
-import extern { ShaderProcessorOptions } from "../../upstream/engine/src/platform/graphics/shader-processor-options.js";
-import extern { BindGroupFormat, BindTextureFormat, BindUniformBufferFormat } from "../../upstream/engine/src/platform/graphics/bind-group-format.js";
 // Scene lane, not converted yet (its closure holds only identity-free leaves).
 import extern { isViewTexture, getViewTextures } from "../../upstream/engine/src/scene/renderer/view-textures.js";
 
-export extern JsValue Shader;
-export extern JsValue ShaderProcessorOptions;
-export extern JsValue BindGroupFormat;
-export extern JsValue BindTextureFormat;
-export extern JsValue BindUniformBufferFormat;
 export extern bool isViewTexture(string name);
 export extern JsValue getViewTextures(JsValue viewUniformFormat);
 
@@ -42,3 +33,14 @@ export JsValue UniformFormat = NativeUniformFormat as JsValue;
 export JsValue BindGroup = NativeBindGroup as JsValue;
 export JsValue UniformBuffer = NativeUniformBuffer as JsValue;
 export JsValue Texture = NativeTexture as JsValue;
+import { Shader as NativeShader } from "../graphics/shader.lil";
+import { ShaderProcessorOptions as NativeShaderProcessorOptions } from "../graphics/shader-processor-options.lil";
+import {
+  BindGroupFormat as NativeBindGroupFormat, BindTextureFormat as NativeBindTextureFormat,
+  BindUniformBufferFormat as NativeBindUniformBufferFormat
+} from "../graphics/bind-group-format.lil";
+export JsValue Shader = NativeShader as JsValue;
+export JsValue ShaderProcessorOptions = NativeShaderProcessorOptions as JsValue;
+export JsValue BindGroupFormat = NativeBindGroupFormat as JsValue;
+export JsValue BindTextureFormat = NativeBindTextureFormat as JsValue;
+export JsValue BindUniformBufferFormat = NativeBindUniformBufferFormat as JsValue;

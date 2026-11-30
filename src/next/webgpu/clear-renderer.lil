@@ -1,0 +1,117 @@
+// Port of src/platform/graphics/webgpu/webgpu-clear-renderer.js (playcanvas v2.24.3).
+// Clears the color, depth and stencil of the current render target by drawing a full screen quad, for a clear
+// inside a render pass.
+import { BINDGROUP_MATERIAL, BINDGROUP_MESH, BINDGROUP_MESH_UB, CLEARFLAG_COLOR, CLEARFLAG_DEPTH, CLEARFLAG_STENCIL,
+  CULLFACE_NONE, FRONTFACE_CCW, FUNC_ALWAYS, PRIMITIVE_TRISTRIP, SHADERLANGUAGE_WGSL, STENCILOP_REPLACE,
+  UNIFORMTYPE_FLOAT, UNIFORMTYPE_VEC4 } from "../../constants/graphics.lil";
+import { BlendState } from "../../graphics/blend-state.lil";
+import { popGpuMarker, pushGpuMarker } from "../../graphics/debug-graphics.lil";
+import { DepthState } from "../../graphics/depth-state.lil";
+import { webgpuClearFS } from "../../graphics/shader-chunks.lil";
+import { StencilParameters } from "../../graphics/stencil-parameters.lil";
+import { ShaderHost, WebgpuDeviceHost } from "./gpu-host.lil";
+import { DynamicBindGroup } from "../../graphics/bind-group.lil";
+import { UniformBuffer } from "../../graphics/uniform-buffer.lil";
+import { UniformBufferFormat, UniformFormat } from "../../graphics/uniform-buffer-format.lil";
+import { Shader } from "../../shaderlib/upstream.lil";
+
+extern class RenderTargetImplHost {
+  JsValue assignedColorTexture;
+}
+
+// The upstream RenderTarget.
+extern class RenderTargetHost {
+  JsValue colorBuffer;
+  RenderTargetImplHost impl;
+  JsValue depth;
+  JsValue stencil;
+}
+
+// 4 vertices of a triangle strip, without a vertex buffer.
+JsValue quad = object { type: PRIMITIVE_TRISTRIP, base: 0, baseVertex: 0, count: 4, indexed: false };
+
+export class WebgpuClearRenderer {
+  // writes out color and depth values
+  ShaderHost? shader;
+  UniformBuffer? uniformBuffer;
+  DynamicBindGroup dynamicBindGroup = new DynamicBindGroup();
+  Float32Array colorData = new Float32Array(4);
+  // replaces the stencil value with the reference value, which is set to the clear value
+  StencilParameters stencilState;
+
+  init(WebgpuDeviceHost device) {
+    this.shader = new Shader(device, object {
+      name: "WebGPUClearRendererShader",
+      shaderLanguage: SHADERLANGUAGE_WGSL,
+      vshader: webgpuClearFS,
+      fshader: webgpuClearFS
+    }) as ShaderHost;
+
+    UniformFormat[] uniforms = [new UniformFormat("color", UNIFORMTYPE_VEC4), new UniformFormat("depth", UNIFORMTYPE_FLOAT)];
+    this.uniformBuffer = new UniformBuffer(device as JsValue, new UniformBufferFormat(device as JsValue, uniforms), false);
+    this.stencilState = new StencilParameters(object { func: FUNC_ALWAYS, zpass: STENCILOP_REPLACE });
+  }
+
+  void destroy() {
+    ShaderHost? shader = this.shader;
+    if (shader != null) shader.destroy();
+    this.shader = null;
+    UniformBuffer? uniformBuffer = this.uniformBuffer;
+    if (uniformBuffer != null) uniformBuffer.destroy();
+    this.uniformBuffer = null;
+  }
+
+  void clear(WebgpuDeviceHost device, RenderTargetHost renderTarget, JsValue options, JsValue defaultOptions) {
+    JsValue clearOptions = if (options.truthy()) { options } else { defaultOptions };
+    JsValue flagValue = clearOptions.flags ?? defaultOptions.flags;
+    if (flagValue === 0) return;
+    int flags = flagValue as int;
+    ShaderHost? shader = this.shader;
+    UniformBuffer? uniformBuffer = this.uniformBuffer;
+    if (shader == null || uniformBuffer == null) return;
+
+    pushGpuMarker(device as JsValue, "CLEAR-RENDERER");
+
+    // the dynamic bind group of the uniform buffer; the mesh and material bind groups are unused
+    DynamicBindGroup dynamicBindGroup = this.dynamicBindGroup;
+    uniformBuffer.startUpdate(dynamicBindGroup as JsValue);
+    device.setBindGroup(BINDGROUP_MESH_UB, dynamicBindGroup.bindGroup, dynamicBindGroup.offsets as JsValue);
+    device.setBindGroup(BINDGROUP_MESH, device.emptyBindGroup);
+    device.setBindGroup(BINDGROUP_MATERIAL, device.emptyBindGroup);
+
+    JsValue blendState = undefined;
+    if ((flags & CLEARFLAG_COLOR) != 0 &&
+        (renderTarget.colorBuffer.truthy() || renderTarget.impl.assignedColorTexture.truthy())) {
+      (this.colorData as JsValue).set(clearOptions.color ?? defaultOptions.color);
+      blendState = (BlendState as JsValue).NOBLEND;
+    } else {
+      blendState = (BlendState as JsValue).NOWRITE;
+    }
+    uniformBuffer.set("color", this.colorData as JsValue);
+
+    JsValue depthState = undefined;
+    if ((flags & CLEARFLAG_DEPTH) != 0 && renderTarget.depth.truthy()) {
+      uniformBuffer.set("depth", clearOptions.depth ?? defaultOptions.depth);
+      depthState = (DepthState as JsValue).WRITEDEPTH;
+    } else {
+      uniformBuffer.set("depth", 1);
+      depthState = (DepthState as JsValue).NODEPTH;
+    }
+
+    JsValue stencilState = null;
+    if ((flags & CLEARFLAG_STENCIL) != 0 && renderTarget.stencil.truthy()) {
+      StencilParameters replace = this.stencilState;
+      replace._ref = (clearOptions.stencil ?? defaultOptions.stencil) as int;
+      stencilState = replace as JsValue;
+    }
+
+    uniformBuffer.endUpdate();
+
+    device.setDrawStates(blendState, depthState, CULLFACE_NONE, FRONTFACE_CCW, stencilState, stencilState);
+    device.setShader(shader);
+    device.draw(quad);
+
+    popGpuMarker(device as JsValue);
+  }
+}
+export constructor WebgpuClearRenderer;

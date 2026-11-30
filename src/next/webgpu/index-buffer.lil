@@ -1,0 +1,35 @@
+// Port of src/platform/graphics/webgpu/webgpu-index-buffer.js (playcanvas v2.24.3).
+import { BUFFERUSAGE_INDEX, BUFFERUSAGE_STORAGE, INDEXFORMAT_UINT8, INDEXFORMAT_UINT16 }
+  from "../../constants/graphics.lil";
+import { debugAssert } from "../../core/debug.lil";
+import { WebgpuDeviceHost } from "./gpu-host.lil";
+import { WebgpuBuffer, uploadLength, uploadOffset } from "./buffer.lil";
+import { bindsAsStorage } from "./vertex-buffer.lil";
+
+// The upstream IndexBuffer this implements.
+extern class IndexBufferHost {
+  WebgpuDeviceHost device;
+  // INDEXFORMAT_*
+  int format;
+  // an ArrayBuffer
+  JsValue storage;
+}
+
+export class WebgpuIndexBuffer extends WebgpuBuffer {
+  // The GPUIndexFormat the device passes to setIndexBuffer.
+  string format;
+
+  init(IndexBufferHost indexBuffer, JsValue options = undefined) {
+    super(BUFFERUSAGE_INDEX | (if (bindsAsStorage(options)) { BUFFERUSAGE_STORAGE } else { 0 }));
+    int format = indexBuffer.format;
+    debugAssert(format != INDEXFORMAT_UINT8, "WebGPU does not support 8-bit index buffer format");
+    this.format = if (format == INDEXFORMAT_UINT16) { "uint16" } else { "uint32" };
+  }
+
+  void unlock(IndexBufferHost indexBuffer, JsValue byteOffset = undefined, JsValue byteLength = undefined) {
+    JsValue storage = indexBuffer.storage;
+    int offset = uploadOffset(byteOffset);
+    this.upload(indexBuffer.device, storage, offset, uploadLength(storage, offset, byteLength));
+  }
+}
+export constructor WebgpuIndexBuffer;

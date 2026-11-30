@@ -335,6 +335,16 @@ device/texture handles that become typed once `GraphicsDevice`/`Texture` are nat
   a sealed virtual printed 1, 2 instead of 100); the device calls its overridable setters through the instance
   until the WebGL device is native (next slice), which removes the JS subclass.
 
+- **G-C7 An internal class instance handed out as `JsValue` loses its methods.** A class whose methods only host code
+  calls (here a `DeviceCache` entry whose `loseContext(device)` the cache calls) is dissolved and the methods are
+  dropped as unused: `class C { void loseContext(JsValue d) {} }  JsValue make() { return new C() as JsValue; }`, then
+  JS calls `make().loseContext(x)` → `TypeError: not a function`. In `webgl-mipmap-renderer.lil`/`webgl-shader.lil`
+  this broke shader recompilation after a context restore (GL stream call 1,355). Workaround: an `object { ... }`
+  literal with closures. Expected: a class value escaping to `JsValue` keeps its methods (or the cast is rejected).
+- **G-C8 A block arm in `match` parses as a record literal.** `match (e) { A => { stmt; }, _ => {} }` fails with
+  "expected `:` after record key" at the first statement. Workaround: a helper function per arm
+  (`syncCameraDepthTexture` in `webgl-xr-bridge.lil`).
+
 ## Integrator notes
 
 - **29 Nov, round 4: merged `0c5027c`.** Core internals (`Debug`, `DebugHelper`, `StringIds`,
@@ -345,12 +355,4 @@ device/texture handles that become typed once `GraphicsDevice`/`Texture` are nat
   lanes wait on them): `Shader`, `UniformBufferFormat`/`UniformFormat`, `BindGroupFormat`/`BindTextureFormat`/
   `BindUniformBufferFormat`, `Texture`, `IndexBuffer`, `VertexBuffer`, `VertexIterator`, `SceneColorMapHandle`,
   `SceneDepthMapHandle` (see `src/externs.lil`).
-- **G-C7 An internal class instance handed out as `JsValue` loses its methods.** A class whose methods only host code
-  calls (here a `DeviceCache` entry whose `loseContext(device)` the cache calls) is dissolved and the methods are
-  dropped as unused: `class C { void loseContext(JsValue d) {} }  JsValue make() { return new C() as JsValue; }`, then
-  JS calls `make().loseContext(x)` → `TypeError: not a function`. In `webgl-mipmap-renderer.lil`/`webgl-shader.lil`
-  this broke shader recompilation after a context restore (GL stream call 1,355). Workaround: an `object { ... }`
-  literal with closures. Expected: a class value escaping to `JsValue` keeps its methods (or the cast is rejected).
-- **G-C8 A block arm in `match` parses as a record literal.** `match (e) { A => { stmt; }, _ => {} }` fails with
-  "expected `:` after record key" at the first statement. Workaround: a helper function per arm
-  (`syncCameraDepthTexture` in `webgl-xr-bridge.lil`).
+- **30 Nov, round 8.** 7 calls go through `(Debug as JsValue).assert/warnOnce(...)`, which `strip_debug` cannot drop; `core/debug.lil`'s helpers are now `debug void`, so `debugAssert`/`debugWarnOnce` vanish from release builds. Please switch.
