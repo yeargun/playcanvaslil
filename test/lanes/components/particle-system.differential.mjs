@@ -10,6 +10,8 @@
 // getter, the emitter fields the component reads and writes, the particle stats, the layers' particle counts, the
 // component's `set` events, and the calls made on ParticleEmitter.prototype (reset, rebuild, resetMaterial,
 // rebuildGraphs, calculateLocalBounds, resetTime, addTime, finishFrame); both sides' logs must be identical.
+// A throw is public behaviour: every operation, getter and the component's creation is caught and logged as
+// ['throw', label, error constructor name], so a throw on one side must be matched by the same throw on the other.
 //
 // node test/lanes/components/particle-system.differential.mjs [cases] [build]
 import { fileURLToPath } from 'node:url';
@@ -78,6 +80,24 @@ async function runCases(caseCount) {
             return original.apply(this, args);
         };
     }
+
+    // Runs `fn`, logging a throw instead of propagating it; returns false when it threw.
+    const attempt = (log, label, fn) => {
+        try {
+            fn();
+            return true;
+        } catch (err) {
+            log.push(['throw', label, err?.constructor?.name ?? typeof err]);
+            return false;
+        }
+    };
+    const read = (fn) => {
+        try {
+            return fn();
+        } catch (err) {
+            return ['throw', err?.constructor?.name ?? typeof err];
+        }
+    };
 
     const random = rng(0x9a271);
     const bool = () => random() < 0.5;
@@ -181,10 +201,10 @@ async function runCases(caseCount) {
         const watch = (p) => {
             p.on('set', (name, oldValue, newValue) => { log.push(['set', name, oldValue, newValue]); });
         };
-        const add = () => {
+        const add = () => attempt(log, 'add', () => {
             const p = entity.addComponent('particlesystem', { ...options });
             watch(p);
-        };
+        });
         add();
 
         const graph = (g) => {
@@ -197,17 +217,19 @@ async function runCases(caseCount) {
         const snapshot = (label) => {
             const p = entity.particlesystem;
             if (p) {
-                log.push(['get', label, ...SCALARS.map(name => p[name]), ...VECTORS.map(name => v3(p[name])),
-                    ...GRAPHS.map(name => graph(p[name])), p.mesh ?? null, [...p.layers], p.isPlaying(), p._paused]);
+                log.push(['get', label, ...SCALARS.map(name => read(() => p[name])),
+                    ...VECTORS.map(name => read(() => v3(p[name]))), ...GRAPHS.map(name => read(() => graph(p[name]))),
+                    read(() => p.mesh ?? null), read(() => [...p.layers]), read(() => p.isPlaying()), p._paused]);
                 const e = p.emitter;
                 if (e) {
-                    log.push(['emitter', ...EMITTER_FIELDS.map(name => e[name]), ...VECTORS.map(name => v3(e[name])),
-                        ...GRAPHS.map(name => e[name] === p[name]), e.mesh ?? null, e.meshInstance.visible,
-                        e.material.blendType, e.camera === null]);
+                    log.push(['emitter', ...EMITTER_FIELDS.map(name => e[name]), ...VECTORS.map(name => read(() => v3(e[name]))),
+                        ...GRAPHS.map(name => e[name] === p[name]), e.mesh ?? null, read(() => e.meshInstance.visible),
+                        read(() => e.material.blendType), e.camera === null]);
                 }
             }
             const stats = app.stats.particles;
-            log.push(['stats', stats._updatesPerFrame, stats._frameTime > 0]);
+            // _frameTime sums wall-clock now() deltas, so only its validity is deterministic
+            log.push(['stats', stats._updatesPerFrame, Number.isFinite(stats._frameTime) && stats._frameTime >= 0]);
             log.push(['layers', layerCounts()]);
             log.push(['calls', ...calls]);
             calls.length = 0;
@@ -219,33 +241,41 @@ async function runCases(caseCount) {
             const p = entity.particlesystem;
             const r = Math.floor(random() * 14);
             const label = `op${r}`;
-            if (p && r <= 4) pick(random, setters)(p);
-            else if (r === 5 || r === 6) app.systems.fire('update', pick(random, [0, 1 / 60, 1 / 30, 0.1, 0.5, 2]));
-            else if (p && r === 7) pick(random, [() => p.play(), () => p.pause(), () => p.resume(), () => p.stop(), () => p.reset(), () => p.unpause(), () => p.setInTools()])();
-            else if (r === 8) {
-                if (app.scene.layers.getLayerById(100)) app.scene.layers.remove(extraLayer);
-                else app.scene.layers.push(extraLayer);
-            } else if (r === 9) {
-                const comp = new LayerComposition('replacement');
-                for (const layer of app.scene.layers.layerList) if (bool()) comp.push(layer);
-                app.scene.layers = comp;
-            } else if (p && r === 10) p.enabled = !p.enabled;
-            else if (r === 11) entity.enabled = !entity.enabled;
-            else if (p && r === 12) {
-                const copy = entity.clone();
-                app.root.addChild(copy);
-                const q = copy.particlesystem;
-                log.push(['clone', ...SCALARS.map(name => q[name]), ...VECTORS.map(name => v3(q[name])),
-                    ...VECTORS.map(name => q[name] === p[name]), ...GRAPHS.map(name => graph(q[name])),
-                    ...GRAPHS.map(name => q[name] !== null && q[name] === p[name]), [...q.layers], q.layers === p.layers]);
-                copy.destroy();
-            } else if (p && r === 13) entity.removeComponent('particlesystem');
-            else if (!p && r === 13) add();
+            attempt(log, label, () => {
+                if (p && r <= 4) pick(random, setters)(p);
+                else if (r === 5 || r === 6) app.systems.fire('update', pick(random, [0, 1 / 60, 1 / 30, 0.1, 0.5, 2]));
+                else if (p && r === 7) pick(random, [() => p.play(), () => p.pause(), () => p.resume(), () => p.stop(), () => p.reset(), () => p.unpause(), () => p.setInTools()])();
+                else if (r === 8) {
+                    if (app.scene.layers.getLayerById(100)) app.scene.layers.remove(extraLayer);
+                    else app.scene.layers.push(extraLayer);
+                } else if (r === 9) {
+                    const comp = new LayerComposition('replacement');
+                    for (const layer of app.scene.layers.layerList) if (bool()) comp.push(layer);
+                    app.scene.layers = comp;
+                } else if (p && r === 10) p.enabled = !p.enabled;
+                else if (r === 11) entity.enabled = !entity.enabled;
+                else if (p && r === 12) {
+                    const copy = entity.clone();
+                    try {
+                        app.root.addChild(copy);
+                        const q = copy.particlesystem;
+                        log.push(['clone', ...SCALARS.map(name => read(() => q[name])),
+                            ...VECTORS.map(name => read(() => v3(q[name]))), ...VECTORS.map(name => read(() => q[name] === p[name])),
+                            ...GRAPHS.map(name => read(() => graph(q[name]))),
+                            ...GRAPHS.map(name => read(() => q[name] !== null && q[name] === p[name])),
+                            read(() => [...q.layers]), read(() => q.layers === p.layers)]);
+                    } finally {
+                        copy.destroy();
+                    }
+                } else if (p && r === 13) entity.removeComponent('particlesystem');
+                else if (!p && r === 13) add();
+            });
             snapshot(label);
         }
 
+        attempt(log, 'destroy', () => app.destroy());
+        log.push(['calls', ...calls]);
         process.stdout.write(`${encode(log)}\n`);
-        app.destroy();
         jsdomTeardown();
     }
 }
