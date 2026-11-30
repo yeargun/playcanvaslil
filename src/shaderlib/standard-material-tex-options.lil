@@ -1,16 +1,50 @@
-// The texture maps of StandardMaterial (upstream `_matTex2D`, same order) as the options builder
-// walks them, with the option and material property names of each computed once. Its own module,
-// with no imports: StandardMaterial fills it while it installs its accessors, which runs before
-// the options builder module initializes (they import each other).
+// The texture maps of StandardMaterial (upstream `_matTex2D`, same order): the typed state each
+// material keeps per map (`TexSlot`), and the per-map table the accessors, the map transforms and the
+// options builder walk, with the option and uniform names of each computed once. StandardMaterial
+// fills the table while it installs its accessors, which runs before the options builder module
+// initializes (they import each other).
+import { Vec2 } from "../core/math/vec2";
+
+// The maps in upstream's `_defineTex2D` order; the ordinal is the map's index in the table and in
+// a material's `_texSlots`.
+export enum TexMap: int {
+  Diffuse, Specular, Emissive, Thickness, SpecularityFactor, Normal, Metalness, Gloss, Opacity, Refraction,
+  Height, Ao, Light, Msdf, DiffuseDetail, NormalDetail, AoDetail, ClearCoat, ClearCoatGloss, ClearCoatNormal,
+  Sheen, SheenGloss, Iridescence, IridescenceThickness, Anisotropy, DiffuseTransmission, DiffuseTransmissionColor
+}
+
+export const int TEX_MAP_COUNT = 27;
 
 // The maps whose options upstream special-cases by name.
 export enum TexKind: int { Plain, Opacity, Light, Height }
 
-// Per map, struct-of-arrays: its name, the option names it writes, and the material keys it reads
-// (the backing field where the material has the accessor, else the public name, which then reads
-// whatever the user assigned).
+// One map of one material: what its public `<name>Map*` / `<name>VertexColor*` accessors hold.
+// Maps without a channel (normal, msdf, ...) leave `channel` and the vertex color fields unused.
+export class TexSlot {
+  JsValue map = null;
+  Vec2 tiling = new Vec2(1.0, 1.0);
+  Vec2 offset = new Vec2(0.0, 0.0);
+  float rotation = 0.0;
+  int uv;
+  string channel;
+  bool vertexColor = false;
+  string vertexColorChannel;
+
+  init(int uv, string channel) {
+    this.uv = uv;
+    this.channel = channel;
+    this.vertexColorChannel = channel;
+  }
+}
+
+// Per map, struct-of-arrays: its name, defaults, which accessors StandardMaterial defines for it,
+// and the option names it writes.
 export TexKind[] texKinds = [];
 export string[] texNames = [];
+export string[] texDefaultChannels = [];
+export int[] texDefaultUvs = [];
+export bool[] texHasChannel = [];
+export bool[] texHasVertexColor = [];
 export string[] mapOptions = [];
 export string[] identifierOptions = [];
 export string[] channelOptions = [];
@@ -18,13 +52,10 @@ export string[] transformOptions = [];
 export string[] uvOptions = [];
 export string[] vertexColorOptions = [];
 export string[] vertexColorChannelOptions = [];
-export string[] mapFields = [];
-export string[] uvFields = [];
-export string[] channelFields = [];
-export string[] vertexColorFields = [];
-export string[] vertexColorChannelFields = [];
+// the sampler parameter `updateUniforms` sets (`texture_<name>Map`)
+export string[] textureParameters = [];
 // the maps StandardMaterial registered, which `_updateUVOptions` walks; any later entries come
-// from direct `_updateTexOptions` calls with other names
+// from direct `_updateTexOptions` calls with other names, read through the public names
 int registeredTexCount = 0;
 export Map<string, int> texIndexByName = new Map<string, int>();
 
@@ -35,37 +66,56 @@ TexKind texKindOf(string name) {
   return TexKind.Plain;
 }
 
-// `hasAccessors`: StandardMaterial defines the map's accessors (`<name>Map`, `<name>MapUv`), and
-// `hasChannel` / `hasVertexColor` the channel and vertex color ones.
-export int addTexEntry(string name, bool hasAccessors, bool hasChannel, bool hasVertexColor) {
+// `hasChannel` / `hasVertexColor`: StandardMaterial defines the channel and vertex color accessors.
+export int addTexEntry(string name, string channel, int uv, bool hasChannel, bool hasVertexColor) {
   string map = `${name}Map`;
-  string vertexColor = `${name}VertexColor`;
-  string vertexColorChannel = `${name}VertexColorChannel`;
   int index = texNames.length;
   texKinds.push(texKindOf(name));
   texNames.push(name);
+  texDefaultChannels.push(channel);
+  texDefaultUvs.push(uv);
+  texHasChannel.push(hasChannel);
+  texHasVertexColor.push(hasVertexColor);
   mapOptions.push(map);
   identifierOptions.push(`${map}Identifier`);
   channelOptions.push(`${map}Channel`);
   transformOptions.push(`${map}Transform`);
   uvOptions.push(`${map}Uv`);
-  vertexColorOptions.push(vertexColor);
-  vertexColorChannelOptions.push(vertexColorChannel);
-  mapFields.push(if (hasAccessors) { `_${map}` } else { map });
-  uvFields.push(if (hasAccessors) { `_${map}Uv` } else { `${map}Uv` });
-  channelFields.push(if (hasChannel) { `_${map}Channel` } else { `${map}Channel` });
-  vertexColorFields.push(if (hasVertexColor) { `_${vertexColor}` } else { vertexColor });
-  vertexColorChannelFields.push(if (hasVertexColor) { `_${vertexColorChannel}` } else { vertexColorChannel });
+  vertexColorOptions.push(`${name}VertexColor`);
+  vertexColorChannelOptions.push(`${name}VertexColorChannel`);
+  textureParameters.push(`texture_${map}`);
   texIndexByName.set(name, index);
   return index;
 }
 
 /** Internal API: StandardMaterial registers each map as it defines its accessors (`_defineTex2D`). */
-export void registerTexOptions(string name, bool hasChannel, bool hasVertexColor) {
-  addTexEntry(name, true, hasChannel, hasChannel && hasVertexColor);
+export int registerTexOptions(string name, string channel, int uv, bool vertexColor) {
+  bool hasChannel = channel.length > 0;
+  int index = addTexEntry(name, channel, uv, hasChannel, hasChannel && vertexColor);
   registeredTexCount++;
+  return index;
 }
 
 export int registeredTexMapCount() {
   return registeredTexCount;
+}
+
+// A material's slots at their defaults.
+export TexSlot[] newTexSlots() {
+  TexSlot[] slots = [];
+  for (int i = 0; i < TEX_MAP_COUNT; i++) slots.push(new TexSlot(texDefaultUvs[i], texDefaultChannels[i]));
+  return slots;
+}
+
+// Back to the defaults (upstream `reset`: fresh vectors, the caller may hold the old ones).
+export void resetTexSlot(TexSlot slot, int index) {
+  string channel = texDefaultChannels[index];
+  slot.map = null;
+  slot.tiling = new Vec2(1.0, 1.0);
+  slot.offset = new Vec2(0.0, 0.0);
+  slot.rotation = 0.0;
+  slot.uv = texDefaultUvs[index];
+  slot.channel = channel;
+  slot.vertexColor = false;
+  slot.vertexColorChannel = channel;
 }

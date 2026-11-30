@@ -32,9 +32,9 @@ import { StandardMaterial } from "./standard-material";
 import { StandardMaterialOptions } from "./standard-material-options";
 import { getTextureIdentifiers } from "./standard-material-textures";
 import {
-  TexKind, addTexEntry, channelFields, channelOptions, identifierOptions, mapFields, mapOptions,
-  registeredTexMapCount, texIndexByName, texKinds, texNames, transformOptions, uvFields, uvOptions,
-  vertexColorChannelFields, vertexColorChannelOptions, vertexColorFields, vertexColorOptions
+  TEX_MAP_COUNT, TexKind, TexMap, TexSlot, addTexEntry, channelOptions, identifierOptions, mapOptions,
+  registeredTexMapCount, texHasChannel, texHasVertexColor, texIndexByName, texKinds, texNames, transformOptions,
+  uvOptions, vertexColorChannelOptions, vertexColorOptions
 } from "./standard-material-tex-options";
 
 // ---- helpers
@@ -181,7 +181,7 @@ export class StandardMaterialOptionsBuilder {
 
   void _updateTexOptions(StandardMaterialOptions options, StandardMaterial stdMat, string p, JsValue vertexFormat, bool hasVcolor, bool minimalOptions, Map<string, string> textureIdentifiers) {
     int? index = texIndexByName.get(p);
-    int entry = index ?? addTexEntry(p, false, false, false);
+    int entry = index ?? addTexEntry(p, "", 0, false, false);
     updateTexOptions(options, stdMat, entry, vertexFormat, hasVcolor, minimalOptions, textureIdentifiers);
   }
 
@@ -205,7 +205,7 @@ export class StandardMaterialOptionsBuilder {
     JsValue opts = options as JsValue;
     bool useMetalness = stdMat._useMetalness;
     // the specular color through its getter, as upstream: it marks the color mutable
-    bool useSpecular = bool(useMetalness) || bool(stdMat._specularMap) || bool(stdMat._sphereMap) || bool(stdMat._cubeMap) ||
+    bool useSpecular = bool(useMetalness) || bool(stdMat.texMap(TexMap.Specular)) || bool(stdMat._sphereMap) || bool(stdMat._cubeMap) ||
       bool(stdMat._planarReflectionMap) || notBlack((stdMat as JsValue).specular as Color) ||
       (stdMat._specularityFactor > 0.0 && bool(useMetalness)) ||
       bool(stdMat._enableGGXSpecular) || stdMat._clearCoat > 0.0;
@@ -223,23 +223,23 @@ export class StandardMaterialOptionsBuilder {
     opts.iridescenceTint = true;
     opts.specularityFactorTint = specularityFactorTint;
 
-    JsValue diffuseDetailMap = stdMat._diffuseDetailMap;
-    JsValue normalMap = stdMat._normalMap;
-    opts.diffuseEncoding = encodingOf(stdMat._diffuseMap);
+    JsValue diffuseDetailMap = stdMat.texMap(TexMap.DiffuseDetail);
+    JsValue normalMap = stdMat.texMap(TexMap.Normal);
+    opts.diffuseEncoding = encodingOf(stdMat.texMap(TexMap.Diffuse));
     opts.diffuseDetailEncoding = encodingOf(diffuseDetailMap);
-    opts.emissiveEncoding = encodingOf(stdMat._emissiveMap);
-    opts.lightMapEncoding = encodingOf(stdMat._lightMap);
+    opts.emissiveEncoding = encodingOf(stdMat.texMap(TexMap.Emissive));
+    opts.lightMapEncoding = encodingOf(stdMat.texMap(TexMap.Light));
     options.packedNormal = isPackedNormalMap(normalMap);
-    opts.specularEncoding = encodingOf(stdMat._specularMap);
-    opts.sheenEncoding = encodingOf(stdMat._sheenMap);
-    opts.diffuseTransmissionColorEncoding = encodingOf(stdMat._diffuseTransmissionColorMap);
-    opts.aoDetail = bool(stdMat._aoDetailMap);
+    opts.specularEncoding = encodingOf(stdMat.texMap(TexMap.Specular));
+    opts.sheenEncoding = encodingOf(stdMat.texMap(TexMap.Sheen));
+    opts.diffuseTransmissionColorEncoding = encodingOf(stdMat.texMap(TexMap.DiffuseTransmissionColor));
+    opts.aoDetail = bool(stdMat.texMap(TexMap.AoDetail));
     opts.diffuseDetail = bool(diffuseDetailMap);
     opts.normalDetail = bool(normalMap);
-    options.normalDetailPackedNormal = isPackedNormalMap(stdMat._normalDetailMap);
+    options.normalDetailPackedNormal = isPackedNormalMap(stdMat.texMap(TexMap.NormalDetail));
     opts.diffuseDetailMode = stdMat._diffuseDetailMode;
     opts.aoDetailMode = stdMat._aoDetailMode;
-    options.clearCoatPackedNormal = isPackedNormalMap(stdMat._clearCoatNormalMap);
+    options.clearCoatPackedNormal = isPackedNormalMap(stdMat.texMap(TexMap.ClearCoatNormal));
 
     options.glossInvert = stdMat._glossInvert;
     options.sheenGlossInvert = stdMat._sheenGlossInvert;
@@ -253,18 +253,18 @@ export class StandardMaterialOptionsBuilder {
     litOpts.occludeSpecular = stdMat._occludeSpecular;
     // the intensity is always applied, so that an intensity of 1 shares the shader of a lower one
     litOpts.occludeSpecularFloat = true;
-    litOpts.useMsdf = bool(stdMat._msdfMap);
+    litOpts.useMsdf = bool(stdMat.texMap(TexMap.Msdf));
     litOpts.msdfTextAttribute = bool(stdMat._msdfTextAttribute);
     litOpts.alphaToCoverage = stdMat.alphaToCoverage;
     litOpts.opacityFadesSpecular = stdMat._opacityFadesSpecular;
     litOpts.opacityDither = stdMat._opacityDither;
     litOpts.cubeMapProjection = stdMat._cubeMapProjection;
     litOpts.useSpecular = useSpecular;
-    litOpts.useSpecularityFactor = (specularityFactorTint || bool(stdMat._specularityFactorMap)) && useMetalnessSpecularColor;
+    litOpts.useSpecularityFactor = (specularityFactorTint || bool(stdMat.texMap(TexMap.SpecularityFactor))) && useMetalnessSpecularColor;
     bool enableGGXSpecular = stdMat._enableGGXSpecular;
     litOpts.enableGGXSpecular = enableGGXSpecular;
     // not a LitShaderOptions field upstream: an own property added here
-    (litOpts as JsValue).useAnisotropy = enableGGXSpecular && (stdMat._anisotropyIntensity > 0.0 || bool(stdMat._anisotropyMap));
+    (litOpts as JsValue).useAnisotropy = enableGGXSpecular && (stdMat._anisotropyIntensity > 0.0 || bool(stdMat.texMap(TexMap.Anisotropy)));
     litOpts.fresnelModel = stdMat._fresnelModel;
 
     // the refraction without the scene color samples the reflections with the refracted ray, which
@@ -272,7 +272,7 @@ export class StandardMaterialOptionsBuilder {
     string reflectionSource = litOpts.reflectionSource;
     bool useCubeRefraction = reflectionSource != REFLECTIONSRC_NONE && reflectionSource != REFLECTIONSRC_PLANAR;
     bool useDynamicRefraction = stdMat._useDynamicRefraction;
-    litOpts.useRefraction = (bool(stdMat._refraction) || bool(stdMat._refractionMap)) && (useDynamicRefraction || useCubeRefraction);
+    litOpts.useRefraction = (bool(stdMat._refraction) || bool(stdMat.texMap(TexMap.Refraction))) && (useDynamicRefraction || useCubeRefraction);
     litOpts.useClearCoat = bool(stdMat._clearCoat);
     litOpts.useSheen = stdMat._useSheen;
     litOpts.useIridescence = stdMat._useIridescence && stdMat._iridescence != 0.0;
@@ -444,23 +444,32 @@ void updateTexOptions(StandardMaterialOptions options, StandardMaterial stdMat, 
     return;
   }
 
+  // a registered map reads its material slot; other names (direct `_updateTexOptions` calls) and the
+  // accessors a map lacks read whatever the user assigned to the public name
+  bool registered = index < TEX_MAP_COUNT;
+  TexSlot? slot = if (registered) { stdMat._texSlots[index] } else { null };
+
   if (kind != TexKind.Height) {
-    JsValue vertexColor = mat[vertexColorFields[index]];
+    JsValue vertexColor = if (slot != null && texHasVertexColor[index]) { slot.vertexColor as JsValue } else { mat[vertexColorOption] };
     if (bool(vertexColor) && hasVcolor) {
       opts[vertexColorOption] = vertexColor;
-      opts[vertexColorChannelOption] = mat[vertexColorChannelFields[index]];
+      opts[vertexColorChannelOption] = if (slot != null && texHasVertexColor[index]) { slot.vertexColorChannel as JsValue } else { mat[vertexColorChannelOption] };
       options.litOptions.vertexColors = true;
     }
   }
 
+  if (skipMap) return;
+  JsValue texture = if (slot != null) { slot.map } else { mat[mapOption] };
+  JsValue uv = if (slot != null) { slot.uv as JsValue } else { mat[uvOption] };
   // a map is only sampled when the mesh provides the uv set it is assigned to
-  if (!skipMap && bool(mat[mapFields[index]]) && bool(vertexFormat) && bool(vertexFormat.hasUv(mat[uvFields[index]]))) {
+  if (bool(texture) && bool(vertexFormat) && bool(vertexFormat.hasUv(uv))) {
     string name = texNames[index];
     // maps pointing at one texture share the sampler of whichever of them claimed it
     opts[mapOption] = true;
     opts[identifierOption] = textureIdentifiers.get(name) ?? name;
-    opts[transformOption] = stdMat._getMapTransformId(name);
-    opts[channelOption] = mat[channelFields[index]];
-    opts[uvOption] = mat[uvFields[index]];
+    opts[transformOption] = if (registered) { stdMat._mapTransforms.getId(index) } else { 0 };
+    opts[channelOption] = if (slot != null && texHasChannel[index]) { slot.channel as JsValue } else { mat[channelOption] };
+    opts[uvOption] = uv;
   }
 }
+

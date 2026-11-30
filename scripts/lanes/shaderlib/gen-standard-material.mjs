@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Writes the generated sections of src/shaderlib/standard-material.lil: the typed backing fields of
-// every StandardMaterial property (`_diffuse`, `_diffuseMapTiling`, ...) and `resetBacking`, which
+// every StandardMaterial property except the texture maps (`_diffuse`, `_gloss`, ...) and `resetBacking`, which
 // gives them their defaults again. Both follow upstream's `_props` registration order.
 //
 // Usage: node scripts/lanes/shaderlib/gen-standard-material.mjs
@@ -48,26 +48,8 @@ const props = [
     ['vertexColorGamma', bool(false)]
 ];
 
-// [name, channel, vertexColor, uv]: upstream's _defineTex2D calls, in order.
-export const maps = [
-    ['diffuse', 'rgb', true, 0], ['specular', 'rgb', true, 0], ['emissive', 'rgb', true, 0], ['thickness', 'g', true, 0],
-    ['specularityFactor', 'g', true, 0], ['normal', '', true, 0], ['metalness', 'g', true, 0], ['gloss', 'g', true, 0],
-    ['opacity', 'a', true, 0], ['refraction', 'g', true, 0], ['height', 'g', false, 0], ['ao', 'g', true, 0],
-    ['light', 'rgb', true, 1], ['msdf', '', true, 0], ['diffuseDetail', 'rgb', false, 0], ['normalDetail', '', true, 0],
-    ['aoDetail', 'g', false, 0], ['clearCoat', 'g', true, 0], ['clearCoatGloss', 'g', true, 0],
-    ['clearCoatNormal', '', true, 0], ['sheen', 'rgb', true, 0], ['sheenGloss', 'g', true, 0],
-    ['iridescence', 'g', true, 0], ['iridescenceThickness', 'g', true, 0], ['anisotropy', '', true, 0],
-    ['diffuseTransmission', 'g', true, 0], ['diffuseTransmissionColor', 'rgb', true, 0]
-];
-for (const [name, channel, vertexColor, uv] of maps) {
-    props.push([`${name}Map`, js('null')], [`${name}MapTiling`, { type: 'Vec2', init: 'new Vec2(1.0, 1.0)' }],
-        [`${name}MapOffset`, { type: 'Vec2', init: 'new Vec2(0.0, 0.0)' }], [`${name}MapRotation`, float(0)],
-        [`${name}MapUv`, int(uv)]);
-    if (channel) {
-        props.push([`${name}MapChannel`, str(`"${channel}"`)]);
-        if (vertexColor) props.push([`${name}VertexColor`, bool(false)], [`${name}VertexColorChannel`, str(`"${channel}"`)]);
-    }
-}
+// The texture maps (`diffuseMap`, `diffuseMapTiling`, ...) are not generated: each material keeps them
+// in typed `TexSlot`s (src/shaderlib/standard-material-tex-options.lil).
 props.push(['diffuseDetailMode', str('DETAILMODE_MUL')], ['aoDetailMode', str('DETAILMODE_MUL')],
     ['cubeMap', js('null')], ['sphereMap', js('null')], ['envAtlas', js('null')], ['planarReflectionMap', js('null')],
     ['prefilteredCubemaps', { type: 'JsValue[]', init: '[null, null, null, null, null, null]' }]);
