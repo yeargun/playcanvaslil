@@ -1,0 +1,160 @@
+// Port of src/scene/gsplat-unified/gsplat-frustum-culler.js (playcanvas v2.24.3): the GPU-side data of the
+// interval culling pass. It packs a bounding sphere per bounds entry and a 4x3 world matrix per bounds group
+// into storage buffers, and keeps the frustum planes and fisheye cone the cull shader reads.
+import { Math } from "../../host.lil";
+import { DebugHelper } from "../../core/debug.lil";
+import { Mat4 } from "../../core/math/mat4.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Frustum } from "../../core/shape/frustum.lil";
+import { BUFFERUSAGE_COPY_DST } from "../../constants/graphics.lil";
+import { StorageBuffer } from "../../graphics/storage-buffer.lil";
+import { GraphNode, worldMatrixData } from "../../scene/graph-node.lil";
+
+// The splat of a bounds group: a GSplatInfo.
+extern class BoundsSplat {
+  GraphNode node;
+  void writeBoundsSpheres(Float32Array data, int offset);
+}
+
+// The world state's record of the placements sharing bounds entries.
+extern class BoundsGroup {
+  BoundsSplat splat;
+  int boundsBaseIndex;
+  int numBoundsEntries;
+}
+
+// A bounds entry is 8 u32/f32 (the WGSL BoundsEntry): center xyz, radius, bounds group index, 3 pad.
+const int BOUNDS_ENTRY_FLOATS = 8;
+// A transform is 3 rows of a 4x3 matrix.
+const int TRANSFORM_FLOATS = 12;
+
+Mat4 viewProjScratch = new Mat4();
+Frustum frustumScratch = new Frustum();
+
+export class GSplatFrustumCuller {
+  JsValue device;
+  StorageBuffer? boundsBuffer = null;
+  int totalBoundsEntries = 0;
+  int allocatedBoundsEntries = 0;
+  // two views of the bounds buffer's data, and the spheres the splats write
+  Float32Array boundsFloats = new Float32Array(0);
+  Uint32Array boundsUints = new Uint32Array(0);
+  Float32Array spheres = new Float32Array(0);
+  StorageBuffer? transformsBuffer = null;
+  int allocatedTransformCount = 0;
+  Float32Array transformsData = new Float32Array(0);
+  // vec4(normal.xyz, distance) per plane, as the shader reads them
+  Float32Array frustumPlanes = new Float32Array(24);
+  Float32Array fisheyeCameraPos = new Float32Array(3);
+  Float32Array fisheyeCameraForward = new Float32Array(3);
+  float fisheyeMaxTheta = Math.PI;
+
+  init(JsValue device) {
+    this.device = device;
+  }
+
+  void destroy() {
+    StorageBuffer? bounds = this.boundsBuffer;
+    if (bounds != null) bounds.destroy();
+    StorageBuffer? transforms = this.transformsBuffer;
+    if (transforms != null) transforms.destroy();
+  }
+
+  // Writes every group's bounding spheres, tagged with the group's index, and uploads them.
+  void updateBoundsData(BoundsGroup[] boundsGroups) {
+    int totalEntries = 0;
+    for (BoundsGroup group of boundsGroups) {
+      totalEntries += group.numBoundsEntries;
+    }
+    this.totalBoundsEntries = totalEntries;
+    if (totalEntries == 0) return;
+
+    if (totalEntries > this.allocatedBoundsEntries) {
+      StorageBuffer? old = this.boundsBuffer;
+      if (old != null) old.destroy();
+      this.allocatedBoundsEntries = totalEntries;
+      int byteSize = totalEntries * BOUNDS_ENTRY_FLOATS * 4;
+      StorageBuffer buffer = new StorageBuffer(this.device, byteSize, BUFFERUSAGE_COPY_DST);
+      (DebugHelper as JsValue).setName(buffer as JsValue, "GsplatFrustumCuller.bounds");
+      this.boundsBuffer = buffer;
+      ArrayBuffer data = new ArrayBuffer(byteSize);
+      this.boundsFloats = new Float32Array(data);
+      this.boundsUints = new Uint32Array(data);
+      this.spheres = new Float32Array(totalEntries * 4);
+    }
+
+    Float32Array floats = this.boundsFloats;
+    Uint32Array uints = this.boundsUints;
+    Float32Array spheres = this.spheres;
+    for (int i = 0; i < boundsGroups.length; i++) {
+      BoundsGroup group = boundsGroups[i];
+      int base = group.boundsBaseIndex;
+      int end = base + group.numBoundsEntries;
+      group.splat.writeBoundsSpheres(spheres, base * 4);
+      for (int entry = base; entry < end; entry++) {
+        int src = entry * 4;
+        int dst = entry * BOUNDS_ENTRY_FLOATS;
+        floats[dst] = spheres[src];
+        floats[dst + 1] = spheres[src + 1];
+        floats[dst + 2] = spheres[src + 2];
+        floats[dst + 3] = spheres[src + 3];
+        uints[dst + 4] = i;
+      }
+    }
+    StorageBuffer? target = this.boundsBuffer;
+    if (target != null) target.write(0, floats);
+  }
+
+  // Writes each group's world matrix as rows (Rx, Ry, Rz, T) of a 4x3 matrix and uploads them. Mat4.data is
+  // column-major, so row r is data[r], data[r + 4], data[r + 8], data[r + 12].
+  void updateTransformsData(BoundsGroup[] boundsGroups) {
+    int numMatrices = boundsGroups.length;
+    if (numMatrices == 0) return;
+
+    if (numMatrices > this.allocatedTransformCount) {
+      StorageBuffer? old = this.transformsBuffer;
+      if (old != null) old.destroy();
+      this.allocatedTransformCount = numMatrices;
+      StorageBuffer buffer = new StorageBuffer(this.device, numMatrices * TRANSFORM_FLOATS * 4, BUFFERUSAGE_COPY_DST);
+      (DebugHelper as JsValue).setName(buffer as JsValue, "GsplatFrustumCuller.transforms");
+      this.transformsBuffer = buffer;
+      this.transformsData = new Float32Array(numMatrices * TRANSFORM_FLOATS);
+    }
+
+    Float32Array data = this.transformsData;
+    int o = 0;
+    for (BoundsGroup group of boundsGroups) {
+      Float32Array m = worldMatrixData(group.splat.node);
+      data[o] = m[0]; data[o + 1] = m[4]; data[o + 2] = m[8]; data[o + 3] = m[12];
+      data[o + 4] = m[1]; data[o + 5] = m[5]; data[o + 6] = m[9]; data[o + 7] = m[13];
+      data[o + 8] = m[2]; data[o + 9] = m[6]; data[o + 10] = m[10]; data[o + 11] = m[14];
+      o += TRANSFORM_FLOATS;
+    }
+    StorageBuffer? target = this.transformsBuffer;
+    if (target != null) target.write(0, data);
+  }
+
+  // Copies the planes: the caller's frustum may be a scratch one the next call overwrites.
+  void setFrustumPlanes(Frustum frustum) {
+    this.frustumPlanes.set(frustum.planeData);
+  }
+
+  void computeFrustumPlanes(Mat4 projectionMatrix, Mat4 viewMatrix) {
+    viewProjScratch.mul2(projectionMatrix, viewMatrix);
+    frustumScratch.setFromMat4(viewProjScratch);
+    this.setFrustumPlanes(frustumScratch);
+  }
+
+  void setFisheyeData(Vec3 cameraPos, Vec3 cameraForward, float maxTheta) {
+    Float32Array pos = this.fisheyeCameraPos;
+    pos[0] = cameraPos.x;
+    pos[1] = cameraPos.y;
+    pos[2] = cameraPos.z;
+    Float32Array forward = this.fisheyeCameraForward;
+    forward[0] = cameraForward.x;
+    forward[1] = cameraForward.y;
+    forward[2] = cameraForward.z;
+    this.fisheyeMaxTheta = maxTheta;
+  }
+}
+export constructor GSplatFrustumCuller;

@@ -1,0 +1,277 @@
+// Port of src/platform/graphics/webgpu/webgpu-shader.js (playcanvas v2.24.3).
+// The WebGPU side of a Shader: WGSL source (as given, or processed for the engine's uniforms and resources),
+// GLSL transpiled to WGSL, or a compute shader with its reflected bind group, and the GPUShaderModules made from
+// it. The WGSL processor is the lane's native one; the GLSL processor is upstream's (./upstream-shader.lil).
+import { ShaderLanguage, shaderLanguageFrom } from "../../constants/graphics.lil";
+import { debugAssert } from "../../core/debug.lil";
+import { StringIds } from "../../core/string-ids.lil";
+import { debugGraphicsToString } from "../../graphics/debug-graphics.lil";
+import { console, defAccessor } from "../../host.lil";
+import { GpuShaderModule, WebgpuDeviceHost, setGpuLabel } from "./gpu-host.lil";
+import { endShader, validate } from "./debug.lil";
+import { ShaderProcessorGLSL } from "./upstream-shader.lil";
+import { run as processWgsl, runCompute as processComputeWgsl, getWorkgroupSize as wgslWorkgroupSize }
+  from "./shader-processor-wgsl.lil";
+
+// The keys of compute shaders, by their source and entry point.
+StringIds computeShaderIds = new StringIds();
+
+// A compute key not yet computed.
+const int NO_KEY = -1;
+
+extern class ShaderGpuHost {
+  GpuShaderModule createShaderModule(JsValue descriptor);
+}
+
+extern class ShaderDeviceHost {
+  ShaderGpuHost wgpu;
+  // the GLSL to SPIR-V and SPIR-V to WGSL transpilers, when provided
+  JsValue glslang;
+  JsValue twgsl;
+}
+
+// The Shader this is the backend of. Its definition and the processor results are foreign objects.
+extern class ShaderOwnerHost {
+  JsValue definition;
+  ShaderDeviceHost device;
+  string label;
+  bool ready;
+  bool failed;
+  JsValue meshUniformBufferFormat;
+  JsValue meshBindGroupFormat;
+  JsValue viewBindGroupFormat;
+  JsValue usesMeshInstanceStorage;
+  JsValue meshUniformBufferEmpty;
+  JsValue attributes;
+}
+
+debug void assertNotOwned(JsValue ownedFormat) {
+  debugAssert(ownedFormat === null, "Shader processing must not replace an owned mesh bind group format.");
+}
+
+debug void labelModule(GpuShaderModule shaderModule, string shaderType, ShaderOwnerHost shader) {
+  setGpuLabel(shaderModule as JsValue, shaderType + ":" + shader.label);
+}
+
+debug void assertCode(string? code) { debugAssert(code != null); }
+
+WebgpuDeviceHost debugDevice(ShaderDeviceHost device) { return device as JsValue as WebgpuDeviceHost; }
+
+// A definition member that may be absent (JavaScript's `value ?? null`).
+string? optionalSource(JsValue value) {
+  return if (value === undefined || value === null) { null } else { value as string };
+}
+
+JsValue sourceValue(string? code) { return if (code == null) { null } else { code as JsValue }; }
+
+export class WebgpuShader {
+  ShaderOwnerHost shader;
+  // the mesh bind group format the processor made for this shader, destroyed with it
+  JsValue ownedMeshBindGroupFormat = null;
+  string? vertexSource = null;
+  string? fragmentSource = null;
+  string? computeSource = null;
+  int computeKeyId = NO_KEY;
+  JsValue workgroupSize = undefined;
+  // a compute shader's caller-provided resources (group 0) and its reflected ones
+  JsValue computeBindGroupFormat = null;
+  JsValue computeUniformBufferFormats = undefined;
+  JsValue computeReflectedBindGroupFormat = null;
+  JsValue computeReflectedUniformBufferFormat = null;
+  int computeReflectedGroupIndex = 0;
+  string vertexEntryPoint = "main";
+  string fragmentEntryPoint = "main";
+  string computeEntryPoint = "main";
+
+  init(ShaderOwnerHost shader) {
+    this.shader = shader;
+    JsValue definition = shader.definition;
+    debugAssert(definition);
+    JsValue language = definition.shaderLanguage;
+    bool wgsl = language !== undefined && shaderLanguageFrom(language as string) == ShaderLanguage.Wgsl;
+    bool processed = definition.processingOptions.truthy();
+
+    if (!wgsl) {
+      if (processed) this.processGLSL();
+      return;
+    }
+
+    if (definition.cshader.truthy()) {
+      if (definition.computeEntryPoint.truthy()) this.computeEntryPoint = definition.computeEntryPoint as string;
+      this.processComputeWGSL();
+    } else {
+      this.vertexEntryPoint = "vertexMain";
+      this.fragmentEntryPoint = "fragmentMain";
+      if (processed) {
+        this.processWGSL();
+      } else {
+        // ready-made WGSL, with its formats
+        this.vertexSource = optionalSource(definition.vshader);
+        this.fragmentSource = optionalSource(definition.fshader);
+        shader.meshUniformBufferFormat = definition.meshUniformBufferFormat;
+        shader.meshBindGroupFormat = definition.meshBindGroupFormat;
+      }
+    }
+    shader.ready = true;
+  }
+
+  void destroy(JsValue shader = undefined) {
+    this.vertexSource = null;
+    this.fragmentSource = null;
+    JsValue owned = this.ownedMeshBindGroupFormat;
+    if (owned !== null && owned !== undefined) owned.destroy();
+    this.ownedMeshBindGroupFormat = null;
+    JsValue reflected = this.computeReflectedBindGroupFormat;
+    if (reflected !== null && reflected !== undefined) reflected.destroy();
+    this.computeReflectedBindGroupFormat = null;
+  }
+
+  GpuShaderModule createShaderModule(string? code, string shaderType) {
+    ShaderOwnerHost shader = this.shader;
+    ShaderDeviceHost device = shader.device;
+    validate(debugDevice(device));
+    GpuShaderModule shaderModule = device.wgpu.createShaderModule(object { code: sourceValue(code) });
+    labelModule(shaderModule, shaderType, shader);
+    endShader(debugDevice(device), shaderModule, code ?? "", 6, object {
+      shaderType: shaderType,
+      source: sourceValue(code),
+      shader: shader as JsValue
+    });
+    return shaderModule;
+  }
+
+  GpuShaderModule getVertexShaderModule() { return this.createShaderModule(this.vertexSource, "Vertex"); }
+
+  GpuShaderModule getFragmentShaderModule() { return this.createShaderModule(this.fragmentSource, "Fragment"); }
+
+  GpuShaderModule getComputeShaderModule() { return this.createShaderModule(this.computeSource, "Compute"); }
+
+  // GLSL with the engine's uniforms, transpiled to WGSL.
+  void processGLSL() {
+    assertNotOwned(this.ownedMeshBindGroupFormat);
+    ShaderOwnerHost shader = this.shader;
+    JsValue definition = shader.definition;
+    JsValue processed = ShaderProcessorGLSL.run(shader.device as JsValue, definition, shader as JsValue);
+
+    this.vertexSource = this.transpile(processed.vshader, "vertex", definition.vshader);
+    this.fragmentSource = this.transpile(processed.fshader, "fragment", definition.fshader);
+    if (this.vertexSource == null || this.fragmentSource == null) {
+      shader.failed = true;
+    } else {
+      shader.ready = true;
+    }
+
+    shader.meshUniformBufferFormat = processed.meshUniformBufferFormat;
+    shader.meshBindGroupFormat = processed.meshBindGroupFormat;
+    shader.viewBindGroupFormat = processed.viewBindGroupFormat;
+    this.ownedMeshBindGroupFormat = processed.meshBindGroupFormat;
+    shader.attributes = processed.attributes;
+  }
+
+  // A compute shader whose simplified declarations are reflected into a bind group after the caller's (WebGPU
+  // pipeline layouts cannot have gaps).
+  void processComputeWGSL() {
+    ShaderOwnerHost shader = this.shader;
+    JsValue definition = shader.definition;
+    JsValue callerBindGroupFormat = definition.computeBindGroupFormat;
+    if (callerBindGroupFormat === undefined) callerBindGroupFormat = null;
+    int reflectedGroupIndex = if (callerBindGroupFormat.truthy()) { 1 } else { 0 };
+    JsValue processed = processComputeWgsl(shader.device as JsValue, definition.cshader as string, definition,
+      shader as JsValue, reflectedGroupIndex);
+
+    this.computeSource = optionalSource(processed.cshader);
+    this.computeBindGroupFormat = callerBindGroupFormat;
+    this.computeUniformBufferFormats = definition.computeUniformBufferFormats;
+    this.computeReflectedGroupIndex = reflectedGroupIndex;
+    this.computeReflectedBindGroupFormat = processed.computeBindGroupFormat;
+    this.computeReflectedUniformBufferFormat = processed.computeUniformBufferFormat;
+  }
+
+  // WGSL with the engine's uniforms and resources.
+  void processWGSL() {
+    assertNotOwned(this.ownedMeshBindGroupFormat);
+    ShaderOwnerHost shader = this.shader;
+    JsValue processed = processWgsl(shader.device as JsValue, shader.definition, shader as JsValue);
+
+    this.vertexSource = optionalSource(processed.vshader);
+    this.fragmentSource = optionalSource(processed.fshader);
+    shader.meshUniformBufferFormat = processed.meshUniformBufferFormat;
+    shader.meshBindGroupFormat = processed.meshBindGroupFormat;
+    shader.viewBindGroupFormat = processed.viewBindGroupFormat;
+    shader.usesMeshInstanceStorage = processed.usesMeshInstanceStorage;
+    shader.meshUniformBufferEmpty = processed.meshUniformBufferEmpty;
+    this.ownedMeshBindGroupFormat = processed.meshBindGroupFormat;
+    shader.attributes = processed.attributes;
+  }
+
+  // WGSL of processed GLSL, or null when the transpilers are missing or fail.
+  string? transpile(JsValue src, string shaderType, JsValue originalSrc) {
+    ShaderOwnerHost shader = this.shader;
+    ShaderDeviceHost device = shader.device;
+    if (!device.glslang.truthy() || !device.twgsl.truthy()) {
+      console.error("Cannot transpile shader [" + shader.label + "] - shader transpilers (glslang/twgsl) are not " +
+        "available. Make sure to provide glslangUrl and twgslUrl when creating the device.", object {
+        shader: shader as JsValue
+      });
+      return null;
+    }
+
+    string? wgsl = null;
+    try {
+      JsValue spirv = device.glslang.compileGLSL(src, shaderType);
+      wgsl = optionalSource(device.twgsl.convertSpirV2WGSL(spirv));
+    } catch (JsValue err) {
+      console.error("Failed to transpile webgl " + shaderType + " shader [" + shader.label + "] to WebGPU while " +
+        "rendering " + debugGraphicsToString() + ", error:\n [" + string(err.stack) + "]", object {
+        processed: src,
+        original: originalSrc,
+        shader: shader as JsValue,
+        error: err,
+        stack: err.stack
+      });
+    }
+    return wgsl;
+  }
+
+  void loseContext() {}
+
+  void restoreContext(JsValue device, JsValue shader) {}
+
+  // Whether the mesh uniform buffer of `shader` has the uniform `name`.
+  bool debugReadsUniform(JsValue shader, string name) {
+    JsValue format = shader.meshUniformBufferFormat;
+    return format !== undefined && format !== null && format.get(name).truthy();
+  }
+}
+export constructor WebgpuShader;
+
+// The key of a compute shader, by its source and entry point.
+int computeKeyOf(WebgpuShader shader) {
+  if (shader.computeKeyId == NO_KEY) {
+    string code = shader.computeSource ?? "null";
+    shader.computeKeyId = computeShaderIds.get(code + "|" + shader.computeEntryPoint);
+  }
+  return shader.computeKeyId;
+}
+
+JsValue workgroupSizeOf(WebgpuShader shader) {
+  if (shader.workgroupSize === undefined) {
+    string? code = shader.computeSource;
+    shader.workgroupSize = if (code == null) { null } else {
+      wgslWorkgroupSize(code, shader.computeEntryPoint) as JsValue
+    };
+  }
+  return shader.workgroupSize;
+}
+
+JsValue shaderProto = (WebgpuShader as JsValue).prototype;
+defAccessor(shaderProto, "computeKey", (this WebgpuShader self) => computeKeyOf(self));
+defAccessor(shaderProto, "computeWorkgroupSize", (this WebgpuShader self) => workgroupSizeOf(self));
+defAccessor(shaderProto, "vertexCode", (this WebgpuShader self) => {
+  assertCode(self.vertexSource);
+  return sourceValue(self.vertexSource);
+});
+defAccessor(shaderProto, "fragmentCode", (this WebgpuShader self) => {
+  assertCode(self.fragmentSource);
+  return sourceValue(self.fragmentSource);
+});

@@ -1,0 +1,652 @@
+// Port of src/platform/graphics/webgpu/webgpu-render-target.js (playcanvas v2.24.3).
+// The render pass descriptor of a RenderTarget: its color attachments (single or multi-sampled, with resolve
+// targets), its depth-stencil attachment, and the pipeline key of the attachment formats. A GPUTextureFormat is
+// held as its PixelFormat id, so the key is interned from ints and the stencil test is an int comparison.
+import { PIXELFORMAT_DEPTHSTENCIL } from "../../constants/graphics.lil";
+import { debugAssert, debugErrorOnce, debugWarnOnce } from "../../core/debug.lil";
+import { getMultisampledTextureCache } from "../../graphics/multi-sampled-texture-cache.lil";
+import { defAccessor, defMethod } from "../../host.lil";
+import { WebgpuDeviceHost, setGpuLabel } from "./gpu-host.lil";
+import { gpuTextureFormats, pixelFormatOfGpuFormat } from "./constants.lil";
+import { end, memory, validate } from "./debug.lil";
+import { GPU_TEXTURE_USAGE_COPY_SRC, GPU_TEXTURE_USAGE_RENDER_ATTACHMENT, GPU_TEXTURE_USAGE_TEXTURE_BINDING,
+  GPU_TEXTURE_USAGE_TRANSIENT_ATTACHMENT } from "./texture.lil";
+
+// The format of an automatic or multi-sampled depth buffer.
+const string DEPTH_STENCIL_FORMAT = "depth24plus-stencil8";
+
+// Format ids: a PixelFormat, an interned name the PixelFormat table lacks (from EXTRA_FORMAT_BASE), or no format.
+const int FORMAT_UNSET = -2;
+const int EXTRA_FORMAT_BASE = 128;
+string[] extraFormatNames = [];
+
+int formatIdOf(string name) {
+  int pixelFormat = pixelFormatOfGpuFormat(name);
+  if (pixelFormat >= 0) return pixelFormat;
+  int extra = extraFormatNames.indexOf(name);
+  if (extra < 0) {
+    extra = extraFormatNames.length;
+    extraFormatNames.push(name);
+  }
+  return EXTRA_FORMAT_BASE + extra;
+}
+
+// The GPUTextureFormat of a format id, undefined for none.
+JsValue formatNameOf(int formatId) {
+  if (formatId == FORMAT_UNSET) return undefined;
+  if (formatId < EXTRA_FORMAT_BASE) return gpuTextureFormats[formatId] as JsValue;
+  return extraFormatNames[formatId - EXTRA_FORMAT_BASE] as JsValue;
+}
+
+// The pipeline key of a render target is upstream's `samples:depthFormat:colorFormat...` string numbered in order
+// of first use. Its parts are interned as a path of int tokens, each step a node of the trie below.
+const int TOKEN_RANGE = 1024;
+const int NO_DEPTH_TOKEN = 1;
+Map<int, int> keyNodes = new Map();
+Map<int, int> keyIds = new Map();
+int keyNodeCount = 1;
+
+int formatToken(int formatId) { return formatId + 2; }
+
+int keyNode(int node, int token) {
+  int edge = node * TOKEN_RANGE + token;
+  int? child = keyNodes.get(edge);
+  if (child != null) return child;
+  int created = keyNodeCount;
+  keyNodeCount = created + 1;
+  keyNodes.set(edge, created);
+  return created;
+}
+
+int keyIdOf(int node) {
+  int? id = keyIds.get(node);
+  if (id != null) return id;
+  int created = keyIds.size;
+  keyIds.set(node, created);
+  return created;
+}
+
+// The GPU objects a render target creates.
+extern class RtGpuTextureHost {
+  JsValue createView(JsValue... descriptor);
+}
+
+extern class RtGpuDeviceHost {
+  RtGpuTextureHost createTexture(JsValue descriptor);
+}
+
+// The upstream WebgpuGraphicsDevice, as far as render targets use it.
+extern class RtDeviceHost {
+  RtGpuDeviceHost wgpu;
+  JsValue backBufferViewFormat;
+  JsValue xrColorTextureViewDescriptor;
+  JsValue xrColorTexture;
+  void deferDestroy(JsValue gpuObject);
+}
+
+// The backend of a color or depth buffer: a WebgpuTexture.
+extern class RtTextureImplHost {
+  string format;
+  RtGpuTextureHost gpuTexture;
+  JsValue createView(JsValue descriptor);
+}
+
+extern class RtTextureHost {
+  int id;
+  int samples;
+  bool cubemap;
+  bool array;
+  bool volume;
+  RtTextureImplHost impl;
+}
+
+extern class RtRenderTargetHost {
+  string name;
+  JsValue device;
+  int samples;
+  int width;
+  int height;
+  int mipLevel;
+  int layer;
+  int slice;
+  bool depth;
+  RtTextureHost? depthBuffer;
+  bool transientColor;
+  bool transientDepth;
+  // the color buffers (an array of Textures, or null)
+  JsValue _colorBuffers;
+  RtTextureHost? getColorBuffer(int index);
+  RtTextureHost? getResolveBuffer(int index);
+  int getLayer(RtTextureHost texture);
+  bool isColorBufferSrgb(int index);
+}
+
+// The load and store operations of a render pass.
+extern class ColorOpsHost {
+  JsValue clearValue;
+  JsValue clearValueLinear;
+  bool clear;
+  bool store;
+  bool resolve;
+}
+
+extern class DepthStencilOpsHost {
+  JsValue clearDepthValue;
+  bool clearDepth;
+  bool storeDepth;
+  JsValue clearStencilValue;
+  bool clearStencil;
+  bool storeStencil;
+}
+
+extern class RenderPassHost {
+  JsValue colorArrayOps;
+  DepthStencilOpsHost depthStencilOps;
+}
+
+string loadOp(bool clear) { return if (clear) { "clear" } else { "load" }; }
+
+string storeOp(bool store) { return if (store) { "store" } else { "discard" }; }
+
+debug void label(JsValue gpuObject, RtRenderTargetHost renderTarget, string suffix) {
+  setGpuLabel(gpuObject, renderTarget.name + suffix);
+}
+
+debug void labelContextView(JsValue view, bool xrSlice) {
+  setGpuLabel(view, if (xrSlice) { "Framebuffer.xrColorTextureView" } else { "Framebuffer.contextColorTextureView" });
+}
+
+debug void assertValue(JsValue value) { debugAssert(value); }
+
+debug void warnDiscardedMultisample(RtRenderTargetHost renderTarget, int index) {
+  debugWarnOnce("Render target '" + renderTarget.name + "': multisampled color attachment " + index +
+    " is neither stored nor resolved, the rendered output is discarded.");
+}
+
+debug void reportTransientColor(RtRenderTargetHost renderTarget, bool clear, bool store) {
+  debugErrorOnce("Transient (memoryless) color attachment on render target '" + renderTarget.name + "' requires " +
+    "loadOp 'clear' and storeOp 'discard', but resolved to loadOp '" + loadOp(clear) + "' / storeOp '" +
+    storeOp(store) + "'. This is usually caused by a later pass reusing this target without clearing, or by a " +
+    "color grab pass (sceneColorMap). Forcing clear/discard to avoid a validation error; rendering may be " +
+    "incorrect. Disable transientColor or stop reusing/grabbing this target.");
+}
+
+debug void reportTransientDepth(RtRenderTargetHost renderTarget, bool clear, bool store) {
+  debugErrorOnce("Transient (memoryless) depth attachment on render target '" + renderTarget.name + "' requires " +
+    "loadOp 'clear' and storeOp 'discard', but resolved to depth loadOp '" + loadOp(clear) + "' / storeOp '" +
+    storeOp(store) + "'. This is usually caused by a later pass reusing this target without clearing, or by a " +
+    "depth grab pass (sceneDepthMap) / depth prepass / depth resolve. Forcing clear/discard to avoid a validation " +
+    "error; rendering may be incorrect. Disable transientDepth or stop reusing/grabbing this target.");
+}
+
+WebgpuDeviceHost debugDevice(RtDeviceHost device) { return device as JsValue as WebgpuDeviceHost; }
+
+// A color attachment: its format and the multi-sampled buffer or resolve view it owns.
+export class ColorAttachment {
+  int formatId = FORMAT_UNSET;
+  // the multi-sampled GPUTexture rendered to, owned by the attachment
+  JsValue multisampledBuffer = undefined;
+  bool transient = false;
+  // the GPUTextureView of an explicit resolve buffer
+  JsValue resolveView = undefined;
+
+  void destroy(RtDeviceHost device) {
+    device.deferDestroy(this.multisampledBuffer);
+    this.multisampledBuffer = null;
+    this.resolveView = undefined;
+  }
+}
+export constructor ColorAttachment;
+
+defAccessor((ColorAttachment as JsValue).prototype, "format", (this ColorAttachment self) => formatNameOf(self.formatId),
+  (this ColorAttachment self, JsValue format) => {
+    self.formatId = if (format === undefined) { FORMAT_UNSET } else { formatIdOf(format as string) };
+  });
+
+// The depth-stencil attachment: its format and the depth texture it renders to.
+export class DepthAttachment {
+  int formatId;
+  bool hasStencil;
+  // the GPUTexture, owned when depthTextureInternal
+  JsValue depthTexture = null;
+  bool depthTextureInternal = false;
+  // a multi-sampled GPUTexture shared through the device's cache, under multisampledDepthBufferKey
+  JsValue multisampledDepthBuffer = null;
+  string? multisampledDepthBufferKey = null;
+  bool transient = false;
+
+  init(string gpuFormat) {
+    assertValue(gpuFormat as JsValue);
+    int formatId = formatIdOf(gpuFormat);
+    this.formatId = formatId;
+    this.hasStencil = formatId == PIXELFORMAT_DEPTHSTENCIL;
+  }
+
+  void setFormat(int formatId) {
+    this.formatId = formatId;
+    this.hasStencil = formatId == PIXELFORMAT_DEPTHSTENCIL;
+  }
+
+  void destroy(RtDeviceHost device) {
+    if (this.depthTextureInternal) {
+      device.deferDestroy(this.depthTexture);
+      this.depthTexture = null;
+    }
+    // the multi-sampled buffer is reference counted by the cache
+    string? key = this.multisampledDepthBufferKey;
+    if (this.multisampledDepthBuffer.truthy()) {
+      this.multisampledDepthBuffer = null;
+      getMultisampledTextureCache(device as JsValue).release(key as JsValue);
+    }
+  }
+}
+export constructor DepthAttachment;
+
+defAccessor((DepthAttachment as JsValue).prototype, "format", (this DepthAttachment self) => formatNameOf(self.formatId),
+  (this DepthAttachment self, JsValue format) => { self.formatId = formatIdOf(format as string); });
+
+export class WebgpuRenderTarget {
+  RtRenderTargetHost renderTarget;
+  bool initialized = false;
+  // the pipeline key of the attachment formats
+  int key = 0;
+  ColorAttachment?[] colorAttachments = [];
+  DepthAttachment? depthAttachment = null;
+  // the GPUTexture of the back buffer, assigned per frame
+  JsValue assignedColorTexture = null;
+  // the GPURenderPassDescriptor
+  JsValue renderPassDescriptor = object {};
+  bool isBackbuffer = false;
+
+  init(RtRenderTargetHost renderTarget) {
+    this.renderTarget = renderTarget;
+  }
+
+  void destroy(RtDeviceHost device) {
+    this.initialized = false;
+    this.assignedColorTexture = null;
+    for (ColorAttachment? colorAttachment of this.colorAttachments) {
+      if (colorAttachment != null) colorAttachment.destroy(device);
+    }
+    this.colorAttachments = [];
+    DepthAttachment? depthAttachment = this.depthAttachment;
+    if (depthAttachment != null) depthAttachment.destroy(device);
+    this.depthAttachment = null;
+  }
+
+  void updateKey() {
+    int node = keyNode(0, this.renderTarget.samples);
+    DepthAttachment? depthAttachment = this.depthAttachment;
+    node = keyNode(node, if (depthAttachment != null) { formatToken(depthAttachment.formatId) } else { NO_DEPTH_TOKEN });
+    for (ColorAttachment? colorAttachment of this.colorAttachments) {
+      int formatId = if (colorAttachment != null) { colorAttachment.formatId } else { FORMAT_UNSET };
+      node = keyNode(node, formatToken(formatId));
+    }
+    this.key = keyIdOf(node);
+  }
+
+  // Renders to (or, multi-sampled, resolves to) the back buffer texture of this frame.
+  void assignColorTexture(JsValue gpuTexture, JsValue viewFormat) {
+    assertValue(gpuTexture);
+    this.assignedColorTexture = gpuTexture;
+
+    // a WebXR runtime supplies each eye's view descriptor, with the format it intends
+    JsValue device = this.renderTarget.device;
+    JsValue xrViewDesc = if (device.truthy()) { device.xrColorTextureViewDescriptor } else { undefined };
+    bool xrSlice = xrViewDesc.truthy() && gpuTexture === device.xrColorTexture;
+    JsValue view = if (xrSlice) { gpuTexture.createView(xrViewDesc) } else {
+      gpuTexture.createView(object { format: viewFormat })
+    };
+    labelContextView(view, xrSlice);
+
+    JsValue colorAttachment = this.renderPassDescriptor.colorAttachments[0];
+    if (this.renderTarget.samples > 1) {
+      colorAttachment.resolveTarget = view;
+    } else {
+      colorAttachment.view = view;
+    }
+
+    // the back buffer's format is known only from its view
+    this.setColorAttachment(0, undefined, viewFormat);
+    this.updateKey();
+  }
+
+  void setColorAttachment(int index, JsValue multisampledBuffer, JsValue format) {
+    ColorAttachment colorAttachment = this.colorAttachmentAt(index);
+    if (multisampledBuffer.truthy()) colorAttachment.multisampledBuffer = multisampledBuffer;
+    if (format.truthy()) {
+      string name = format as string;
+      // the back buffer format of every frame is usually the last one
+      if (formatNameOf(colorAttachment.formatId) !== (name as JsValue)) colorAttachment.formatId = formatIdOf(name);
+    }
+  }
+
+  ColorAttachment colorAttachmentAt(int index) {
+    while (this.colorAttachments.length <= index) this.colorAttachments.push(null);
+    ColorAttachment? existing = this.colorAttachments[index];
+    if (existing != null) return existing;
+    ColorAttachment created = new ColorAttachment();
+    this.colorAttachments[index] = created;
+    return created;
+  }
+
+  // Creates the attachments (the upstream `init`, published below).
+  void initialize(RtDeviceHost device, RtRenderTargetHost renderTarget) {
+    RtGpuDeviceHost wgpu = device.wgpu;
+    debugAssert(!this.initialized);
+    memory(debugDevice(device));
+    validate(debugDevice(device));
+
+    this.initDepthStencil(device, wgpu, renderTarget);
+
+    // color formats are those of the color buffers
+    JsValue colorBuffers = renderTarget._colorBuffers;
+    int bufferCount = if (colorBuffers.truthy()) { colorBuffers.length as JsValue as int } else { 0 };
+    for (int i = 0; i < bufferCount; i++) {
+      this.setColorAttachment(i, undefined, colorBuffers[i].impl.format);
+    }
+
+    JsValue descriptors = [] as JsValue;
+    this.renderPassDescriptor.colorAttachments = descriptors;
+    int count = if (this.isBackbuffer) { 1 } else { bufferCount };
+    for (int i = 0; i < count; ++i) {
+      JsValue colorAttachment = this.initColor(device, wgpu, renderTarget, i);
+      // the back buffer's view is assigned per frame
+      ColorAttachment? first = if (this.colorAttachments.length > 0) { this.colorAttachments[0] } else { null };
+      bool isDefaultFramebuffer = i == 0 && first != null && first.formatId != FORMAT_UNSET;
+      if (colorAttachment.view.truthy() || isDefaultFramebuffer) descriptors.push(colorAttachment);
+    }
+
+    this.updateKey();
+    this.initialized = true;
+
+    end(debugDevice(device), "RenderTarget initialization", object { renderTarget: renderTarget as JsValue });
+    end(debugDevice(device), "RenderTarget initialization", object { renderTarget: renderTarget as JsValue });
+  }
+
+  void initDepthStencil(RtDeviceHost device, RtGpuDeviceHost wgpu, RtRenderTargetHost renderTarget) {
+    RtTextureHost? depthBuffer = renderTarget.depthBuffer;
+    if (!renderTarget.depth && depthBuffer == null) return;
+
+    // the view rendering writes depth to
+    JsValue renderingView = undefined;
+    if (depthBuffer == null) {
+      renderingView = this.initAutoDepth(wgpu, renderTarget);
+    } else if (depthBuffer.samples > 1) {
+      // an explicit multi-sampled depth buffer, rendered to directly and not owned
+      DepthAttachment attachment = new DepthAttachment(depthBuffer.impl.format);
+      this.depthAttachment = attachment;
+      attachment.depthTexture = depthBuffer.impl.gpuTexture as JsValue;
+      attachment.depthTextureInternal = false;
+      renderingView = depthBuffer.impl.gpuTexture.createView();
+      label(renderingView, renderTarget, ".msDepthView");
+    } else {
+      DepthAttachment attachment = new DepthAttachment(depthBuffer.impl.format);
+      this.depthAttachment = attachment;
+      renderingView = if (renderTarget.samples > 1) {
+        this.initMultisampledDepth(device, wgpu, renderTarget, depthBuffer, attachment)
+      } else {
+        this.initProvidedDepth(renderTarget, depthBuffer, attachment)
+      };
+    }
+
+    assertValue(renderingView);
+    this.renderPassDescriptor.depthStencilAttachment = object { view: renderingView };
+  }
+
+  // A depth-stencil buffer of the render target's own, which transient depth keeps on-chip.
+  JsValue initAutoDepth(RtGpuDeviceHost wgpu, RtRenderTargetHost renderTarget) {
+    DepthAttachment attachment = new DepthAttachment(DEPTH_STENCIL_FORMAT);
+    this.depthAttachment = attachment;
+    int samples = renderTarget.samples;
+    bool transientDepth = renderTarget.transientDepth;
+    // transient depth is never sampled or copied; multi-sampled depth feeds the shader resolver; single-sampled
+    // depth can be copied out by a grab pass
+    int usage = GPU_TEXTURE_USAGE_RENDER_ATTACHMENT;
+    if (transientDepth) {
+      usage |= GPU_TEXTURE_USAGE_TRANSIENT_ATTACHMENT;
+      attachment.transient = true;
+    } else if (samples > 1) {
+      usage |= GPU_TEXTURE_USAGE_TEXTURE_BINDING;
+    } else {
+      usage |= GPU_TEXTURE_USAGE_COPY_SRC;
+    }
+
+    RtGpuTextureHost depthTexture = wgpu.createTexture(object {
+      size: [renderTarget.width, renderTarget.height, 1],
+      dimension: "2d",
+      sampleCount: samples,
+      format: DEPTH_STENCIL_FORMAT,
+      usage: usage
+    });
+    label(depthTexture as JsValue, renderTarget, ".autoDepthTexture");
+    attachment.depthTexture = depthTexture as JsValue;
+    attachment.depthTextureInternal = true;
+
+    JsValue view = depthTexture.createView();
+    label(view, renderTarget, ".autoDepthView");
+    return view;
+  }
+
+  // A multi-sampled depth-stencil buffer for a provided single-sampled one, shared by the render targets that
+  // render to the same layer of it.
+  JsValue initMultisampledDepth(RtDeviceHost device, RtGpuDeviceHost wgpu, RtRenderTargetHost renderTarget,
+                                RtTextureHost depthBuffer, DepthAttachment attachment) {
+    // a single-sampled depth buffer can be R32F, which only a resolve can write
+    attachment.setFormat(PIXELFORMAT_DEPTHSTENCIL);
+    int width = renderTarget.width;
+    int height = renderTarget.height;
+    int samples = renderTarget.samples;
+    string key = depthBuffer.id + ":" + renderTarget.getLayer(depthBuffer) + ":" + width + ":" + height + ":" +
+      samples + ":" + DEPTH_STENCIL_FORMAT;
+
+    // a cached buffer gets its reference count increased
+    JsValue msTextures = getMultisampledTextureCache(device as JsValue);
+    JsValue msDepthTexture = msTextures.get(key);
+    if (!msDepthTexture.truthy()) {
+      // a resolve to another format binds the multi-sampled buffer as a texture of the shader resolver
+      int usage = GPU_TEXTURE_USAGE_RENDER_ATTACHMENT |
+        (if (depthBuffer.impl.format != DEPTH_STENCIL_FORMAT) { GPU_TEXTURE_USAGE_TEXTURE_BINDING } else { 0 });
+      msDepthTexture = wgpu.createTexture(object {
+        size: [width, height, 1],
+        dimension: "2d",
+        sampleCount: samples,
+        format: DEPTH_STENCIL_FORMAT,
+        usage: usage
+      }) as JsValue;
+      label(msDepthTexture, renderTarget, ".multisampledDepth");
+      msTextures.set(key, msDepthTexture);
+    }
+    attachment.multisampledDepthBuffer = msDepthTexture;
+    attachment.multisampledDepthBufferKey = key;
+
+    JsValue view = msDepthTexture.createView();
+    label(view, renderTarget, ".multisampledDepthView");
+    return view;
+  }
+
+  // A view of mip level 0 of a provided depth buffer: one layer of an array or a cubemap face.
+  JsValue initProvidedDepth(RtRenderTargetHost renderTarget, RtTextureHost depthBuffer, DepthAttachment attachment) {
+    attachment.depthTexture = depthBuffer.impl.gpuTexture as JsValue;
+    JsValue view = if (depthBuffer.cubemap || depthBuffer.array) {
+      depthBuffer.impl.createView(object {
+        dimension: "2d",
+        baseArrayLayer: renderTarget.layer,
+        arrayLayerCount: 1,
+        mipLevelCount: 1,
+        baseMipLevel: 0
+      })
+    } else {
+      depthBuffer.impl.createView(object { mipLevelCount: 1, baseMipLevel: 0 })
+    };
+    label(view, renderTarget, ".depthView");
+    return view;
+  }
+
+  // The GPURenderPassColorAttachment of a color buffer. The single-sampled buffer is the render target's (the
+  // device assigns the back buffer per frame); only a multi-sampled buffer to render to is created here.
+  JsValue initColor(RtDeviceHost device, RtGpuDeviceHost wgpu, RtRenderTargetHost renderTarget, int index) {
+    JsValue colorAttachment = object {};
+    int samples = renderTarget.samples;
+    RtTextureHost? colorBuffer = renderTarget.getColorBuffer(index);
+
+    // the view rendered or resolved to: one mip level of a layer, a face, or of a volume whose slice the
+    // attachment selects
+    JsValue colorView = null;
+    if (colorBuffer != null) {
+      colorView = if (colorBuffer.cubemap || colorBuffer.array) {
+        colorBuffer.impl.createView(object {
+          dimension: "2d",
+          baseArrayLayer: renderTarget.layer,
+          arrayLayerCount: 1,
+          mipLevelCount: 1,
+          baseMipLevel: renderTarget.mipLevel
+        })
+      } else {
+        colorBuffer.impl.createView(object { mipLevelCount: 1, baseMipLevel: renderTarget.mipLevel })
+      };
+    }
+
+    if (samples <= 1) {
+      colorAttachment.view = colorView;
+      if (colorBuffer != null && colorBuffer.volume) colorAttachment.depthSlice = renderTarget.slice;
+      return colorAttachment;
+    }
+
+    if (!this.isBackbuffer && colorBuffer != null && colorBuffer.samples > 1) {
+      this.initExplicitMultisample(renderTarget, colorBuffer, colorView, colorAttachment, index);
+      return colorAttachment;
+    }
+
+    // the back buffer's multi-sampled format is that of its view, set by the device before the first init
+    JsValue format = if (this.isBackbuffer) { this.backBufferFormat(device, index) } else {
+      (colorBuffer as JsValue as RtTextureHost).impl.format as JsValue
+    };
+
+    // transient color is only rendered to and resolved, so it stays on-chip; the resolve target is never it
+    bool transientColor = renderTarget.transientColor;
+    int usage = GPU_TEXTURE_USAGE_RENDER_ATTACHMENT |
+      (if (transientColor) { GPU_TEXTURE_USAGE_TRANSIENT_ATTACHMENT } else { 0 });
+    RtGpuTextureHost multisampledColorBuffer = wgpu.createTexture(object {
+      size: [renderTarget.width, renderTarget.height, 1],
+      dimension: "2d",
+      sampleCount: samples,
+      format: format,
+      usage: usage
+    });
+    label(multisampledColorBuffer as JsValue, renderTarget, ".multisampledColor");
+    this.setColorAttachment(index, multisampledColorBuffer as JsValue, format);
+    this.colorAttachmentAt(index).transient = transientColor;
+
+    colorAttachment.view = multisampledColorBuffer.createView();
+    label(colorAttachment.view, renderTarget, ".multisampledColorView");
+    colorAttachment.resolveTarget = colorView;
+    return colorAttachment;
+  }
+
+  JsValue backBufferFormat(RtDeviceHost device, int index) {
+    ColorAttachment? existing = if (index < this.colorAttachments.length) { this.colorAttachments[index] } else { null };
+    if (existing != null && existing.formatId != FORMAT_UNSET) return formatNameOf(existing.formatId);
+    return device.backBufferViewFormat;
+  }
+
+  // A multi-sampled color buffer of the user's, rendered to directly, with its optional resolve buffer.
+  void initExplicitMultisample(RtRenderTargetHost renderTarget, RtTextureHost colorBuffer, JsValue colorView,
+                               JsValue colorAttachment, int index) {
+    this.setColorAttachment(index, undefined, colorBuffer.impl.format as JsValue);
+    colorAttachment.view = colorView;
+    label(colorView, renderTarget, ".msColorView");
+
+    RtTextureHost? resolveBuffer = renderTarget.getResolveBuffer(index);
+    if (resolveBuffer != null) {
+      JsValue resolveView = resolveBuffer.impl.createView(object { mipLevelCount: 1, baseMipLevel: 0 });
+      label(resolveView, renderTarget, ".resolveView");
+      // setupForRenderPass attaches it when the pass resolves
+      this.colorAttachmentAt(index).resolveView = resolveView;
+      colorAttachment.resolveTarget = resolveView;
+    }
+  }
+
+  void setupForRenderPass(RenderPassHost renderPass, RtRenderTargetHost renderTarget) {
+    JsValue descriptors = this.renderPassDescriptor.colorAttachments;
+    int count = if (descriptors.truthy()) { descriptors.length as JsValue as int } else { 0 };
+    for (int i = 0; i < count; ++i) {
+      this.setupColor(descriptors[i], renderPass.colorArrayOps[i] as ColorOpsHost, renderTarget, i);
+    }
+
+    JsValue depthAttachment = this.renderPassDescriptor.depthStencilAttachment;
+    if (depthAttachment.truthy()) {
+      this.setupDepth(depthAttachment, renderPass.depthStencilOps, renderTarget,
+        this.depthAttachment as JsValue as DepthAttachment);
+    }
+  }
+
+  void setupColor(JsValue colorAttachment, ColorOpsHost colorOps, RtRenderTargetHost renderTarget, int index) {
+    colorAttachment.clearValue = if (renderTarget.isColorBufferSrgb(index)) { colorOps.clearValueLinear } else {
+      colorOps.clearValue
+    };
+    bool clear = colorOps.clear;
+    bool store = colorOps.store;
+    colorAttachment.loadOp = loadOp(clear);
+    colorAttachment.storeOp = storeOp(store);
+
+    // the per-pass resolve flag attaches or detaches an explicit resolve buffer
+    ColorAttachment? info = if (index < this.colorAttachments.length) { this.colorAttachments[index] } else { null };
+    if (info != null && info.resolveView.truthy()) {
+      colorAttachment.resolveTarget = if (colorOps.resolve) { info.resolveView } else { undefined };
+    }
+
+    // overridden ops can leave a multi-sampled attachment with no observable output
+    if (!this.isBackbuffer && renderTarget.samples > 1 && !store && !colorAttachment.resolveTarget.truthy()) {
+      warnDiscardedMultisample(renderTarget, index);
+    }
+
+    // a transient attachment must be cleared and discarded, whatever later passes request
+    if (info != null && info.transient && (!clear || store)) {
+      reportTransientColor(renderTarget, clear, store);
+      colorAttachment.loadOp = "clear";
+      colorAttachment.storeOp = "discard";
+    }
+  }
+
+  void setupDepth(JsValue depthAttachment, DepthStencilOpsHost ops, RtRenderTargetHost renderTarget,
+                  DepthAttachment info) {
+    bool clearDepth = ops.clearDepth;
+    bool storeDepth = ops.storeDepth;
+    depthAttachment.depthClearValue = ops.clearDepthValue;
+    depthAttachment.depthLoadOp = loadOp(clearDepth);
+    depthAttachment.depthStoreOp = storeOp(storeDepth);
+    depthAttachment.depthReadOnly = false;
+
+    bool hasStencil = info.hasStencil;
+    bool clearStencil = ops.clearStencil;
+    bool storeStencil = ops.storeStencil;
+    if (hasStencil) {
+      depthAttachment.stencilClearValue = ops.clearStencilValue;
+      depthAttachment.stencilLoadOp = loadOp(clearStencil);
+      depthAttachment.stencilStoreOp = storeOp(storeStencil);
+      depthAttachment.stencilReadOnly = false;
+    }
+
+    if (info.transient && (!clearDepth || storeDepth || (hasStencil && (!clearStencil || storeStencil)))) {
+      reportTransientDepth(renderTarget, clearDepth, storeDepth);
+      depthAttachment.depthLoadOp = "clear";
+      depthAttachment.depthStoreOp = "discard";
+      if (hasStencil) {
+        depthAttachment.stencilLoadOp = "clear";
+        depthAttachment.stencilStoreOp = "discard";
+      }
+    }
+  }
+
+  void loseContext() {
+    this.initialized = false;
+  }
+
+  // Render targets resolve through the render pass descriptor.
+  void resolve(JsValue device, JsValue target, bool color, bool depth) {}
+}
+export constructor WebgpuRenderTarget;
+
+defMethod((WebgpuRenderTarget as JsValue).prototype, "init",
+  (this WebgpuRenderTarget self, RtDeviceHost device, RtRenderTargetHost renderTarget) => self.initialize(device, renderTarget));

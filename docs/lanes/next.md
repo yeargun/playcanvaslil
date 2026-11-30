@@ -18,8 +18,8 @@ Public symbols from this scope (`src/index.js`):
 
 | Area | Files | Converted | Verified | Notes |
 | --- | --- | --- | --- | --- |
-| WebGPU | 30 | 21 | 17 | round 8: 8 leaves, constants, buffers (base/vertex/index/uniform/dynamic), pipelines, profiler, bind group, clear renderer, resolver (below) |
-| gsplat (scene, unified, framework, component) | 53 | 29 | 19 | sort workers, budget balancer, GSplatData/GSplatCompressedData, unified leaves; round 8: octree, octree resource, world state, sorter, SOG data, loader base, hybrid scratch, the resource family (format, streams, cleanup, base, resource, compressed, SOG, blind, container) |
+| WebGPU | 30 | 29 | 24 | round 8: 8 leaves, constants, buffers (base/vertex/index/uniform/dynamic), pipelines, profiler, bind group, clear renderer, resolver (below) |
+| gsplat (scene, unified, framework, component) | 53 | 36 | 26 | sort workers, budget balancer, GSplatData/GSplatCompressedData, unified leaves; round 8: octree, octree resource, world state, sorter, SOG data, loader base, hybrid scratch, the resource family (format, streams, cleanup, base, resource, compressed, SOG, blind, container) |
 | XR | 20 | 19 | 0 | every file but `xr-manager`, `webgpu-xr-bridge`; `xr-view(s)` wired round 8 (extend native RenderView) |
 
 Main has the lane scaffolding since round 5 (upstream v2.24.3; no diff in this lane's scope from v2.24.2). Public
@@ -72,6 +72,38 @@ native SOG data calls main's native classes. It passes once those are redirected
 - Open: `GSplatResourceBase` is not sealed (issue 20 workaround below: `ResourceKind` + `match`). Upstream asserts
   are not compared by `gsplat-res`. Native Texture's height for 0 elements is 0 where upstream computes NaN
   (graphics lane; 0 dropped from the harness pools).
+
+### Round 9 (`src/next/webgpu/`, `src/next/gsplat/`)
+
+New native files, each with a bit-exact differential (fake GPU device logging every call; floats as bits):
+
+| Slice | Files | Differential | Entries | Perturbations |
+| --- | --- | --- | --- | --- |
+| WGSL processor | `shader-processor-wgsl` (+ `wgsl-upstream` bridge: storage formats, view bind group format) | `wgsl.differential.mjs` (slice `slice-wgsl`) | 57,441 over 16,915 cases incl. the 29 upstream test shaders | 7/7 |
+| Texture family | `texture`, `render-target`, `mipmap-renderer`, `shader` (+ `upstream-shader`: GLSL processor) | `webgpu-c.differential.mjs` (slice `slice-webgpu-c`) | 163,418 | 4/4 |
+| Pipelines | `render-pipeline`, `compute`, `xr-bridge` | `webgpu-d.differential.mjs` (slice `slice-webgpu-d`) | 137,116 | 3/3 |
+| Unified gsplat | `info`, `placement`, `frustum-culler`, `interval-compaction`, `params`, `unified-sorter`, `alloc-id` (+ `upstream-unified`: PrefixSumKernel, GSplatVaryings, unified sort worker text) | `gsplat-u.differential.mjs` (slice `slice-gsplat-u`) | 192,169 | 6/6 |
+
+`WebgpuShader` calls the native WGSL processor directly (`run`/`runCompute`/`getWorkgroupSize` are module
+functions; the class only carries upstream's static facade).
+
+- Bench (lane/upstream time, release slices, medians of fresh runs, loaded Mac): WGSL `run` 0.44, `extract` 0.39,
+  `runCompute` 0.95; render pipeline `get` hit 0.70–0.73, miss 0.53–0.64; frustum culler 0.92–1.00, compaction
+  upload 0.90, info intervals 0.91. **SOG iterator still 1.02 (min) – 1.12 (median)**, down from 1.39: codebooks
+  hoisted; the rest is V8 specialising upstream's one closure (0.69–0.77 once a second iterator is alive). Still a
+  losing row: next round.
+- Deviations (documented in the harnesses): `getSampler` with no sample type caches under 0 (upstream
+  "undefined"); `ColorAttachment/DepthAttachment.format` is a prototype accessor; `multisampledDepthBufferKey`
+  starts `null` (upstream `undefined`); a failed transpile leaves `null` code; mipmap view labels are debug-only;
+  GSplatParams: `antiAlias = null` reads back `undefined`, invalid `renderer`/`debug`/`workBufferUpdate` numbers fall
+  back to Auto/None/Auto and an invalid `dither` string is ignored (upstream stores them); `sorter.pendingSorted` is
+  the order array (the manager only tests it); render pipeline cache `values()` buckets hold pipelines; the WGSL
+  processor does not keep upstream's regex state after a throwing `extract`.
+- Open for the owner's rules: the alpha-to-coverage check in `render-pipeline.lil` still compares GPU format
+  strings (should be a `PixelFormat` flag table); the WGSL processor keeps `resource.access`/`resource.type` as
+  parsed strings (should be `StorageAccess`/`WgslType` enums on the resource struct).
+- Full lane build needs `--retained-bytes` above the CLI's 256 MB (request 13); the lane uses
+  `scripts/lanes/next/lilc-big`.
 
 ### XR, converted in round 5 (`src/next/xr/`)
 
@@ -597,7 +629,23 @@ Nothing is wired yet. Planned, so other lanes can design against it:
     box" failed on the merged dev lane build before the latest merge and passes now; noting it in case it returns
     (it patches `BoundingBox.prototype.compute`, which a direct native call bypasses).
 
+13. **Retained-bytes ceiling for lane builds.** `node scripts/build.mjs --lane next` fails with
+    `Candidate(Budget(MemoryExhausted(Baseline)))` at the CLI's default 256 MB since round 9. Pass
+    `--retained-bytes` (the scene lane uses 4 GiB) from build.mjs; the lane wraps lilc meanwhile
+    (`scripts/lanes/next/lilc-big`).
+14. **Graphics: export `calcDispatchSize`** from `src/graphics/compute.lil`; `interval-compaction.lil` calls it
+    through `(Compute as JsValue)` until then. Native `UniformFormat` stores 0 where upstream has NaN for an invalid
+    uniform (cache key `:0` vs `:NaN`), and native Texture height for 0 elements is 0 (upstream NaN).
+
 ## Compiler issues
+
+- **Round 9:** `match` has no or-patterns (`A, B => x`: "expected `=>` after match pattern"). `int? i = m.get(k);
+  if (i == null) continue; use(i);` does not narrow after `continue` (early return does), nor after assignment.
+  `strip_debug = true` drops calls to `debug void` functions in the development slice build while `debugAssert`
+  stays. A class cannot contain `debug` methods. A `defMethod`/`defAccessor` facade on a class prototype silently
+  replaces a class method of the same name (infinite recursion; renamed the methods). An expression-`if` arm is
+  emitted as an immediately-invoked function (`decodeSogOpacity`). No way to iterate `Map.values()`.
+  Expression-`if` has no `else if` chain.
 
 - No `final` modifier, and no conditional expression where the operand is parenthesised:
   `float d = ((i & 1) != 0 ? a : b) * dx;` fails with "expected `)`" at the `?`. Worked around with a helper

@@ -1,0 +1,173 @@
+// Port of src/scene/gsplat-unified/gsplat-placement.js (playcanvas v2.24.3): one splat resource placed in the
+// world by a scene node, with its LOD settings, active intervals (octree placements) and work-buffer update
+// state. Octree instances create child placements per LOD and an environment placement whose work-buffer
+// modifier, streams and dirty state come from the parent.
+import { defAccessor, defMethod } from "../../host.lil";
+import { debugAssert } from "../../core/debug.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+import { GraphNode } from "../../scene/graph-node.lil";
+import { WorkBufferMode } from "../../constants/scene.lil";
+import { GSplatFormat } from "./gsplat-format.lil";
+import { GSplatStreams } from "./gsplat-streams.lil";
+import { GsplatAllocId } from "./alloc-id.lil";
+
+export class GSplatPlacement {
+  // the GSplatResource or GSplatOctreeResource placed (null for an octree's LOD placements until loaded)
+  JsValue resource;
+  GraphNode node;
+  // active splat range [x, y] (inclusive) per octree node index, written by the octree instance
+  Map<int, Vec2> intervals = new Map<int, Vec2>();
+  // the component's id, used for picking
+  int id = 0;
+  int allocId = GsplatAllocId.get();
+  int lodIndex = 0;
+  float rangeMin = 0.0;           // public as `lodRangeMin`
+  float rangeMax = 99.0;          // public as `lodRangeMax`
+  float baseDistance = 5.0;       // public as `lodBaseDistance`
+  float multiplier = 3.0;         // public as `lodMultiplier`
+  BoundingBox? customAabb = null; // public as `aabb`, falling back to the resource's
+  // the component's shader parameters (a Map), shared by child placements
+  JsValue parameters = null;
+  GSplatStreams? ownStreams = null;
+  bool lodDirty = false;
+  // bumped when the work-buffer data must be re-rendered
+  int dirtyVersion = 0;
+  WorkBufferMode updateMode = WorkBufferMode.UpdateAuto;  // public as `workBufferUpdate`
+  JsValue ownModifier = null;     // public as `workBufferModifier`, `{ code, hash }`
+  GSplatPlacement? parentPlacement = null;
+
+  init(JsValue resource, GraphNode node, int lodIndex = 0, JsValue parameters = null,
+       GSplatPlacement? parentPlacement = null, JsValue id = null) {
+    // an octree LOD shares its parent's id and parameters
+    if (id != null) {
+      this.id = id as int;
+    } else if (parentPlacement != null) {
+      this.id = parentPlacement.id;
+    }
+    this.resource = resource;
+    this.node = node;
+    this.lodIndex = lodIndex;
+    if (parameters != null) {
+      this.parameters = parameters;
+    } else if (parentPlacement != null) {
+      this.parameters = parentPlacement.parameters;
+    }
+    this.parentPlacement = parentPlacement;
+  }
+
+  void destroy() {
+    GSplatStreams? streams = this.ownStreams;
+    if (streams != null) streams.destroy();
+    this.ownStreams = null;
+    this.intervals.clear();
+    this.resource = null;
+  }
+
+  void markDirty() {
+    this.dirtyVersion++;
+  }
+
+  // The work-buffer modifier, the parent's first.
+  JsValue modifier() {
+    GSplatPlacement? parent = this.parentPlacement;
+    JsValue inherited = if (parent != null) { parent.modifier() } else { null };
+    return inherited ?? this.ownModifier;
+  }
+
+  void setModifier(JsValue value) {
+    this.ownModifier = value;
+    this.dirtyVersion++;
+  }
+
+  // WORKBUFFER_UPDATE_ONCE re-renders once without changing the mode.
+  void setUpdateMode(int value) {
+    if (value == WorkBufferMode.UpdateOnce.abi) {
+      this.dirtyVersion++;
+    } else {
+      this.updateMode = WorkBufferMode.from(value) ?? WorkBufferMode.UpdateAuto;
+    }
+  }
+
+  JsValue currentAabb() {
+    BoundingBox? custom = this.customAabb;
+    JsValue aabb = undefined;
+    if (custom != null) {
+      aabb = custom as JsValue;
+    } else if (this.resource != null) {
+      aabb = this.resource.aabb;
+    }
+    debugAssert(aabb, "GSplatPlacement.aabb is null - resource.aabb must be set");
+    return aabb;
+  }
+
+  // The instance streams, the parent's first.
+  GSplatStreams? activeStreams() {
+    GSplatPlacement? parent = this.parentPlacement;
+    GSplatStreams? inherited = if (parent != null) { parent.activeStreams() } else { null };
+    return inherited ?? this.ownStreams;
+  }
+
+  // Creates the per-instance stream textures on first use, when the resource's format has instance streams.
+  void ensureInstanceStreams(JsValue device) {
+    JsValue resource = this.resource;
+    if (resource == null) return;
+    JsValue format = resource.format;
+    if (!format.truthy()) return;
+    if (this.ownStreams == null && format.instanceStreams.length > 0) {
+      GSplatStreams streams = new GSplatStreams(device, true);
+      streams.dimensions.copy(resource.streams.textureDimensions as Vec2);
+      streams.syncWithFormat(format as GSplatFormat);
+      this.ownStreams = streams;
+    }
+  }
+
+  JsValue getInstanceTexture(string name, JsValue device) {
+    JsValue resource = this.resource;
+    if (resource == null || !resource.format.truthy()) return undefined;
+    this.ensureInstanceStreams(device);
+    GSplatStreams? streams = this.ownStreams;
+    return if (streams != null) { streams.getTexture(name) } else { undefined };
+  }
+}
+export constructor GSplatPlacement;
+
+// The LOD setters flag `lodDirty` only on a change.
+JsValue placementProto = (GSplatPlacement as JsValue).prototype;
+defAccessor(placementProto, "lodBaseDistance", (this GSplatPlacement self) => self.baseDistance,
+  (this GSplatPlacement self, float value) => {
+    if (self.baseDistance != value) {
+      self.baseDistance = value;
+      self.lodDirty = true;
+    }
+  });
+defAccessor(placementProto, "lodMultiplier", (this GSplatPlacement self) => self.multiplier,
+  (this GSplatPlacement self, float value) => {
+    if (self.multiplier != value) {
+      self.multiplier = value;
+      self.lodDirty = true;
+    }
+  });
+defAccessor(placementProto, "lodRangeMin", (this GSplatPlacement self) => self.rangeMin,
+  (this GSplatPlacement self, float value) => {
+    if (self.rangeMin != value) {
+      self.rangeMin = value;
+      self.lodDirty = true;
+    }
+  });
+defAccessor(placementProto, "lodRangeMax", (this GSplatPlacement self) => self.rangeMax,
+  (this GSplatPlacement self, float value) => {
+    if (self.rangeMax != value) {
+      self.rangeMax = value;
+      self.lodDirty = true;
+    }
+  });
+defAccessor(placementProto, "workBufferModifier", (this GSplatPlacement self) => self.modifier(),
+  (this GSplatPlacement self, JsValue value) => self.setModifier(value));
+defAccessor(placementProto, "workBufferUpdate", (this GSplatPlacement self) => self.updateMode.abi,
+  (this GSplatPlacement self, int value) => self.setUpdateMode(value));
+defAccessor(placementProto, "aabb", (this GSplatPlacement self) => self.currentAabb(),
+  (this GSplatPlacement self, BoundingBox? aabb) => {
+    self.customAabb = if (aabb != null) { aabb.clone() } else { null };
+  });
+defAccessor(placementProto, "streams", (this GSplatPlacement self) => self.activeStreams());

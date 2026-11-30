@@ -1,0 +1,22 @@
+// Slice entry of the WebGPU backend's textures, render targets, mipmap renderer and shaders, for
+// webgpu-c.differential.mjs (node scripts/lanes/next/build-internals.mjs --entry test/lanes/next/slice-webgpu-c.lil
+// --name slice-webgpu-c). The foreign bridges go first (compiler issue 18).
+import "../../../src/externs.lil";
+import "../../../src/next/webgpu/upstream-shader.lil";
+import "../../../src/scene/upstream.lil";
+import "../../../src/shaderlib/upstream.lil";
+import { WebgpuTexture } from "../../../src/next/webgpu/texture.lil";
+import { ColorAttachment, DepthAttachment, WebgpuRenderTarget } from "../../../src/next/webgpu/render-target.lil";
+import { WebgpuMipmapRenderer } from "../../../src/next/webgpu/mipmap-renderer.lil";
+import { WebgpuShader } from "../../../src/next/webgpu/shader.lil";
+import { TextureView } from "../../../src/graphics/texture-view.lil";
+
+export { WebgpuTexture, WebgpuRenderTarget, ColorAttachment, DepthAttachment, WebgpuMipmapRenderer, WebgpuShader,
+  TextureView };
+export constructor WebgpuTexture;
+export constructor WebgpuRenderTarget;
+export constructor ColorAttachment;
+export constructor DepthAttachment;
+export constructor WebgpuMipmapRenderer;
+export constructor WebgpuShader;
+export constructor TextureView;
