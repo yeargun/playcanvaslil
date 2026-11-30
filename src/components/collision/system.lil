@@ -513,6 +513,11 @@ void doRecreateMeshShape(CollisionComponentSystem system, CollisionComponent com
   }
 }
 
+// asset callbacks, called with the pending load as `this`
+JsValue onMeshAssetAdded = (this MeshAssetLoad load, AssetHost asset) => { load.start(asset); };
+JsValue onMeshAssetReady = (this MeshAssetLoad load, AssetHost asset) => { load.onReady(asset); };
+JsValue onContainerReady = (this MeshAssetLoad load, AssetHost container) => { load.finish(); };
+
 // One pending load of a mesh component's model or render asset
 class MeshAssetLoad {
   CollisionComponentSystem system;
@@ -535,8 +540,7 @@ class MeshAssetLoad {
 
   void start(AssetHost asset) {
     this.asset = asset;
-    JsValue self = this as JsValue;
-    asset.ready(self.onReady, self);
+    asset.ready(onMeshAssetReady, this as JsValue);
     this.system.assets().load(asset);
   }
 
@@ -548,17 +552,12 @@ class MeshAssetLoad {
       if (container.loaded) {
         this.finish();
       } else {
-        JsValue self = this as JsValue;
-        container.ready(self.onContainerReady, self);
+        container.ready(onContainerReady, this as JsValue);
         assets.load(container);
       }
     } else {
       this.finish();
     }
-  }
-
-  void onContainerReady(AssetHost container) {
-    this.finish();
   }
 
   void finish() {
@@ -582,8 +581,7 @@ void loadMeshAsset(CollisionComponentSystem system, CollisionComponent component
   if (asset != null) {
     load.start(asset);
   } else {
-    JsValue loader = load as JsValue;
-    assets.once(`add:${id}`, loader.start, loader);
+    assets.once(`add:${id}`, onMeshAssetAdded, load as JsValue);
   }
 }
 

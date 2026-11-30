@@ -7,7 +7,7 @@
 // contact pass that filled it. Contact points and results come from typed pools, the per-pair contact lists from a
 // reused list pool, all reset when the pass ends.
 
-import { defAccessor, globalThis } from "../../host.lil";
+import { defAccessor, defMethod, globalThis } from "../../host.lil";
 import { Debug, debugDeprecated } from "../../core/debug.lil";
 import { now } from "../../core/time.lil";
 import { Quat } from "../../core/math/quat.lil";
@@ -116,7 +116,7 @@ export class ContactPointPool {
   ContactPoint[] _pool = [new ContactPoint()];
   int _count = 0;
 
-  ContactPoint allocate() {
+  ContactPoint take() {
     ContactPoint[] pool = this._pool;
     if (this._count >= pool.length) {
       for (int i = pool.length; i > 0; i--) pool.push(new ContactPoint());
@@ -124,16 +124,20 @@ export class ContactPointPool {
     return pool[this._count++];
   }
 
-  void freeAll() {
+  void reset() {
     this._count = 0;
   }
 }
+
+JsValue contactPointPoolProto = (ContactPointPool as JsValue).prototype;
+defMethod(contactPointPoolProto, "allocate", (this ContactPointPool pool) => pool.take());
+defMethod(contactPointPoolProto, "freeAll", (this ContactPointPool pool) => { pool.reset(); });
 
 export class ContactResultPool {
   ContactResult[] _pool = [new ContactResult()];
   int _count = 0;
 
-  ContactResult allocate() {
+  ContactResult take() {
     ContactResult[] pool = this._pool;
     if (this._count >= pool.length) {
       for (int i = pool.length; i > 0; i--) pool.push(new ContactResult());
@@ -141,16 +145,20 @@ export class ContactResultPool {
     return pool[this._count++];
   }
 
-  void freeAll() {
+  void reset() {
     this._count = 0;
   }
 }
+
+JsValue contactResultPoolProto = (ContactResultPool as JsValue).prototype;
+defMethod(contactResultPoolProto, "allocate", (this ContactResultPool pool) => pool.take());
+defMethod(contactResultPoolProto, "freeAll", (this ContactResultPool pool) => { pool.reset(); });
 
 export class SingleContactResultPool {
   SingleContactResult[] _pool = [new SingleContactResult()];
   int _count = 0;
 
-  SingleContactResult allocate() {
+  SingleContactResult take() {
     SingleContactResult[] pool = this._pool;
     if (this._count >= pool.length) {
       for (int i = pool.length; i > 0; i--) pool.push(new SingleContactResult());
@@ -158,10 +166,14 @@ export class SingleContactResultPool {
     return pool[this._count++];
   }
 
-  void freeAll() {
+  void reset() {
     this._count = 0;
   }
 }
+
+JsValue singleContactResultPoolProto = (SingleContactResultPool as JsValue).prototype;
+defMethod(singleContactResultPoolProto, "allocate", (this SingleContactResultPool pool) => pool.take());
+defMethod(singleContactResultPoolProto, "freeAll", (this SingleContactResultPool pool) => { pool.reset(); });
 
 // The stored collisions of one entity (`collisions[guid]`): `others` persists across steps; `_frameOthers` are the
 // entities it touched in contact pass `_frame`. Entries written by user code carry no frame and read as untouched.
@@ -510,7 +522,7 @@ export class RigidBodyComponentSystem extends ComponentSystem {
   }
 
   ContactPoint _createReverseContactPoint(ContactPoint forward) {
-    ContactPoint contact = (this.contactPointPool as JsValue as ContactPointPool).allocate();
+    ContactPoint contact = (this.contactPointPool as JsValue as ContactPointPool).take();
     contact.localPoint.copy(forward.localPointOther);
     contact.localPointOther.copy(forward.localPoint);
     contact.point.copy(forward.pointOther);
@@ -521,7 +533,7 @@ export class RigidBodyComponentSystem extends ComponentSystem {
   }
 
   SingleContactResult _createSingleContactResult(EntityHost a, EntityHost b, ContactPoint contactPoint) {
-    SingleContactResult result = (this.singleContactResultPool as JsValue as SingleContactResultPool).allocate();
+    SingleContactResult result = (this.singleContactResultPool as JsValue as SingleContactResultPool).take();
     result.a = a as JsValue;
     result.b = b as JsValue;
     result.localPointA = contactPoint.localPoint;
@@ -534,7 +546,7 @@ export class RigidBodyComponentSystem extends ComponentSystem {
   }
 
   ContactResult _createContactResult(EntityHost other, ContactPoint[] contacts) {
-    ContactResult result = (this.contactResultPool as JsValue as ContactResultPool).allocate();
+    ContactResult result = (this.contactResultPool as JsValue as ContactResultPool).take();
     result.other = other as JsValue;
     result.contacts = contacts as JsValue;
     return result;
@@ -558,10 +570,9 @@ export class RigidBodyComponentSystem extends ComponentSystem {
   // Ends the collisions the last contact pass did not report, firing the leave and end events
   void _cleanOldCollisions() {
     Record<CollisionRecord> collisions = this.collisions;
-    JsValue table = collisions as JsValue;
     int pass = this._contactPass;
+    // a null-prototype record: for-in sees only its own keys
     for (string guid in collisions) {
-      if (!(table.hasOwnProperty(guid) as bool)) continue;
       CollisionRecord collision = collisions[guid] as JsValue as CollisionRecord;
       EntityHost entity = collision.entity;
       CollisionComponent? entityCollision = entity.collision;
@@ -583,7 +594,7 @@ export class RigidBodyComponentSystem extends ComponentSystem {
         }
       }
       if (others.length == 0) {
-        delete table[guid];
+        delete (collisions as JsValue)[guid];
       }
     }
   }
@@ -658,7 +669,7 @@ export class RigidBodyComponentSystem extends ComponentSystem {
     ContactPoint[] reverseContacts = this._takeContactList();
     int contactCount = pair.contactCount;
     for (int j = 0; j < contactCount; j++) {
-      ContactPoint contactPoint = points.allocate();
+      ContactPoint contactPoint = points.take();
       pair.readContact(j, contactPoint);
 
       if (e0Events || e1Events) {
@@ -687,9 +698,9 @@ export class RigidBodyComponentSystem extends ComponentSystem {
     // end the collisions that no longer exist
     this._cleanOldCollisions();
 
-    (this.contactPointPool as JsValue as ContactPointPool).freeAll();
-    (this.contactResultPool as JsValue as ContactResultPool).freeAll();
-    (this.singleContactResultPool as JsValue as SingleContactResultPool).freeAll();
+    (this.contactPointPool as JsValue as ContactPointPool).reset();
+    (this.contactResultPool as JsValue as ContactResultPool).reset();
+    (this.singleContactResultPool as JsValue as SingleContactResultPool).reset();
     this._contactListCount = 0;
   }
 
