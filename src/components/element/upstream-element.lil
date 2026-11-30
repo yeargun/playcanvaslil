@@ -1,16 +1,16 @@
-// Classes the element component and system need from elsewhere. The text element is still upstream (this lane,
-// converting); StandardMaterial (shaderlib) and Texture (graphics) are native, so their getters return
-// the native classes (one class for `instanceof` and the shared caches).
+// Classes the element component and system need from elsewhere. Framework's LocalizedAsset is still upstream;
+// StandardMaterial (shaderlib) and Texture (graphics) are native, so their getters return the native classes (one
+// class for `instanceof` and the shared caches).
 import { StandardMaterial } from "../../shaderlib/standard-material.lil";
 import { Texture } from "../../graphics/texture.lil";
 import { loadUpstream } from "../upstream.lil";
 
-JsValue _TextElement = null;
-export JsValue upstreamTextElement() {
-  if (_TextElement === null) {
-    _TextElement = loadUpstream("./framework/components/element/text-element.js", "TextElement");
+JsValue _LocalizedAsset = null;
+export JsValue upstreamLocalizedAsset() {
+  if (_LocalizedAsset === null) {
+    _LocalizedAsset = loadUpstream("./framework/asset/asset-localized.js", "LocalizedAsset");
   }
-  return _TextElement;
+  return _LocalizedAsset;
 }
 
 export JsValue upstreamStandardMaterial() { return StandardMaterial as JsValue; }
