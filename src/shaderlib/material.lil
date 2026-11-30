@@ -630,7 +630,7 @@ void setBlendType(Material self, JsValue value) {
   }
 }
 
-int getBlendType(Material self) {
+export int getBlendType(Material self) {
   JsValue bs = self._blendState as JsValue;
   if (!bool(bs.blend)) return BLEND_NONE;
   int colorOp = bs.colorOp as int;

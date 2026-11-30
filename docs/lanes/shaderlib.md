@@ -320,6 +320,20 @@ copies.
   `upstream.lil` keeps only `ShaderDefinitionUtils` and `Texture` as dynamic values for this lane (G-NativeAPI), plus
   `Shader`/`BindGroupFormat`/`BindUniformBufferFormat` for four graphics files that import them from here (672 B raw of
   the row). −3,652 / −411 / −637 B. The remaining ~31 K raw is code; splitting it by lane is still open.
+- Size attribution by file (round 12, `node scripts/lanes/shaderlib/attribute.mjs [group] [--reuse] [--top N]`): builds
+  the size-group entry at release effort with source maps (773 s on the loaded Mac) and credits every generated
+  byte to the source of its mapping segment; the original side is esbuild's metafile of the same 29 names on the
+  release tree (`.tmp/original-src`, minified, `bytesInOutput` per upstream file). Round 11 code: ours 219,124 B,
+  esbuild 196,097 B. By area (ours / esbuild): shaderlib 91,388 / 83,150 (+8,238), graphics 41,105 / 60,627
+  (upstream also pulls render-target, render-pass, reproject-texture, env-lighting), core 34,013 / 33,700,
+  constants 6,238 / 9,358, and 45,970 B unmapped on our side (class field initializers and module glue, which
+  esbuild credits to each file). By file the one large excess is `standard-material.lil`, 31,129 B vs
+  `standard-material.js` 22,094 (+9,035): every map's eight backing fields (27 maps, generated) are written twice,
+  as class field initializers and again in `resetBacking`, ~7 K each, where upstream builds both from one
+  `_props` loop. The per-map fields are only ever read through string keys (`material[`_${p}MapTiling`]`,
+  `me[spec.backing]`), so they buy no speed either. Other per-file deltas are small (material 9,653 / 9,486,
+  lit-shader 9,041 / 10,777, options builder 6,756 / 8,330, standard 6,456 / 6,753). Graphics' own: texture
+  11,210 / 9,257, preprocessor 8,672 / 6,505. Enum validators from `X.from(int)` are 12 functions, 1,062 B (C17).
 - Materials API differential (round 11): `[material layout]` shows 901 of 4,019 checks differing, not 12: the same
   graphics difference (native `BindTextureFormat` own fields, G-Include), present unchanged on the round 10 commit
   rebuilt against this `main`, so round 10's count was taken before main's natives reached every layout.
@@ -434,6 +448,17 @@ Workarounds for C3–C5 are in the converted leaves; each goes away when the lan
   graphics' `ShaderProcessorOptions` natively and `ProgramLibrary#getProgram` (public, so its options stay a host
   value) called `processingOptions.generateKey()`. Workaround: the leaves entry publishes the graphics natives the
   lane hands to host code, as the package barrel does.
+- **C17. `Enum.from(int)` on a contiguous `enum X: int` emits one `===` per member.** Repro (lilscript
+  `62a4d082`, `--effort 16`):
+  ```
+  enum Kind: int { A, B, C, D, E, F, G, H, I, J, K, L }
+  int width(Kind k) { return match (k) { Kind.A => 1, Kind.B => 2, /* ... */ Kind.L => 12 }; }
+  export int widthOf(int raw) { Kind? k = Kind.from(raw); return if (k != null) { width(k) } else { 0 }; }
+  ```
+  gives `function c(d){return d===0||d===1||...||d===11?d:null}` (113 chars); `d>>>0===d&&d<12?d:null` is the same
+  test for every JS number (NaN, fractions, negatives and ≥ 2³² fail; −0 passes and is returned as before), 23 chars.
+  The shaderlib size row has 12 such validators, 1,062 B (graphics' `UniformType.from`, `UniformBufferFormat`,
+  `BindTextureFormat`...); a range test would save ~800 B raw there, more across the package.
 - **C9. R12 forms that do not parse or check yet:** `int(v)` on a `JsValue` ("expected expression";
   R12 lists `T(v)` as the explicit conversion), `v.a?.b` on a `JsValue` ("optional access requires a
   nullable receiver"), and `v.length as int` ("view it as `JsValue` first"; `length` is still typed
