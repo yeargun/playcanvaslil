@@ -101,8 +101,17 @@ export constructor LocalizedAsset;
 export constructor AppOptions;
 export constructor CanvasFont;
 
-// script/ (script, script-type, script-attributes, script-registry, script-create) is native but not exported yet:
-// the upstream tests' user module scripts import upstream script.js by absolute file: URL (request 18).
+// script/: Script (ESM), ScriptType (legacy), attributes, registry, createScript/registerScript.
+import { Script } from "./script/script.lil";
+import { ScriptType } from "./script/script-type.lil";
+import { ScriptAttributes } from "./script/script-attributes.lil";
+import { ScriptRegistry } from "./script/script-registry.lil";
+import { createScript, registerScript, getReservedScriptNames } from "./script/script-create.lil";
+export { Script, ScriptType, ScriptAttributes, ScriptRegistry, createScript, registerScript, getReservedScriptNames };
+export constructor Script;
+export constructor ScriptType;
+export constructor ScriptAttributes;
+export constructor ScriptRegistry;
 
 // handlers/loader, the text/json/binary handlers and parsers; texture, anim, audio parsers; SceneUtils.
 // handler.lil first: the handler subclasses extend ResourceHandler.
