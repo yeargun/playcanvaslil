@@ -1,0 +1,793 @@
+// The public JointComponent (upstream framework/components/joint/component.js).
+//
+// The component's state is typed: the joint type a `JointType`, the motion of each 6dof degree of freedom a
+// `JointMotion` indexed by `Dof` (a value outside MOTION_* is kept as given, for the getter, as upstream stores it
+// verbatim), the motor, swing and twist settings floats. Limits, stiffness, damping and equilibrium stay the public
+// `Vec2`/`Vec3` objects the getters return: users mutate them in place, and the physics backend reads them (and every
+// other setting) through the component's getters, as upstream passes the component itself as the joint settings.
+// The physics world, its joints and the rigid bodies belong to the framework lane and the rigid-body component; they
+// are reached through the extern views below, and the joint type crosses to `createJoint` as its ABI string.
+//
+// The pending and breakable sets live on `JointSystemBase`, which the system extends, so the component reaches them
+// without importing the system. They stay `Set`s: the system walks them while components leave and rejoin them, and
+// upstream code and tests read `_pending`.
+
+import { defAccessor } from "../../host.lil";
+import { Infinity, isFinite } from "../../framework/host.lil";
+import { EventHandle, emit } from "../../core/event-handler.lil";
+import { debugWarn } from "../../core/debug.lil";
+import { Mat4 } from "../../core/math/mat4.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { GraphNode } from "../../scene/graph-node.lil";
+import { BODYTYPE_DYNAMIC } from "../../constants/components/rigid-body.lil";
+import {
+  JointMotion, JointType, jointMotionAbi, jointMotionFrom, jointTypeAbi, jointTypeFrom
+} from "../../constants/components/joint.lil";
+import { Component } from "../component.lil";
+import { ComponentSystem } from "../system.lil";
+
+extern class PhysicsJointHost {
+  JsValue nativeJoint;
+  bool updateLimits(JointComponent settings);
+  bool updateMotor(JointComponent settings);
+  bool updateSpring(JointComponent settings);
+  void setBreakImpulse(float impulse);
+  // true or false when the backend can query the constraint state, null when it cannot
+  JsValue isBroken();
+}
+
+extern class PhysicsWorldHost {
+  PhysicsJointHost createJoint(JsValue desc);
+  void destroyJoint(PhysicsJointHost joint);
+}
+
+extern class RigidBodySystemHost { PhysicsWorldHost physicsWorld; }
+
+extern class SystemsHost { RigidBodySystemHost rigidbody; }
+
+extern class AppHost {
+  SystemsHost systems;
+  JsValue getEntityFromIndex(string guid);
+}
+
+extern class RigidBodyHost {
+  JsValue _body;
+  JsValue _simulationEnabled;
+  JsValue type;
+  void activate();
+  EventHandle on(string name, JsValue callback, JsValue scope);
+  EventHandle once(string name, JsValue callback, JsValue scope);
+}
+
+extern class BodyEntityHost {
+  RigidBodyHost? rigidbody;
+}
+
+extern class JointEntityHost { bool enabled; }
+
+// The six 6dof degrees of freedom, in backend axis order.
+export enum Dof: int { LinearX = 0, LinearY = 1, LinearZ = 2, AngularX = 3, AngularY = 4, AngularZ = 5 }
+
+// The two constrained entities.
+export enum JointSide: int { A = 0, B = 1 }
+
+// Anchor separation, in meters, beyond which a constraint that bullet has internally broken is considered detectably
+// broken: far above the violation a live constraint exhibits under load.
+const float BREAK_SEPARATION = 0.2;
+
+const string EVT_BREAK = "break";
+const string EVT_DESTROY = "destroy";
+const string EVT_SIMULATION_ENABLED = "simulationenabled";
+const string EVT_SIMULATION_DISABLED = "simulationdisabled";
+const string EVT_BEFORE_REMOVE = "beforeremove";
+
+Mat4 scratchMat = new Mat4();
+Mat4 scratchJointMat = new Mat4();
+Mat4 frameMatA = new Mat4();
+Mat4 frameMatB = new Mat4();
+Vec3 scratchVec = new Vec3();
+Vec3 scratchVecB = new Vec3();
+// Rigid bodies ignore entity scale, so joint frames are built from unscaled transforms.
+Vec3 unitScale = new Vec3(1.0, 1.0, 1.0);
+
+// Listeners, with the component as receiver so each subscription has its own (callback, scope) pair.
+JsValue onEntityADestroy = (this JointComponent self) => {
+  self._evtEntityADestroy = null;
+  self._entityA = null;
+  destroyConstraint(self);
+};
+
+JsValue onEntityBDestroy = (this JointComponent self) => {
+  self._evtEntityBDestroy = null;
+  self._entityB = null;
+  destroyConstraint(self);
+};
+
+JsValue onBodyAvailable = (this JointComponent self) => {
+  clearBodyAvailableSubscriptions(self);
+  tryCreateConstraint(self);
+};
+
+JsValue onBodyLost = (this JointComponent self) => {
+  destroyConstraint(self);
+  tryCreateConstraint(self);
+};
+
+// The system's joint bookkeeping, shared with the component module.
+export class JointSystemBase extends ComponentSystem {
+  // joints waiting for their rigid bodies to enter the simulation
+  Set<JointComponent> _pending = new Set<JointComponent>();
+  // joints with an active constraint and a finite break impulse
+  Set<JointComponent> _breakable = new Set<JointComponent>();
+
+  init(JsValue app) {
+    super(app);
+  }
+}
+
+export class JointComponent extends Component {
+  PhysicsJointHost? _joint = null;
+  JointType _jointType = JointType.Fixed;
+  GraphNode? _entityA = null;
+  GraphNode? _entityB = null;
+  bool _enableCollision = false;
+  float _breakImpulse = Infinity;
+  bool _broken = false;
+  bool _initialized = false;
+
+  // hinge, slider and ball
+  bool _enableLimits = false;
+  Vec2 _limits = new Vec2(-45.0, 45.0);
+  float _motorSpeed = 0.0;
+  float _maxMotorForce = 0.0;
+  float _swingLimitY = 45.0;
+  float _swingLimitZ = 45.0;
+  float _twistLimit = 20.0;
+
+  // 6dof: the motion per `Dof`, absent for a value that is not a MOTION_* string, which `_unknownMotions` holds
+  JointMotion?[] _motions = [
+    JointMotion.Locked, JointMotion.Locked, JointMotion.Locked, JointMotion.Locked, JointMotion.Locked, JointMotion.Locked
+  ];
+  JsValue[]? _unknownMotions = null;
+  Vec2 _linearLimitsX = new Vec2();
+  Vec2 _linearLimitsY = new Vec2();
+  Vec2 _linearLimitsZ = new Vec2();
+  Vec3 _linearStiffness = new Vec3();
+  Vec3 _linearDamping = new Vec3(1.0, 1.0, 1.0);
+  Vec3 _linearEquilibrium = new Vec3();
+  Vec2 _angularLimitsX = new Vec2();
+  Vec2 _angularLimitsY = new Vec2();
+  Vec2 _angularLimitsZ = new Vec2();
+  Vec3 _angularStiffness = new Vec3();
+  Vec3 _angularDamping = new Vec3(1.0, 1.0, 1.0);
+  Vec3 _angularEquilibrium = new Vec3();
+
+  // event bookkeeping
+  EventHandle? _evtEntityADestroy = null;
+  EventHandle? _evtEntityBDestroy = null;
+  EventHandle? _evtSimEnabledA = null;
+  EventHandle? _evtSimEnabledB = null;
+  EventHandle[] _evtBodyTeardown = [];
+
+  // joint frame anchors captured at constraint creation, for break detection on ammo builds that expose no
+  // constraint state
+  Vec3 _anchorA = new Vec3();
+  Vec3 _anchorB = new Vec3();
+  Vec3 _axisA = new Vec3();
+
+  init(JsValue system, JsValue entity) {
+    super(system, entity);
+  }
+
+  // Destroys and recreates the constraint, re-capturing the joint frames from the current world transforms.
+  void refreshFrames() {
+    destroyConstraint(this);
+    this._broken = false;
+    tryCreateConstraint(this);
+  }
+
+  // Retries constraint creation; the system calls it for pending joints before each physics step.
+  void _tryCreateConstraint() {
+    tryCreateConstraint(this);
+  }
+
+  // Detects a constraint broken by the last physics step; the system calls it for breakable joints.
+  void _checkBroken() {
+    PhysicsJointHost? joint = this._joint;
+    if (joint != null) {
+      // the backend answers null when it cannot query the constraint state: measure the anchor separation instead
+      JsValue reported = joint.isBroken();
+      bool broken = if (reported === null) { isAnchorSeparated(this) } else { reported.truthy() };
+      if (broken) {
+        this._broken = true;
+        destroyConstraint(this);
+        emit(this, EVT_BREAK);
+      }
+    }
+  }
+
+  override void onEnable() {
+    this._broken = false;
+    tryCreateConstraint(this);
+  }
+
+  override void onDisable() {
+    destroyConstraint(this);
+  }
+
+  void onBeforeRemove() {
+    destroyConstraint(this);
+    offHandle(this._evtEntityADestroy);
+    this._evtEntityADestroy = null;
+    offHandle(this._evtEntityBDestroy);
+    this._evtEntityBDestroy = null;
+  }
+
+  // Remaps entity references to their counterparts when the joint is cloned as part of an entity subtree; references
+  // outside the duplicated subtree are kept.
+  void resolveDuplicatedEntityReferenceProperties(JointComponent oldJoint, JsValue duplicatedIdsMap) {
+    GraphNode? oldA = oldJoint._entityA;
+    if (oldA != null) {
+      JsValue newEntityA = duplicatedIdsMap[(oldA as JsValue).guid];
+      if (newEntityA.truthy()) setJointEntity(this, JointSide.A, newEntityA);
+    }
+    GraphNode? oldB = oldJoint._entityB;
+    if (oldB != null) {
+      JsValue newEntityB = duplicatedIdsMap[(oldB as JsValue).guid];
+      if (newEntityB.truthy()) setJointEntity(this, JointSide.B, newEntityB);
+    }
+  }
+}
+export constructor JointComponent;
+
+JointSystemBase systemOf(JointComponent component) {
+  return component.system as JointSystemBase;
+}
+
+AppHost appOf(JointComponent component) {
+  return component.system.app as AppHost;
+}
+
+PhysicsWorldHost physicsWorld(JointComponent component) {
+  return appOf(component).systems.rigidbody.physicsWorld;
+}
+
+RigidBodyHost? rigidBodyOf(GraphNode entity) {
+  return (entity as JsValue as BodyEntityHost).rigidbody;
+}
+
+void offHandle(EventHandle? handle) {
+  if (handle != null) handle.off();
+}
+
+// --- type and settings ---
+
+export void setType(JointComponent component, JsValue value) {
+  if (value === jointTypeAbi(component._jointType)) return;
+  JointType? type = null;
+  if (typeof value === "string") type = jointTypeFrom(value as string);
+  if (type == null) {
+    debugWarn(`JointComponent: invalid joint type '${string(value)}'`);
+    return;
+  }
+  destroyConstraint(component);
+  component._broken = false;
+  component._jointType = type;
+  tryCreateConstraint(component);
+}
+
+export void setEnableCollision(JointComponent component, bool value) {
+  if (component._enableCollision != value) {
+    destroyConstraint(component);
+    component._enableCollision = value;
+    tryCreateConstraint(component);
+  }
+}
+
+export void setBreakImpulse(JointComponent component, float impulse) {
+  if (component._breakImpulse != impulse) {
+    component._breakImpulse = impulse;
+    PhysicsJointHost? joint = component._joint;
+    if (joint != null) {
+      joint.setBreakImpulse(impulse);
+      if (isFinite(impulse)) {
+        systemOf(component)._breakable.add(component);
+      } else {
+        systemOf(component)._breakable.delete(component);
+      }
+    }
+  }
+}
+
+export void setEnableLimits(JointComponent component, bool value) {
+  if (component._enableLimits != value) {
+    component._enableLimits = value;
+    updateLimits(component);
+  }
+}
+
+export void setMotorSpeed(JointComponent component, float value) {
+  if (component._motorSpeed != value) {
+    component._motorSpeed = value;
+    updateMotor(component);
+  }
+}
+
+export void setMaxMotorForce(JointComponent component, float value) {
+  if (component._maxMotorForce != value) {
+    component._maxMotorForce = value;
+    updateMotor(component);
+  }
+}
+
+export void setSwingLimitY(JointComponent component, float value) {
+  if (component._swingLimitY != value) {
+    component._swingLimitY = value;
+    updateLimits(component);
+  }
+}
+
+export void setSwingLimitZ(JointComponent component, float value) {
+  if (component._swingLimitZ != value) {
+    component._swingLimitZ = value;
+    updateLimits(component);
+  }
+}
+
+export void setTwistLimit(JointComponent component, float value) {
+  if (component._twistLimit != value) {
+    component._twistLimit = value;
+    updateLimits(component);
+  }
+}
+
+// The value the motion getter of `dof` returns: the MOTION_* string, or the unrecognized value as it was set.
+export JsValue motionValue(JointComponent component, Dof dof) {
+  JointMotion? motion = component._motions[dof.abi];
+  if (motion != null) return jointMotionAbi(motion);
+  JsValue[]? unknown = component._unknownMotions;
+  if (unknown != null) return unknown[dof.abi];
+  return undefined;
+}
+
+export void setMotion(JointComponent component, Dof dof, JsValue value) {
+  if (motionValue(component, dof) === value) return;
+  JointMotion? motion = null;
+  if (typeof value === "string") motion = jointMotionFrom(value as string);
+  component._motions[dof.abi] = motion;
+  if (motion == null) unknownMotions(component)[dof.abi] = value;
+  updateLimits(component);
+}
+
+JsValue[] unknownMotions(JointComponent component) {
+  JsValue[]? existing = component._unknownMotions;
+  if (existing != null) return existing;
+  JsValue[] created = [undefined, undefined, undefined, undefined, undefined, undefined];
+  component._unknownMotions = created;
+  return created;
+}
+
+// Assigns a Vec2 or [x, y] to `target`; true when it changed.
+bool assignVec2(Vec2 target, JsValue value) {
+  float x;
+  float y;
+  if (value instanceof Vec2) {
+    Vec2 v = value as Vec2;
+    x = v.x;
+    y = v.y;
+  } else {
+    x = value[0] as float;
+    y = value[1] as float;
+  }
+  if (target.x != x || target.y != y) {
+    target.set(x, y);
+    return true;
+  }
+  return false;
+}
+
+// Assigns a Vec3 or [x, y, z] to `target`; true when it changed.
+bool assignVec3(Vec3 target, JsValue value) {
+  float x;
+  float y;
+  float z;
+  if (value instanceof Vec3) {
+    Vec3 v = value as Vec3;
+    x = v.x;
+    y = v.y;
+    z = v.z;
+  } else {
+    x = value[0] as float;
+    y = value[1] as float;
+    z = value[2] as float;
+  }
+  if (target.x != x || target.y != y || target.z != z) {
+    target.set(x, y, z);
+    return true;
+  }
+  return false;
+}
+
+// A limits setter: `limits` and the six 6dof limit pairs.
+export void setLimitPair(JointComponent component, Vec2 target, JsValue value) {
+  if (assignVec2(target, value)) updateLimits(component);
+}
+
+// A spring setter: stiffness, damping and equilibrium, linear and angular.
+export void setSpringVector(JointComponent component, Vec3 target, JsValue value) {
+  if (assignVec3(target, value)) updateSpring(component);
+}
+
+void activateBodies(JointComponent component) {
+  GraphNode? entityA = component._entityA;
+  if (entityA != null) {
+    RigidBodyHost? body = rigidBodyOf(entityA);
+    if (body != null) body.activate();
+  }
+  GraphNode? entityB = component._entityB;
+  if (entityB != null) {
+    RigidBodyHost? body = rigidBodyOf(entityB);
+    if (body != null) body.activate();
+  }
+}
+
+void updateLimits(JointComponent component) {
+  PhysicsJointHost? joint = component._joint;
+  if (joint != null && joint.updateLimits(component)) activateBodies(component);
+}
+
+void updateMotor(JointComponent component) {
+  PhysicsJointHost? joint = component._joint;
+  if (joint != null && joint.updateMotor(component)) activateBodies(component);
+}
+
+void updateSpring(JointComponent component) {
+  PhysicsJointHost? joint = component._joint;
+  if (joint != null && joint.updateSpring(component)) activateBodies(component);
+}
+
+// --- entity references ---
+
+GraphNode? sideEntity(JointComponent component, JointSide side) {
+  return match (side) {
+    JointSide.A => component._entityA,
+    JointSide.B => component._entityB
+  };
+}
+
+void setSideEntity(JointComponent component, JointSide side, GraphNode? entity) {
+  if (side == JointSide.A) {
+    component._entityA = entity;
+  } else {
+    component._entityB = entity;
+  }
+}
+
+void setSideDestroyHandle(JointComponent component, JointSide side, EventHandle? handle) {
+  if (side == JointSide.A) {
+    component._evtEntityADestroy = handle;
+  } else {
+    component._evtEntityBDestroy = handle;
+  }
+}
+
+EventHandle? sideDestroyHandle(JointComponent component, JointSide side) {
+  return match (side) {
+    JointSide.A => component._evtEntityADestroy,
+    JointSide.B => component._evtEntityBDestroy
+  };
+}
+
+// `value` is an entity, an entity GUID or anything else (which clears the reference).
+export void setJointEntity(JointComponent component, JointSide side, JsValue value) {
+  GraphNode? entity = null;
+  if (value instanceof GraphNode) {
+    entity = value as GraphNode;
+  } else if (typeof value === "string") {
+    JsValue found = appOf(component).getEntityFromIndex(value as string);
+    if (found !== undefined && found !== null) entity = found as GraphNode;
+  }
+
+  if (sideEntity(component, side) == entity) return;
+
+  destroyConstraint(component);
+
+  offHandle(sideDestroyHandle(component, side));
+  setSideDestroyHandle(component, side, null);
+
+  setSideEntity(component, side, entity);
+
+  if (entity != null) {
+    JsValue listener = if (side == JointSide.A) { onEntityADestroy } else { onEntityBDestroy };
+    setSideDestroyHandle(component, side, entity.once(EVT_DESTROY, listener, component as JsValue));
+  }
+
+  GraphNode? entityA = component._entityA;
+  if (entityA != null && entityA == component._entityB) {
+    debugWarn("JointComponent: entityA and entityB must be different entities.", component as JsValue);
+  }
+
+  component._broken = false;
+  tryCreateConstraint(component);
+}
+
+// --- constraint lifecycle ---
+
+bool isBodyReady(GraphNode entity) {
+  RigidBodyHost? body = rigidBodyOf(entity);
+  return body != null && body._body.truthy() && body._simulationEnabled.truthy();
+}
+
+void subscribeBodyAvailable(JointComponent component) {
+  JsValue scope = component as JsValue;
+  GraphNode? entityA = component._entityA;
+  if (component._evtSimEnabledA == null && entityA != null) {
+    RigidBodyHost? body = rigidBodyOf(entityA);
+    if (body != null) component._evtSimEnabledA = body.once(EVT_SIMULATION_ENABLED, onBodyAvailable, scope);
+  }
+  GraphNode? entityB = component._entityB;
+  if (component._evtSimEnabledB == null && entityB != null) {
+    RigidBodyHost? body = rigidBodyOf(entityB);
+    if (body != null) component._evtSimEnabledB = body.once(EVT_SIMULATION_ENABLED, onBodyAvailable, scope);
+  }
+}
+
+void clearBodyAvailableSubscriptions(JointComponent component) {
+  offHandle(component._evtSimEnabledA);
+  component._evtSimEnabledA = null;
+  offHandle(component._evtSimEnabledB);
+  component._evtSimEnabledB = null;
+}
+
+// Whether a constraint should exist now (both bodies aside).
+bool wantsConstraint(JointComponent component) {
+  GraphNode? entityA = component._entityA;
+  return component._joint == null && component._initialized && component._enabled &&
+    (component.entity as JointEntityHost).enabled && !component._broken && entityA != null &&
+    entityA != component._entityB;
+}
+
+// Creates the constraint when one should exist and both bodies are in the simulation; otherwise registers with the
+// system to retry when the bodies become available.
+void tryCreateConstraint(JointComponent component) {
+  JointSystemBase system = systemOf(component);
+  GraphNode? entityA = component._entityA;
+  if (!wantsConstraint(component) || entityA == null) {
+    system._pending.delete(component);
+    clearBodyAvailableSubscriptions(component);
+    return;
+  }
+
+  // wait for the rigid bodies to be created and added to the simulation; this also covers Ammo not having loaded
+  // yet, as no bodies can exist without it
+  GraphNode? entityB = component._entityB;
+  if (!isBodyReady(entityA) || (entityB != null && !isBodyReady(entityB))) {
+    system._pending.add(component);
+    subscribeBodyAvailable(component);
+    return;
+  }
+
+  system._pending.delete(component);
+  clearBodyAvailableSubscriptions(component);
+  createConstraint(component, entityA, entityB);
+}
+
+// The joint frame in the local space of `bodyEntity` (the world for none), scale-free, X the primary axis. The
+// frame's origin and X axis go to `anchor` and `axis` for break detection.
+void createFrame(JointComponent component, GraphNode? bodyEntity, Vec3 anchor, Vec3 axis, Mat4 frame) {
+  GraphNode jointEntity = component.entity as GraphNode;
+  scratchJointMat.setTRS(jointEntity.getPosition(), jointEntity.getRotation(), unitScale);
+  if (bodyEntity != null) {
+    scratchMat.setTRS(bodyEntity.getPosition(), bodyEntity.getRotation(), unitScale);
+    scratchMat.invert();
+    scratchMat.mul(scratchJointMat);
+  } else {
+    scratchMat.copy(scratchJointMat);
+  }
+
+  scratchMat.getTranslation(scratchVec);
+  anchor.copy(scratchVec);
+  scratchMat.getX(axis).normalize();
+
+  frame.copy(scratchMat);
+}
+
+void createConstraint(JointComponent component, GraphNode entityA, GraphNode? entityB) {
+  RigidBodyHost rigidbodyA = rigidBodyOf(entityA) as JsValue as RigidBodyHost;
+  RigidBodyHost? rigidbodyB = null;
+  if (entityB != null) rigidbodyB = rigidBodyOf(entityB);
+
+  if (rigidbodyA.type !== BODYTYPE_DYNAMIC && (rigidbodyB == null || rigidbodyB.type !== BODYTYPE_DYNAMIC)) {
+    debugWarn("JointComponent: neither constrained body is dynamic so the joint will have no effect.", component as JsValue);
+  }
+
+  createFrame(component, entityA, component._anchorA, component._axisA, frameMatA);
+  createFrame(component, entityB, component._anchorB, scratchVecB, frameMatB);
+
+  JsValue bodyB = null;
+  if (rigidbodyB != null) bodyB = rigidbodyB._body;
+  component._joint = physicsWorld(component).createJoint(object {
+    type: jointTypeAbi(component._jointType),
+    bodyA: rigidbodyA._body,
+    bodyB: bodyB,
+    frameA: frameMatA,
+    frameB: frameMatB,
+    enableCollision: component._enableCollision,
+    settings: component
+  });
+
+  if (isFinite(component._breakImpulse)) {
+    systemOf(component)._breakable.add(component);
+  }
+
+  // tear the constraint down synchronously when either body leaves the simulation, before the native body can be
+  // destroyed
+  JsValue scope = component as JsValue;
+  EventHandle[] teardown = component._evtBodyTeardown;
+  teardown.push(rigidbodyA.on(EVT_SIMULATION_DISABLED, onBodyLost, scope));
+  teardown.push(rigidbodyA.on(EVT_BEFORE_REMOVE, onBodyLost, scope));
+  if (rigidbodyB != null) {
+    teardown.push(rigidbodyB.on(EVT_SIMULATION_DISABLED, onBodyLost, scope));
+    teardown.push(rigidbodyB.on(EVT_BEFORE_REMOVE, onBodyLost, scope));
+  }
+
+  activateBodies(component);
+}
+
+void destroyConstraint(JointComponent component) {
+  JointSystemBase system = systemOf(component);
+  system._pending.delete(component);
+  clearBodyAvailableSubscriptions(component);
+
+  PhysicsJointHost? joint = component._joint;
+  if (joint != null) {
+    system._breakable.delete(component);
+
+    EventHandle[] teardown = component._evtBodyTeardown;
+    for (int i = 0; i < teardown.length; i++) {
+      teardown[i].off();
+    }
+    (teardown as JsValue).length = 0;
+
+    physicsWorld(component).destroyJoint(joint);
+    component._joint = null;
+
+    activateBodies(component);
+  }
+}
+
+// Whether the two bodies' joint anchors have drifted apart, which only happens once bullet has internally disabled a
+// broken constraint. Separation along a slider's axis is legitimate; 6dof joints, whose axes may all be free, are
+// not detectable this way.
+bool isAnchorSeparated(JointComponent component) {
+  if (component._jointType == JointType.SixDof) return false;
+
+  GraphNode entityA = component._entityA as JsValue as GraphNode;
+  scratchMat.setTRS(entityA.getPosition(), entityA.getRotation(), unitScale);
+  scratchMat.transformPoint(component._anchorA, scratchVec);
+
+  GraphNode? entityB = component._entityB;
+  if (entityB != null) {
+    scratchJointMat.setTRS(entityB.getPosition(), entityB.getRotation(), unitScale);
+    scratchJointMat.transformPoint(component._anchorB, scratchVecB);
+  } else {
+    scratchVecB.copy(component._anchorB);
+  }
+
+  scratchVecB.sub(scratchVec);
+
+  if (component._jointType == JointType.Slider) {
+    // separation along the slide axis (frame A's X axis in world space) is legitimate
+    scratchMat.transformVector(component._axisA, scratchVec);
+    float slide = scratchVecB.dot(scratchVec);
+    scratchVecB.sub(scratchVec.mulScalar(slide));
+  }
+
+  return scratchVecB.lengthSq() > BREAK_SEPARATION * BREAK_SEPARATION;
+}
+
+// --- public accessors ---
+
+JsValue jointCtor = JointComponent as JsValue;
+jointCtor.EVENT_BREAK = EVT_BREAK;
+
+JsValue jointProto = jointCtor.prototype;
+defAccessor(jointProto, "type",
+  (this JointComponent self) => jointTypeAbi(self._jointType),
+  (this JointComponent self, JsValue value) => { setType(self, value); });
+defAccessor(jointProto, "entityA",
+  (this JointComponent self) => self._entityA,
+  (this JointComponent self, JsValue value) => { setJointEntity(self, JointSide.A, value); });
+defAccessor(jointProto, "entityB",
+  (this JointComponent self) => self._entityB,
+  (this JointComponent self, JsValue value) => { setJointEntity(self, JointSide.B, value); });
+defAccessor(jointProto, "enableCollision",
+  (this JointComponent self) => self._enableCollision,
+  (this JointComponent self, bool value) => { setEnableCollision(self, value); });
+defAccessor(jointProto, "breakImpulse",
+  (this JointComponent self) => self._breakImpulse,
+  (this JointComponent self, float value) => { setBreakImpulse(self, value); });
+defAccessor(jointProto, "constraint", (this JointComponent self) => constraintOf(self));
+defAccessor(jointProto, "isBroken", (this JointComponent self) => self._broken);
+defAccessor(jointProto, "enableLimits",
+  (this JointComponent self) => self._enableLimits,
+  (this JointComponent self, bool value) => { setEnableLimits(self, value); });
+defAccessor(jointProto, "limits",
+  (this JointComponent self) => self._limits,
+  (this JointComponent self, JsValue value) => { setLimitPair(self, self._limits, value); });
+defAccessor(jointProto, "motorSpeed",
+  (this JointComponent self) => self._motorSpeed,
+  (this JointComponent self, float value) => { setMotorSpeed(self, value); });
+defAccessor(jointProto, "maxMotorForce",
+  (this JointComponent self) => self._maxMotorForce,
+  (this JointComponent self, float value) => { setMaxMotorForce(self, value); });
+defAccessor(jointProto, "swingLimitY",
+  (this JointComponent self) => self._swingLimitY,
+  (this JointComponent self, float value) => { setSwingLimitY(self, value); });
+defAccessor(jointProto, "swingLimitZ",
+  (this JointComponent self) => self._swingLimitZ,
+  (this JointComponent self, float value) => { setSwingLimitZ(self, value); });
+defAccessor(jointProto, "twistLimit",
+  (this JointComponent self) => self._twistLimit,
+  (this JointComponent self, float value) => { setTwistLimit(self, value); });
+defAccessor(jointProto, "linearMotionX",
+  (this JointComponent self) => motionValue(self, Dof.LinearX),
+  (this JointComponent self, JsValue value) => { setMotion(self, Dof.LinearX, value); });
+defAccessor(jointProto, "linearMotionY",
+  (this JointComponent self) => motionValue(self, Dof.LinearY),
+  (this JointComponent self, JsValue value) => { setMotion(self, Dof.LinearY, value); });
+defAccessor(jointProto, "linearMotionZ",
+  (this JointComponent self) => motionValue(self, Dof.LinearZ),
+  (this JointComponent self, JsValue value) => { setMotion(self, Dof.LinearZ, value); });
+defAccessor(jointProto, "linearLimitsX",
+  (this JointComponent self) => self._linearLimitsX,
+  (this JointComponent self, JsValue value) => { setLimitPair(self, self._linearLimitsX, value); });
+defAccessor(jointProto, "linearLimitsY",
+  (this JointComponent self) => self._linearLimitsY,
+  (this JointComponent self, JsValue value) => { setLimitPair(self, self._linearLimitsY, value); });
+defAccessor(jointProto, "linearLimitsZ",
+  (this JointComponent self) => self._linearLimitsZ,
+  (this JointComponent self, JsValue value) => { setLimitPair(self, self._linearLimitsZ, value); });
+defAccessor(jointProto, "linearStiffness",
+  (this JointComponent self) => self._linearStiffness,
+  (this JointComponent self, JsValue value) => { setSpringVector(self, self._linearStiffness, value); });
+defAccessor(jointProto, "linearDamping",
+  (this JointComponent self) => self._linearDamping,
+  (this JointComponent self, JsValue value) => { setSpringVector(self, self._linearDamping, value); });
+defAccessor(jointProto, "linearEquilibrium",
+  (this JointComponent self) => self._linearEquilibrium,
+  (this JointComponent self, JsValue value) => { setSpringVector(self, self._linearEquilibrium, value); });
+defAccessor(jointProto, "angularMotionX",
+  (this JointComponent self) => motionValue(self, Dof.AngularX),
+  (this JointComponent self, JsValue value) => { setMotion(self, Dof.AngularX, value); });
+defAccessor(jointProto, "angularMotionY",
+  (this JointComponent self) => motionValue(self, Dof.AngularY),
+  (this JointComponent self, JsValue value) => { setMotion(self, Dof.AngularY, value); });
+defAccessor(jointProto, "angularMotionZ",
+  (this JointComponent self) => motionValue(self, Dof.AngularZ),
+  (this JointComponent self, JsValue value) => { setMotion(self, Dof.AngularZ, value); });
+defAccessor(jointProto, "angularLimitsX",
+  (this JointComponent self) => self._angularLimitsX,
+  (this JointComponent self, JsValue value) => { setLimitPair(self, self._angularLimitsX, value); });
+defAccessor(jointProto, "angularLimitsY",
+  (this JointComponent self) => self._angularLimitsY,
+  (this JointComponent self, JsValue value) => { setLimitPair(self, self._angularLimitsY, value); });
+defAccessor(jointProto, "angularLimitsZ",
+  (this JointComponent self) => self._angularLimitsZ,
+  (this JointComponent self, JsValue value) => { setLimitPair(self, self._angularLimitsZ, value); });
+defAccessor(jointProto, "angularStiffness",
+  (this JointComponent self) => self._angularStiffness,
+  (this JointComponent self, JsValue value) => { setSpringVector(self, self._angularStiffness, value); });
+defAccessor(jointProto, "angularDamping",
+  (this JointComponent self) => self._angularDamping,
+  (this JointComponent self, JsValue value) => { setSpringVector(self, self._angularDamping, value); });
+defAccessor(jointProto, "angularEquilibrium",
+  (this JointComponent self) => self._angularEquilibrium,
+  (this JointComponent self, JsValue value) => { setSpringVector(self, self._angularEquilibrium, value); });
+
+JsValue constraintOf(JointComponent component) {
+  PhysicsJointHost? joint = component._joint;
+  if (joint != null) return joint.nativeJoint;
+  return null;
+}
