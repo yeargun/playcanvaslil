@@ -1,6 +1,6 @@
 // Runs upstream tests with the graphics lane's converted files redirected to the lane build, and compares
 // each test's status with upstream's baseline (test/upstream-baseline.json).
-// usage: node scripts/lanes/graphics/test-lane.mjs [--build file.mjs] [--files a.js,b.js] [test filters...]
+// usage: node scripts/lanes/graphics/test-lane.mjs [--build file.mjs] [--files a.js,b.js | --add a.js,b.js] [test filters...]
 // Without --files, the redirected set is every `converted`/`verified` entry of docs/lanes/graphics.status.json.
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, existsSync } from 'node:fs';
@@ -14,10 +14,13 @@ const opt = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1
 const build = resolve(root, opt('--build') ?? '.tmp/lane-graphics/graphics.mjs');
 const statusFile = join(root, 'docs/lanes/graphics.status.json');
 const files = opt('--files')?.split(',') ?? Object.entries(JSON.parse(readFileSync(statusFile, 'utf8')).files)
-  .filter(([, v]) => v.status === 'converted' || v.status === 'verified').map(([f]) => f);
+  .filter(([, v]) => (v.status === 'converted' || v.status === 'verified') && !(v.lil && !v.lil.startsWith('src/graphics/')))
+  .map(([f]) => f); // files another owner converted (constants: integrator) are not in the lane barrel
+// --add a.js,b.js redirects these on top of the status file's set (files being converted).
+for (const f of opt('--add')?.split(',') ?? []) if (!files.includes(f)) files.push(f);
 // The lane build exports core `Debug` (build-lane.sh), so its upstream module is shared from the build too.
 if (!files.includes('src/core/debug.js')) files.push('src/core/debug.js');
-const filters = argv.filter((a, i) => !a.startsWith('--') && !['--build', '--files'].includes(argv[i - 1]));
+const filters = argv.filter((a, i) => !a.startsWith('--') && !['--build', '--files', '--add'].includes(argv[i - 1]));
 if (!existsSync(build)) throw new Error(`missing build ${build}`);
 
 const walk = (dir) => readdirSync(dir).flatMap((n) => { const p = join(dir, n); return statSync(p).isDirectory() ? walk(p) : [relative(engine, p)]; });

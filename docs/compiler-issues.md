@@ -178,3 +178,31 @@ key, as JavaScript's own NamedEvaluation does for class members.
     message doesn't say which ceiling bound. Worked around: `scripts/build.mjs` passes `--retained-bytes
     12000000000` (build then takes ~85 s). Ask: name the binding ceiling in the error, and document that the project
     key only lowers it.
+
+23. **(Integrator, round 9) A recursive function's nullable return is folded to `null` in production (62a4d082).**
+    Miscompile: the result of the recursive call is dropped and every caller sees `null`.
+
+    ```lil
+    export class Node { Node[] kids = []; bool tagged = false; }
+    export constructor Node;
+    Node? lastTagged(Node node) {
+      Node[] c = node.kids;
+      if (c.length == 0) return null;
+      Node? last = null;
+      for (int i = 0; i < c.length; i++) { if (c[i].tagged) last = c[i]; }
+      if (last == null) return null;
+      Node? child = lastTagged(last);
+      if (child != null) return child;
+      return last;
+    }
+    export bool hasLastTagged(Node n) { return lastTagged(n) != null; }
+    ```
+
+    With this repo's `lilscript.toml` (production, effort 16) it emits
+    `b=a=>{...if(!a)return;b(a)}, hasLastTagged=function(a){b(a);return!1}`: `hasLastTagged` is always false
+    although `return last` returns a non-null node. Effect on the port: `ImageRenderable.setUnmaskDrawOrder` (UI
+    masks) put every unmask mesh at its own element's draw order + 0.5, so one upstream test failed
+    (`ElementComponent Draw Order Unmask drawOrder`) and nested UI masks unmask in the wrong order. Development
+    builds are correct, which is why the lane suite passed. Worked around: `lastElementChild` in
+    `src/components/element/image-element.lil` is a loop (the loop form compiles correctly). Cost: none. Other
+    recursive functions returning `T?` may be affected; repro and output in `.tmp/repro23` on the round-9 machine.

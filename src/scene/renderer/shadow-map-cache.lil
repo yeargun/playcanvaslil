@@ -1,0 +1,63 @@
+// Port of src/scene/renderer/shadow-map-cache.js (playcanvas v2.24.3).
+//
+// Shadow maps shared by the lights that need one only briefly: the lightmapper bakes one light at a time, and the
+// VSM blur borrows a temporary buffer. Maps are pooled by (cube or 2D, shadow type, resolution), packed into one
+// int key instead of upstream's key string.
+import { LightType } from "../../constants/scene.lil";
+import { Light } from "../light.lil";
+import { ShadowMap, createShadowMap } from "./shadow-map.lil";
+
+// shadow types fit in 4 bits
+int shadowMapKey(Light light) {
+  int cube = if (light._type == LightType.Omni) { 1 } else { 0 };
+  return (light._shadowResolution << 5) | (light._shadowType.abi << 1) | cube;
+}
+
+export class ShadowMapCache {
+  // the available shadow maps of each key
+  Map<int, ShadowMap[]> cache = new Map<int, ShadowMap[]>();
+
+  init() {}
+
+  // upstream also drops the map; the cache stays usable here
+  void destroy() {
+    this.clear();
+  }
+
+  // destroys every shadow map in the cache
+  void clear() {
+    Map<int, ShadowMap[]> cache = this.cache;
+    for (int key, ShadowMap[] shadowMaps of cache) {
+      for (int i = 0; i < shadowMaps.length; i++) {
+        shadowMaps[i].destroy();
+      }
+    }
+    cache.clear();
+  }
+
+  // a cached shadow map for the light, or a new one the cache owns
+  ShadowMap get(JsValue device, Light light) {
+    Map<int, ShadowMap[]> cache = this.cache;
+    ShadowMap[]? shadowMaps = cache.get(shadowMapKey(light));
+    if (shadowMaps != null && shadowMaps.length > 0) {
+      return shadowMaps.pop();
+    }
+
+    ShadowMap shadowMap = createShadowMap(device, light);
+    shadowMap.cached = true;
+    return shadowMap;
+  }
+
+  // returns the light's shadow map to the cache
+  void add(Light light, ShadowMap shadowMap) {
+    Map<int, ShadowMap[]> cache = this.cache;
+    int key = shadowMapKey(light);
+    ShadowMap[]? shadowMaps = cache.get(key);
+    if (shadowMaps != null) {
+      shadowMaps.push(shadowMap);
+    } else {
+      cache.set(key, [shadowMap]);
+    }
+  }
+}
+export constructor ShadowMapCache;

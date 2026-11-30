@@ -3,12 +3,14 @@
 // before the first source initializer (compiler issue 18). Each goes away when its owner lane converts it.
 import extern { FramePassColorGrab } from "../upstream/engine/src/scene/graphics/frame-pass-color-grab.js";
 import extern { FramePassDepthGrab } from "../upstream/engine/src/scene/graphics/frame-pass-depth-grab.js";
+import extern { drawQuadWithShader } from "../upstream/engine/src/scene/graphics/quad-render-utils.js";
 import extern { QuadRender } from "../upstream/engine/src/scene/graphics/quad-render.js";
 import extern { RenderPassShaderQuad } from "../upstream/engine/src/scene/graphics/render-pass-shader-quad.js";
 import extern { SortWorker } from "../upstream/engine/src/scene/gsplat/gsplat-sort-worker.js";
 import extern { getViewTextures, isViewTexture } from "../upstream/engine/src/scene/renderer/view-textures.js";
 extern JsValue FramePassColorGrab;
 extern JsValue FramePassDepthGrab;
+extern void drawQuadWithShader(JsValue device, JsValue target, JsValue shader, JsValue rect, JsValue scissorRect, JsValue name);
 extern JsValue QuadRender;
 extern JsValue RenderPassShaderQuad;
 extern JsValue SortWorker;

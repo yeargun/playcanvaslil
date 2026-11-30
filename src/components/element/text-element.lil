@@ -1,0 +1,2409 @@
+// TextElement (upstream framework/components/element/text-element.js): lays a string out with an MSDF or bitmap
+// font into one text mesh per font texture page.
+//
+// Every update resolves each distinct symbol once into a glyph table: its class bits (line break, whitespace, word
+// boundary, CJK, ...) as code-point tests in place of upstream's per-character regexes, its glyph metrics, texture
+// page, UVs and code point. Symbols of one code point share an entry through an int-keyed map. The layout loop then
+// reads only typed columns. Positions are float64, as upstream computes them, and the vertex attributes are written
+// straight into each mesh's vertex buffer storage, so an update allocates no per-glyph objects. Line widths, gaps
+// and contents are typed per-line columns; `lines`, `_lineWidths` and `_lineGaps` build plain arrays when read.
+// Markup styles resolve into typed palettes once per distinct style object (markup runs share one).
+//
+// The font, its JSON data, the font asset, the i18n system, mesh instances and the model are JavaScript edges
+// (user objects or other lanes' classes). Upstream code and tests read `_meshInfo` (count, quad, positions,
+// meshInstance), `_model`, `_rtl`, `_scaledLineHeight`, `_lineWidths`, `_lineGaps`, `width` and `height`, so those
+// keep upstream's names.
+
+import { Object, console, defAccessor } from "../../host.lil";
+import { emit } from "../../core/event-handler.lil";
+import { debugWarn } from "../../core/debug.lil";
+import { clamp } from "../../core/math/math.lil";
+import { Color } from "../../core/math/color.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+import { stringGetSymbols } from "../../core/string.lil";
+import {
+  BUFFER_STATIC, INDEXFORMAT_UINT16, INDEXFORMAT_UINT32, PRIMITIVE_TRIANGLES, SEMANTIC_ATTR8, SEMANTIC_ATTR9,
+  SEMANTIC_COLOR, SEMANTIC_NORMAL, SEMANTIC_POSITION, SEMANTIC_TEXCOORD0, TYPE_FLOAT32, TYPE_UINT8
+} from "../../constants/graphics.lil";
+import { FontType, fontTypeFrom } from "../../constants/font.lil";
+import { DeviceCache } from "../../graphics/device-cache.lil";
+import { IndexBuffer } from "../../graphics/index-buffer.lil";
+import { VertexBuffer } from "../../graphics/vertex-buffer.lil";
+import { VertexFormat } from "../../graphics/vertex-format.lil";
+import { StencilParameters } from "../../graphics/stencil-parameters.lil";
+import { GraphNode, nodeEnabled } from "../../scene/graph-node.lil";
+import { Mesh, MeshPrimitive } from "../../scene/mesh.lil";
+import { upstreamMeshInstance, upstreamModel } from "../render/upstream-render.lil";
+import { ScreenComponent } from "../screen/component.lil";
+import { ElementComponentBase, ModelHost, StandardMaterialHost, screenOf } from "./element-base.lil";
+import { evaluate } from "./markup.lil";
+import { upstreamLocalizedAsset } from "./upstream-element.lil";
+
+// --- host views ---
+
+export extern class TextMeshInstanceHost {
+  string name;
+  bool castShadows;
+  bool receiveShadows;
+  bool cull;
+  bool screenSpace;
+  float drawOrder;
+  bool visible;
+  JsValue isVisibleFunc;
+  JsValue material;
+  StencilParameters? stencilFront;
+  StencilParameters? stencilBack;
+  Mesh mesh;
+  BoundingBox aabb;
+  int _aabbVer;
+  void setParameter(string name, JsValue data);
+  void deleteParameter(string name);
+  void destroy();
+}
+
+extern class I18nHost {
+  string getText(string key);
+  void on(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+}
+
+extern class AssetRegistryHost { JsValue get(JsValue id); }
+
+extern class TextAppHost {
+  JsValue graphicsDevice;
+  I18nHost i18n;
+  AssetRegistryHost assets;
+}
+
+export extern class LocalizedAssetHost {
+  bool disableLocalization;
+  bool autoLoad;
+  JsValue defaultAsset;
+  JsValue localizedAsset;
+  void on(string name, JsValue callback, JsValue scope);
+  void destroy();
+}
+
+// --- glyph classes ---
+
+// What a symbol is for line breaking, from upstream's character regexes, plus how its glyph was found.
+flags enum GlyphClass: int {
+  LineBreak = 1,      // /^[\r\n]$/
+  Whitespace = 2,     // /^[ \t]$/
+  WordBoundary = 4,   // /^[ \t\-]|​$/
+  Alphanumeric = 8,   // /^[a-z0-9]$/i
+  Cjk = 16,           // /^[ᄀ-ᇿ]|[　-鿿ꥠ-꥿]|[가-퟿]$/
+  NoBreakCjk = 32,    // CJK closing punctuation and small kana a line must not start with
+  ZeroWidth = 64,     // no glyph data, or a glyph that does not advance
+  Missing = 128       // not in the font and not a control character: substituted, with a warning
+}
+
+// Characters upstream's NO_LINE_BREAK_CJK_CHAR matches, ascending.
+const int[] NO_BREAK_CJK = [
+  0x3005, 0x3009, 0x300B, 0x300D, 0x300F, 0x3011, 0x3015, 0x3017, 0x3019, 0x301F, 0x303B, 0x3041, 0x3043, 0x3045,
+  0x3047, 0x3049, 0x3063, 0x3083, 0x3085, 0x3087, 0x308E, 0x3095, 0x3096, 0x30A1, 0x30A3, 0x30A5, 0x30A7, 0x30A9,
+  0x30C3, 0x30E3, 0x30E5, 0x30E7, 0x30EE, 0x30F5, 0x30F6, 0x30FC, 0x30FD, 0x30FE
+];
+
+bool inRange(int c, int lo, int hi) { return c >= lo && c <= hi; }
+
+// The unicode bidi control characters, drawn as zero-size glyphs when the font lacks them.
+bool isControlChar(int c) {
+  return c == 0x200B || c == 0x061C || c == 0x200E || c == 0x200F || inRange(c, 0x202A, 0x202E) ||
+    inRange(c, 0x2066, 0x2069);
+}
+
+bool isNoBreakCjk(int c) {
+  return inRange(c, 0x31F0, 0x31FF) || NO_BREAK_CJK.indexOf(c) >= 0;
+}
+
+bool isAsciiAlphanumeric(int c) {
+  return inRange(c, 0x30, 0x39) || inRange(c, 0x41, 0x5A) || inRange(c, 0x61, 0x7A);
+}
+
+// The class bits a symbol's text alone decides.
+int classify(string s) {
+  int n = s.length;
+  int first = s.codeUnitAt(0);
+  int last = s.codeUnitAt(n - 1);
+  int bits = 0;
+  if (n == 1) {
+    if (first == 10 || first == 13) bits |= GlyphClass.LineBreak.abi;
+    if (first == 32 || first == 9) bits |= GlyphClass.Whitespace.abi;
+    if (isAsciiAlphanumeric(first)) bits |= GlyphClass.Alphanumeric.abi;
+    if (isNoBreakCjk(first)) bits |= GlyphClass.NoBreakCjk.abi;
+  }
+  if (first == 32 || first == 9 || first == 45 || last == 0x200B) bits |= GlyphClass.WordBoundary.abi;
+  bool cjk = inRange(first, 0x1100, 0x11FF) || inRange(last, 0xAC00, 0xD7FF);
+  for (int i = 0; i < n && !cjk; i++) {
+    int u = s.codeUnitAt(i);
+    cjk = inRange(u, 0x3000, 0x9FFF) || inRange(u, 0xA960, 0xA97F);
+  }
+  if (cjk) bits |= GlyphClass.Cjk.abi;
+  return bits;
+}
+
+// The code point of a symbol made of one code point, or -1 for a cluster.
+int singleCodePoint(string s) {
+  int n = s.length;
+  int first = s.codeUnitAt(0);
+  if (n == 1) return first;
+  if (n == 2 && inRange(first, 0xD800, 0xDBFF)) {
+    int second = s.codeUnitAt(1);
+    if (inRange(second, 0xDC00, 0xDFFF)) return (first - 0xD800) * 0x400 + second - 0xDC00 + 0x10000;
+  }
+  return -1;
+}
+
+// upstream string.getCodePoint(s) || 0
+int leadingCodePoint(string s) {
+  if (s.length == 0) return 0;
+  int first = s.codeUnitAt(0);
+  if (s.length > 1 && inRange(first, 0xD800, 0xDBFF)) {
+    int second = s.codeUnitAt(1);
+    if (inRange(second, 0xDC00, 0xDFFF)) return (first - 0xD800) * 0x400 + second - 0xDC00 + 0x10000;
+  }
+  return first;
+}
+
+// `value || 1`, `value || 0` and `value || 0.0001` on numbers.
+float orOne(JsValue v) { return if (v.truthy()) { float(v) } else { 1.0 }; }
+float orZero(JsValue v) { return if (v.truthy()) { float(v) } else { 0.0 }; }
+float orTiny(float v) { return if (v != 0.0 && v == v) { v } else { 0.0001 }; }
+int mapOrZero(JsValue data) { return if (data.truthy() && data.map.truthy()) { data.map as int } else { 0 }; }
+
+// A texture page index, or -1 when the glyph names none (upstream counts it under a key no page reads).
+int pageIndex(JsValue map) {
+  if (typeof map === "number") {
+    float f = map as float;
+    if (f >= 0.0 && f == f.floor() && f < 2147483647.0) return f.toInt();
+  }
+  return -1;
+}
+
+// --- the per-update glyph table ---
+
+class GlyphTable {
+  int size = 0;
+  Map<int, int> byCodePoint = new Map<int, int>();
+  Uint8Array bits = new Uint8Array(64);
+  Uint8Array hasData = new Uint8Array(64);
+  Float64Array xadvance = new Float64Array(64);
+  Float64Array xoffset = new Float64Array(64);
+  Float64Array yoffset = new Float64Array(64);
+  Float64Array glyphSize = new Float64Array(64);
+  Float64Array dataScale = new Float64Array(64);
+  // page the glyph is laid out on, page it is counted on, page a backtrack takes it from
+  Int32Array layoutPage = new Int32Array(64);
+  Int32Array countPage = new Int32Array(64);
+  Int32Array ownPage = new Int32Array(64);
+  // u0, 1 - v1, u1, 1 - v3 (the order upstream writes them)
+  Float64Array uv = new Float64Array(256);
+  Float64Array shadowRatio = new Float64Array(64);
+  Int32Array codePoint = new Int32Array(64);
+
+  // per symbol: its entry
+  Int32Array symbolSlot = new Int32Array(64);
+
+  void clear() {
+    this.size = 0;
+    this.byCodePoint.clear();
+  }
+
+  void grow() {
+    int cap = this.bits.length * 2;
+    this.bits = growBytes(this.bits, cap);
+    this.hasData = growBytes(this.hasData, cap);
+    this.xadvance = growFloats(this.xadvance, cap);
+    this.xoffset = growFloats(this.xoffset, cap);
+    this.yoffset = growFloats(this.yoffset, cap);
+    this.glyphSize = growFloats(this.glyphSize, cap);
+    this.dataScale = growFloats(this.dataScale, cap);
+    this.layoutPage = growInts(this.layoutPage, cap);
+    this.countPage = growInts(this.countPage, cap);
+    this.ownPage = growInts(this.ownPage, cap);
+    this.uv = growFloats(this.uv, cap * 4);
+    this.shadowRatio = growFloats(this.shadowRatio, cap);
+    this.codePoint = growInts(this.codePoint, cap);
+  }
+
+  // Resolves every symbol against the font data.
+  void build(string[] symbols, JsValue json) {
+    this.clear();
+    int n = symbols.length;
+    if (this.symbolSlot.length < n) this.symbolSlot = new Int32Array(n);
+    GlyphLookup lookup = new GlyphLookup(json);
+    for (int i = 0; i < n; i++) {
+      string s = symbols[i];
+      int cp = singleCodePoint(s);
+      int slot = -1;
+      if (cp >= 0) {
+        int? known = this.byCodePoint.get(cp);
+        if (known != null) slot = known;
+      }
+      if (slot < 0) {
+        slot = this.add(s, lookup);
+        if (cp >= 0) this.byCodePoint.set(cp, slot);
+      }
+      this.symbolSlot[i] = slot;
+    }
+  }
+
+  int add(string s, GlyphLookup lookup) {
+    if (this.size == this.bits.length) this.grow();
+    int slot = this.size;
+    this.size++;
+
+    JsValue chars = lookup.chars;
+    JsValue own = chars[s];
+    int bits = classify(s);
+    JsValue data = own;
+    bool control = false;
+    if (!own.truthy()) {
+      if (s.length == 1 && isControlChar(s.codeUnitAt(0))) {
+        control = true;
+      } else {
+        bits |= GlyphClass.Missing.abi;
+        data = lookup.substitute();
+      }
+    }
+
+    if (control) {
+      // upstream's CONTROL_GLYPH_DATA: zero size and advance
+      this.setMetrics(slot, true, 0.0, 0.0, 0.0, 0.0, 1.0);
+      this.layoutPage[slot] = 0;
+      bits |= GlyphClass.ZeroWidth.abi;
+    } else if (data.truthy()) {
+      this.setMetrics(slot, true, float(data.xadvance), float(data.xoffset), float(data.yoffset),
+        (float(data.width) + float(data.height)) / 2.0, orOne(data.scale));
+      this.layoutPage[slot] = mapOrZero(data);
+      if (data.xadvance === 0) bits |= GlyphClass.ZeroWidth.abi;
+    } else {
+      this.setMetrics(slot, false, 0.0, 0.0, 0.0, 0.0, 1.0);
+      this.layoutPage[slot] = 0;
+      bits |= GlyphClass.ZeroWidth.abi;
+    }
+    this.bits[slot] = bits;
+
+    JsValue info = if (own.truthy()) { own } else { lookup.substitute() };
+    this.countPage[slot] = if (info.truthy()) { pageIndex(info.map) } else { -1 };
+    this.ownPage[slot] = mapOrZero(own);
+
+    JsValue uvData = if (own.truthy()) { own } else { lookup.space() };
+    int u = slot * 4;
+    if (uvData.truthy()) {
+      writeUv(this.uv, u, uvData, lookup.maps);
+    } else {
+      this.uv[u] = 0.0;
+      this.uv[u + 1] = 1.0;
+      this.uv[u + 2] = 0.0;
+      this.uv[u + 3] = 1.0;
+    }
+
+    JsValue page = lookup.maps[this.layoutPage[slot]];
+    this.shadowRatio[slot] = -float(page.width) / float(page.height);
+    this.codePoint[slot] = leadingCodePoint(s);
+    return slot;
+  }
+
+  void setMetrics(int slot, bool hasData, float xadvance, float xoffset, float yoffset, float size, float dataScale) {
+    this.hasData[slot] = if (hasData) { 1 } else { 0 };
+    this.xadvance[slot] = xadvance;
+    this.xoffset[slot] = xoffset;
+    this.yoffset[slot] = yoffset;
+    this.glyphSize[slot] = size;
+    this.dataScale[slot] = dataScale;
+  }
+}
+
+// The font's glyph dictionary and the substitutes for a missing glyph, looked up once per update.
+class GlyphLookup {
+  JsValue chars;
+  JsValue maps;
+  bool resolved = false;
+  JsValue spaceData = null;
+  JsValue substituteData = null;
+
+  init(JsValue json) {
+    this.chars = json.chars;
+    this.maps = json.info.maps;
+  }
+
+  JsValue space() {
+    this.resolve();
+    return this.spaceData;
+  }
+
+  // the space glyph, or else the first glyph of the font
+  JsValue substitute() {
+    this.resolve();
+    return this.substituteData;
+  }
+
+  void resolve() {
+    if (this.resolved) return;
+    this.resolved = true;
+    this.spaceData = this.chars[" "];
+    if (this.spaceData.truthy()) {
+      this.substituteData = this.spaceData;
+    } else {
+      JsValue keys = Object.keys(this.chars);
+      this.substituteData = this.chars[keys[0]];
+    }
+  }
+}
+
+// upstream _getUv, stored as the vertex values u0, 1 - v1, u1, 1 - v3
+void writeUv(Float64Array uv, int at, JsValue glyph, JsValue maps) {
+  JsValue page = maps[glyph.map];
+  float width = float(page.width);
+  float height = float(page.height);
+  float x = float(glyph.x);
+  float y = float(glyph.y);
+  float x2 = x + float(glyph.width);
+  float y2 = y - float(glyph.height);
+  float edge = 1.0 - (float(glyph.height) / height);
+  uv[at] = x / width;
+  uv[at + 1] = 1.0 - (edge - (y / height));
+  uv[at + 2] = x2 / width;
+  uv[at + 3] = 1.0 - (edge - (y2 / height));
+}
+
+Uint8Array growBytes(Uint8Array a, int cap) {
+  Uint8Array b = new Uint8Array(cap);
+  b.set(a);
+  return b;
+}
+
+Int32Array growInts(Int32Array a, int cap) {
+  Int32Array b = new Int32Array(cap);
+  b.set(a);
+  return b;
+}
+
+Float64Array growFloats(Float64Array a, int cap) {
+  Float64Array b = new Float64Array(cap);
+  b.set(a);
+  return b;
+}
+
+// A growable list of palette numbers (upstream's palette arrays).
+class Palette {
+  Float64Array data = new Float64Array(24);
+  int length = 0;
+
+  void clear() { this.length = 0; }
+
+  void push(float v) {
+    if (this.length == this.data.length) this.data = growFloats(this.data, this.length * 2);
+    this.data[this.length] = v;
+    this.length++;
+  }
+
+  float at(int i) { return this.data[i]; }
+
+  // The entries of every symbol's palette slot, as upstream's getters return them.
+  JsValue perSymbol(Int32Array ids, int count, int stride) {
+    float[][] out = [];
+    for (int i = 0; i < count; i++) {
+      int base = ids[i] * stride;
+      float[] entry = [];
+      for (int k = 0; k < stride; k++) entry.push(this.data[base + k]);
+      out.push(entry);
+    }
+    return out as JsValue;
+  }
+}
+
+// --- the text mesh ---
+
+// The vertex format every text mesh uses, one per device.
+DeviceCache vertexFormatCache = new DeviceCache();
+
+VertexFormat textVertexFormat(JsValue device) {
+  return vertexFormatCache.get(device, () => {
+    return new VertexFormat(device, [
+      object { semantic: SEMANTIC_POSITION, components: 3, type: TYPE_FLOAT32 },
+      object { semantic: SEMANTIC_NORMAL, components: 3, type: TYPE_FLOAT32 },
+      object { semantic: SEMANTIC_COLOR, components: 4, type: TYPE_UINT8, normalize: true },
+      object { semantic: SEMANTIC_TEXCOORD0, components: 2, type: TYPE_FLOAT32 },
+      object { semantic: SEMANTIC_ATTR8, components: 3, type: TYPE_FLOAT32 },
+      object { semantic: SEMANTIC_ATTR9, components: 3, type: TYPE_FLOAT32 }
+    ] as JsValue) as JsValue;
+  }) as VertexFormat;
+}
+
+// A text mesh with room for numQuads quads. Only the indices are filled in here, as they never change; the vertices
+// and the bounding box are written by the layout.
+Mesh createTextMesh(JsValue device, int numQuads) {
+  VertexFormat format = textVertexFormat(device);
+  int numVertices = numQuads * 4;
+  int numIndices = numQuads * 6;
+  bool uint32 = numVertices > 0xffff;
+  JsValue indices = if (uint32) { new Uint32Array(numIndices) as JsValue } else { new Uint16Array(numIndices) as JsValue };
+  for (int q = 0; q < numQuads; q++) {
+    int i = q * 6;
+    int v = q * 4;
+    indices[i] = v;
+    indices[i + 1] = v + 1;
+    indices[i + 2] = v + 3;
+    indices[i + 3] = v + 2;
+    indices[i + 4] = v + 3;
+    indices[i + 5] = v + 1;
+  }
+  int indexFormat = if (uint32) { INDEXFORMAT_UINT32 } else { INDEXFORMAT_UINT16 };
+
+  Mesh mesh = new Mesh(device);
+  VertexBuffer vertexBuffer = new VertexBuffer(device, format, numVertices, undefined);
+  IndexBuffer indexBuffer = new IndexBuffer(device, indexFormat, numIndices, BUFFER_STATIC, indices.buffer);
+  mesh.vertexBuffer = vertexBuffer as JsValue;
+  mesh.indexBuffer[0] = indexBuffer as JsValue;
+  mesh.primitive[0] = MeshPrimitive{type: PRIMITIVE_TRIANGLES, base: 0, baseVertex: 0, count: numIndices, indexed: true};
+  return mesh;
+}
+
+// The glyph quads of one font texture page and the mesh they are drawn with.
+export class MeshInfo {
+  // number of symbols on this page, which the mesh has room for
+  int count = 0;
+  // number of quads laid out
+  int quad = 0;
+  // quad corner positions, x y z per vertex
+  Float64Array positions = new Float64Array(0);
+  // number of word gaps preceding each quad on its line, used to justify text
+  Int32Array gapIndices = new Int32Array(0);
+  TextMeshInstanceHost? meshInstance = null;
+
+  // the last quad of each line on this page (upstream's `lines`), and which lines have one
+  Float64Array lineLast = new Float64Array(8);
+  Uint8Array lineSet = new Uint8Array(8);
+  int lineEnd = 0;
+
+  // the vertex buffer storage and the attribute offsets in it (in floats, the color in bytes)
+  Float32Array vertexFloats = new Float32Array(0);
+  Uint8Array vertexBytes = new Uint8Array(0);
+  int stride = 0;
+  int positionAt = 0;
+  int normalAt = 0;
+  int colorAt = 0;
+  int uvAt = 0;
+  int outlineAt = 0;
+  int shadowAt = 0;
+
+  void bindVertexBuffer(VertexBuffer vb) {
+    JsValue storage = vb.lock();
+    this.vertexFloats = new Float32Array(storage as ArrayBuffer);
+    this.vertexBytes = new Uint8Array(storage as ArrayBuffer);
+    VertexFormat format = vb.format;
+    this.stride = format.size >> 2;
+    this.positionAt = format.colOffset[0] >> 2;
+    this.normalAt = format.colOffset[1] >> 2;
+    this.colorAt = format.colOffset[2];
+    this.uvAt = format.colOffset[3] >> 2;
+    this.outlineAt = format.colOffset[4] >> 2;
+    this.shadowAt = format.colOffset[5] >> 2;
+  }
+
+  void ensureQuads(int quads) {
+    if (this.positions.length < quads * 12) {
+      this.positions = growFloats(this.positions, quads * 12);
+    }
+    if (this.gapIndices.length < quads) {
+      this.gapIndices = growInts(this.gapIndices, quads);
+    }
+  }
+
+  void resetLines() {
+    for (int k = 0; k < this.lineEnd; k++) this.lineSet[k] = 0;
+    this.lineEnd = 0;
+  }
+
+  void touchLine(int line) {
+    if (line >= this.lineSet.length) {
+      int cap = (line + 1) * 2;
+      this.lineSet = growBytes(this.lineSet, cap);
+      this.lineLast = growFloats(this.lineLast, cap);
+    }
+    if (this.lineSet[line] == 0) {
+      this.lineSet[line] = 1;
+      // an absent key read as a number is NaN, as `lines[line] -= n` on a missing key gives
+      this.lineLast[line] = 0.0 / 0.0;
+    }
+    if (line >= this.lineEnd) this.lineEnd = line + 1;
+  }
+
+  void setLineLast(int line, int quad) {
+    this.touchLine(line);
+    this.lineLast[line] = float(quad);
+  }
+
+  void backtrackLine(int line, int count) {
+    this.touchLine(line);
+    this.lineLast[line] -= float(count);
+  }
+
+  // The per-vertex attributes of a quad, written into the vertex buffer (unless the page has no room for it).
+  void writeQuadAttributes(int quad, Float64Array uv, int uvBase, float r, float g, float b, float outlineRg,
+                           float outlineBa, float outlineThickness, float shadowRg, float shadowBa, float shadowXy) {
+    if (quad >= this.count) return;
+    float u0 = uv[uvBase];
+    float v1 = uv[uvBase + 1];
+    float u1 = uv[uvBase + 2];
+    float v3 = uv[uvBase + 3];
+    int cr = r.toInt();
+    int cg = g.toInt();
+    int cb = b.toInt();
+    Float32Array f = this.vertexFloats;
+    Uint8Array bytes = this.vertexBytes;
+    for (int k = 0; k < 4; k++) {
+      int vertex = quad * 4 + k;
+      int at = vertex * this.stride;
+      // corners: bottom left, bottom right, top right, top left
+      bool right = k == 1 || k == 2;
+      bool top = k >= 2;
+      f[at + this.uvAt] = if (right) { u1 } else { u0 };
+      f[at + this.uvAt + 1] = if (top) { v3 } else { v1 };
+      int c = vertex * this.stride * 4 + this.colorAt;
+      bytes[c] = cr;
+      bytes[c + 1] = cg;
+      bytes[c + 2] = cb;
+      bytes[c + 3] = 255;
+      f[at + this.outlineAt] = outlineRg;
+      f[at + this.outlineAt + 1] = outlineBa;
+      f[at + this.outlineAt + 2] = outlineThickness;
+      f[at + this.shadowAt] = shadowRg;
+      f[at + this.shadowAt + 1] = shadowBa;
+      f[at + this.shadowAt + 2] = shadowXy;
+    }
+  }
+
+  // Writes the positions and normals of the laid out quads and clears the vertices past them.
+  void writeVertices(VertexBuffer vb) {
+    int numVertices = this.count * 4;
+    int vertMax = this.quad * 4;
+    Float32Array f = this.vertexFloats;
+    Uint8Array bytes = this.vertexBytes;
+    Float64Array p = this.positions;
+    for (int v = 0; v < numVertices; v++) {
+      int at = v * this.stride;
+      f[at + this.normalAt] = 0.0;
+      f[at + this.normalAt + 1] = 0.0;
+      f[at + this.normalAt + 2] = -1.0;
+      if (v >= vertMax) {
+        f[at + this.positionAt] = 0.0;
+        f[at + this.positionAt + 1] = 0.0;
+        f[at + this.positionAt + 2] = 0.0;
+        f[at + this.uvAt] = 0.0;
+        f[at + this.uvAt + 1] = 0.0;
+        int c = at * 4 + this.colorAt;
+        bytes[c] = 0;
+        bytes[c + 1] = 0;
+        bytes[c + 2] = 0;
+        bytes[c + 3] = 0;
+        for (int k = 0; k < 3; k++) {
+          f[at + this.outlineAt + k] = 0.0;
+          f[at + this.shadowAt + k] = 0.0;
+        }
+      } else {
+        f[at + this.positionAt] = p[v * 3];
+        f[at + this.positionAt + 1] = p[v * 3 + 1];
+        f[at + this.positionAt + 2] = p[v * 3 + 2];
+      }
+    }
+    vb.unlock();
+  }
+}
+export constructor MeshInfo;
+
+// --- layout state ---
+
+// The cursor of the layout loop and the lines it has broken (upstream's closure state in _updateMeshes).
+class TextLayout {
+  float x = 0.0;
+  float y = 0.0;
+  float xMinusTrailingWhitespace = 0.0;
+  int lines = 1;
+  float wordStartX = 0.0;
+  int wordStartIndex = 0;
+  int lineStartIndex = 0;
+  int numWordsThisLine = 0;
+  int numCharsThisLine = 0;
+  int numBreaksThisLine = 0;
+  // whitespace gaps between words so far on the line, and the count at the start of the current word: a word moved
+  // to the next line takes its gap with it
+  int numGapsThisLine = 0;
+  int numGapsAtWordStart = 0;
+  bool prevWasWhitespace = false;
+  bool seenNonWhitespaceThisLine = false;
+  // whether a glyph is on the line yet: the letter spacing goes in front of every glyph after the first
+  bool lineHasGlyph = false;
+  float lineStep = 0.0;
+
+  // the broken lines: width, justifiable gaps, symbol range and line breaks to drop from the contents
+  int lineCount = 0;
+  Float64Array lineWidth = new Float64Array(8);
+  Int32Array lineGaps = new Int32Array(8);
+  Int32Array lineFrom = new Int32Array(8);
+  Int32Array lineTo = new Int32Array(8);
+  Int32Array lineBreaks = new Int32Array(8);
+
+  void reset(float lineStep) {
+    this.lineStep = lineStep;
+    this.lineCount = 0;
+    this.x = 0.0;
+    this.y = 0.0;
+    this.xMinusTrailingWhitespace = 0.0;
+    this.lines = 1;
+    this.wordStartX = 0.0;
+    this.wordStartIndex = 0;
+    this.lineStartIndex = 0;
+    this.resetLine();
+  }
+
+  void resetLine() {
+    this.numWordsThisLine = 0;
+    this.numCharsThisLine = 0;
+    this.numBreaksThisLine = 0;
+    this.numGapsThisLine = 0;
+    this.numGapsAtWordStart = 0;
+    this.prevWasWhitespace = false;
+    this.seenNonWhitespaceThisLine = false;
+    this.lineHasGlyph = false;
+  }
+
+  // Ends the line at lineBreakIndex. lineGaps is how many gaps the line is stretched at when justified: 0 for a
+  // line ended by an explicit line break and for the last line, which keep the plain alignment.
+  void breakLine(int lineBreakIndex, float lineBreakX, int lineGaps) {
+    if (this.lineCount == this.lineWidth.length) {
+      int cap = this.lineCount * 2;
+      this.lineWidth = growFloats(this.lineWidth, cap);
+      this.lineGaps = growInts(this.lineGaps, cap);
+      this.lineFrom = growInts(this.lineFrom, cap);
+      this.lineTo = growInts(this.lineTo, cap);
+      this.lineBreaks = growInts(this.lineBreaks, cap);
+    }
+    int n = this.lineCount;
+    this.lineWidth[n] = lineBreakX.abs();
+    this.lineGaps[n] = lineGaps;
+    // in rtl mode the line start is usually past the break
+    bool reversed = this.lineStartIndex > lineBreakIndex;
+    this.lineFrom[n] = if (reversed) { lineBreakIndex + 1 } else { this.lineStartIndex };
+    this.lineTo[n] = if (reversed) { this.lineStartIndex + 1 } else { lineBreakIndex };
+    this.lineBreaks[n] = this.numBreaksThisLine;
+    this.lineCount = n + 1;
+
+    this.x = 0.0;
+    this.y -= this.lineStep;
+    this.lines++;
+    this.resetLine();
+    this.wordStartX = 0.0;
+    this.lineStartIndex = lineBreakIndex;
+  }
+
+  // The text of line n: its symbols without the last line breaks counted on it (only the final line has any, when
+  // the line limit was reached).
+  string lineText(int n, string[] symbols, GlyphTable glyphs) {
+    int from = this.lineFrom[n];
+    int to = this.lineTo[n];
+    if (to > symbols.length) to = symbols.length;
+    int drop = this.lineBreaks[n];
+    int firstDropped = to;
+    for (int j = to - 1; j >= from && drop > 0; j--) {
+      if ((glyphs.bits[glyphs.symbolSlot[j]] & GlyphClass.LineBreak.abi) != 0) {
+        firstDropped = j;
+        drop--;
+      }
+    }
+    string text = "";
+    for (int j = from; j < to; j++) {
+      if (j >= firstDropped && (glyphs.bits[glyphs.symbolSlot[j]] & GlyphClass.LineBreak.abi) != 0) continue;
+      text += symbols[j];
+    }
+    return text;
+  }
+}
+
+// --- listeners (module functions with the text element as receiver, so `off` finds what `on` registered) ---
+
+JsValue onParentResize = (this TextElement self, JsValue width, JsValue height) => { self._onParentResize(); };
+JsValue onScreenChange = (this TextElement self, GraphNode? screen) => { self._onScreenChange(screen); };
+JsValue onScreenSpaceChange = (this TextElement self, bool value) => { self._updateMaterial(value); };
+JsValue onDrawOrderChange = (this TextElement self, float order) => { self._onDrawOrderChange(order); };
+JsValue onPivotChange = (this TextElement self, JsValue pivot) => { self._onPivotChange(); };
+JsValue onLocaleSet = (this TextElement self, JsValue locale) => { self._onLocaleSet(); };
+JsValue onLocalizationData = (this TextElement self, JsValue locale, JsValue messages) => {
+  self._onLocalizationData(messages);
+};
+JsValue onFontLoad = (this TextElement self, JsValue asset) => { self._onFontLoad(asset); };
+JsValue onFontChange = (this TextElement self, JsValue asset, JsValue name, JsValue value, JsValue old) => {
+  self._onFontChange(name, value);
+};
+JsValue onFontRemove = (this TextElement self, JsValue asset) => {};
+JsValue onFontRender = (this TextElement self) => { self.setFont(self._font); };
+
+// upstream I18n.EVENT_CHANGE
+const string I18N_CHANGE = "change";
+
+// Scratch values (upstream's module temporaries).
+Color colorTmp = new Color();
+Color tempColor = new Color();
+Vec2 vec2Tmp = new Vec2();
+Vec3 zeroVec = new Vec3();
+
+// A font's type as a code that tells "no font" (-2) and an unknown type (-1) apart from the FontType values.
+const int NO_FONT = -2;
+
+int fontTypeCode(JsValue font) {
+  JsValue type = font.type;
+  if (typeof type === "string") {
+    FontType? t = fontTypeFrom(type as string);
+    if (t != null) return t.abi;
+  }
+  return -1;
+}
+
+string colorHash(Color color) {
+  return color.toString(true, undefined).toLowerCase();
+}
+
+string fixed2(float v) {
+  return string((v as JsValue).toFixed(2));
+}
+
+// A `#rrggbb` markup color as its 24-bit value, or -1 when it is not one.
+int hexColor(string c) {
+  if (c.length != 7 || c.codeUnitAt(0) != 35) return -1;
+  int value = 0;
+  for (int i = 1; i < 7; i++) {
+    int u = c.codeUnitAt(i);
+    int digit = -1;
+    if (inRange(u, 0x30, 0x39)) digit = u - 0x30;
+    else if (inRange(u, 0x61, 0x66)) digit = u - 0x61 + 10;
+    else if (inRange(u, 0x41, 0x46)) digit = u - 0x41 + 10;
+    if (digit < 0) return -1;
+    value = value * 16 + digit;
+  }
+  return value;
+}
+
+TextMeshInstanceHost[] instancesOf(ModelHost model) {
+  return model.meshInstances as TextMeshInstanceHost[];
+}
+
+export class TextElement {
+  ElementComponentBase _element;
+  JsValue _system;
+  GraphNode _entity;
+  TextAppHost _app;
+
+  // the text as set, and the visible symbols after unicode processing, markup removal and reordering
+  string _text = "";
+  string[] _symbols = [];
+  string? _i18nKey = null;
+
+  // markup styles: per-symbol palette indices, and the palettes (color: r g b, outline: r g b a thickness,
+  // shadow: r g b a offsetX offsetY), only while the text has markup
+  bool _hasSymbolStyles = false;
+  Int32Array _symbolColorIds = new Int32Array(0);
+  Int32Array _symbolOutlineIds = new Int32Array(0);
+  Int32Array _symbolShadowIds = new Int32Array(0);
+  Palette _colorPalette = new Palette();
+  Palette _outlinePalette = new Palette();
+  Palette _shadowPalette = new Palette();
+  Map<int, int> _colorIndex = new Map<int, int>();
+  // upstream's outline and shadow palette keys ("#rrggbbaa:thickness", "#rrggbbaa:x:y", with toFixed(2) numbers)
+  string[] _outlineKeys = [];
+  string[] _shadowKeys = [];
+
+  LocalizedAssetHost _fontAsset;
+  // the Font or CanvasFont (or a user font object)
+  JsValue _font = null;
+  int _fontType = NO_FONT;
+
+  Color _color = new Color(1.0, 1.0, 1.0, 1.0);
+  Float32Array _colorUniform = new Float32Array(4);
+
+  float _spacing = 1.0;
+  float _letterSpacing = 0.0;
+  float _fontSize = 32.0;
+  float _fontMinY = 0.0;
+  float _fontMaxY = 0.0;
+  // the font size set directly by the fontSize setter
+  float _originalFontSize = 32.0;
+  float _maxFontSize = 32.0;
+  float _minFontSize = 8.0;
+  bool _autoFitWidth = false;
+  bool _autoFitHeight = false;
+  int _maxLines = -1;
+  float _lineHeight = 32.0;
+  float _scaledLineHeight = 32.0;
+  bool _wrapLines = false;
+  bool _justify = false;
+  float _drawOrder = 0.0;
+  Vec2 _alignment = new Vec2(0.5, 0.5);
+  bool _autoWidth = true;
+  bool _autoHeight = true;
+
+  float width = 0.0;
+  float height = 0.0;
+
+  GraphNode? _node = null;
+  ModelHost? _model = null;
+  MeshInfo[] _meshInfo = [];
+  StandardMaterialHost? _material = null;
+  JsValue _visibleFunc = null;
+
+  bool _aabbDirty = true;
+  BoundingBox _aabb = new BoundingBox();
+  // set while the layout resizes the element, so its own resize event is ignored
+  bool _noResize = false;
+
+  bool _rtlReorder = false;
+  bool _unicodeConverter = false;
+  // whether the current text is right to left
+  bool _rtl = false;
+
+  Color _outlineColor = new Color(0.0, 0.0, 0.0, 1.0);
+  Float32Array _outlineColorUniform = new Float32Array(4);
+  // maps the editor range of 0 - 1 to the shader value
+  float _outlineThicknessScale = 0.2;
+  float _outlineThickness = 0.0;
+
+  Color _shadowColor = new Color(0.0, 0.0, 0.0, 1.0);
+  Float32Array _shadowColorUniform = new Float32Array(4);
+  // maps the editor scale value to the shader scale
+  float _shadowOffsetScale = 0.005;
+  Vec2 _shadowOffset = new Vec2(0.0, 0.0);
+  Float32Array _shadowOffsetUniform = new Float32Array(2);
+
+  bool _enableMarkup = false;
+
+  // the rendered symbol range
+  int _rangeStart = 0;
+  int _rangeEnd = 0;
+
+  GlyphTable _glyphs = new GlyphTable();
+  TextLayout _layout = new TextLayout();
+  bool _laidOut = false;
+  string[]? _lineContents = null;
+  Int32Array _pageCounts = new Int32Array(4);
+  Int32Array _pageCountsEnd = new Int32Array(4);
+
+  init(ElementComponentBase element) {
+    this._element = element;
+    this._system = element.system;
+    this._entity = element.node();
+    this._app = element.system.app as TextAppHost;
+    JsValue LocalizedAsset = upstreamLocalizedAsset();
+    this._fontAsset = new LocalizedAsset(element.system.app) as LocalizedAssetHost;
+    this._colorUniform.fill(1.0);
+
+    this._fontAsset.disableLocalization = true;
+    JsValue self = this as JsValue;
+    this._fontAsset.on("load", onFontLoad, self);
+    this._fontAsset.on("change", onFontChange, self);
+    this._fontAsset.on("remove", onFontRemove, self);
+
+    JsValue Model = upstreamModel();
+    ModelHost model = new Model() as ModelHost;
+    GraphNode node = new GraphNode();
+    this._node = node;
+    (model as JsValue).graph = node as JsValue;
+    this._model = model;
+    this._entity.addChild(node);
+
+    JsValue owner = element as JsValue;
+    this._visibleFunc = (JsValue camera) => owner.isVisibleForCamera(camera);
+
+    this._onScreenChange(element.screen);
+
+    element.on("resize", onParentResize, self);
+    element.on("set:screen", onScreenChange, self);
+    element.on("screen:set:screenspace", onScreenSpaceChange, self);
+    element.on("set:draworder", onDrawOrderChange, self);
+    element.on("set:pivot", onPivotChange, self);
+
+    I18nHost i18n = this._app.i18n;
+    i18n.on(I18N_CHANGE, onLocaleSet, self);
+    i18n.on("data:add", onLocalizationData, self);
+    i18n.on("data:remove", onLocalizationData, self);
+
+    // a type changed after the component was enabled adds the model to the layers now
+    if (!element._beingInitialized && element._enabled && nodeEnabled(this._entity)) {
+      this.onEnable();
+    }
+  }
+
+  void destroy() {
+    this._setMaterial(null);
+
+    ModelHost? model = this._model;
+    if (model != null) {
+      this._element.removeModelFromLayers(model);
+      (model as JsValue).destroy();
+      this._model = null;
+    }
+
+    // the node is a child of the entity; detach it so it does not linger in entity.children
+    GraphNode? node = this._node;
+    if (node != null) node.remove();
+    this._node = null;
+
+    this._fontAsset.destroy();
+    this.setFont(null);
+
+    JsValue self = this as JsValue;
+    ElementComponentBase element = this._element;
+    element.off("resize", onParentResize, self);
+    element.off("set:screen", onScreenChange, self);
+    element.off("screen:set:screenspace", onScreenSpaceChange, self);
+    element.off("set:draworder", onDrawOrderChange, self);
+    element.off("set:pivot", onPivotChange, self);
+
+    I18nHost i18n = this._app.i18n;
+    i18n.off(I18N_CHANGE, onLocaleSet, self);
+    i18n.off("data:add", onLocalizationData, self);
+    i18n.off("data:remove", onLocalizationData, self);
+  }
+
+  bool hasFont() { return this._font.truthy(); }
+
+  // --- element, locale and font events ---
+
+  void _onParentResize() {
+    if (this._noResize) return;
+    if (this.hasFont()) this._updateText(this._text);
+  }
+
+  void _onScreenChange(GraphNode? screen) {
+    ScreenComponent? component = screenOf(screen);
+    this._updateMaterial(component != null && component._screenSpace);
+  }
+
+  void _onDrawOrderChange(float order) {
+    this._drawOrder = order;
+    ModelHost? model = this._model;
+    if (model != null) {
+      TextMeshInstanceHost[] instances = instancesOf(model);
+      for (int i = 0; i < instances.length; i++) instances[i].drawOrder = order;
+    }
+  }
+
+  void _onPivotChange() {
+    if (this.hasFont()) this._updateText(this._text);
+  }
+
+  void _onLocaleSet() {
+    if (this._i18nKey == null || this._i18nKey == "") return;
+
+    // a localized font that differs from the current one and is not loaded yet: reset the font and show the
+    // updated text once it loads
+    JsValue id = this._fontAsset.localizedAsset;
+    if (id.truthy()) {
+      JsValue asset = this._app.assets.get(id);
+      if (!asset.truthy() || !asset.resource.truthy() || asset.resource !== this._font) {
+        this.setFont(null);
+      }
+    }
+
+    this._resetLocalizedText();
+  }
+
+  void _onLocalizationData(JsValue messages) {
+    string? key = this._i18nKey;
+    if (key != null && key != "" && messages[key].truthy()) {
+      this._resetLocalizedText();
+    }
+  }
+
+  void _resetLocalizedText() {
+    this._setText(this._app.i18n.getText(this._i18nKey ?? ""));
+  }
+
+  void _onFontLoad(JsValue asset) {
+    if (this._font !== asset.resource) {
+      // refresh the localized text first, so a swapped-in font never renders the previous locale's string
+      string? key = this._i18nKey;
+      if (key != null && key != "") {
+        this._text = this._app.i18n.getText(key);
+      }
+      this.setFont(asset.resource);
+    }
+  }
+
+  void _onFontChange(JsValue name, JsValue value) {
+    // the asset event names the changed asset property
+    if (name !== "data") return;
+    JsValue font = this._font;
+    font.data = value;
+    int maps = font.data.info.maps.length.toInt();
+    for (int i = 0; i < maps; i++) {
+      if (i >= this._meshInfo.length) continue;
+      TextMeshInstanceHost? mi = this._meshInfo[i].meshInstance;
+      if (mi != null) {
+        mi.setParameter("font_sdfIntensity", font.intensity);
+        mi.setParameter("font_pxrange", this._getPxRange() as JsValue);
+      }
+    }
+  }
+
+  void _setText(string value) {
+    string text = value;
+    if (this._unicodeConverter) {
+      JsValue convert = this.elementSystemConverter();
+      if (convert.truthy()) {
+        text = convert(text) as string;
+      } else {
+        console.warn("Element created with unicodeConverter option but no unicodeConverter function registered");
+      }
+    }
+
+    if (this._text != text) {
+      if (this.hasFont()) this._updateText(text);
+      this._text = text;
+    }
+  }
+
+  JsValue elementSystemConverter() {
+    return this._element.elementSystem().getUnicodeConverter();
+  }
+
+  // --- the text update ---
+
+  void _updateText(string text) {
+    // normalized, so the symbol count matches what the bidi algorithm returns
+    string[] symbols = stringGetSymbols((text as JsValue).normalize("NFC"));
+    if (symbols.length == 0) symbols = [" "];
+
+    JsValue tags = null;
+    if (this._enableMarkup) {
+      auto results = evaluate(symbols);
+      symbols = results.symbols;
+      // no tags still gets per-symbol styles, which batches better
+      tags = if (results.tags.truthy()) { results.tags } else { [] as JsValue };
+    }
+
+    if (this._rtlReorder) {
+      JsValue reorder = this._element.elementSystem().getRtlReorder();
+      if (reorder.truthy()) {
+        JsValue results = reorder(symbols as JsValue);
+        this._rtl = results.rtl.truthy();
+        JsValue mapping = results.mapping;
+        int n = mapping.length.toInt();
+        JsValue source = symbols as JsValue;
+        string[] reordered = [];
+        for (int i = 0; i < n; i++) reordered.push(source[mapping[i]] as string);
+        symbols = reordered;
+        if (tags !== null) {
+          JsValue reorderedTags = [] as JsValue;
+          for (int i = 0; i < n; i++) reorderedTags.push(tags[mapping[i]]);
+          tags = reorderedTags;
+        }
+      } else {
+        console.warn("Element created with rtlReorder option but no rtlReorder function registered");
+      }
+    } else {
+      this._rtl = false;
+    }
+    this._symbols = symbols;
+
+    if (tags !== null) {
+      this.resolveStyles(tags);
+    } else {
+      this._colorPalette.clear();
+      this._hasSymbolStyles = false;
+    }
+
+    this._updateColorUniform();
+    this._updateMaterialOutline();
+    this._updateMaterialShadow();
+
+    this._glyphs.build(symbols, this._font.data);
+    Int32Array perPage = this.charsPerPage(symbols.length, this._pageCounts);
+    this._pageCounts = perPage;
+
+    ElementComponentBase element = this._element;
+    ModelHost model = this._model as JsValue as ModelHost;
+    bool screenSpace = element._isScreenSpace();
+    bool screenCulled = element._isScreenCulled();
+    bool removedModel = false;
+
+    for (int i = 0; i < this._meshInfo.length; i++) {
+      int l = perPage[i];
+      MeshInfo meshInfo = this._meshInfo[i];
+      if (meshInfo.count == l) continue;
+
+      if (!removedModel) {
+        element.removeModelFromLayers(model);
+        removedModel = true;
+      }
+
+      meshInfo.count = l;
+      meshInfo.ensureQuads(l);
+
+      TextMeshInstanceHost? old = meshInfo.meshInstance;
+      if (old != null) this._removeMeshInstance(old);
+
+      if (l == 0) {
+        meshInfo.meshInstance = null;
+        continue;
+      }
+
+      TextMeshInstanceHost mi = this.createMeshInstance(i, l, screenSpace, screenCulled);
+      meshInfo.meshInstance = mi;
+      meshInfo.bindVertexBuffer(mi.mesh.vertexBuffer as VertexBuffer);
+      model.meshInstances.push(mi);
+    }
+
+    // new meshes take the masking stencil again
+    GraphNode? maskedBy = element._maskedBy;
+    if (maskedBy != null) element._setMaskedBy(maskedBy);
+
+    if (removedModel && element._enabled && nodeEnabled(this._entity)) {
+      element.addModelToLayers(model);
+    }
+
+    this._updateMeshes();
+
+    this._rangeStart = 0;
+    this._rangeEnd = symbols.length;
+    this._updateRenderRange();
+  }
+
+  TextMeshInstanceHost createMeshInstance(int page, int numQuads, bool screenSpace, bool screenCulled) {
+    Mesh mesh = createTextMesh(this._app.graphicsDevice, numQuads);
+    JsValue MeshInstance = upstreamMeshInstance();
+    TextMeshInstanceHost mi = new MeshInstance(mesh, this._material as JsValue, this._node as JsValue) as TextMeshInstanceHost;
+    mi.name = "Text Element: " + this._entity.name;
+    mi.castShadows = false;
+    mi.receiveShadows = false;
+    mi.cull = !screenSpace;
+    mi.screenSpace = screenSpace;
+    mi.drawOrder = this._drawOrder;
+    if (screenCulled) {
+      mi.cull = true;
+      mi.isVisibleFunc = this._visibleFunc;
+    }
+
+    JsValue font = this._font;
+    this._setTextureParams(mi, font.textures[page]);
+
+    // text materials are system supplied and always enable MESH_COLOR
+    mi.setParameter("mesh_color", this._colorUniform as JsValue);
+    mi.setParameter("font_sdfIntensity", font.intensity);
+    mi.setParameter("font_pxrange", this._getPxRange() as JsValue);
+    mi.setParameter("outline_color", this._outlineColorUniform as JsValue);
+    mi.setParameter("outline_thickness", (this._outlineThicknessScale * this._outlineThickness) as JsValue);
+    mi.setParameter("shadow_color", this._shadowColorUniform as JsValue);
+    if (this._hasSymbolStyles) {
+      this._shadowOffsetUniform[0] = 0.0;
+      this._shadowOffsetUniform[1] = 0.0;
+    } else {
+      JsValue map = font.data.info.maps[page];
+      float ratio = -float(map.width) / float(map.height);
+      this._shadowOffsetUniform[0] = this._shadowOffsetScale * this._shadowOffset.x;
+      this._shadowOffsetUniform[1] = ratio * this._shadowOffsetScale * this._shadowOffset.y;
+    }
+    mi.setParameter("shadow_offset", this._shadowOffsetUniform as JsValue);
+    return mi;
+  }
+
+  // Resolves the markup color, outline and shadow of every symbol into palette indices.
+  void resolveStyles(JsValue tags) {
+    int n = this._symbols.length;
+    this._hasSymbolStyles = true;
+    if (this._symbolColorIds.length < n) {
+      this._symbolColorIds = new Int32Array(n);
+      this._symbolOutlineIds = new Int32Array(n);
+      this._symbolShadowIds = new Int32Array(n);
+    }
+
+    // the fallback styles come first; palette colors are linear, as the uniforms used without markup
+    Palette colors = this._colorPalette;
+    colors.clear();
+    pushLinearColor(colors, this._color, false);
+    Palette outlines = this._outlinePalette;
+    outlines.clear();
+    pushLinearColor(outlines, this._outlineColor, true);
+    outlines.push((this._outlineThickness * 255.0).round());
+    Palette shadows = this._shadowPalette;
+    shadows.clear();
+    pushLinearColor(shadows, this._shadowColor, true);
+    shadows.push((this._shadowOffset.x * 127.0).round());
+    shadows.push((this._shadowOffset.y * 127.0).round());
+
+    // upstream keys the default color with its '#', which no markup color lookup matches
+    this._colorIndex.clear();
+    this._outlineKeys = [colorHash(this._outlineColor) + ":" + fixed2(this._outlineThickness)];
+    this._shadowKeys = [colorHash(this._shadowColor) + ":" + fixed2(this._shadowOffset.x) + ":" + fixed2(this._shadowOffset.y)];
+
+    JsValue prevTag = undefined;
+    int color = 0;
+    int outline = 0;
+    int shadow = 0;
+    for (int i = 0; i < n; i++) {
+      JsValue tag = tags[i];
+      // a markup run shares one style object, which resolves the same
+      if (i == 0 || tag !== prevTag) {
+        prevTag = tag;
+        color = 0;
+        outline = 0;
+        shadow = 0;
+        if (tag.truthy()) {
+          color = this.markupColor(tag.color);
+          outline = this.markupOutline(tag.outline);
+          shadow = this.markupShadow(tag.shadow);
+        }
+      }
+      this._symbolColorIds[i] = color;
+      this._symbolOutlineIds[i] = outline;
+      this._symbolShadowIds[i] = shadow;
+    }
+  }
+
+  int markupColor(JsValue style) {
+    if (!style.truthy() || !style.value.truthy()) return 0;
+    int hex = hexColor(style.value as string);
+    if (hex < 0) return 0;
+    int? known = this._colorIndex.get(hex);
+    if (known != null) return known;
+    int index = this._colorPalette.length / 3;
+    this._colorIndex.set(hex, index);
+    colorTmp.fromString(style.value as string);
+    pushLinearColor(this._colorPalette, colorTmp, false);
+    return index;
+  }
+
+  int markupOutline(JsValue style) {
+    if (!style.truthy()) return 0;
+    JsValue attributes = style.attributes;
+    if (!attributes.color.truthy() && !attributes.thickness.truthy()) return 0;
+
+    Color color = if (attributes.color.truthy()) { colorTmp.fromString(attributes.color as string) } else { this._outlineColor };
+    float thickness = float(attributes.thickness);
+    if (thickness != thickness) thickness = this._outlineThickness;
+
+    string key = colorHash(color) + ":" + fixed2(thickness);
+    int index = this._outlineKeys.indexOf(key);
+    if (index >= 0) return index;
+    index = this._outlineKeys.length;
+    this._outlineKeys.push(key);
+    pushLinearColor(this._outlinePalette, color, true);
+    this._outlinePalette.push((thickness * 255.0).round());
+    return index;
+  }
+
+  int markupShadow(JsValue style) {
+    if (!style.truthy()) return 0;
+    JsValue attributes = style.attributes;
+    if (!attributes.color.truthy() && !attributes.offset.truthy() && !attributes.offsetX.truthy() &&
+        !attributes.offsetY.truthy()) {
+      return 0;
+    }
+
+    Color color = if (attributes.color.truthy()) { colorTmp.fromString(attributes.color as string) } else { this._shadowColor };
+    float off = float(attributes.offset);
+    float offX = float(attributes.offsetX);
+    float offY = float(attributes.offsetY);
+    float x = if (offX == offX) { offX } else { if (off == off) { off } else { this._shadowOffset.x } };
+    float y = if (offY == offY) { offY } else { if (off == off) { off } else { this._shadowOffset.y } };
+    Vec2 offset = vec2Tmp.set(x, y);
+
+    string key = colorHash(color) + ":" + fixed2(offset.x) + ":" + fixed2(offset.y);
+    int index = this._shadowKeys.indexOf(key);
+    if (index >= 0) return index;
+    index = this._shadowKeys.length;
+    this._shadowKeys.push(key);
+    pushLinearColor(this._shadowPalette, color, true);
+    this._shadowPalette.push((offset.x * 127.0).round());
+    this._shadowPalette.push((offset.y * 127.0).round());
+    return index;
+  }
+
+  void _removeMeshInstance(TextMeshInstanceHost meshInstance) {
+    meshInstance.destroy();
+    ModelHost model = this._model as JsValue as ModelHost;
+    TextMeshInstanceHost[] instances = instancesOf(model);
+    int idx = instances.indexOf(meshInstance);
+    if (idx != -1) instances.splice(idx, 1);
+  }
+
+  void _setMaterial(StandardMaterialHost? material) {
+    this._material = material;
+    ModelHost? model = this._model;
+    if (model != null) {
+      TextMeshInstanceHost[] instances = instancesOf(model);
+      for (int i = 0; i < instances.length; i++) instances[i].material = material as JsValue;
+    }
+  }
+
+  void _updateMaterial(bool screenSpace) {
+    ElementComponentBase element = this._element;
+    bool screenCulled = element._isScreenCulled();
+    bool msdf = this._fontType == FontType.Msdf.abi;
+    this._material = element.elementSystem().getTextElementMaterial(screenSpace, msdf, this._enableMarkup);
+
+    ModelHost? model = this._model;
+    if (model != null) {
+      TextMeshInstanceHost[] instances = instancesOf(model);
+      for (int i = 0; i < instances.length; i++) {
+        TextMeshInstanceHost mi = instances[i];
+        mi.cull = !screenSpace;
+        mi.material = this._material as JsValue;
+        mi.screenSpace = screenSpace;
+        if (screenCulled) {
+          mi.cull = true;
+          mi.isVisibleFunc = this._visibleFunc;
+        } else {
+          mi.isVisibleFunc = null;
+        }
+      }
+    }
+  }
+
+  void _updateColorUniform() {
+    if (this._hasSymbolStyles) {
+      // markup supplies vertex colors, so the uniform tint stays white
+      this._colorUniform[0] = 1.0;
+      this._colorUniform[1] = 1.0;
+      this._colorUniform[2] = 1.0;
+    } else {
+      tempColor.linear(this._color);
+      this._colorUniform[0] = tempColor.r;
+      this._colorUniform[1] = tempColor.g;
+      this._colorUniform[2] = tempColor.b;
+    }
+  }
+
+  void _updateMaterialOutline() {
+    if (this._hasSymbolStyles) {
+      // per-vertex outlines disable the material outline
+      this._outlineColorUniform[0] = 0.0;
+      this._outlineColorUniform[1] = 0.0;
+      this._outlineColorUniform[2] = 0.0;
+      this._outlineColorUniform[3] = 1.0;
+    } else {
+      setLinearUniform(this._outlineColorUniform, this._outlineColor);
+    }
+  }
+
+  void _updateMaterialShadow() {
+    if (this._hasSymbolStyles) {
+      // per-vertex shadows disable the material shadow
+      this._shadowColorUniform.fill(0.0);
+    } else {
+      setLinearUniform(this._shadowColorUniform, this._shadowColor);
+    }
+  }
+
+  // --- layout ---
+
+  void _updateMeshes() {
+    JsValue json = this._font.data;
+    ElementComponentBase element = this._element;
+    GlyphTable glyphs = this._glyphs;
+    TextLayout layout = this._layout;
+    int l = this._symbols.length;
+    int pages = this._meshInfo.length;
+
+    float minFont = this._minFontSize.min(this._maxFontSize);
+    float maxFont = this._maxFontSize;
+    bool autoFit = this._shouldAutoFit();
+    if (autoFit) this._fontSize = this._maxFontSize;
+    bool justify = this._justify;
+    bool rtl = this._rtl;
+    float spacing = this._spacing;
+    JsValue kernTable = json.kerning;
+    bool hasKerning = kernTable.truthy();
+    bool hasStyles = this._hasSymbolStyles;
+
+    bool splitHorizontalAnchors = (element._anchor.x - element._anchor.z).abs() >= 0.0001;
+    float maxLineWidth = element._calculatedWidth;
+    if ((this._autoWidth && !splitHorizontalAnchors) || !this._wrapLines) {
+      maxLineWidth = 1.0 / 0.0;
+    }
+
+    float fontMinY = 0.0;
+    float fontMaxY = 0.0;
+
+    bool retry = true;
+    while (retry) {
+      retry = false;
+
+      // auto fitting scales the line height with the font size relative to the max font size
+      if (autoFit) {
+        this._scaledLineHeight = this._lineHeight * this._fontSize / orTiny(this._maxFontSize);
+      } else {
+        this._scaledLineHeight = this._lineHeight;
+      }
+
+      this.width = 0.0;
+      this.height = 0.0;
+      layout.reset(this._scaledLineHeight);
+
+      float scale = this._fontSize / 32.0;
+      // a fraction of the font size, so it follows the auto fitting
+      float letterSpacing = this._letterSpacing * this._fontSize;
+      fontMinY = this._fontMinY * scale;
+      fontMaxY = this._fontMaxY * scale;
+
+      for (int p = 0; p < pages; p++) {
+        this._meshInfo[p].quad = 0;
+        this._meshInfo[p].resetLines();
+      }
+
+      // per-vertex color, outline (rg, ba, thickness) and shadow (rg, ba, offset xy)
+      float colorR = 255.0;
+      float colorG = 255.0;
+      float colorB = 255.0;
+      float outlineRg = 255.0 + 255.0 * 256.0;
+      float outlineBa = 255.0 + 255.0 * 256.0;
+      float outlineThickness = 0.0;
+      float shadowRg = 255.0 + 255.0 * 256.0;
+      float shadowBa = 255.0 + 255.0 * 256.0;
+      float shadowXy = 127.0 + 127.0 * 256.0;
+
+      for (int i = 0; i < l; i++) {
+        int slot = glyphs.symbolSlot[i];
+        int bits = glyphs.bits[slot];
+
+        if ((bits & GlyphClass.LineBreak.abi) != 0) {
+          layout.numBreaksThisLine++;
+          // without wrapping the line limit does not apply
+          if (!this._wrapLines || this._maxLines < 0 || layout.lines < this._maxLines) {
+            // a line ended by an explicit line break is never justified
+            layout.breakLine(i, layout.xMinusTrailingWhitespace, 0);
+            layout.wordStartIndex = i + 1;
+            layout.lineStartIndex = i + 1;
+          }
+          continue;
+        }
+
+        if ((bits & GlyphClass.Missing.abi) != 0) warnMissingChar(json, this._symbols[i]);
+
+        float x = 0.0;
+        float y = 0.0;
+        float advance = 0.0;
+        float quadsize = 1.0;
+        if (glyphs.hasData[slot] != 0) {
+          float kerning = 0.0;
+          if (layout.numCharsThisLine > 0 && hasKerning) {
+            JsValue kernLeft = kernTable[glyphs.codePoint[glyphs.symbolSlot[i - 1]]];
+            if (kernLeft.truthy()) kerning = orZero(kernLeft[glyphs.codePoint[slot]]);
+          }
+          quadsize = scale * glyphs.glyphSize[slot] / glyphs.dataScale[slot];
+          advance = (glyphs.xadvance[slot] + kerning) * scale;
+          x = (glyphs.xoffset[slot] - kerning) * scale;
+          y = glyphs.yoffset[slot] * scale;
+        }
+
+        bool isWhitespace = (bits & GlyphClass.Whitespace.abi) != 0;
+        int page = glyphs.layoutPage[slot];
+        MeshInfo meshInfo = this._meshInfo[page];
+
+        // the letter spacing goes in front of every glyph but the first on a line, as the kerning does; zero width
+        // glyphs take none
+        bool zeroWidth = (bits & GlyphClass.ZeroWidth.abi) != 0;
+        float letterGap = if (layout.lineHasGlyph && !zeroWidth) { letterSpacing } else { 0.0 };
+        float candidateLineWidth = layout.x + letterGap + spacing * advance;
+
+        // past the line width: move everything from the start of the current word down onto a new line
+        if (candidateLineWidth > maxLineWidth && layout.numCharsThisLine > 0 && !isWhitespace) {
+          if (this._maxLines < 0 || layout.lines < this._maxLines) {
+            if (layout.numWordsThisLine == 0) {
+              // a single long word broken mid-word, which has no gaps to stretch
+              layout.wordStartIndex = i;
+              layout.breakLine(i, layout.xMinusTrailingWhitespace, 0);
+            } else {
+              int backtrack = i - layout.wordStartIndex;
+              if (backtrack < 0) backtrack = 0;
+              int line = layout.lines - 1;
+              if (pages <= 1) {
+                meshInfo.backtrackLine(line, backtrack);
+                meshInfo.quad -= backtrack;
+              } else {
+                // take back the word's quads from the pages they went on
+                for (int j = layout.wordStartIndex; j < i; j++) {
+                  MeshInfo back = this._meshInfo[glyphs.ownPage[glyphs.symbolSlot[j]]];
+                  back.backtrackLine(line, 1);
+                  back.quad -= 1;
+                }
+              }
+              i -= backtrack + 1;
+              layout.breakLine(layout.wordStartIndex, layout.wordStartX, layout.numGapsAtWordStart);
+              continue;
+            }
+          }
+        }
+
+        // after its letter spacing, unless the line was just broken in front of it
+        if (layout.lineHasGlyph) layout.x += letterGap;
+
+        int quad = meshInfo.quad;
+        meshInfo.ensureQuads(quad + 1);
+        meshInfo.setLineLast(layout.lines - 1, quad);
+
+        // the gaps before each quad on its line, counted per quad because a line's quads can be spread over
+        // several pages; only while justifying, which rebuilds the text when it changes
+        if (justify) {
+          if (isWhitespace) {
+            layout.prevWasWhitespace = true;
+          } else {
+            if (layout.prevWasWhitespace && layout.seenNonWhitespaceThisLine) layout.numGapsThisLine++;
+            layout.prevWasWhitespace = false;
+            layout.seenNonWhitespaceThisLine = true;
+          }
+          meshInfo.gapIndices[quad] = layout.numGapsThisLine;
+        }
+
+        float left = layout.x - x;
+        float right = left + quadsize;
+        float bottom = layout.y - y;
+        float top = bottom + quadsize;
+        if (rtl) {
+          // rtl text is mirrored before rendering; shift by the difference of the glyph's left and right offsets
+          float shift = quadsize - x - spacing * advance - x;
+          left -= shift;
+          right -= shift;
+        }
+        writeQuadPositions(meshInfo.positions, quad * 12, left, right, bottom, top);
+
+        this.width = this.width.max(candidateLineWidth);
+
+        // auto fit width: scale the font down to the element's width
+        if (this._shouldAutoFitWidth() && this.width > element._calculatedWidth) {
+          float fontSize = (this._fontSize * element._calculatedWidth / orTiny(this.width)).floor();
+          fontSize = clamp(fontSize, minFont, maxFont);
+          if (fontSize != this._fontSize) {
+            this._fontSize = fontSize;
+            retry = true;
+            break;
+          }
+        }
+
+        this.height = this.height.max(fontMaxY - (layout.y + fontMinY));
+
+        // auto fit height: try one pixel smaller and lay out again
+        if (this._shouldAutoFitHeight() && this.height > element._calculatedHeight) {
+          float fontSize = clamp(this._fontSize - 1.0, minFont, maxFont);
+          if (fontSize != this._fontSize) {
+            this._fontSize = fontSize;
+            retry = true;
+            break;
+          }
+        }
+
+        layout.x += spacing * advance;
+
+        // the line width without trailing whitespace, for aligning a line that wraps on whitespace
+        if (!isWhitespace) layout.xMinusTrailingWhitespace = layout.x;
+        if (!zeroWidth) layout.lineHasGlyph = true;
+
+        if (isWordBreak(glyphs, bits, i, l)) {
+          layout.numWordsThisLine++;
+          layout.wordStartX = layout.xMinusTrailingWhitespace;
+          layout.wordStartIndex = i + 1;
+          layout.numGapsAtWordStart = layout.numGapsThisLine;
+        }
+
+        layout.numCharsThisLine++;
+
+        if (hasStyles) {
+          int colorAt = this._symbolColorIds[i] * 3;
+          Palette colors = this._colorPalette;
+          colorR = colors.at(colorAt);
+          colorG = colors.at(colorAt + 1);
+          colorB = colors.at(colorAt + 2);
+
+          int outlineAt = this._symbolOutlineIds[i] * 5;
+          Palette outlines = this._outlinePalette;
+          outlineRg = outlines.at(outlineAt) + outlines.at(outlineAt + 1) * 256.0;
+          outlineBa = outlines.at(outlineAt + 2) + outlines.at(outlineAt + 3) * 256.0;
+          outlineThickness = outlines.at(outlineAt + 4);
+
+          int shadowAt = this._symbolShadowIds[i] * 6;
+          Palette shadows = this._shadowPalette;
+          shadowRg = shadows.at(shadowAt) + shadows.at(shadowAt + 1) * 256.0;
+          shadowBa = shadows.at(shadowAt + 2) + shadows.at(shadowAt + 3) * 256.0;
+          shadowXy = (shadows.at(shadowAt + 4) + 127.0) +
+            (glyphs.shadowRatio[slot] * shadows.at(shadowAt + 5) + 127.0).round() * 256.0;
+        }
+
+        meshInfo.writeQuadAttributes(quad, glyphs.uv, slot * 4, colorR, colorG, colorB, outlineRg, outlineBa,
+          outlineThickness, shadowRg, shadowBa, shadowXy);
+        meshInfo.quad++;
+      }
+
+      if (retry) continue;
+
+      // the leftover text of the last line, which is never justified
+      if (layout.lineStartIndex < l) {
+        layout.breakLine(l, layout.x, 0);
+      }
+    }
+    this._laidOut = true;
+    this._lineContents = null;
+
+    // the auto size setters resize the element to the text
+    this._noResize = true;
+    this.setAutoWidth(this._autoWidth);
+    this.setAutoHeight(this._autoHeight);
+    this._noResize = false;
+
+    this.alignAndUpload(fontMaxY);
+
+    this._aabbDirty = true;
+  }
+
+  // Offsets the quads for the pivot and alignment (justified lines spread over the width), mirrors rtl lines and
+  // uploads every page's vertices.
+  void alignAndUpload(float fontMaxY) {
+    ElementComponentBase element = this._element;
+    TextLayout layout = this._layout;
+    float hp = element._pivot.x;
+    float vp = element._pivot.y;
+    float ha = this._alignment.x;
+    float va = this._alignment.y;
+    float calculatedWidth = element._calculatedWidth;
+    float calculatedHeight = element._calculatedHeight;
+    float direction = if (this._rtl) { -1.0 } else { 1.0 };
+
+    for (int i = 0; i < this._meshInfo.length; i++) {
+      MeshInfo meshInfo = this._meshInfo[i];
+      if (meshInfo.count == 0) continue;
+      Float64Array positions = meshInfo.positions;
+
+      float prevQuad = 0.0;
+      for (int line = 0; line < meshInfo.lineEnd; line++) {
+        if (meshInfo.lineSet[line] == 0) continue;
+        float index = meshInfo.lineLast[line];
+        float lw = if (line < layout.lineCount) { layout.lineWidth[line] } else { 0.0 / 0.0 };
+        float slack = calculatedWidth - lw;
+
+        // a justified line is flush with both edges and spreads its slack over its gaps instead of aligning
+        int numGaps = if (this._justify && line < layout.lineCount) { layout.lineGaps[line] } else { 0 };
+        bool justified = numGaps > 0 && slack > 0.0;
+        float gapWidth = if (justified) { slack / float(numGaps) } else { 0.0 };
+
+        float hoffset = -hp * calculatedWidth + (if (justified) { 0.0 } else { ha * slack * direction });
+        float voffset = (1.0 - vp) * calculatedHeight - fontMaxY - (1.0 - va) * (calculatedHeight - this.height);
+
+        // quads prevQuad..index (none once a NaN index poisoned the range, as upstream's loop)
+        if (prevQuad == prevQuad && index == index) {
+          int first = prevQuad.toInt();
+          int last = index.toInt();
+          for (int quad = first; quad <= last; quad++) {
+            float qoffset = if (justified) { hoffset + gapWidth * float(meshInfo.gapIndices[quad]) } else { hoffset };
+            int at = quad * 12;
+            positions[at] += qoffset;
+            positions[at + 3] += qoffset;
+            positions[at + 6] += qoffset;
+            positions[at + 9] += qoffset;
+            positions[at + 1] += voffset;
+            positions[at + 4] += voffset;
+            positions[at + 7] += voffset;
+            positions[at + 10] += voffset;
+          }
+
+          if (this._rtl) {
+            for (int quad = first; quad <= last; quad++) {
+              int at = quad * 12;
+              // mirror the whole line around its offset (the justification gaps flip with it)
+              for (int vert = 0; vert < 4; vert++) {
+                positions[at + vert * 3] = calculatedWidth - positions[at + vert * 3] + hoffset * 2.0;
+              }
+              // and each glyph back
+              float tmp0 = positions[at + 3];
+              float tmp1 = positions[at + 6];
+              positions[at + 3] = positions[at];
+              positions[at + 6] = positions[at + 9];
+              positions[at] = tmp0;
+              positions[at + 9] = tmp1;
+            }
+          }
+        }
+        prevQuad = index + 1.0;
+      }
+
+      TextMeshInstanceHost mi = meshInfo.meshInstance as JsValue as TextMeshInstanceHost;
+      Mesh mesh = mi.mesh;
+      meshInfo.writeVertices(mesh.vertexBuffer as VertexBuffer);
+
+      // bound only the quads in use, the rest are cleared to the origin (called through the prototype, which
+      // upstream tests patch)
+      int vertMax = meshInfo.quad * 4;
+      JsValue aabb = mesh._aabb as JsValue;
+      if (vertMax > 0) {
+        aabb.compute(positions as JsValue, vertMax);
+      } else {
+        mesh._aabb.setMinMax(zeroVec, zeroVec);
+      }
+      mi._aabbVer = -1;
+    }
+  }
+
+  void _setTextureParams(TextMeshInstanceHost mi, JsValue texture) {
+    if (this._fontType == FontType.Msdf.abi) {
+      mi.deleteParameter("texture_emissiveMap");
+      mi.deleteParameter("texture_opacityMap");
+      mi.setParameter("texture_msdfMap", texture);
+    } else if (this._fontType == FontType.Bitmap.abi) {
+      mi.deleteParameter("texture_msdfMap");
+      mi.setParameter("texture_emissiveMap", texture);
+      mi.setParameter("texture_opacityMap", texture);
+    }
+  }
+
+  // The pixel range from the range and scale of the first glyph that has one.
+  float _getPxRange() {
+    JsValue chars = this._font.data.chars;
+    JsValue keys = Object.keys(chars);
+    int n = keys.length.toInt();
+    for (int i = 0; i < n; i++) {
+      JsValue glyph = chars[keys[i]];
+      if (glyph.range.truthy()) return orOne(glyph.scale) * float(glyph.range);
+    }
+    return 2.0;
+  }
+
+  void onEnable() {
+    this._fontAsset.autoLoad = true;
+    ModelHost? model = this._model;
+    if (model != null) this._element.addModelToLayers(model);
+  }
+
+  void onDisable() {
+    this._fontAsset.autoLoad = false;
+    ModelHost? model = this._model;
+    if (model != null) this._element.removeModelFromLayers(model);
+  }
+
+  void _setStencil(StencilParameters? stencilParams) {
+    ModelHost? model = this._model;
+    if (model != null) {
+      TextMeshInstanceHost[] instances = instancesOf(model);
+      for (int i = 0; i < instances.length; i++) {
+        instances[i].stencilFront = stencilParams;
+        instances[i].stencilBack = stencilParams;
+      }
+    }
+  }
+
+  bool _shouldAutoFitWidth() { return this._autoFitWidth && !this._autoWidth; }
+
+  bool _shouldAutoFitHeight() { return this._autoFitHeight && !this._autoHeight; }
+
+  bool _shouldAutoFit() { return this._shouldAutoFitWidth() || this._shouldAutoFitHeight(); }
+
+  // The number of the first symbolCount symbols on each texture page, into counts (grown to the page count).
+  Int32Array charsPerPage(int symbolCount, Int32Array counts) {
+    int pages = this._meshInfo.length;
+    Int32Array out = if (counts.length < pages) { new Int32Array(pages) } else { counts };
+    out.fill(0);
+    GlyphTable glyphs = this._glyphs;
+    for (int i = 0; i < symbolCount; i++) {
+      int page = glyphs.countPage[glyphs.symbolSlot[i]];
+      if (page >= 0 && page < pages) out[page]++;
+    }
+    return out;
+  }
+
+  void _updateRenderRange() {
+    this._pageCounts = this.charsPerPage(this._rangeStart, this._pageCounts);
+    this._pageCountsEnd = this.charsPerPage(this._rangeEnd, this._pageCountsEnd);
+    for (int i = 0; i < this._meshInfo.length; i++) {
+      int start = this._pageCounts[i];
+      int end = this._pageCountsEnd[i];
+      TextMeshInstanceHost? instance = this._meshInfo[i].meshInstance;
+      if (instance != null) {
+        MeshPrimitive? primitive = instance.mesh.primitive[0];
+        if (primitive != null) {
+          primitive.base = start * 3 * 2;
+          primitive.count = (end - start) * 3 * 2;
+        }
+        // a page with no characters in the range would draw no indices
+        instance.visible = end > start;
+      }
+    }
+  }
+
+  // --- properties ---
+
+  void setText(JsValue value) {
+    this._i18nKey = null;
+    string str = if (value != null && (value.toString() as JsValue).truthy()) { string(value.toString()) } else { "" };
+    this._setText(str);
+  }
+
+  void setKey(JsValue value) {
+    string? str = if (value !== null) { string(value.toString()) } else { null };
+    if (this._i18nKey == str) return;
+    this._i18nKey = str;
+    if (str != null && str != "") {
+      this._fontAsset.disableLocalization = false;
+      this._resetLocalizedText();
+    } else {
+      this._fontAsset.disableLocalization = true;
+    }
+  }
+
+  void setColor(JsValue value) {
+    float r = value.r as float;
+    float g = value.g as float;
+    float b = value.b as float;
+    if (this._color as JsValue === value) {
+      console.warn("Setting element.color to itself will have no effect");
+    }
+    if (this._color.r == r && this._color.g == g && this._color.b == b) return;
+    this._color.r = r;
+    this._color.g = g;
+    this._color.b = b;
+
+    ModelHost? model = this._model;
+    if (model == null) return;
+    if (this._hasSymbolStyles) {
+      // the color is baked into the vertices
+      if (this.hasFont()) this._updateText(this._text);
+    } else {
+      tempColor.linear(this._color);
+      this._colorUniform[0] = tempColor.r;
+      this._colorUniform[1] = tempColor.g;
+      this._colorUniform[2] = tempColor.b;
+      this.setInstanceParameter(model, "mesh_color", this._colorUniform as JsValue);
+    }
+    emit(this._element, "set:color", this._color);
+  }
+
+  void setOpacity(float value) {
+    if (this._color.a != value) {
+      this._color.a = value;
+      this._colorUniform[3] = value;
+      ModelHost? model = this._model;
+      if (model != null) this.setInstanceParameter(model, "mesh_color", this._colorUniform as JsValue);
+    }
+    emit(this._element, "set:opacity", value);
+  }
+
+  void setInstanceParameter(ModelHost model, string name, JsValue data) {
+    TextMeshInstanceHost[] instances = instancesOf(model);
+    for (int i = 0; i < instances.length; i++) instances[i].setParameter(name, data);
+  }
+
+  // Sets a layout property: the text is laid out again when the value changed.
+  void relayoutIf(bool changed) {
+    if (changed && this.hasFont()) this._updateText(this._text);
+  }
+
+  void setLineHeight(float value) {
+    float prev = this._lineHeight;
+    this._lineHeight = value;
+    this._scaledLineHeight = value;
+    this.relayoutIf(prev != value);
+  }
+
+  void setWrapLines(bool value) {
+    bool prev = this._wrapLines;
+    this._wrapLines = value;
+    this.relayoutIf(prev != value);
+  }
+
+  void setJustify(bool value) {
+    bool prev = this._justify;
+    this._justify = value;
+    this.relayoutIf(prev != value);
+  }
+
+  void setSpacing(float value) {
+    float prev = this._spacing;
+    this._spacing = value;
+    this.relayoutIf(prev != value);
+  }
+
+  void setLetterSpacing(float value) {
+    float prev = this._letterSpacing;
+    this._letterSpacing = value;
+    this.relayoutIf(prev != value);
+  }
+
+  void setFontSize(float value) {
+    float prev = this._fontSize;
+    this._fontSize = value;
+    this._originalFontSize = value;
+    this.relayoutIf(prev != value);
+  }
+
+  void setFont(JsValue value) {
+    int previousFontType = NO_FONT;
+    JsValue old = this._font;
+    if (old.truthy()) {
+      previousFontType = this._fontType;
+      if (old.off.truthy()) old.off("render", onFontRender, this as JsValue);
+    }
+
+    this._font = value;
+    this._fontType = if (value.truthy()) { fontTypeCode(value) } else { NO_FONT };
+    this._fontMinY = 0.0;
+    this._fontMaxY = 0.0;
+    if (!value.truthy()) return;
+
+    // the font's vertical extents over all its glyphs
+    JsValue chars = value.data.chars;
+    for (string id in chars) {
+      JsValue bounds = chars[id].bounds;
+      if (bounds.truthy()) {
+        this._fontMinY = this._fontMinY.min(float(bounds[1]));
+        this._fontMaxY = this._fontMaxY.max(float(bounds[3]));
+      }
+    }
+
+    if (value.on.truthy()) value.on("render", onFontRender, this as JsValue);
+
+    JsValue localized = this._fontAsset.localizedAsset;
+    if (localized.truthy()) {
+      // a font set directly that does not match the asset clears the asset
+      JsValue asset = this._app.assets.get(localized);
+      if (asset.resource !== this._font) this._fontAsset.defaultAsset = null;
+    }
+
+    // a new font type may need another material
+    if (this._fontType != previousFontType) {
+      this._updateMaterial(this._element._isScreenSpace());
+    }
+
+    // one page per font texture
+    int textures = value.textures.length.toInt();
+    for (int i = 0; i < textures; i++) {
+      if (i >= this._meshInfo.length) {
+        this._meshInfo.push(new MeshInfo());
+      } else {
+        TextMeshInstanceHost? mi = this._meshInfo[i].meshInstance;
+        if (mi != null) {
+          mi.setParameter("font_sdfIntensity", value.intensity);
+          mi.setParameter("font_pxrange", this._getPxRange() as JsValue);
+          this._setTextureParams(mi, value.textures[i]);
+        }
+      }
+    }
+
+    // and no more: drop the excess mesh instances, with the model out of the scene meanwhile
+    bool removedModel = false;
+    for (int i = textures; i < this._meshInfo.length; i++) {
+      TextMeshInstanceHost? mi = this._meshInfo[i].meshInstance;
+      if (mi != null) {
+        if (!removedModel) {
+          this._element.removeModelFromLayers(this._model as JsValue as ModelHost);
+          removedModel = true;
+        }
+        this._removeMeshInstance(mi);
+      }
+    }
+    while (this._meshInfo.length > textures) this._meshInfo.pop();
+
+    this._updateText(this._text);
+  }
+
+  void setAlignment(JsValue value) {
+    if (value instanceof Vec2) {
+      Vec2 v = value as Vec2;
+      this._alignment.set(v.x, v.y);
+    } else {
+      this._alignment.set(value[0] as float, value[1] as float);
+    }
+    if (this.hasFont()) this._updateText(this._text);
+  }
+
+  // The font size after the auto fit or auto size settings changed.
+  void restoreFontSize() {
+    float newFontSize = if (this._shouldAutoFit()) { this._maxFontSize } else { this._originalFontSize };
+    if (newFontSize != this._fontSize) {
+      this._fontSize = newFontSize;
+      if (this.hasFont()) this._updateText(this._text);
+    }
+  }
+
+  void setAutoWidth(bool value) {
+    bool old = this._autoWidth;
+    this._autoWidth = value;
+    // the element takes the text width unless its horizontal anchors are split
+    ElementComponentBase element = this._element;
+    if (value && (element._anchor.x - element._anchor.z).abs() < 0.0001) {
+      element.setWidth(this.width);
+    }
+    if (old != value) this.restoreFontSize();
+  }
+
+  void setAutoHeight(bool value) {
+    bool old = this._autoHeight;
+    this._autoHeight = value;
+    ElementComponentBase element = this._element;
+    if (value && (element._anchor.y - element._anchor.w).abs() < 0.0001) {
+      element.setHeight(this.height);
+    }
+    if (old != value) this.restoreFontSize();
+  }
+
+  void setRtlReorder(bool value) {
+    if (this._rtlReorder != value) {
+      this._rtlReorder = value;
+      if (this.hasFont()) this._updateText(this._text);
+    }
+  }
+
+  void setUnicodeConverter(bool value) {
+    if (this._unicodeConverter != value) {
+      this._unicodeConverter = value;
+      this._setText(this._text);
+    }
+  }
+
+  // The union of the page mesh instances' bounds.
+  BoundingBox computeAabb() {
+    if (this._aabbDirty) {
+      bool initialized = false;
+      for (int i = 0; i < this._meshInfo.length; i++) {
+        TextMeshInstanceHost? mi = this._meshInfo[i].meshInstance;
+        if (mi != null) {
+          if (!initialized) {
+            this._aabb.copy(mi.aabb);
+            initialized = true;
+          } else {
+            this._aabb.add(mi.aabb);
+          }
+        }
+      }
+      this._aabbDirty = false;
+    }
+    return this._aabb;
+  }
+
+  void setOutlineColor(JsValue value) {
+    bool isColor = value instanceof Color;
+    float r = if (isColor) { value.r as float } else { value[0] as float };
+    float g = if (isColor) { value.g as float } else { value[1] as float };
+    float b = if (isColor) { value.b as float } else { value[2] as float };
+    float a = if (isColor) { value.a as float } else { value[3] as float };
+    if (this._outlineColor as JsValue === value) {
+      console.warn("Setting element.outlineColor to itself will have no effect");
+    }
+    Color color = this._outlineColor;
+    if (color.r == r && color.g == g && color.b == b && color.a == a) return;
+    color.set(r, g, b, a);
+
+    ModelHost? model = this._model;
+    if (model == null) return;
+    if (this._hasSymbolStyles) {
+      if (this.hasFont()) this._updateText(this._text);
+    } else {
+      setLinearUniform(this._outlineColorUniform, color);
+      this.setInstanceParameter(model, "outline_color", this._outlineColorUniform as JsValue);
+    }
+    emit(this._element, "set:outline", color);
+  }
+
+  void setOutlineThickness(float value) {
+    float prev = this._outlineThickness;
+    this._outlineThickness = value;
+    if (prev != value && this.hasFont()) {
+      ModelHost? model = this._model;
+      if (model == null) return;
+      if (this._hasSymbolStyles) {
+        this._updateText(this._text);
+      } else {
+        this.setInstanceParameter(model, "outline_thickness",
+          (this._outlineThicknessScale * this._outlineThickness) as JsValue);
+      }
+    }
+  }
+
+  void setShadowColor(JsValue value) {
+    bool isColor = value instanceof Color;
+    float r = if (isColor) { value.r as float } else { value[0] as float };
+    float g = if (isColor) { value.g as float } else { value[1] as float };
+    float b = if (isColor) { value.b as float } else { value[2] as float };
+    float a = if (isColor) { value.a as float } else { value[3] as float };
+    if (this._shadowColor as JsValue === value) {
+      debugWarn("Setting element.shadowColor to itself will have no effect");
+    }
+    Color color = this._shadowColor;
+    if (color.r == r && color.g == g && color.b == b && color.a == a) return;
+    color.set(r, g, b, a);
+
+    ModelHost? model = this._model;
+    if (model == null) return;
+    if (this._hasSymbolStyles) {
+      if (this.hasFont()) this._updateText(this._text);
+    } else {
+      setLinearUniform(this._shadowColorUniform, color);
+      this.setInstanceParameter(model, "shadow_color", this._shadowColorUniform as JsValue);
+    }
+  }
+
+  void setShadowOffset(JsValue value) {
+    bool isVec = value instanceof Vec2;
+    float x = if (isVec) { value.x as float } else { value[0] as float };
+    float y = if (isVec) { value.y as float } else { value[1] as float };
+    if (this._shadowOffset.x == x && this._shadowOffset.y == y) return;
+    this._shadowOffset.set(x, y);
+
+    ModelHost? model = this._model;
+    if (!this.hasFont() || model == null) return;
+    if (this._hasSymbolStyles) {
+      this._updateText(this._text);
+    } else {
+      JsValue maps = this._font.data.info.maps;
+      TextMeshInstanceHost[] instances = instancesOf(model);
+      for (int i = 0; i < instances.length; i++) {
+        float ratio = -float(maps[i].width) / float(maps[i].height);
+        this._shadowOffsetUniform[0] = this._shadowOffsetScale * this._shadowOffset.x;
+        this._shadowOffsetUniform[1] = ratio * this._shadowOffsetScale * this._shadowOffset.y;
+        instances[i].setParameter("shadow_offset", this._shadowOffsetUniform as JsValue);
+      }
+    }
+  }
+
+  void setMinFontSize(float value) {
+    if (this._minFontSize == value) return;
+    this._minFontSize = value;
+    if (this.hasFont() && this._shouldAutoFit()) this._updateText(this._text);
+  }
+
+  void setMaxFontSize(float value) {
+    if (this._maxFontSize == value) return;
+    this._maxFontSize = value;
+    if (this.hasFont() && this._shouldAutoFit()) this._updateText(this._text);
+  }
+
+  void setAutoFitWidth(bool value) {
+    if (this._autoFitWidth == value) return;
+    this._autoFitWidth = value;
+    this._fontSize = if (this._shouldAutoFit()) { this._maxFontSize } else { this._originalFontSize };
+    if (this.hasFont()) this._updateText(this._text);
+  }
+
+  void setAutoFitHeight(bool value) {
+    if (this._autoFitHeight == value) return;
+    this._autoFitHeight = value;
+    this._fontSize = if (this._shouldAutoFit()) { this._maxFontSize } else { this._originalFontSize };
+    if (this.hasFont()) this._updateText(this._text);
+  }
+
+  void setMaxLines(JsValue value) {
+    if (value === this._maxLines) return;
+    if (value === null && this._maxLines == -1) return;
+    this._maxLines = if (value === null) { -1 } else { value as int };
+    if (this.hasFont() && this._wrapLines) this._updateText(this._text);
+  }
+
+  void setEnableMarkup(JsValue value) {
+    bool enabled = value.truthy();
+    if (this._enableMarkup == enabled) return;
+    this._enableMarkup = enabled;
+    if (this.hasFont()) this._updateText(this._text);
+    this._updateMaterial(this._element._isScreenSpace());
+  }
+
+  void setRangeStart(float value) {
+    int rangeStart = 0.0.max(value.min(float(this._symbols.length))).toInt();
+    if (rangeStart != this._rangeStart) {
+      this._rangeStart = rangeStart;
+      this._updateRenderRange();
+    }
+  }
+
+  void setRangeEnd(float value) {
+    int rangeEnd = float(this._rangeStart).max(value.min(float(this._symbols.length))).toInt();
+    if (rangeEnd != this._rangeEnd) {
+      this._rangeEnd = rangeEnd;
+      this._updateRenderRange();
+    }
+  }
+
+  JsValue lineContents() {
+    if (!this._laidOut) return undefined;
+    string[]? cached = this._lineContents;
+    if (cached != null) return cached as JsValue;
+    TextLayout layout = this._layout;
+    string[] lines = [];
+    for (int n = 0; n < layout.lineCount; n++) lines.push(layout.lineText(n, this._symbols, this._glyphs));
+    this._lineContents = lines;
+    return lines as JsValue;
+  }
+
+  JsValue lineWidths() {
+    if (!this._laidOut) return undefined;
+    float[] out = [];
+    for (int n = 0; n < this._layout.lineCount; n++) out.push(this._layout.lineWidth[n]);
+    return out as JsValue;
+  }
+
+  JsValue lineGaps() {
+    if (!this._laidOut) return undefined;
+    int[] out = [];
+    for (int n = 0; n < this._layout.lineCount; n++) out.push(this._layout.lineGaps[n]);
+    return out as JsValue;
+  }
+
+  JsValue symbolStyles(Palette palette, Int32Array ids, int stride) {
+    if (!this._hasSymbolStyles) return null;
+    return palette.perSymbol(ids, this._symbols.length, stride);
+  }
+}
+export constructor TextElement;
+
+// upstream's word boundary test: the symbol is a space, tab or dash, or the next one starts a CJK word
+bool isWordBreak(GlyphTable glyphs, int bits, int i, int l) {
+  if ((bits & GlyphClass.WordBoundary.abi) != 0) return true;
+  if (i + 1 >= l) return false;
+  int next = glyphs.bits[glyphs.symbolSlot[i + 1]];
+  if ((next & GlyphClass.NoBreakCjk.abi) != 0) return false;
+  bool cjkBoundary = (bits & GlyphClass.Cjk.abi) != 0 &&
+    (next & (GlyphClass.WordBoundary.abi | GlyphClass.Alphanumeric.abi)) != 0;
+  return cjkBoundary || (next & GlyphClass.Cjk.abi) != 0;
+}
+
+void writeQuadPositions(Float64Array p, int at, float left, float right, float bottom, float top) {
+  p[at] = left;
+  p[at + 1] = bottom;
+  p[at + 2] = 0.0;
+  p[at + 3] = right;
+  p[at + 4] = bottom;
+  p[at + 5] = 0.0;
+  p[at + 6] = right;
+  p[at + 7] = top;
+  p[at + 8] = 0.0;
+  p[at + 9] = left;
+  p[at + 10] = top;
+  p[at + 11] = 0.0;
+}
+
+// Upstream warns once per font about each missing character (`json.missingChars`).
+void warnMissingChar(JsValue json, string symbol) {
+  if (!json.missingChars.truthy()) json.missingChars = new Set<string>() as JsValue;
+  JsValue missing = json.missingChars;
+  if (!missing.has(symbol).truthy()) {
+    console.warn("Character '" + symbol + "' is missing from the font " + string(json.info.face));
+    missing.add(symbol);
+  }
+}
+
+// Linear r g b (and a) of a color as rounded bytes, the palette form.
+void pushLinearColor(Palette palette, Color color, bool alpha) {
+  tempColor.linear(color);
+  palette.push((tempColor.r * 255.0).round());
+  palette.push((tempColor.g * 255.0).round());
+  palette.push((tempColor.b * 255.0).round());
+  if (alpha) palette.push((tempColor.a * 255.0).round());
+}
+
+void setLinearUniform(Float32Array uniform, Color color) {
+  tempColor.linear(color);
+  uniform[0] = tempColor.r;
+  uniform[1] = tempColor.g;
+  uniform[2] = tempColor.b;
+  uniform[3] = tempColor.a;
+}
+
+JsValue textProto = (TextElement as JsValue).prototype;
+
+defAccessor(textProto, "text",
+  (this TextElement self) => self._text,
+  (this TextElement self, JsValue value) => { self.setText(value); });
+defAccessor(textProto, "key",
+  (this TextElement self) => self._i18nKey,
+  (this TextElement self, JsValue value) => { self.setKey(value); });
+defAccessor(textProto, "color",
+  (this TextElement self) => self._color,
+  (this TextElement self, JsValue value) => { self.setColor(value); });
+defAccessor(textProto, "opacity",
+  (this TextElement self) => self._color.a,
+  (this TextElement self, float value) => { self.setOpacity(value); });
+defAccessor(textProto, "lineHeight",
+  (this TextElement self) => self._lineHeight,
+  (this TextElement self, float value) => { self.setLineHeight(value); });
+defAccessor(textProto, "wrapLines",
+  (this TextElement self) => self._wrapLines,
+  (this TextElement self, bool value) => { self.setWrapLines(value); });
+defAccessor(textProto, "justify",
+  (this TextElement self) => self._justify,
+  (this TextElement self, bool value) => { self.setJustify(value); });
+defAccessor(textProto, "lines", (this TextElement self) => self.lineContents());
+defAccessor(textProto, "_lineWidths", (this TextElement self) => self.lineWidths());
+defAccessor(textProto, "_lineGaps", (this TextElement self) => self.lineGaps());
+defAccessor(textProto, "spacing",
+  (this TextElement self) => self._spacing,
+  (this TextElement self, float value) => { self.setSpacing(value); });
+defAccessor(textProto, "letterSpacing",
+  (this TextElement self) => self._letterSpacing,
+  (this TextElement self, float value) => { self.setLetterSpacing(value); });
+defAccessor(textProto, "fontSize",
+  (this TextElement self) => self._fontSize,
+  (this TextElement self, float value) => { self.setFontSize(value); });
+// the default asset sets the localized asset that is actually used
+defAccessor(textProto, "fontAsset",
+  (this TextElement self) => self._fontAsset.localizedAsset,
+  (this TextElement self, JsValue value) => { self._fontAsset.defaultAsset = value; });
+defAccessor(textProto, "font",
+  (this TextElement self) => self._font,
+  (this TextElement self, JsValue value) => { self.setFont(value); });
+defAccessor(textProto, "alignment",
+  (this TextElement self) => self._alignment,
+  (this TextElement self, JsValue value) => { self.setAlignment(value); });
+defAccessor(textProto, "autoWidth",
+  (this TextElement self) => self._autoWidth,
+  (this TextElement self, bool value) => { self.setAutoWidth(value); });
+defAccessor(textProto, "autoHeight",
+  (this TextElement self) => self._autoHeight,
+  (this TextElement self, bool value) => { self.setAutoHeight(value); });
+defAccessor(textProto, "rtlReorder",
+  (this TextElement self) => self._rtlReorder,
+  (this TextElement self, bool value) => { self.setRtlReorder(value); });
+defAccessor(textProto, "unicodeConverter",
+  (this TextElement self) => self._unicodeConverter,
+  (this TextElement self, bool value) => { self.setUnicodeConverter(value); });
+defAccessor(textProto, "aabb", (this TextElement self) => self.computeAabb());
+defAccessor(textProto, "outlineColor",
+  (this TextElement self) => self._outlineColor,
+  (this TextElement self, JsValue value) => { self.setOutlineColor(value); });
+defAccessor(textProto, "outlineThickness",
+  (this TextElement self) => self._outlineThickness,
+  (this TextElement self, float value) => { self.setOutlineThickness(value); });
+defAccessor(textProto, "shadowColor",
+  (this TextElement self) => self._shadowColor,
+  (this TextElement self, JsValue value) => { self.setShadowColor(value); });
+defAccessor(textProto, "shadowOffset",
+  (this TextElement self) => self._shadowOffset,
+  (this TextElement self, JsValue value) => { self.setShadowOffset(value); });
+defAccessor(textProto, "minFontSize",
+  (this TextElement self) => self._minFontSize,
+  (this TextElement self, float value) => { self.setMinFontSize(value); });
+defAccessor(textProto, "maxFontSize",
+  (this TextElement self) => self._maxFontSize,
+  (this TextElement self, float value) => { self.setMaxFontSize(value); });
+defAccessor(textProto, "autoFitWidth",
+  (this TextElement self) => self._autoFitWidth,
+  (this TextElement self, bool value) => { self.setAutoFitWidth(value); });
+defAccessor(textProto, "autoFitHeight",
+  (this TextElement self) => self._autoFitHeight,
+  (this TextElement self, bool value) => { self.setAutoFitHeight(value); });
+defAccessor(textProto, "maxLines",
+  (this TextElement self) => self._maxLines,
+  (this TextElement self, JsValue value) => { self.setMaxLines(value); });
+defAccessor(textProto, "enableMarkup",
+  (this TextElement self) => self._enableMarkup,
+  (this TextElement self, JsValue value) => { self.setEnableMarkup(value); });
+defAccessor(textProto, "symbols", (this TextElement self) => self._symbols);
+defAccessor(textProto, "symbolColors",
+  (this TextElement self) => self.symbolStyles(self._colorPalette, self._symbolColorIds, 3));
+defAccessor(textProto, "symbolOutlineParams",
+  (this TextElement self) => self.symbolStyles(self._outlinePalette, self._symbolOutlineIds, 5));
+defAccessor(textProto, "symbolShadowParams",
+  (this TextElement self) => self.symbolStyles(self._shadowPalette, self._symbolShadowIds, 6));
+defAccessor(textProto, "rtl", (this TextElement self) => self._rtl);
+defAccessor(textProto, "rangeStart",
+  (this TextElement self) => self._rangeStart,
+  (this TextElement self, float value) => { self.setRangeStart(value); });
+defAccessor(textProto, "rangeEnd",
+  (this TextElement self) => self._rangeEnd,
+  (this TextElement self, float value) => { self.setRangeEnd(value); });

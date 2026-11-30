@@ -1,0 +1,452 @@
+// Port of src/scene/composition/layer-composition.js (playcanvas v2.24.3).
+//
+// The ordered list of sublayers (each layer has an opaque and a transparent one) and the render actions built from
+// it for the cameras that render them. Upstream's lookup maps by name and by sublayer index become scans of the
+// list from its end (the maps kept the last occurrence); the id map stays, as components look layers up by id.
+// The sublayer orders keyed by layer id keep upstream's quirk: `remove` deletes the entries keyed by the removed
+// list index, so a removed layer keeps its stale order.
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { debugAssert, debugError, debugTrace } from "../../core/debug.lil";
+import { Tracing } from "../../core/tracing.lil";
+import { sortPriority } from "../../core/sort.lil";
+import { TRACEID_RENDER_ACTION } from "../../constants/core.lil";
+import { LAYERID_DEPTH } from "../../constants/scene.lil";
+import { Camera } from "../camera.lil";
+import { Layer, LayerCameraComponent } from "../layer.lil";
+import { RenderAction } from "./render-action.lil";
+
+export class LayerComposition extends EventHandler {
+  Layer[] layerList = [];
+  Map<int, Layer> layerIdMap = new Map();
+  bool[] subLayerList = [];
+  // more granular control on top of layer.enabled (ANDed)
+  bool[] subLayerEnabled = [];
+  LayerCameraComponent[] cameras = [];
+  Set<Camera> camerasSet = new Set();
+  RenderAction[] _renderActions = [];
+  bool _dirty = false;
+  string name;
+  // the list index of each layer's opaque / transparent sublayer, by layer id
+  Map<int, int> _opaqueOrder = new Map();
+  Map<int, int> _transparentOrder = new Map();
+
+  init(string name = "Untitled") {
+    super();
+    this.name = name;
+  }
+
+  void markDirty() {
+    this._dirty = true;
+  }
+
+  void _update() {
+    Layer[] layers = this.layerList;
+    int len = layers.length;
+    // if the composition is not dirty, a layer may be
+    if (!this._dirty) {
+      for (int i = 0; i < len; i++) {
+        if (layers[i]._dirtyComposition) {
+          this._dirty = true;
+          break;
+        }
+      }
+    }
+    if (!this._dirty) return;
+    this._dirty = false;
+
+    collectCameras(this);
+
+    // render in the order of the cameras sorted by priority
+    int renderActionCount = 0;
+    this._renderActions.length = 0;
+    LayerCameraComponent[] cameras = this.cameras;
+    for (int i = 0; i < cameras.length; i++) {
+      LayerCameraComponent camera = cameras[i];
+
+      // a camera with frame passes gets a placeholder action where the frame graph adds them
+      if (camera.camera.framePasses.length > 0) {
+        this.addDummyRenderAction(renderActionCount, camera);
+        renderActionCount++;
+        continue;
+      }
+
+      bool cameraFirstRenderAction = true;
+      int cameraFirstRenderActionIndex = renderActionCount;
+      RenderAction? lastRenderAction = null;
+      // whether the layer that stops postprocessing was found for the camera
+      bool postProcessMarked = false;
+
+      // both sublayers of each layer the camera renders, in list order
+      for (int j = 0; j < len; j++) {
+        Layer layer = layers[j];
+        if (!(layer._enabled && this.subLayerEnabled[j])) continue;
+        if (layer.cameras.length == 0 || camera.layers.indexOf(layer.id) < 0) continue;
+
+        if (!postProcessMarked && layer.id == camera.disablePostEffectsLayer) {
+          postProcessMarked = true;
+          // the previous render action is the last postprocessed one
+          if (lastRenderAction != null) lastRenderAction.triggerPostprocess = true;
+        }
+        lastRenderAction = this.addRenderAction(renderActionCount, layer, this.subLayerList[j], camera,
+          cameraFirstRenderAction, postProcessMarked);
+        renderActionCount++;
+        cameraFirstRenderAction = false;
+      }
+
+      if (lastRenderAction != null) {
+        // the camera renders some layers: its last action is its last use
+        lastRenderAction.lastCameraUse = true;
+        // without a stop layer, postprocessing follows the last action
+        if (!postProcessMarked) lastRenderAction.triggerPostprocess = true;
+      }
+
+      // camera stacking: the previous cameras render into this camera's postprocessed target
+      if (camera.renderTarget.truthy() && camera.postEffectsEnabled) {
+        this.propagateRenderTarget(cameraFirstRenderActionIndex - 1, camera);
+      }
+    }
+
+    logRenderActions(this);
+  }
+
+  RenderAction getNextRenderAction(int renderActionIndex) {
+    debugAssert(this._renderActions.length == renderActionIndex);
+    RenderAction renderAction = new RenderAction();
+    this._renderActions.push(renderAction);
+    return renderAction;
+  }
+
+  void addDummyRenderAction(int renderActionIndex, LayerCameraComponent camera) {
+    RenderAction renderAction = this.getNextRenderAction(renderActionIndex);
+    renderAction.camera = camera as JsValue;
+    renderAction.useCameraPasses = true;
+  }
+
+  RenderAction addRenderAction(int renderActionIndex, Layer layer, bool isTransparent, LayerCameraComponent camera,
+      bool cameraFirstRenderAction, bool postProcessMarked) {
+    JsValue cameraValue = camera as JsValue;
+    // the camera's render target; the depth layer has none
+    JsValue rt = if (layer.id != LAYERID_DEPTH) { camera.renderTarget } else { null };
+
+    // whether this camera already rendered to this target
+    bool used = false;
+    RenderAction[] renderActions = this._renderActions;
+    for (int i = renderActionIndex - 1; i >= 0; i--) {
+      if (renderActions[i].camera === cameraValue && renderActions[i].renderTarget === rt) {
+        used = true;
+        break;
+      }
+    }
+
+    // the layers after postprocessing (UI and similar) no longer render to the target
+    if (postProcessMarked && camera.postEffectsEnabled) rt = null;
+
+    RenderAction renderAction = this.getNextRenderAction(renderActionIndex);
+    renderAction.triggerPostprocess = false;
+    renderAction.layer = layer as JsValue;
+    renderAction.transparent = isTransparent;
+    renderAction.camera = cameraValue;
+    renderAction.renderTarget = rt;
+    renderAction.firstCameraUse = cameraFirstRenderAction;
+    renderAction.lastCameraUse = false;
+
+    // the camera clears in its first action, and when it has not rendered to this target yet
+    bool needsCameraClear = cameraFirstRenderAction || !used;
+    bool needsLayerClear = layer._clearColorBuffer || layer._clearDepthBuffer || layer._clearStencilBuffer;
+    if (needsCameraClear || needsLayerClear) {
+      renderAction.setupClears(if (needsCameraClear) { cameraValue } else { undefined }, layer as JsValue);
+    }
+    return renderAction;
+  }
+
+  // Makes the actions of the previous cameras render to the target of a postprocessing camera, back to the end
+  // of the camera stack.
+  void propagateRenderTarget(int startIndex, LayerCameraComponent fromCamera) {
+    for (int a = startIndex; a >= 0; a--) {
+      RenderAction ra = this._renderActions[a];
+      Layer layer = ra.layer as Layer;
+      // a render target (other than the depth layer's) ends the stack
+      if (ra.renderTarget.truthy() && layer.id != LAYERID_DEPTH) break;
+      if (layer.id == LAYERID_DEPTH) continue;
+      // so does a camera with its own frame passes
+      if (ra.useCameraPasses) break;
+      // and a change of viewport or scissor
+      JsValue thisCamera = ra.camera.camera;
+      if (thisCamera.truthy()) {
+        Camera other = thisCamera as Camera;
+        Camera from = fromCamera.camera;
+        if (!from._rect.equals(other._rect) || !from._scissorRect.equals(other._scissorRect)) break;
+      }
+      ra.renderTarget = fromCamera.renderTarget;
+    }
+  }
+
+  void push(Layer layer) {
+    // both sublayers, at the end
+    if (isLayerAdded(this, layer)) return;
+    this.layerList.push(layer);
+    this.layerList.push(layer);
+    this._opaqueOrder.set(layer.id, this.subLayerList.push(false) - 1);
+    this._transparentOrder.set(layer.id, this.subLayerList.push(true) - 1);
+    this.subLayerEnabled.push(true);
+    this.subLayerEnabled.push(true);
+    sublayersChanged(this, layer);
+  }
+
+  void insert(Layer layer, int index) {
+    // both sublayers, at the index
+    if (isLayerAdded(this, layer)) return;
+    (this.layerList as JsValue).splice(index, 0, layer, layer);
+    (this.subLayerList as JsValue).splice(index, 0, false, true);
+    int count = this.layerList.length;
+    updateOpaqueOrder(this, index, count - 1);
+    updateTransparentOrder(this, index, count - 1);
+    (this.subLayerEnabled as JsValue).splice(index, 0, true, true);
+    sublayersChanged(this, layer);
+  }
+
+  void remove(Layer layer) {
+    // every occurrence of the layer
+    int index = this.layerList.indexOf(layer);
+    this._opaqueOrder.delete(index);
+    this._transparentOrder.delete(index);
+    while (index >= 0) {
+      this.layerList.splice(index, 1);
+      this.subLayerList.splice(index, 1);
+      this.subLayerEnabled.splice(index, 1);
+      index = this.layerList.indexOf(layer);
+      this._dirty = true;
+      emit(this, "remove", layer as JsValue);
+    }
+    int count = this.layerList.length;
+    updateOpaqueOrder(this, 0, count - 1);
+    updateTransparentOrder(this, 0, count - 1);
+    updateLayerMaps(this);
+  }
+
+  void pushOpaque(Layer layer) {
+    if (isSublayerAdded(this, layer, false)) return;
+    this.layerList.push(layer);
+    this._opaqueOrder.set(layer.id, this.subLayerList.push(false) - 1);
+    this.subLayerEnabled.push(true);
+    sublayersChanged(this, layer);
+  }
+
+  void insertOpaque(Layer layer, int index) {
+    if (isSublayerAdded(this, layer, false)) return;
+    (this.layerList as JsValue).splice(index, 0, layer);
+    (this.subLayerList as JsValue).splice(index, 0, false);
+    updateOpaqueOrder(this, index, this.subLayerList.length - 1);
+    (this.subLayerEnabled as JsValue).splice(index, 0, true);
+    sublayersChanged(this, layer);
+  }
+
+  void removeOpaque(Layer layer) {
+    removeSublayer(this, layer, false);
+  }
+
+  void pushTransparent(Layer layer) {
+    if (isSublayerAdded(this, layer, true)) return;
+    this.layerList.push(layer);
+    this._transparentOrder.set(layer.id, this.subLayerList.push(true) - 1);
+    this.subLayerEnabled.push(true);
+    sublayersChanged(this, layer);
+  }
+
+  void insertTransparent(Layer layer, int index) {
+    if (isSublayerAdded(this, layer, true)) return;
+    (this.layerList as JsValue).splice(index, 0, layer);
+    (this.subLayerList as JsValue).splice(index, 0, true);
+    updateTransparentOrder(this, index, this.subLayerList.length - 1);
+    (this.subLayerEnabled as JsValue).splice(index, 0, true);
+    sublayersChanged(this, layer);
+  }
+
+  void removeTransparent(Layer layer) {
+    removeSublayer(this, layer, true);
+  }
+
+  int getOpaqueIndex(Layer layer) {
+    return sublayerIndex(this, layer, false);
+  }
+
+  int getTransparentIndex(Layer layer) {
+    return sublayerIndex(this, layer, true);
+  }
+
+  bool isEnabled(Layer layer, bool transparent) {
+    if (!layer._enabled) return false;
+    int index = sublayerIndex(this, layer, transparent);
+    return index >= 0 && this.subLayerEnabled[index];
+  }
+
+  bool isSubLayerRenderedByCamera(int index, Camera camera) {
+    Layer layer = this.layerList[index];
+    return layer._enabled && this.subLayerEnabled[index] && layer.camerasSet.has(camera);
+  }
+
+  Layer? getLayerById(int id) {
+    return this.layerIdMap.get(id) ?? null;
+  }
+
+  Layer? getLayerByName(string name) {
+    Layer[] layers = this.layerList;
+    for (int i = layers.length - 1; i >= 0; i--) {
+      if (layers[i].name == name) return layers[i];
+    }
+    return null;
+  }
+
+  int sortTransparentLayers(int[] layersA, int[] layersB) {
+    return sortLayersDescending(layersA, layersB, this._transparentOrder);
+  }
+
+  int sortOpaqueLayers(int[] layersA, int[] layersB) {
+    return sortLayersDescending(layersA, layersB, this._opaqueOrder);
+  }
+}
+export constructor LayerComposition;
+
+// The unique cameras of all layers (by their Camera), sorted by priority.
+void collectCameras(LayerComposition comp) {
+  LayerCameraComponent[] cameras = comp.cameras;
+  Set<Camera> camerasSet = comp.camerasSet;
+  cameras.length = 0;
+  camerasSet.clear();
+  Layer[] layers = comp.layerList;
+  for (int i = 0; i < layers.length; i++) {
+    Layer layer = layers[i];
+    layer._dirtyComposition = false;
+    LayerCameraComponent[] layerCameras = layer.cameras;
+    for (int j = 0; j < layerCameras.length; j++) {
+      LayerCameraComponent component = layerCameras[j];
+      if (!camerasSet.has(component.camera)) {
+        camerasSet.add(component.camera);
+        cameras.push(component);
+      }
+    }
+  }
+  if (cameras.length > 1) sortPriority(cameras as JsValue);
+}
+
+bool isLayerAdded(LayerComposition comp, Layer layer) {
+  bool found = comp.layerIdMap.get(layer.id) == layer;
+  debugAssert(!found, "Layer is already added: " + (layer as JsValue).name);
+  return found;
+}
+
+bool isSublayerAdded(LayerComposition comp, Layer layer, bool transparent) {
+  if (sublayerIndex(comp, layer, transparent) >= 0) {
+    debugError("Sublayer " + (layer as JsValue).name + ", transparent: " + transparent + " is already added.");
+    return true;
+  }
+  return false;
+}
+
+// The list index of the layer's last opaque / transparent sublayer, or -1.
+int sublayerIndex(LayerComposition comp, Layer layer, bool transparent) {
+  Layer[] layers = comp.layerList;
+  bool[] subLayers = comp.subLayerList;
+  for (int i = layers.length - 1; i >= 0; i--) {
+    if (layers[i] == layer && subLayers[i] == transparent) return i;
+  }
+  return -1;
+}
+
+void sublayersChanged(LayerComposition comp, Layer layer) {
+  updateLayerMaps(comp);
+  comp._dirty = true;
+  emit(comp, "add", layer as JsValue);
+}
+
+void removeSublayer(LayerComposition comp, Layer layer, bool transparent) {
+  Layer[] layers = comp.layerList;
+  for (int i = 0; i < layers.length; i++) {
+    if (layers[i] == layer && comp.subLayerList[i] == transparent) {
+      layers.splice(i, 1);
+      comp.subLayerList.splice(i, 1);
+      if (transparent) updateTransparentOrder(comp, i, layers.length - 1);
+      else updateOpaqueOrder(comp, i, layers.length - 1);
+      comp.subLayerEnabled.splice(i, 1);
+      comp._dirty = true;
+      // no sublayers left
+      if (layers.indexOf(layer) < 0) emit(comp, "remove", layer as JsValue);
+      break;
+    }
+  }
+  updateLayerMaps(comp);
+}
+
+void updateLayerMaps(LayerComposition comp) {
+  Map<int, Layer> idMap = comp.layerIdMap;
+  idMap.clear();
+  Layer[] layers = comp.layerList;
+  for (int i = 0; i < layers.length; i++) idMap.set(layers[i].id, layers[i]);
+}
+
+void updateOpaqueOrder(LayerComposition comp, int startIndex, int endIndex) {
+  for (int i = startIndex; i <= endIndex; i++) {
+    if (!comp.subLayerList[i]) comp._opaqueOrder.set(comp.layerList[i].id, i);
+  }
+}
+
+void updateTransparentOrder(LayerComposition comp, int startIndex, int endIndex) {
+  for (int i = startIndex; i <= endIndex; i++) {
+    if (comp.subLayerList[i]) comp._transparentOrder.set(comp.layerList[i].id, i);
+  }
+}
+
+// The highest sublayer index of the layers, or -1 when none is in the composition.
+int topSublayer(int[] layerIds, Map<int, int> order) {
+  int top = -1;
+  for (int i = 0; i < layerIds.length; i++) {
+    int? index = order.get(layerIds[i]);
+    if (index != null && index > top) top = index;
+  }
+  return top;
+}
+
+// Which of the two sets of layers has a sublayer above all the sublayers of the other: negative for A.
+int sortLayersDescending(int[] layersA, int[] layersB, Map<int, int> order) {
+  int topLayerA = topSublayer(layersA, order);
+  int topLayerB = topSublayer(layersB, order);
+  // a set none of whose layers is in the composition sorts after the other
+  if (topLayerA == -1 && topLayerB != -1) return 1;
+  if (topLayerB == -1 && topLayerA != -1) return -1;
+  return topLayerB - topLayerA;
+}
+
+string padEnd(string s, int length) {
+  return string((s as JsValue).padEnd(length, " "));
+}
+
+string cameraName(JsValue camera) {
+  return if (camera.truthy()) { string(camera.entity.name) } else { "-" };
+}
+
+debug void logRenderActions(LayerComposition comp) {
+  if (!(Tracing as JsValue).get(TRACEID_RENDER_ACTION).truthy()) return;
+  debugTrace(TRACEID_RENDER_ACTION, "Render Actions for composition: " + comp.name);
+  RenderAction[] actions = comp._renderActions;
+  for (int i = 0; i < actions.length; i++) {
+    RenderAction ra = actions[i];
+    if (ra.useCameraPasses) {
+      debugTrace(TRACEID_RENDER_ACTION, "" + i + "CustomPasses Cam: " + cameraName(ra.camera));
+      continue;
+    }
+    Layer layer = ra.layer as Layer;
+    bool enabled = layer._enabled && comp.isEnabled(layer, ra.transparent);
+    string clear = (if (ra.clearColor) { "Color " } else { "..... " }) +
+      (if (ra.clearDepth) { "Depth " } else { "..... " }) +
+      (if (ra.clearStencil) { "Stencil" } else { "......." });
+    string rt = if (ra.renderTarget.truthy()) { string(ra.renderTarget.name) } else { "-" };
+    debugTrace(TRACEID_RENDER_ACTION, "" + i +
+      padEnd(" Cam: " + cameraName(ra.camera), 22) +
+      padEnd(" Lay: " + (layer as JsValue).name, 22) +
+      (if (ra.transparent) { " TRANSP" } else { " OPAQUE" }) +
+      (if (enabled) { " ENABLED " } else { " DISABLED" }) +
+      padEnd(" RT: " + rt, 30) +
+      " Clear: " + clear +
+      (if (ra.triggerPostprocess) { " POSTPROCESS" } else { "" }));
+  }
+}

@@ -1,0 +1,77 @@
+// The public (legacy) AnimationComponentSystem (upstream framework/components/animation/system.js).
+//
+// Options are applied in upstream's order: `assets` last, as loading them checks the other options to decide whether
+// to start playing.
+
+import { Object } from "../../framework/host.lil";
+import { ComponentSystem, baseDestroySystem, baseInitComponentData } from "../system.lil";
+import { AnimationComponent, setAnimations, setAssets, setLoop } from "./component.lil";
+
+bool hasOwn(JsValue data, string name) {
+  return data.hasOwnProperty(name) as bool;
+}
+
+export class AnimationComponentSystem extends ComponentSystem {
+  init(JsValue app) {
+    super(app);
+    this.id = "animation";
+    this.ComponentType = AnimationComponent as JsValue;
+
+    JsValue self = this as JsValue;
+    this.on("beforeremove", self.onBeforeRemove, self);
+    this.app.systems.on("update", self.onUpdate, self);
+  }
+
+  override void initializeComponentData(JsValue component, JsValue data = undefined, JsValue properties = undefined) {
+    AnimationComponent c = component as AnimationComponent;
+    if (hasOwn(data, "activate")) c.activate = data.activate as bool;
+    if (hasOwn(data, "enabled")) component.enabled = data.enabled;
+    if (hasOwn(data, "loop")) setLoop(c, data.loop as bool);
+    if (hasOwn(data, "speed")) c.speed = data.speed as float;
+    if (hasOwn(data, "assets")) setAssets(c, data.assets as JsValue[]);
+
+    baseInitComponentData(this, component, data);
+  }
+
+  override JsValue cloneComponent(JsValue entity, JsValue clone) {
+    AnimationComponent c = entity.animation as AnimationComponent;
+
+    // the assets array is copied so the clone does not share it with the source
+    JsValue data = object {
+      activate: c.activate,
+      enabled: c._enabled,
+      loop: c._loop,
+      speed: c.speed,
+      assets: c._assets.slice(0)
+    };
+    JsValue component = this.addComponent(clone, data);
+    AnimationComponent cloned = component as AnimationComponent;
+    setAnimations(cloned, Object.assign(object {}, c._animations));
+    cloned.animationsIndex = Object.assign(object {}, c.animationsIndex);
+    return component;
+  }
+
+  void onBeforeRemove(JsValue entity, AnimationComponent component) {
+    component.onBeforeRemove();
+  }
+
+  void onUpdate(float dt) {
+    this._beginIteration();
+    try {
+      int count = this.componentCount();
+      for (int i = 0; i < count; i++) {
+        AnimationComponent? component = this.componentAt(i) as? AnimationComponent;
+        if (component != null && component._enabled && component.entity.enabled.truthy()) component.update(dt);
+      }
+    } finally {
+      this._endIteration();
+    }
+  }
+
+  override void destroy() {
+    baseDestroySystem(this);
+    JsValue self = this as JsValue;
+    this.app.systems.off("update", self.onUpdate, self);
+  }
+}
+export constructor AnimationComponentSystem;

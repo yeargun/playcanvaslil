@@ -1,0 +1,186 @@
+// Port of src/platform/graphics/webgl/webgl-upload-stream.js (playcanvas v2.24.3).
+// Either simple direct texture uploads or the PBO strategy with orphaning. The GL calls and their order match
+// upstream. A PBO keeps its entry for its whole life, moving between the available and the pending list.
+import { globalThis } from "../../host.lil";
+import { debugAssert } from "../../core/debug.lil";
+import { Texture } from "../texture.lil";
+import { UploadStream } from "../upload-stream.lil";
+
+JsValue Uint8ArrayType = globalThis.Uint8Array;
+
+// A pixel unpack buffer; `sync` is the fence of the upload in flight while the buffer is pending.
+class PboEntry {
+  JsValue pbo;
+  int size;
+  JsValue sync = null;
+
+  init(JsValue pbo, int size) {
+    this.pbo = pbo;
+    this.size = size;
+  }
+}
+
+JsValue byteView(JsValue data, int byteSize) {
+  return new Uint8ArrayType(data.buffer, data.byteOffset, byteSize);
+}
+
+export class WebglUploadStream {
+  // PBOs ready for immediate use
+  PboEntry[] availablePBOs = [];
+  // PBOs currently in use by the GPU
+  PboEntry[] pendingPBOs = [];
+  UploadStream uploadStream;
+  bool useSingleBuffer;
+
+  init(UploadStream uploadStream) {
+    this.uploadStream = uploadStream;
+    this.useSingleBuffer = uploadStream.useSingleBuffer;
+  }
+
+  void destroy() {
+    JsValue gl = this.uploadStream.device.gl;
+    for (PboEntry info of this.availablePBOs) gl.deleteBuffer(info.pbo);
+    for (PboEntry item of this.pendingPBOs) {
+      if (item.sync.truthy()) gl.deleteSync(item.sync);
+      gl.deleteBuffer(item.pbo);
+    }
+  }
+
+  // Clears the lists without deleting anything, as the context is already lost.
+  void _onDeviceLost() {
+    this.availablePBOs.length = 0;
+    this.pendingPBOs.length = 0;
+  }
+
+  // Polls the completed PBOs and removes the available ones smaller than `minByteSize`.
+  void update(int minByteSize) {
+    JsValue gl = this.uploadStream.device.gl;
+
+    PboEntry[] pending = this.pendingPBOs;
+    PboEntry[] available = this.availablePBOs;
+    for (int i = pending.length - 1; i >= 0; i--) {
+      PboEntry item = pending[i];
+
+      JsValue result = gl.clientWaitSync(item.sync, 0, 0);
+      if (result === gl.CONDITION_SATISFIED || result === gl.ALREADY_SIGNALED) {
+        gl.deleteSync(item.sync);
+        item.sync = null;
+        available.push(item);
+        pending.splice(i, 1);
+      }
+    }
+
+    for (int i = available.length - 1; i >= 0; i--) {
+      if (available[i].size < minByteSize) {
+        gl.deleteBuffer(available[i].pbo);
+        available.splice(i, 1);
+      }
+    }
+  }
+
+  // Uploads `size` elements of `data`, from element `offset` of the target, through PBOs or directly.
+  void upload(JsValue data, Texture target, int offset, int size) {
+    if (this.useSingleBuffer) {
+      this.uploadDirect(data, target, offset, size);
+    } else {
+      this.uploadPBO(data, target, offset, size);
+    }
+  }
+
+  // Uploads the full buffer with a fresh storage allocation through texImage2D, bypassing the texSubImage2D of
+  // Texture.upload, which stalls on multi-MB integer-format uploads through some drivers.
+  void uploadDirect(JsValue data, Texture target, int offset, int size) {
+    debugAssert(offset == 0, "Direct texture upload with non-zero offset is not supported. Use PBO mode instead.");
+
+    JsValue device = this.uploadStream.device;
+    JsValue gl = device.gl;
+    JsValue impl = target.impl;
+    int bytesPerElement = data.BYTES_PER_ELEMENT as int;
+
+    // make sure the GL texture exists and is bound
+    device.setTexture(target, 0);
+    device.activeTexture(0);
+    device.bindTexture(target);
+
+    device.setUnpackFlipY(false);
+    device.setUnpackPremultiplyAlpha(false);
+    device.setUnpackAlignment(bytesPerElement);
+
+    // an UNSIGNED_BYTE texture (e.g. RGBA8UI) expects bytes, even if the caller passes a wider array
+    JsValue src = data;
+    if (impl._glPixelType === gl.UNSIGNED_BYTE && bytesPerElement != 1) {
+      src = byteView(data, size * bytesPerElement);
+    }
+
+    gl.texImage2D(
+      gl.TEXTURE_2D, 0, impl._glInternalFormat,
+      target._width, target._height, 0,
+      impl._glFormat, impl._glPixelType, src
+    );
+
+    // storage exists now
+    impl._glCreated = true;
+  }
+
+  // Orphans a PBO, fills it and copies it to the texture on the GPU.
+  void uploadPBO(JsValue data, Texture target, int offset, int size) {
+    JsValue device = this.uploadStream.device;
+    JsValue gl = device.gl;
+
+    int width = target._width;
+    int bytesPerElement = data.BYTES_PER_ELEMENT as int;
+    int byteSize = size * bytesPerElement;
+
+    this.update(byteSize);
+
+    // texSubImage2D needs whole rows
+    debugAssert(offset % width == 0, "Upload offset (" + offset + ") must be a multiple of texture width (" + width + ") for row alignment");
+    debugAssert(size % width == 0, "Upload size (" + size + ") must be a multiple of texture width (" + width + ") for row alignment");
+
+    int startY = offset / width;
+    int height = size / width;
+
+    // after update every available PBO is large enough
+    PboEntry pboInfo = if (this.availablePBOs.length > 0) {
+      this.availablePBOs.pop()
+    } else {
+      new PboEntry(gl.createBuffer(), byteSize)
+    };
+
+    // orphan + bufferSubData
+    gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, pboInfo.pbo);
+    gl.bufferData(gl.PIXEL_UNPACK_BUFFER, byteSize, gl.STREAM_DRAW);
+    gl.bufferSubData(gl.PIXEL_UNPACK_BUFFER, 0, byteView(data, byteSize));
+
+    // unbind the PBO before setTexture
+    gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
+
+    device.setTexture(target, 0);
+    device.activeTexture(0);
+    device.bindTexture(target);
+
+    gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, pboInfo.pbo);
+
+    device.setUnpackFlipY(false);
+    device.setUnpackPremultiplyAlpha(false);
+
+    // the alignment matches the element byte size (1, 2, 4 or 8)
+    device.setUnpackAlignment(bytesPerElement);
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+    gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+    gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+
+    JsValue impl = target.impl;
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, startY, width, height, impl._glFormat, impl._glPixelType, 0);
+
+    gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
+
+    // track for recycling
+    pboInfo.size = byteSize;
+    pboInfo.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    this.pendingPBOs.push(pboInfo);
+
+    gl.flush();
+  }
+}
+export constructor WebglUploadStream;

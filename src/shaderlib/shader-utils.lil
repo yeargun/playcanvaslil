@@ -3,7 +3,8 @@
 // material shader starts from.
 
 import { Object } from "../host";
-import { Shader, ShaderDefinitionUtils } from "./upstream";
+import { ShaderDefinitionUtils } from "./upstream";
+import { Shader } from "../graphics/shader";
 import { SHADERLANGUAGE_GLSL, SHADERLANGUAGE_WGSL } from "../constants/graphics";
 import { ShaderDef } from "../constants/scene";
 import { getProgramLibrary } from "./get-program-library";
@@ -11,8 +12,7 @@ import { ShaderGenerator } from "./shader-generator";
 import { shaderPassOf } from "./shader-pass";
 import { chunksOf } from "./shader-chunks";
 import { copyMap, mergeMaps } from "./maps";
-import { deprecated, removed } from "./debug";
-import { Debug } from "../core/debug";
+import { assert as debugAssert, deprecated, removed } from "./debug";
 
 // the generator of an existing shader's definition: the same shader, processed differently
 class ShaderGeneratorPassThrough extends ShaderGenerator {
@@ -54,8 +54,8 @@ export JsValue createUniqueShader(JsValue device, JsValue options) {
   if (options.vertexChunk.truthy()) vertexCode = chunks.get(options.vertexChunk);
   JsValue fragmentCode = if (wgsl) { options.fragmentWGSL } else { options.fragmentGLSL };
   if (options.fragmentChunk.truthy()) fragmentCode = chunks.get(options.fragmentChunk);
-  (Debug as JsValue).assert(vertexCode, "ShaderUtils.createShader: vertex shader code not provided", options);
-  (Debug as JsValue).assert(fragmentCode, "ShaderUtils.createShader: fragment shader code not provided", options);
+  debugAssert(vertexCode, "ShaderUtils.createShader: vertex shader code not provided", options);
+  debugAssert(fragmentCode, "ShaderUtils.createShader: fragment shader code not provided", options);
 
   shader = new Shader(device, ShaderDefinitionUtils.createDefinition(device, object {
     name: uniqueName,
@@ -94,14 +94,14 @@ export Map<string, JsValue> getCoreDefines(JsValue material, JsValue params) {
 
 /** The processed variant of `shader` for these processing options, cached by the program library. */
 export JsValue processShader(JsValue shader, JsValue processingOptions) {
-  (Debug as JsValue).assert(shader);
+  debugAssert(shader);
   JsValue definition = shader.definition;
   string name = if (definition.name == null) { "shader" } else { definition.name as string };
   ShaderGeneratorPassThrough shaderGenerator = new ShaderGeneratorPassThrough(`${name}-id-${shader.id}`, definition);
 
   // a temporary generator registration, so the processed shader is cached like any other
   JsValue library = getProgramLibrary(shader.device);
-  (Debug as JsValue).assert(!library.isRegistered("shader").truthy());
+  debugAssert(!library.isRegistered("shader").truthy());
   library.register("shader", shaderGenerator);
   JsValue variant = library.getProgram("shader", object {}, processingOptions);
   library.unregister("shader");
@@ -161,7 +161,7 @@ export JsValue createShaderFromCode(JsValue device, string vsCode, string fsCode
   JsValue useTransformFeedback = false, JsValue shaderDefinitionOptions = undefined) {
   deprecated("createShaderFromCode has been deprecated. Use ShaderUtils.createShader instead.");
   // the signature has changed: a boolean here is a call written for the old one
-  (Debug as JsValue).assert(typeof attributes !== "boolean");
+  debugAssert(typeof attributes !== "boolean");
 
   JsValue definitionOptions = if (shaderDefinitionOptions === undefined) { object {} } else { shaderDefinitionOptions };
   if (typeof useTransformFeedback === "boolean") {

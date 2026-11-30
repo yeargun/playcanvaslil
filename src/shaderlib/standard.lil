@@ -1,6 +1,6 @@
 // Port of upstream scene/shader-lib/programs/standard.js.
 import { Object } from "../host";
-import { Debug } from "../core/debug";
+import { assert as debugAssert, errorOnce as debugErrorOnce } from "./debug";
 import { ShaderDefinitionUtils } from "./upstream";
 import { SHADERTAG_MATERIAL } from "../constants/graphics";
 import {
@@ -33,13 +33,13 @@ string[] buildPropertiesList(JsValue options) {
 
 debug void debugValidateMapChunk(JsValue chunkCode, string propNameCaps, string chunkName, bool vertexColorOption) {
   if (!bool(chunkCode)) {
-    (Debug as JsValue).assert(false, `Shader chunk ${chunkName} not found.`);
+    debugAssert(false, `Shader chunk ${chunkName} not found.`);
     return;
   }
   string code = chunkCode as string;
   if (vertexColorOption) {
     if (code.indexOf("gammaCorrectInputVec3(saturate3(vVertexColor.") >= 0 || code.indexOf("gammaCorrectInput(saturate(vVertexColor.") >= 0) {
-      (Debug as JsValue).errorOnce(`Shader chunk ${chunkName} contains gamma correction code which is incompatible with vertexColorGamma=true. Please remove gamma correction calls from the chunk.`, object { code: code });
+      debugErrorOnce(`Shader chunk ${chunkName} contains gamma correction code which is incompatible with vertexColorGamma=true. Please remove gamma correction calls from the chunk.`, object { code: code });
     }
   }
 }

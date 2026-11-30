@@ -213,6 +213,13 @@ Until a native form lands, other lanes import the upstream module paths as they 
 - **Upstream suite**: `scripts/test-upstream.mjs` with only this lane's files redirected (the integrator request
   below). Gate: the 602 in-scope tests, plus the out-of-scope files that import these modules, must match the
   baseline exactly.
+- **Exporters need the merged configuration.** `GltfExporter.writeMaterials` tests `instanceof StandardMaterial`
+  and reads its native fields, so with `--lane extras` (which keeps shaderlib's `standard-material.js` upstream) 24
+  gltf-exporter tests differ; redirecting that file alone breaks its closure (283). The gate for this lane is the
+  merged run: `node scripts/test-upstream.mjs --build .tmp/lane-extras.mjs --also <every non-todo file of
+  extras.status.json>` (round 5: 401 redirected, 4,774 passed / 0 failed / 44 pending, same list as upstream).
+  Diff tests take the build as an argument (`node test/lanes/extras/gltf-diff.mjs .tmp/lane-extras.mjs`,
+  `surface.mjs --build .tmp/lane-extras.mjs`).
 - **Differential** (`test/lanes/extras/`): random inputs fed to upstream and to our module in the same process,
   with floats compared via `Object.is` on every component:
   - voxel `raycast`/`readBlock` on random octrees;
@@ -328,6 +335,21 @@ code or tests still import from a redirected module (`getFetchCredentials`, `Gam
    and lands in the barrel when the scene lane converts `scene/mesh-instance.js`. Same for `TextureRenderer`,
    `WideLineRenderer`, `Grid` and the gizmos.
 
+12. **Scene: native `scene/graphics/quad-render-utils.js` (`drawQuadWithShader`, `QuadRender`,
+   `RenderPassShaderQuad`).** `CoreExporter.readTexturePixels` calls `drawQuadWithShader`, bridged in
+   `src/extras/host/upstream.lil`. Its upstream closure adds 46 converted copies (`npm run external-closure`:
+   9 externals, 224 copies on the lane build), so the GPU texture read uses second copies of render-target,
+   blend/depth state and the math classes. The upstream suite and gltf-diff are unaffected (Node has no GPU read);
+   the bridge goes when the scene lane converts those files.
+
+13. **The merged test-entry build exceeds the compiler's default memory ceiling (round 6, after merging `main`
+   `b7bd1bc`).** `node scripts/build.mjs --lane extras` (development, `src/playcanvaslil-internal.lil`) fails with
+   `compiler (javascript): Candidate(Budget(MemoryExhausted(Baseline)))` after about 300 s: the default service
+   ceiling is 256,000,000 retained bytes. Please add `retained_bytes` under `[policy.resources]` in
+   `lilscript.toml` (or pass `--retained-bytes` from `build.mjs`), so lanes can build the merged package with the
+   stock wrapper. Workaround in the lane: `scripts/lanes/extras/lilc-big` (the real compiler with
+   `--retained-bytes 1500000000`; `build.mjs` holds the compiler lock for it).
+
 ## Compiler issues
 
 ### C1. `import extern` cannot bind an `extern class`, so a lane cannot extend an upstream class
@@ -408,7 +430,55 @@ round 4's size-group build: about 200 raw bytes of the lane's +246 B (gzip +198)
 such pairs. Workaround in the lane (round 5): constant values moved into field initializers (29 stores in 9 files);
 fields whose value needs `this` (the DOM handler lambdas) or the options keep the dead store.
 
+### C7. Module-level accessor installs keep every published class alive (generalizes issue 19)
+LilScript has no class `get`/`set` members, so a public accessor is installed after the class with
+`defAccessor(C.prototype, "x", get, set)` (`src/host.lil`), and statics with `(C as JsValue).X = v`. Both are
+module-level side effects the bundler (and the compiler's own shaking) cannot drop, so a class with one accessor or
+static is kept even when no requested export reaches it:
+
+```lilscript
+import { defAccessor } from "../../host.lil";
+export class A { int n = 0; }
+export constructor A;
+defAccessor((A as JsValue).prototype, "twice", (this A self) => self.n * 2);
+export class B { int m = 0; }
+export constructor B;
+```
+An app that imports only `B` still ships `A` and its accessor. Measured round 5: `size-groups.mjs` with only 16
+lane-extras names requested kept the whole barrel (ratio 2.41 against the tree-shaken original). In the lane, 20
+modules carry 63 `defAccessor` installs (round 6). Expected: either class-body accessors in the
+language (emitted as `get x(){}` inside the `class`, which bundlers treat as pure), or a `pure`/class-associated
+install form the compiler emits inside the class body (a `static {}` block). Round 6 check: there is no class
+accessor syntax to move the installs into, so the lane cannot fix this in source; it stays filed.
+
+### C8. A program class instance that crosses to `JsValue` loses its methods (unsound; round 6)
+A class with no `export constructor` in the entry is dissolved into a plain object, even when its instance reaches
+`JsValue` and a method is then called on it dynamically:
+
+```lilscript
+class Entry { int n = 0; init() {} void destroy() { this.n = 1; } }
+JsValue hold(JsValue make) { return make(); }
+export JsValue run() { JsValue e = hold(() => new Entry()); e.destroy(); return e; }
+```
+emits `let a={n:0};a.destroy()` and throws `a.destroy is not a function`. It matters for every `DeviceCache` entry
+(the device calls `entry.destroy()` dynamically on loss). Expected: an instance that escapes to `JsValue` keeps its
+class (or the cast is rejected). Workaround: the dynamic-sky cache entry is an `object { noise, destroy }`. The scene
+lane's `AreaLightCacheEntry` uses the same `DeviceCache` pattern and may be affected.
+
+### C9. Other gaps from round 6 (gizmo and effect leaves)
+- A string literal cannot span lines (`unrecognized token`), so shader sources are single-line `\n`-escaped literals.
+- `record` is reserved (`PoolRecord record = ...` fails with "expected ';' after statement").
+- Concatenating about 69 100-character `const string` literals fails with "const exact scalar evaluation exceeded
+  its bound"; the SMAA tables are one literal each.
+- `Float32Array.buffer` is typed `ArrayBuffer | SharedArrayBuffer`, which `new Uint32Array(buffer)` rejects; the
+  noise code owns its `ArrayBuffer` and makes both views over it.
+- No `0b` literals (and still no int literals above 2^31-1): `0x9e3779b1` is written `-1640531535`.
+
 ### C4. Gaps noted while porting (no workaround needed, listed for the integrator)
+- Round 5 (renderers, exporters): `Array.isArray(v)` on a host `Array` value fails with "function expects 0 to 0
+  arguments" (workaround `arr["isArray"](v)`); `const float X = Math.PI * 2.0;` fails with "const evaluation cannot
+  read host storage" (literal used); `match` cannot take an optional enum, nor list several patterns per arm; native
+  arrays have no `unshift`; `ArrayBuffer` is not usable with `instanceof` (read through `globalThis.ArrayBuffer`).
 - No `?:`. Write `if (c) { a } else { b }` as an expression.
 - No `String.padStart`.
 - No truthiness on `JsValue`. Write `bool(v)`.
@@ -442,6 +512,8 @@ fields whose value needs `this` (the DOM handler lambdas) or the options keep th
 | `Mouse` move/down/up/wheel dispatch + polling, 10k moves (`benchmarks/lanes/extras/mouse.mjs`, round 4, lane build, three fresh runs) | 1.18–1.60 ms | 1.13–1.17 ms | 1.05–1.36× |
 | `VoxelOccupancy` 100k raycasts, 128×64×128 grid (`benchmarks/lanes/extras/voxel-bench.mjs`, round 4 probe, release) | 43–63 ms | 19.8–29.2 ms | 2.0× |
 | same, 100k `isSolid` | 1.34–1.77 ms | 1.22–1.43 ms | 1.1× |
+| `WireRenderer` sphere / circle / boxMinMax / line / capsule / arrow (`benchmarks/lanes/extras/wire-renderer.mjs`, round 5; upstream ÷ lane, noise ±5%) | | | 1.03–1.05 / 1.03–1.06 / 0.98–1.07 / 0.94–1.02 / 0.93–1.07 / 0.97–1.07 |
+| `DynamicSkyNoise` cloudMap / shapeMap / detailMap (`benchmarks/lanes/extras/sky-noise.mjs`, round 6, dev profile, median of 15) | 47.9 / 164.2 / 26.3 ms | 20.2 / 112.5 / 23.9 ms | 2.4 / 1.46 / 1.10× |
 
 ## Integrator notes
 
@@ -471,8 +543,35 @@ fields whose value needs `this` (the DOM handler lambdas) or the options keep th
      declares `Number`), but prefer shared globals from `src/host.lil` and say which you need.
   Size (round 4 attribution, `reports/size-groups.json`, increment over core/math): ours +5,424 / 1,748 / 1,510 vs best original +5,670 / 1,550 / 1,381 (ratio 0.957 / 1.128 / 1.093).
 
+- **Lane reply, round 5.** New native: `WideLine` + `LINECAP_*`/`LINEJOIN_*`, `WireRenderer` (renderers-diff
+  1,730,127 checks / 0), `CoreExporter` + `GltfExporter` (gltf-diff: three scenes, GLB bytes identical, 14 checks / 0;
+  GPU texture read stubbed), all in the barrel; 85 shader chunk files (chunks-diff 88 / 0); voxel verified
+  (1,715,655 / 0). Ledger 103 todo / 115 converted / 7 verified, 665,252 bytes non-todo. Merged-configuration
+  suite above is clean. Surface: 2 gaps, both upstream JSDoc-`@private` methods now module functions
+  (`getExportedTexture`, `channelCopyToCanvas`). New bridge: request 12.
+- **Lane reply, round 5: size row losing, attributed.** `reports/size-groups.json` (31 lane-extras names, increment
+  over core/math): ours +114,189 / 33,748 / 28,494 vs best original +91,296 / 24,772 / 21,497 (ratio 1.251 / 1.362 /
+  1.325). Attribution of the minified increment by class span: the largest item is the graphics lane's native
+  `Texture` closure (18,250 B with its format tables, `TextureUtils` and the WGSL type maps, vs about 10,355 B for
+  upstream's texture.js closure), pulled in by `VoxelOccupancy.getTexture`; without it the lane's own classes are
+  within about 1.05 of the original. Second finding (tree shaking): with only 16 requested names the bundle still
+  kept the whole barrel (ratio 2.41), because module-level `defAccessor`/`defMethod` stores and static installs are
+  side effects the bundler cannot drop; a class whose prototype is patched at module level is never shaken. Request
+  for the integrator/compiler: emit accessors and statics inside the class body (or mark the stores pure) so unused
+  classes go. The lane will move its remaining module-level installs into class declarations where the syntax allows.
+
 - **Lane reply, round 4.** Issue 20: fixed on the lane by prototype dispatch (`(this as JsValue)._initializeNodes()`
   in `sound/instance.lil`); the bundle loads. `parseFloat` extern removed from `host/dom.lil`; `Number` is still
   read from `globalThis` (no host.lil export yet). New this round: `extras/input` sources and controllers (8 files,
   xinput-sources-diff 110,691 reads / 0 differences), differential tests for input devices, http and sound. Voxel and
   mini-stats wait on request 9.
+
+- **Lane reply, round 6.** Merged `main` `b7bd1bc`; the merged test-entry build needs a larger compiler memory
+  ceiling (request 13, workaround `scripts/lanes/extras/lilc-big`). Merged gate (`test-upstream.mjs --build
+  .tmp/lane-extras.mjs --also <non-todo extras files>`): 4818 tests, 4774 passed / 0 failed / 44 pending, same list
+  as upstream. New native internals, not in the barrel (their users wait on scene's `MeshInstance`, request 11):
+  gizmo `color`, `pool`, `overlay/icon-glyphs`, `overlay/icon-textures`, `shape/tri-data`, `shaders`
+  (gizmo-leaves-diff 6,945 checks / 0), effects `dynamic-sky-noise`, `smaa-lookup`, renderers
+  `texture-renderer-shaders` (effect-leaves-diff 2,661,557 checks / 0). Sky noise is 1.1–2.4× faster than upstream.
+  New compiler issues C7 (accessor installs block tree shaking; no class accessor syntax to move them into), C8
+  (instance crossing to `JsValue` loses its methods, unsound), C9 (small gaps).

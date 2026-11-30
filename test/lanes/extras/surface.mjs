@@ -1,6 +1,6 @@
 // Open-world surface check: every name a ported upstream file exports, and every public (non-underscore)
 // prototype member, static member and constructed instance field of its classes, exists in the lane build.
-//   node test/lanes/extras/surface.mjs [--group <name>]
+//   node test/lanes/extras/surface.mjs [--group <name>] [--build <file>]   (--build: e.g. .tmp/lane-extras.mjs)
 // Module exports upstream's index.js does not publish are internal and not required.
 // Upstream members that are private by convention (`_x`) are not public behaviour and are not required.
 import { readFileSync } from 'node:fs';
@@ -12,7 +12,8 @@ const root = resolve(new URL('../../..', import.meta.url).pathname);
 const argv = process.argv.slice(2);
 const gi = argv.indexOf('--group');
 const group = gi >= 0 ? argv[gi + 1] : null;
-const build = join(root, group ? `dist/lanes/extras-${group}` : 'dist/lanes/extras', 'extras.lane.js');
+const bi = argv.indexOf('--build');
+const build = bi >= 0 ? resolve(argv[bi + 1]) : join(root, group ? `dist/lanes/extras-${group}` : 'dist/lanes/extras', 'extras.lane.js');
 const status = JSON.parse(readFileSync(join(root, 'docs/lanes/extras.status.json'), 'utf8'));
 const files = Object.entries(status.files)
   .filter(([, v]) => v.module && (!group || v.module.startsWith(`src/extras/${group}/`))).map(([k]) => k);

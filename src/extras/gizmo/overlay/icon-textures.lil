@@ -1,0 +1,68 @@
+// Port of src/extras/gizmo/overlay/icon-textures.js (playcanvas v2.24.3): the textures of the icon glyphs on a
+// device, created once and shared. Each texture is blank until its glyph decodes.
+//
+// The textures are indexed by `OverlayIcon.abi`. The image and the canvas are the real JavaScript edge here.
+import { globalThis } from "../../../host.lil";
+import { DeviceCache } from "../../../graphics/device-cache.lil";
+import { Texture } from "../../../graphics/texture.lil";
+import {
+  ADDRESS_CLAMP_TO_EDGE, FILTER_LINEAR, FILTER_LINEAR_MIPMAP_LINEAR, PIXELFORMAT_RGBA8
+} from "../../../constants/graphics.lil";
+import { OverlayIcon, OVERLAY_ICONS, iconGlyph, iconName } from "./icon-glyphs.lil";
+
+// the pixels per css pixel of the glyphs, enough for high dpi screens
+const int ICON_SCALE = 4;
+const int ICON_SIZE = 24 * ICON_SCALE;
+
+DeviceCache deviceCache = new DeviceCache();
+
+// Draws the decoded `image` into a canvas and uploads it, unless the texture was destroyed meanwhile.
+void uploadGlyph(Texture texture, JsValue image) {
+  if (bool(texture.device)) {
+    JsValue canvas = globalThis.document.createElement("canvas");
+    canvas.height = ICON_SIZE;
+    canvas.width = ICON_SIZE;
+    JsValue context = canvas.getContext("2d");
+    if (context != null) {
+      context.drawImage(image, 0, 0, ICON_SIZE, ICON_SIZE);
+    }
+    texture.setSource(canvas);
+  }
+}
+
+Texture createIconTexture(JsValue device, OverlayIcon icon) {
+  JsValue imageClass = globalThis.Image;
+  JsValue image = new imageClass();
+  Texture texture = new Texture(device, object {
+    name: "gizmo-icon-" + iconName(icon),
+    width: ICON_SIZE,
+    height: ICON_SIZE,
+    format: PIXELFORMAT_RGBA8,
+    mipmaps: true,
+    minFilter: FILTER_LINEAR_MIPMAP_LINEAR,
+    magFilter: FILTER_LINEAR,
+    addressU: ADDRESS_CLAMP_TO_EDGE,
+    addressV: ADDRESS_CLAMP_TO_EDGE
+  });
+  image.onload = () => { uploadGlyph(texture, image); };
+  string svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-12 -12 24 24\" fill=\"none\" stroke=\"white\" stroke-width=\"1.6\">"
+    + iconGlyph(icon) + "</svg>";
+  image.src = "data:image/svg+xml," + globalThis.encodeURIComponent(svg);
+  return texture;
+}
+
+JsValue createIconTextures(JsValue device) {
+  Texture[] textures = [];
+  for (OverlayIcon icon of OVERLAY_ICONS) {
+    textures.push(createIconTexture(device, icon));
+  }
+  return object {
+    textures: textures as JsValue,
+    destroy: () => { for (Texture texture of textures) { texture.destroy(); } }
+  };
+}
+
+// The textures of the icon glyphs on `device`, indexed by `OverlayIcon.abi`.
+export Texture[] getIconTextures(JsValue device) {
+  return deviceCache.get(device, () => createIconTextures(device))["textures"] as Texture[];
+}

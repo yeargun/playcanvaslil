@@ -10,6 +10,7 @@
 // Exit code 0 means the same pass/fail list as the upstream baseline. Runs hold the machine-wide test lock
 // (upstream test/fixtures.mjs listens on the fixed port 3210, so two runs at once collide).
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { resolve, join, relative } from 'node:path';
@@ -146,5 +147,8 @@ if (baselineMode) {
   for (const d of diffs.slice(0, 40)) console.log(JSON.stringify(d));
   console.log(diffs.length ? `${diffs.length} tests differ from upstream` : 'same pass/fail list as upstream');
   writeFileSync(join(out, 'upstream-diff.json'), JSON.stringify({ summary, diffs }, null, 1));
+  // The last full run's receipt (scripts/write-comparison.mjs publishes it as the validation record).
+  if (!only.length && !lane) writeFileSync(join(root, 'reports/upstream-run.json'), JSON.stringify({ at: new Date().toISOString(),
+    build: relative(root, build), buildSha256: createHash('sha256').update(readFileSync(build)).digest('hex'), summary, diffs: diffs.length }, null, 1) + '\n');
   process.exitCode = diffs.length ? 1 : 0;
 }

@@ -4,7 +4,7 @@
 // contributes to every shader generated for it are built once, when it is allocated.
 
 // external upstream modules first: a single-file build evaluates them before any initializer
-import { DeviceCache } from "./upstream";
+import { DeviceCache } from "../graphics/device-cache";
 import { Object } from "../host";
 import { LightType, ShaderPassKind } from "../constants/scene";
 import { lightTypeNames, shadowTypeNames, isVsmShadow } from "./scene-constants";
@@ -72,7 +72,7 @@ export class ShaderPassInfo {
 export constructor ShaderPassInfo;
 
 // shader passes per device
-JsValue shaderPassDeviceCache = new DeviceCache();
+DeviceCache shaderPassDeviceCache = new DeviceCache();
 
 export class ShaderPass {
   Map<string, ShaderPassInfo> passesNamed;

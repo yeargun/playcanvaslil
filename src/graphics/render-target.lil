@@ -574,6 +574,9 @@ defAccessor(rtProto, "transientColor", (this RenderTarget self) => (self._flags 
 defAccessor(rtProto, "transientDepth", (this RenderTarget self) => (self._flags & RtFlags.TransientDepth.abi) != 0);
 defAccessor(rtProto, "depth", (this RenderTarget self) => (self._flags & RtFlags.Depth.abi) != 0);
 defAccessor(rtProto, "stencil", (this RenderTarget self) => (self._flags & RtFlags.Stencil.abi) != 0);
+// upstream's private flags, read by name by still-upstream code (post-effect-queue, copyRenderTarget)
+defAccessor(rtProto, "_depth", (this RenderTarget self) => (self._flags & RtFlags.Depth.abi) != 0);
+defAccessor(rtProto, "_stencil", (this RenderTarget self) => (self._flags & RtFlags.Stencil.abi) != 0);
 defAccessor(rtProto, "colorBuffer", (this RenderTarget self) => self._colorBuffer);
 defAccessor(rtProto, "colorBufferCount", (this RenderTarget self) => if (self._colorBuffers.truthy()) { self._colorBuffers["length"] as int } else { 0 });
 defAccessor(rtProto, "resolveBuffer", (this RenderTarget self) => self.getResolveBuffer(0));

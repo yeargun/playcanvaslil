@@ -44,3 +44,26 @@ export constructor LightCamera;
 export constructor LightRenderData;
 export constructor Render;
 export constructor SkyGeometry;
+
+// slice C internals
+import { CulledInstances } from "../../../src/scene/layer.lil";
+import { getViewTextures, isViewTexture } from "../../../src/scene/renderer/view-textures.lil";
+import { LightsBuffer } from "../../../src/scene/lighting/lights-buffer.lil";
+import { ShadowMap } from "../../../src/scene/renderer/shadow-map.lil";
+import { ShadowMapCache } from "../../../src/scene/renderer/shadow-map-cache.lil";
+import { LightTextureAtlas } from "../../../src/scene/lighting/light-texture-atlas.lil";
+import { WorldClustersAllocator } from "../../../src/scene/renderer/world-clusters-allocator.lil";
+import { LightCube } from "../../../src/scene/graphics/light-cube.lil";
+import { LightSlotUniforms } from "../../../src/scene/lighting/light-slot-uniforms.lil";
+export {
+  CulledInstances, getViewTextures, isViewTexture, LightsBuffer, ShadowMap, ShadowMapCache, LightTextureAtlas,
+  WorldClustersAllocator, LightCube, LightSlotUniforms
+};
+export constructor CulledInstances;
+export constructor LightsBuffer;
+export constructor ShadowMap;
+export constructor ShadowMapCache;
+export constructor LightTextureAtlas;
+export constructor WorldClustersAllocator;
+export constructor LightCube;
+export constructor LightSlotUniforms;

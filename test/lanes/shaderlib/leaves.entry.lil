@@ -1,6 +1,7 @@
 // Test entry for the shaderlib leaves converted before the lane is wired into the package entry.
-// shader-pass comes first: it reaches the external upstream imports, which a single-file build
-// must evaluate before any module initializer.
+// The lane's upstream externals come first: a single-file build must evaluate them before any module
+// initializer (compiler issue 18), as the package entry does with src/externs.lil.
+import { isViewTexture } from "../../../src/shaderlib/upstream";
 import { ShaderPass, ShaderPassInfo } from "../../../src/shaderlib/shader-pass";
 import { ChunkUtils } from "../../../src/shaderlib/chunk-utils";
 import { CameraShaderParams } from "../../../src/shaderlib/camera-shader-params";
@@ -54,8 +55,22 @@ import { ScopeSpace } from "../../../src/graphics/scope-space.lil";
 // The validator and the material setters test `instanceof` graphics' native Texture (src/shaderlib/upstream.lil binds
 // it): one class, exported and redirected as in the package.
 import { Texture } from "../../../src/graphics/texture.lil";
+// The lane builds these graphics natives directly and hands them to host code (ProgramLibrary#getProgram calls
+// `processingOptions.generateKey`, `material.blendState`/`uniformBuffer` are public): published as in the package,
+// not redirected (upstream code keeps its own copies, as before the lane typed them).
+import { ShaderProcessorOptions } from "../../../src/graphics/shader-processor-options.lil";
+import { Shader } from "../../../src/graphics/shader.lil";
+import { BlendState } from "../../../src/graphics/blend-state.lil";
+import { DepthState } from "../../../src/graphics/depth-state.lil";
+import { UniformBuffer } from "../../../src/graphics/uniform-buffer.lil";
+import { BindGroup } from "../../../src/graphics/bind-group.lil";
+import { UniformBufferFormat, UniformFormat } from "../../../src/graphics/uniform-buffer-format.lil";
+import { BindGroupFormat, BindTextureFormat, BindUniformBufferFormat } from "../../../src/graphics/bind-group-format.lil";
+import { DeviceCache } from "../../../src/graphics/device-cache.lil";
 
 export {
+  ShaderProcessorOptions, Shader, BlendState, DepthState, UniformBuffer, BindGroup, UniformBufferFormat, UniformFormat,
+  BindGroupFormat, BindTextureFormat, BindUniformBufferFormat, DeviceCache,
   Texture, ScopeId, ScopeSpace, Color, Vec2, Vec3, Mat4, BoundingBox, StandardMaterial, ChunkUtils, ShaderPass, ShaderPassInfo, CameraShaderParams, ShaderChunks, getProgramLibrary,
   setProgramLibrary, ShaderGenerator, LitOptionsUtils, LitShaderOptions, ProgramLibrary, ShaderUtils, createShader,
   createShaderFromCode, StandardMaterialOptions, LitMaterialOptions, MaterialProperty, convertBoolean,
@@ -105,3 +120,15 @@ export constructor BoundingBox;
 export constructor ScopeId;
 export constructor ScopeSpace;
 export constructor Texture;
+export constructor ShaderProcessorOptions;
+export constructor Shader;
+export constructor BlendState;
+export constructor DepthState;
+export constructor UniformBuffer;
+export constructor BindGroup;
+export constructor UniformBufferFormat;
+export constructor UniformFormat;
+export constructor BindGroupFormat;
+export constructor BindTextureFormat;
+export constructor BindUniformBufferFormat;
+export constructor DeviceCache;

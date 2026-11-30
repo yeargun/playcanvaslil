@@ -1,0 +1,1421 @@
+// Port of src/extras/exporters/gltf-exporter.js (playcanvas v2.24.3): converts a hierarchy of entities to a GLB.
+//
+// The exporter's methods are its public override points, so they call each other through the instance, as upstream
+// does; the two statics are module functions installed on the class. The scene (entities, components, meshes,
+// materials, textures), the `resources` of an export, which tests and subclasses read and pass in as plain objects,
+// and the glTF JSON being written are host objects and stay `JsValue`. Constant families are enums; a texture map
+// arrives by its property name and is read from the material by that name, as any material can carry it.
+import { CoreExporter } from "./core-exporter.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { Color } from "../../core/math/color.lil";
+import { computeMinMax } from "../../core/shape/bounding-box.lil";
+import { VertexBuffer } from "../../graphics/vertex-buffer.lil";
+import { VertexFormat } from "../../graphics/vertex-format.lil";
+import { IndexBuffer } from "../../graphics/index-buffer.lil";
+import { StandardMaterial } from "../../shaderlib/standard-material.lil";
+import {
+  AddressMode, CullFace, Filter, IndexFormat, Semantic, VertexType, PIXELFORMAT_RGBA8, semanticFrom
+} from "../../constants/graphics.lil";
+import { Blend, Projection } from "../../constants/scene.lil";
+import { globalThis, console, Object, defAccessor, defMethod } from "../../host.lil";
+import { JSON, Promise } from "../host/dom.lil";
+
+const float DEG_TO_RAD = 3.141592653589793 / 180.0;
+const float DEFAULT_REFRACTION_INDEX = 1.0 / 1.5;
+
+// GLB container: magic "glTF", version 2, then the chunks "JSON" and "BIN\0", all little endian
+const int GLB_MAGIC = 0x46546C67;
+const int GLB_VERSION = 2;
+const int CHUNK_JSON = 0x4E4F534A;
+const int CHUNK_BIN = 0x004E4942;
+const int GLB_HEADER_LENGTH = 12;
+const int CHUNK_HEADER_LENGTH = 8;
+const int JSON_PADDING = 0x20;
+
+enum BufferTarget: int { Array = 34962, ElementArray = 34963 }
+
+enum ComponentType: int {
+  Byte = 5120, UnsignedByte = 5121, Short = 5122, UnsignedShort = 5123, Int = 5124, UnsignedInt = 5125, Float = 5126
+}
+
+// glTF codes of the texture filters and wrap modes
+enum SamplerFilter: int {
+  Nearest = 9728, Linear = 9729, NearestMipmapNearest = 9984, LinearMipmapNearest = 9985, NearestMipmapLinear = 9986,
+  LinearMipmapLinear = 9987
+}
+enum SamplerWrap: int { ClampToEdge = 33071, MirroredRepeat = 33648, Repeat = 10497 }
+
+// The glTF attributes of the engine's vertex semantics; `None` is written under an empty name, as upstream does.
+enum Attribute: int {
+  Position = 0, Normal = 1, Tangent = 2, Color0 = 3, Joints0 = 4, Weights0 = 5, Texcoord0 = 6, Texcoord1 = 7,
+  Texcoord2 = 8, Texcoord3 = 9, Texcoord4 = 10, Texcoord5 = 11, Texcoord6 = 12, Texcoord7 = 13, None = 14
+}
+const string[] attributeNames = [
+  "POSITION", "NORMAL", "TANGENT", "COLOR_0", "JOINTS_0", "WEIGHTS_0", "TEXCOORD_0", "TEXCOORD_1", "TEXCOORD_2",
+  "TEXCOORD_3", "TEXCOORD_4", "TEXCOORD_5", "TEXCOORD_6", "TEXCOORD_7", ""
+];
+
+// The texture maps of a material the exporter collects, in upstream's order.
+enum MapSlot: int {
+  Anisotropy = 0, Ao = 1, ClearCoatGloss = 2, ClearCoat = 3, ClearCoatNormal = 4, Color = 5, Diffuse = 6,
+  DiffuseTransmissionColor = 7, DiffuseTransmission = 8, Emissive = 9, Iridescence = 10, IridescenceThickness = 11,
+  Metalness = 12, Normal = 13, Refraction = 14, SheenGloss = 15, Sheen = 16, SpecularityFactor = 17, Specular = 18,
+  Thickness = 19
+}
+const string[] mapNames = [
+  "anisotropyMap", "aoMap", "clearCoatGlossMap", "clearCoatMap", "clearCoatNormalMap", "colorMap", "diffuseMap",
+  "diffuseTransmissionColorMap", "diffuseTransmissionMap", "emissiveMap", "iridescenceMap", "iridescenceThicknessMap",
+  "metalnessMap", "normalMap", "refractionMap", "sheenGlossMap", "sheenMap", "specularityFactorMap", "specularMap",
+  "thicknessMap"
+];
+const int MAP_SLOT_COUNT = 20;
+
+// Texture channels by their index in "rgba".
+const string[] channelLetters = ["r", "g", "b", "a"];
+const int CHANNEL_ALPHA = 3;
+const int NO_CHANNEL = -1;
+
+const string KHR_TEXTURE_TRANSFORM = "KHR_texture_transform";
+
+Vec2 VEC2_ONE = new Vec2(1.0, 1.0);
+Vec2 VEC2_ZERO = new Vec2(0.0, 0.0);
+Vec3 VEC3_ZERO = new Vec3(0.0, 0.0, 0.0);
+Vec3 VEC3_ONE = new Vec3(1.0, 1.0, 1.0);
+Quat QUAT_IDENTITY = new Quat(0.0, 0.0, 0.0, 1.0);
+Color WHITE = new Color(1.0, 1.0, 1.0, 1.0);
+Color BLACK = new Color(0.0, 0.0, 0.0, 1.0);
+
+// receives the linear form of a color, which is written out at once
+Color linearScratch = new Color();
+
+ComponentType? indexComponentType(int indexFormat) {
+  IndexFormat? format = IndexFormat.from(indexFormat);
+  if (format == null) {
+    return null;
+  }
+  return match (format) {
+    IndexFormat.Uint8 => ComponentType.UnsignedByte,
+    IndexFormat.Uint16 => ComponentType.UnsignedShort,
+    IndexFormat.Uint32 => ComponentType.UnsignedInt
+  };
+}
+
+ComponentType? componentType(int dataType) {
+  VertexType? type = VertexType.from(dataType);
+  if (type == null) {
+    return null;
+  }
+  return match (type) {
+    VertexType.Int8 => ComponentType.Byte,
+    VertexType.Uint8 => ComponentType.UnsignedByte,
+    VertexType.Int16 => ComponentType.Short,
+    VertexType.Uint16 => ComponentType.UnsignedShort,
+    VertexType.Int32 => ComponentType.Int,
+    VertexType.Uint32 => ComponentType.UnsignedInt,
+    VertexType.Float32 => ComponentType.Float,
+    VertexType.Float16 => null
+  };
+}
+
+// The glTF code of a component type, 0 for a type glTF has none for.
+int componentCode(ComponentType? type) {
+  if (type == null) {
+    return 0;
+  }
+  return type.abi;
+}
+
+// The accessor type of a vertex element: its name, or the number 0 for an unsupported count, as upstream writes.
+JsValue accessorType(int componentCount) {
+  return match (componentCount) {
+    1 => "SCALAR" as JsValue,
+    2 => "VEC2" as JsValue,
+    3 => "VEC3" as JsValue,
+    4 => "VEC4" as JsValue,
+    _ => 0 as JsValue
+  };
+}
+
+Attribute attributeOf(string engineSemantic) {
+  Semantic? semantic = semanticFrom(engineSemantic);
+  if (semantic == null) {
+    return Attribute.None;
+  }
+  return match (semantic) {
+    Semantic.Position => Attribute.Position,
+    Semantic.Normal => Attribute.Normal,
+    Semantic.Tangent => Attribute.Tangent,
+    Semantic.Color => Attribute.Color0,
+    Semantic.Blendindices => Attribute.Joints0,
+    Semantic.Blendweight => Attribute.Weights0,
+    Semantic.Texcoord0 => Attribute.Texcoord0,
+    Semantic.Texcoord1 => Attribute.Texcoord1,
+    Semantic.Texcoord2 => Attribute.Texcoord2,
+    Semantic.Texcoord3 => Attribute.Texcoord3,
+    Semantic.Texcoord4 => Attribute.Texcoord4,
+    Semantic.Texcoord5 => Attribute.Texcoord5,
+    Semantic.Texcoord6 => Attribute.Texcoord6,
+    Semantic.Texcoord7 => Attribute.Texcoord7,
+    _ => Attribute.None
+  };
+}
+
+// The glTF code of an engine filter or address mode, 0 for anything else.
+int samplerFilter(JsValue filter) {
+  if (typeof filter !== "number") {
+    return 0;
+  }
+  Filter? engineFilter = Filter.from(filter as int);
+  if (engineFilter == null) {
+    return 0;
+  }
+  SamplerFilter code = match (engineFilter) {
+    Filter.Nearest => SamplerFilter.Nearest,
+    Filter.Linear => SamplerFilter.Linear,
+    Filter.NearestMipmapNearest => SamplerFilter.NearestMipmapNearest,
+    Filter.LinearMipmapNearest => SamplerFilter.LinearMipmapNearest,
+    Filter.NearestMipmapLinear => SamplerFilter.NearestMipmapLinear,
+    Filter.LinearMipmapLinear => SamplerFilter.LinearMipmapLinear
+  };
+  return code.abi;
+}
+
+int samplerWrap(JsValue wrap) {
+  if (typeof wrap !== "number") {
+    return 0;
+  }
+  AddressMode? mode = AddressMode.from(wrap as int);
+  if (mode == null) {
+    return 0;
+  }
+  SamplerWrap code = match (mode) {
+    AddressMode.ClampToEdge => SamplerWrap.ClampToEdge,
+    AddressMode.MirroredRepeat => SamplerWrap.MirroredRepeat,
+    AddressMode.Repeat => SamplerWrap.Repeat
+  };
+  return code.abi;
+}
+
+// The channel glTF reads a map from when the material can read it from another, NO_CHANNEL for the others.
+int gltfChannel(string mapName) {
+  MapSlot? slot = MapSlot.from(mapNames.indexOf(mapName));
+  return if (slot == MapSlot.DiffuseTransmission) { CHANNEL_ALPHA } else { NO_CHANNEL };
+}
+
+int align4(int length) {
+  return (length + 3) & ~3;
+}
+
+bool isNullish(JsValue value) {
+  return value === undefined || value === null;
+}
+
+JsValue newList() {
+  JsValue[] list = [];
+  return list as JsValue;
+}
+
+JsValue newHostMap() {
+  JsValue HostMap = globalThis.Map;
+  return new HostMap();
+}
+
+JsValue newHostSet() {
+  JsValue HostSet = globalThis.Set;
+  return new HostSet();
+}
+
+bool hasKeys(JsValue value) {
+  return (Object.keys(value).length as JsValue as int) > 0;
+}
+
+int lengthOf(JsValue list) {
+  return list.length as JsValue as int;
+}
+
+// [r, g, b] of a color converted to linear space.
+JsValue linearRgb(Color color) {
+  Color linear = linearScratch.linear(color);
+  float[] rgb = [linear.r, linear.g, linear.b];
+  return rgb as JsValue;
+}
+
+// Adds `name` to a list unless it is listed.
+void listOnce(JsValue list, string name) {
+  if (!bool(list.includes(name))) {
+    list.push(name);
+  }
+}
+
+JsValue extensionsUsed(JsValue json) {
+  JsValue list = json.extensionsUsed;
+  if (isNullish(list)) {
+    list = newList();
+  }
+  json.extensionsUsed = list;
+  return list;
+}
+
+JsValue extensionsRequired(JsValue json) {
+  JsValue list = json.extensionsRequired;
+  if (isNullish(list)) {
+    list = newList();
+  }
+  json.extensionsRequired = list;
+  return list;
+}
+
+/**
+ * A texture exported as a copy with one of its channels copied into another, for a map the material reads from a
+ * channel other than the one glTF reads. Upstream's `texture`, `source` and `target` (the channel letters) and `name`
+ * are read through accessors.
+ */
+class ChannelCopy {
+  JsValue original;
+  int sourceChannel;
+  int targetChannel;
+
+  init(JsValue original, int sourceChannel, int targetChannel) {
+    this.original = original;
+    this.sourceChannel = sourceChannel;
+    this.targetChannel = targetChannel;
+  }
+}
+
+JsValue channelCopyProto = (ChannelCopy as JsValue).prototype;
+defAccessor(channelCopyProto, "texture", (this ChannelCopy self) => self.original);
+defAccessor(channelCopyProto, "source", (this ChannelCopy self) => channelLetters[self.sourceChannel]);
+defAccessor(channelCopyProto, "target", (this ChannelCopy self) => channelLetters[self.targetChannel]);
+defAccessor(channelCopyProto, "name", (this ChannelCopy self) => self.original.name);
+
+// The texture a map of a material is exported with: the texture itself, or a copy of it with the channel the
+// material reads moved into the channel glTF reads. Copies are shared per texture and channel pair.
+JsValue exportedTexture(JsValue resources, JsValue material, string mapName) {
+  JsValue texture = material[mapName];
+  int target = gltfChannel(mapName);
+  if (!bool(texture) || target == NO_CHANNEL) {
+    return texture;
+  }
+
+  // the shader samples the first channel listed for a single channel map
+  JsValue channels = material[mapName + "Channel"];
+  if (isNullish(channels) || !bool(channels[0])) {
+    return texture;
+  }
+  int source = channelLetters.indexOf(string(channels[0]));
+  if (source == NO_CHANNEL || source == target) {
+    return texture;
+  }
+
+  if (isNullish(resources.channelCopies)) {
+    resources.channelCopies = newHostMap();
+  }
+  JsValue copiesOfTexture = resources.channelCopies.get(texture);
+  if (!bool(copiesOfTexture)) {
+    copiesOfTexture = newHostMap();
+    resources.channelCopies.set(texture, copiesOfTexture);
+  }
+
+  int key = source * 4 + target;
+  JsValue copy = copiesOfTexture.get(key);
+  if (!bool(copy)) {
+    copy = new ChannelCopy(texture, source, target) as JsValue;
+    copiesOfTexture.set(key, copy);
+  }
+  return copy;
+}
+
+// The resources of an export: everything collected from the hierarchy, and the buffer views written for them.
+// Nodes hold the mesh instances they render, in `entityMeshInstances` entries of `{ node, meshInstances }`.
+class Collector {
+  JsValue[] buffers;
+  JsValue[] cameras;
+  JsValue[] entities;
+  JsValue[] materials;
+  JsValue[] skins;
+  JsValue[] textures;
+  JsValue[] entityMeshInstances;
+  JsValue compressibleTexture;
+  JsValue resources;
+  Map<JsValue, int> nodeEntries = new Map();
+
+  init() {
+    JsValue[] buffers = [];
+    JsValue[] cameras = [];
+    JsValue[] entities = [];
+    JsValue[] materials = [];
+    JsValue[] skins = [];
+    JsValue[] textures = [];
+    JsValue[] entityMeshInstances = [];
+    JsValue compressibleTexture = newHostSet();
+    this.buffers = buffers;
+    this.cameras = cameras;
+    this.entities = entities;
+    this.materials = materials;
+    this.skins = skins;
+    this.textures = textures;
+    this.entityMeshInstances = entityMeshInstances;
+    this.compressibleTexture = compressibleTexture;
+    this.resources = object {
+      buffers: buffers as JsValue,
+      cameras: cameras as JsValue,
+      entities: entities as JsValue,
+      materials: materials as JsValue,
+      skins: skins as JsValue,
+      textures: textures as JsValue,
+      entityMeshInstances: entityMeshInstances as JsValue,
+      bufferViewMap: newHostMap(),
+      compressibleTexture: compressibleTexture,
+      channelCopies: newHostMap()
+    };
+  }
+}
+
+void collectMaterial(Collector c, JsValue material) {
+  if (c.materials.indexOf(material) >= 0) {
+    return;
+  }
+  c.materials.push(material);
+  for (int i = 0; i < MAP_SLOT_COUNT; i++) {
+    JsValue texture = exportedTexture(c.resources, material, mapNames[i]);
+    if (bool(texture) && c.textures.indexOf(texture) < 0) {
+      // normal maps aren't stored as jpeg: because of the way they are sampled, they don't compress well
+      if (i != MapSlot.Normal.abi) {
+        c.compressibleTexture.add(texture);
+      }
+      c.textures.push(texture);
+    }
+  }
+}
+
+void collectMeshInstances(Collector c, JsValue meshInstances) {
+  int count = lengthOf(meshInstances);
+  for (int i = 0; i < count; i++) {
+    JsValue meshInstance = meshInstances[i];
+    collectMaterial(c, meshInstance.material);
+
+    // the mesh instances of each node
+    JsValue node = meshInstance.node;
+    int entryIndex = c.nodeEntries.get(node) ?? c.entityMeshInstances.length;
+    if (entryIndex == c.entityMeshInstances.length) {
+      c.nodeEntries.set(node, entryIndex);
+      c.entityMeshInstances.push(object { node: node, meshInstances: newList() });
+    }
+    c.entityMeshInstances[entryIndex].meshInstances.push(meshInstance);
+
+    JsValue mesh = meshInstance.mesh;
+    JsValue vertexBuffer = mesh.vertexBuffer;
+    if (c.buffers.indexOf(vertexBuffer) < 0) {
+      // vertex buffers go first, before the index buffers
+      (c.buffers as JsValue).unshift(vertexBuffer);
+    }
+    JsValue indexBuffer = mesh.indexBuffer[0];
+    if (c.buffers.indexOf(indexBuffer) < 0) {
+      c.buffers.push(indexBuffer);
+    }
+
+    JsValue skin = mesh.skin;
+    if (bool(skin) && c.skins.indexOf(skin) < 0) {
+      c.skins.push(skin);
+    }
+  }
+}
+
+void collectEntity(Collector c, JsValue entity) {
+  JsValue camera = entity.camera;
+  if (bool(camera)) {
+    c.cameras.push(camera);
+  }
+  JsValue render = entity.render;
+  if (bool(render) && bool(render.enabled)) {
+    collectMeshInstances(c, render.meshInstances);
+  }
+  JsValue model = entity.model;
+  if (bool(model) && bool(model.enabled) && bool(model.meshInstances)) {
+    collectMeshInstances(c, model.meshInstances);
+  }
+}
+
+// Appends a buffer view to the JSON and returns its index. Only vertex and index data have a target.
+int addBufferView(JsValue json, BufferTarget? target, int byteLength, int byteOffset, int? byteStride) {
+  JsValue bufferView = object { buffer: 0, byteLength: byteLength, byteOffset: byteOffset };
+  if (target != null) {
+    bufferView.target = target.abi;
+  }
+  if (byteStride != null) {
+    bufferView.byteStride = byteStride;
+  }
+  return (json.bufferViews.push(bufferView) as int) - 1;
+}
+
+JsValue viewIndices1(int index) {
+  int[] indices = [index];
+  return indices as JsValue;
+}
+
+// Writes the buffer views of a vertex or index buffer, or of an ArrayBuffer of image data, at the end of the
+// single buffer of the export, aligned to 4 bytes so that it can be read as 32 bit values.
+void writeBufferView(JsValue resources, JsValue json, JsValue buffer) {
+  JsValue buffers = json.buffers;
+  if (isNullish(buffers)) {
+    buffers = newList();
+  }
+  json.buffers = buffers;
+  JsValue bufferInfo = buffers[0];
+  if (isNullish(bufferInfo)) {
+    bufferInfo = object { byteLength: 0 };
+  }
+  buffers[0] = bufferInfo;
+
+  int offset = align4(bufferInfo.byteLength as int);
+  bufferInfo.byteLength = offset;
+
+  JsValue bufferViewMap = resources.bufferViewMap;
+  // image data, unless the buffer is a vertex or index buffer
+  JsValue arrayBuffer = buffer;
+  if (buffer instanceof VertexBuffer) {
+    VertexBuffer vertexBuffer = buffer as VertexBuffer;
+    arrayBuffer = vertexBuffer.lock();
+    VertexFormat format = vertexBuffer.getFormat();
+    if (format.interleaved) {
+      int view = addBufferView(json, BufferTarget.Array, arrayBuffer.byteLength as int, offset, format.size);
+      bufferViewMap.set(buffer, viewIndices1(view));
+    } else {
+      // a buffer view per element
+      int[] views = [];
+      int vertexCount = format.vertexCount as int;
+      for (JsValue element of format._elements) {
+        int size = element.size as int;
+        views.push(addBufferView(json, BufferTarget.Array, size * vertexCount, offset + (element.offset as int), size));
+      }
+      bufferViewMap.set(buffer, views as JsValue);
+    }
+  } else if (buffer instanceof IndexBuffer) {
+    arrayBuffer = (buffer as IndexBuffer).lock();
+    int view = addBufferView(json, BufferTarget.ElementArray, arrayBuffer.byteLength as int, offset, null);
+    bufferViewMap.set(buffer, viewIndices1(view));
+  } else {
+    int view = addBufferView(json, null, arrayBuffer.byteLength as int, offset, null);
+    bufferViewMap.set(buffer, viewIndices1(view));
+  }
+
+  bufferInfo.byteLength = (bufferInfo.byteLength as int) + (arrayBuffer.byteLength as int);
+}
+
+// The buffer views of a buffer, written when the buffer wasn't collected.
+JsValue bufferViewsOf(JsValue resources, JsValue json, JsValue buffer) {
+  JsValue views = resources.bufferViewMap.get(buffer);
+  if (!bool(views)) {
+    writeBufferView(resources, json, buffer);
+    resources.buffers.push(buffer);
+    views = resources.bufferViewMap.get(buffer);
+  }
+  return views;
+}
+
+// Whether any texture map of a material is read with the UV set `index`.
+bool readsUvSet(JsValue material, int index) {
+  for (int i = 0; i < MAP_SLOT_COUNT; i++) {
+    string mapName = mapNames[i];
+    if (bool(material[mapName])) {
+      JsValue uv = material[mapName + "Uv"];
+      if (isNullish(uv)) {
+        uv = 0 as JsValue;
+      }
+      if (uv === index) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool anyMaterialReadsUvSet(JsValue materials, int index) {
+  int count = lengthOf(materials);
+  for (int i = 0; i < count; i++) {
+    if (readsUvSet(materials[i], index)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool anyMaterialHas(JsValue materials, string property) {
+  int count = lengthOf(materials);
+  for (int i = 0; i < count; i++) {
+    if (bool(materials[i][property])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool anySkinnedMesh(JsValue entityMeshInstances) {
+  int count = lengthOf(entityMeshInstances);
+  for (int i = 0; i < count; i++) {
+    JsValue meshInstances = entityMeshInstances[i].meshInstances;
+    int instanceCount = lengthOf(meshInstances);
+    for (int j = 0; j < instanceCount; j++) {
+      if (bool(meshInstances[j].mesh.skin)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// Whether `stripUnusedAttributes` keeps an attribute: one some material or skinned mesh of the export reads.
+bool isAttributeUsed(JsValue resources, Attribute attribute) {
+  int uvSet = attribute.abi - Attribute.Texcoord0.abi;
+  if (uvSet >= 0 && uvSet < 8) {
+    return anyMaterialReadsUvSet(resources.materials, uvSet);
+  }
+  return match (attribute) {
+    Attribute.Color0 => anyMaterialHas(resources.materials, "vertexColors"),
+    Attribute.Tangent => anyMaterialHas(resources.materials, "normalMap"),
+    Attribute.Joints0 => anySkinnedMesh(resources.entityMeshInstances),
+    Attribute.Weights0 => anySkinnedMesh(resources.entityMeshInstances),
+    _ => true
+  };
+}
+
+JsValue vec3Array(Vec3 v) {
+  float[] values = [v.x, v.y, v.z];
+  return values as JsValue;
+}
+
+// Writes the accessors of a mesh and returns its glTF primitive, with the buffer views of buffers that weren't
+// collected. The material is set by the caller.
+JsValue createPrimitive(JsValue resources, JsValue json, JsValue mesh, JsValue options = object {}) {
+  JsValue attributes = object {};
+  JsValue primitive = object { attributes: attributes };
+
+  VertexBuffer vertexBuffer = mesh.vertexBuffer as VertexBuffer;
+  VertexFormat format = vertexBuffer.format;
+  bool interleaved = format.interleaved;
+  int numVertices = vertexBuffer.getNumVertices();
+  bool strip = bool(options.stripUnusedAttributes);
+  JsValue[] elements = format._elements;
+  for (int elementIndex = 0; elementIndex < elements.length; elementIndex++) {
+    JsValue element = elements[elementIndex];
+    Attribute attribute = attributeOf(string(element.name));
+    if (strip && !isAttributeUsed(resources, attribute)) {
+      continue;
+    }
+
+    JsValue views = bufferViewsOf(resources, json, vertexBuffer as JsValue);
+    int view = if (interleaved) { 0 } else { elementIndex };
+    JsValue accessor = object {
+      bufferView: views[view],
+      byteOffset: if (interleaved) { element.offset } else { 0 as JsValue },
+      componentType: componentCode(componentType(element.dataType as int)),
+      type: accessorType(element.numComponents as int),
+      count: numVertices
+    };
+    int index = (json.accessors.push(accessor) as int) - 1;
+    attributes[attributeNames[attribute.abi]] = index;
+
+    // positions also need their bounds: computed from the positions, as the bounding box of the mesh stores a
+    // center and extents, which the glTF validator warns about the precision of
+    if (attribute == Attribute.Position) {
+      JsValue positions = newList();
+      mesh.getPositions(positions);
+      Vec3 min = new Vec3();
+      Vec3 max = new Vec3();
+      computeMinMax(positions, min, max);
+      accessor.min = vec3Array(min);
+      accessor.max = vec3Array(max);
+    }
+  }
+
+  JsValue indexBuffer = mesh.indexBuffer[0];
+  if (bool(indexBuffer)) {
+    JsValue views = bufferViewsOf(resources, json, indexBuffer);
+    JsValue accessor = object {
+      bufferView: views[0],
+      componentType: componentCode(indexComponentType(indexBuffer.getFormat() as int)),
+      count: indexBuffer.getNumIndices(),
+      type: "SCALAR"
+    };
+    primitive.indices = (json.accessors.push(accessor) as int) - 1;
+  }
+
+  return primitive;
+}
+
+JsValue cameraJson(JsValue cam) {
+  JsValue nearClip = cam.nearClip;
+  JsValue farClip = cam.farClip;
+  JsValue camera = object {};
+  if (cam.projection === Projection.Orthographic.abi) {
+    camera.type = "orthographic";
+    camera.orthographic = object { xmag: 1, ymag: 1, znear: nearClip, zfar: farClip };
+  } else {
+    float fov = cam.fov as float;
+    camera.type = "perspective";
+    camera.perspective = object { yfov: fov * DEG_TO_RAD, znear: nearClip, zfar: farClip };
+  }
+  return camera;
+}
+
+// The first index of each item of a list.
+Map<JsValue, int> firstIndices(JsValue list) {
+  Map<JsValue, int> indices = new Map();
+  int count = lengthOf(list);
+  for (int i = 0; i < count; i++) {
+    JsValue item = list[i];
+    if (!indices.has(item)) {
+      indices.set(item, i);
+    }
+  }
+  return indices;
+}
+
+// The index of the first mesh entry of each node.
+Map<JsValue, int> nodeEntryIndices(JsValue entityMeshInstances) {
+  Map<JsValue, int> indices = new Map();
+  int count = lengthOf(entityMeshInstances);
+  for (int i = 0; i < count; i++) {
+    JsValue node = entityMeshInstances[i].node;
+    if (!indices.has(node)) {
+      indices.set(node, i);
+    }
+  }
+  return indices;
+}
+
+JsValue nodeJson(JsValue resources, JsValue entity, Map<JsValue, int> entityIndices, Map<JsValue, int> meshIndices) {
+  JsValue name = entity.name;
+  Vec3 t = entity.getLocalPosition() as Vec3;
+  Quat r = entity.getLocalRotation() as Quat;
+  Vec3 s = entity.getLocalScale() as Vec3;
+
+  JsValue node = object {};
+  if (bool(name) && name.length > 0.0) {
+    node.name = name;
+  }
+  if (!t.equals(VEC3_ZERO)) {
+    node.translation = vec3Array(t);
+  }
+  if (!r.equals(QUAT_IDENTITY)) {
+    float[] rotation = [r.x, r.y, r.z, r.w];
+    node.rotation = rotation as JsValue;
+  }
+  if (!s.equals(VEC3_ONE)) {
+    node.scale = vec3Array(s);
+  }
+
+  JsValue camera = entity.camera;
+  if (bool(camera) && bool(camera.enabled)) {
+    node.camera = resources.cameras.indexOf(camera);
+  }
+
+  int? meshIndex = meshIndices.get(entity);
+  if (meshIndex != null) {
+    node.mesh = meshIndex;
+
+    // the skin of a skinned mesh
+    JsValue meshInstance = resources.entityMeshInstances[meshIndex].meshInstances[0];
+    if (bool(meshInstance) && bool(meshInstance.mesh.skin)) {
+      node.skin = resources.skins.indexOf(meshInstance.mesh.skin);
+    }
+  }
+
+  JsValue children = entity.children;
+  int childCount = lengthOf(children);
+  if (childCount > 0) {
+    int[] childIndices = [];
+    for (int i = 0; i < childCount; i++) {
+      childIndices.push(entityIndices.get(children[i]) ?? -1);
+    }
+    node.children = childIndices as JsValue;
+  }
+  return node;
+}
+
+// The index of the first entity named `name`, -1 when none is.
+int entityNamed(JsValue entities, JsValue name) {
+  int count = lengthOf(entities);
+  for (int i = 0; i < count; i++) {
+    if (entities[i].name === name) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+JsValue skinJson(JsValue resources, JsValue json, JsValue skin) {
+  // the inverse bind matrices, in a buffer of their own
+  JsValue inverseBindPose = skin.inverseBindPose;
+  int count = lengthOf(inverseBindPose);
+  Float32Array matrices = new Float32Array(count * 16);
+  for (int i = 0; i < count; i++) {
+    matrices.set(inverseBindPose[i].data as Float32Array, i * 16);
+  }
+  JsValue matrixBuffer = matrices.buffer as JsValue;
+  writeBufferView(resources, json, matrixBuffer);
+  resources.buffers.push(matrixBuffer);
+  JsValue views = resources.bufferViewMap.get(matrixBuffer);
+
+  JsValue accessor = object {
+    bufferView: views[0],
+    componentType: ComponentType.Float.abi,
+    count: count,
+    type: "MAT4"
+  };
+  int accessorIndex = (json.accessors.push(accessor) as int) - 1;
+
+  // the joints are the nodes named by the bones
+  JsValue boneNames = skin.boneNames;
+  int boneCount = lengthOf(boneNames);
+  int[] joints = [];
+  for (int i = 0; i < boneCount; i++) {
+    joints.push(entityNamed(resources.entities, boneNames[i]));
+  }
+  return object { inverseBindMatrices: accessorIndex, joints: joints as JsValue };
+}
+
+bool isCanvasTransparent(JsValue canvas) {
+  JsValue context = canvas.getContext("2d");
+  Uint8ClampedArray pixels = context.getImageData(0, 0, canvas.width, canvas.height).data as Uint8ClampedArray;
+  for (int i = 3; i < pixels.length; i += 4) {
+    if (pixels[i] < 255) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Converts a copy of a texture to a canvas, with a channel copied into another. The texture is rendered to a linear
+// RGBA8 target, so the channel holds the value the material samples, decoded from sRGB. The channel is copied before
+// the pixels reach a canvas, which stores them premultiplied by alpha and so loses the color of texels with zero
+// alpha.
+JsValue channelCopyToCanvas(JsValue self, ChannelCopy copy, JsValue options) {
+  JsValue texture = copy.original;
+  JsValue size = self.calcTextureSize(texture.width, texture.height, options.maxTextureSize);
+  JsValue width = size.width;
+  JsValue height = size.height;
+  int from = copy.sourceChannel;
+  int to = copy.targetChannel;
+
+  return self.readTexturePixels(texture, width, height, PIXELFORMAT_RGBA8).then((JsValue textureData) => {
+    Uint8ClampedArray pixels = new Uint8ClampedArray((width as int) * (height as int) * 4);
+    (pixels as JsValue).set(textureData);
+    for (int i = 0; i < pixels.length; i += 4) {
+      pixels[i + to] = pixels[i + from];
+    }
+    return self.pixelsToCanvas(pixels, width, height);
+  });
+}
+
+// Encodes the canvas of texture `index`, and writes its image, sampler and texture once encoded.
+JsValue writeTexture(JsValue self, JsValue resources, JsValue json, int index, JsValue canvas) {
+  JsValue texture = resources.textures[index];
+  bool isRGBA = isCanvasTransparent(canvas) || !bool(resources.compressibleTexture.has(texture));
+  string mimeType = if (isRGBA) { "image/png" } else { "image/jpeg" };
+
+  return self.getBlob(canvas, mimeType).then((JsValue blob) => {
+    JsValue FileReader = globalThis.FileReader;
+    JsValue reader = new FileReader();
+    reader.readAsArrayBuffer(blob);
+    return new Promise((JsValue resolve) => {
+      reader.onloadend = () => { resolve(reader); };
+    });
+  }).then((JsValue reader) => {
+    JsValue buffer = self.getPaddedArrayBuffer(reader.result);
+    writeBufferView(resources, json, buffer);
+    resources.buffers.push(buffer);
+    JsValue views = resources.bufferViewMap.get(buffer);
+
+    json.images[index] = object { mimeType: mimeType, bufferView: views[0] };
+
+    // a copy is sampled the same way as its texture
+    JsValue sampled = if (texture instanceof ChannelCopy) { (texture as ChannelCopy).original } else { texture };
+    json.samplers[index] = object {
+      minFilter: samplerFilter(sampled.minFilter),
+      magFilter: samplerFilter(sampled.magFilter),
+      wrapS: samplerWrap(sampled.addressU),
+      wrapT: samplerWrap(sampled.addressV)
+    };
+    json.textures[index] = object { sampler: index, source: index };
+  });
+}
+
+void writeUint32(Uint8Array bytes, int offset, int value) {
+  bytes[offset] = value & 0xff;
+  bytes[offset + 1] = (value >> 8) & 0xff;
+  bytes[offset + 2] = (value >> 16) & 0xff;
+  bytes[offset + 3] = (value >> 24) & 0xff;
+}
+
+bool isArrayBuffer(JsValue value) {
+  return value instanceof globalThis.ArrayBuffer;
+}
+
+// The bytes of a collected buffer: image data, or the locked storage of a vertex or index buffer.
+Uint8Array bytesOf(JsValue buffer) {
+  if (isArrayBuffer(buffer)) {
+    return new Uint8Array(buffer as ArrayBuffer);
+  }
+  JsValue storage = buffer.lock();
+  if (isArrayBuffer(storage)) {
+    return new Uint8Array(storage as ArrayBuffer);
+  }
+  int start = storage.byteOffset as int;
+  return new Uint8Array(storage.buffer as ArrayBuffer).subarray(start, start + (storage.byteLength as int));
+}
+
+// Packs the JSON and the collected buffers into a GLB.
+JsValue packGlb(JsValue resources, JsValue json) {
+  JsValue TextEncoder = globalThis.TextEncoder;
+  Uint8Array jsonData = new TextEncoder().encode(JSON.stringify(json)) as Uint8Array;
+  int jsonDataLength = jsonData.length;
+  int jsonPaddingLength = (4 - (jsonDataLength & 3)) & 3;
+
+  JsValue bufferInfos = json.buffers;
+  int bufferCount = lengthOf(bufferInfos);
+  int binaryDataLength = 0;
+  for (int i = 0; i < bufferCount; i++) {
+    binaryDataLength = align4(binaryDataLength + (bufferInfos[i].byteLength as int));
+  }
+
+  int totalLength = GLB_HEADER_LENGTH + CHUNK_HEADER_LENGTH + jsonDataLength + jsonPaddingLength;
+  if (binaryDataLength > 0) {
+    totalLength += CHUNK_HEADER_LENGTH + binaryDataLength;
+  }
+
+  ArrayBuffer glbBuffer = new ArrayBuffer(totalLength);
+  Uint8Array glb = new Uint8Array(glbBuffer);
+  writeUint32(glb, 0, GLB_MAGIC);
+  writeUint32(glb, 4, GLB_VERSION);
+  writeUint32(glb, 8, totalLength);
+  writeUint32(glb, 12, jsonDataLength + jsonPaddingLength);
+  writeUint32(glb, 16, CHUNK_JSON);
+
+  int offset = GLB_HEADER_LENGTH + CHUNK_HEADER_LENGTH;
+  glb.set(jsonData, offset);
+  offset += jsonDataLength;
+  for (int i = 0; i < jsonPaddingLength; i++) {
+    glb[offset + i] = JSON_PADDING;
+  }
+  offset += jsonPaddingLength;
+
+  if (binaryDataLength > 0) {
+    writeUint32(glb, offset, binaryDataLength);
+    writeUint32(glb, offset + 4, CHUNK_BIN);
+    offset += CHUNK_HEADER_LENGTH;
+
+    JsValue buffers = resources.buffers;
+    int count = lengthOf(buffers);
+    for (int i = 0; i < count; i++) {
+      JsValue buffer = buffers[i];
+      JsValue view = resources.bufferViewMap.get(buffer)[0];
+      int bufferOffset = json.bufferViews[view].byteOffset as int;
+      glb.set(bytesOf(buffer), offset + bufferOffset);
+    }
+  }
+  return glbBuffer as JsValue;
+}
+
+/**
+ * Implementation of the GLTF 2.0 format exporter.
+ *
+ * @category Exporter
+ */
+export class GltfExporter extends CoreExporter {
+  init() {
+    super();
+  }
+
+  JsValue collectResources(JsValue root) {
+    Collector c = new Collector();
+    root.forEach((JsValue entity) => { c.entities.push(entity); });
+    for (JsValue entity of c.entities) {
+      collectEntity(c, entity);
+    }
+    return c.resources;
+  }
+
+  void writeBufferViews(JsValue resources, JsValue json) {
+    json.bufferViews = newList();
+    JsValue buffers = resources.buffers;
+    int count = lengthOf(buffers);
+    for (int i = 0; i < count; i++) {
+      writeBufferView(resources, json, buffers[i]);
+    }
+  }
+
+  void writeCameras(JsValue resources, JsValue json) {
+    JsValue cameras = resources.cameras;
+    int count = lengthOf(cameras);
+    if (count > 0) {
+      JsValue[] written = [];
+      for (int i = 0; i < count; i++) {
+        written.push(cameraJson(cameras[i]));
+      }
+      json.cameras = written as JsValue;
+    }
+  }
+
+  void attachTexture(JsValue resources, JsValue material, JsValue destination, string name, string textureSemantic,
+      JsValue json) {
+    JsValue texture = exportedTexture(resources, material, textureSemantic);
+    if (!bool(texture)) {
+      return;
+    }
+
+    int textureIndex = resources.textures.indexOf(texture) as int;
+    if (textureIndex < 0) {
+      console.warn("Texture " + string(texture.name) + " wasn't collected.");
+    }
+    JsValue info = object { index: textureIndex };
+    destination[name] = info;
+
+    // glTF defaults texCoord to 0, so it is only written for another UV set
+    JsValue texCoord = material[textureSemantic + "Uv"];
+    if (isNullish(texCoord)) {
+      texCoord = 0 as JsValue;
+    }
+    if (texCoord !== 0) {
+      info.texCoord = texCoord;
+    }
+
+    JsValue scale = material[textureSemantic + "Tiling"];
+    JsValue offset = material[textureSemantic + "Offset"];
+    JsValue rotation = material[textureSemantic + "Rotation"];
+    bool scaled = bool(scale) && !(scale as Vec2).equals(VEC2_ONE);
+    bool offsetted = bool(offset) && !(offset as Vec2).equals(VEC2_ZERO);
+    bool rotated = rotation !== 0;
+    if (!scaled && !offsetted && !rotated) {
+      return;
+    }
+
+    JsValue transform = object {};
+    info.extensions = object { KHR_texture_transform: transform };
+    listOnce(extensionsUsed(json), KHR_TEXTURE_TRANSFORM);
+    listOnce(extensionsRequired(json), KHR_TEXTURE_TRANSFORM);
+    if (scaled) {
+      float[] values = [scale.x as float, scale.y as float];
+      transform.scale = values as JsValue;
+    }
+    if (offsetted) {
+      float[] values = [offset.x as float, (offset.y as float) - 1.0 + (scale.y as float)];
+      transform.offset = values as JsValue;
+    }
+    if (rotated) {
+      transform.rotation = (rotation as float) * DEG_TO_RAD;
+    }
+  }
+
+  // Attaches the map of a gloss property as a glTF roughness texture. The texels are exported unchanged, so they
+  // only hold roughness when the material inverts that gloss.
+  void attachRoughnessTexture(JsValue resources, JsValue material, JsValue destination, string name, string gloss,
+      JsValue json) {
+    (this as JsValue).attachTexture(resources, material, destination, name, gloss + "Map", json);
+    if (bool(destination[name]) && !bool(material[gloss + "Invert"])) {
+      console.warn("Material '" + string(material.name) + "' has " + gloss + "Invert set to false, so its " + gloss +
+        "Map is exported as " + name + " without converting gloss to roughness.");
+    }
+  }
+
+  void addExtension(JsValue json, JsValue output, string name, JsValue data = object {}) {
+    if (!bool(output.extensions)) {
+      output.extensions = object {};
+    }
+    output.extensions[name] = data;
+    listOnce(extensionsUsed(json), name);
+  }
+
+  void writeStandardMaterial(JsValue resources, JsValue mat, JsValue output, JsValue json) {
+    JsValue self = this as JsValue;
+    StandardMaterial m = mat as StandardMaterial;
+    JsValue pbr = output.pbrMetallicRoughness;
+
+    // the parser imports an unlit material with its base color as emissive, and a white diffuse
+    Color baseColor = if (m._useLighting) { m._diffuse } else { m._emissive };
+    if (!baseColor.equals(WHITE) || m._opacity != 1.0) {
+      Color linear = linearScratch.linear(baseColor);
+      float[] factor = [linear.r, linear.g, linear.b, m._opacity];
+      pbr.baseColorFactor = factor as JsValue;
+    }
+
+    // a specular-glossiness material is exported as a dielectric
+    if (m._useMetalness) {
+      if (m._metalness != 1.0) {
+        pbr.metallicFactor = m._metalness;
+      }
+    } else {
+      pbr.metallicFactor = 0;
+    }
+
+    float roughness = if (m._glossInvert) { m._gloss } else { 1.0 - m._gloss };
+    if (roughness != 1.0) {
+      pbr.roughnessFactor = roughness;
+    }
+
+    // an unlit material's base color texture is its emissive map, where the parser puts the diffuse map
+    string baseColorMap = if (m._useLighting) { "diffuseMap" } else { "emissiveMap" };
+    self.attachTexture(resources, mat, pbr, "baseColorTexture", baseColorMap, json);
+    self.attachTexture(resources, mat, pbr, "metallicRoughnessTexture", "metalnessMap", json);
+
+    // an unlit material's emissive holds its base color
+    if (m._useLighting && !m._emissive.equals(BLACK)) {
+      output.emissiveFactor = linearRgb(m._emissive);
+    }
+
+    // KHR_materials_anisotropy
+    if (m._enableGGXSpecular && (m._anisotropyIntensity != 0.0 || m._anisotropyRotation != 0.0 ||
+        bool(m._anisotropyMap))) {
+      JsValue anisotropy = object {};
+      if (m._anisotropyIntensity != 0.0) {
+        anisotropy.anisotropyStrength = m._anisotropyIntensity;
+      }
+      if (m._anisotropyRotation != 0.0) {
+        anisotropy.anisotropyRotation = m._anisotropyRotation * DEG_TO_RAD;
+      }
+      self.attachTexture(resources, mat, anisotropy, "anisotropyTexture", "anisotropyMap", json);
+      if (hasKeys(anisotropy)) {
+        self.addExtension(json, output, "KHR_materials_anisotropy", anisotropy);
+      }
+    }
+
+    // KHR_materials_clearcoat
+    if (m._clearCoat > 0.0) {
+      // the parser scales the factor by 0.25
+      JsValue clearcoat = object { clearcoatFactor: (m._clearCoat * 4.0).min(1.0) };
+
+      // clearCoatGloss holds roughness when inverted, as the parser sets it, and gloss otherwise
+      float clearcoatRoughness = if (m._clearCoatGlossInvert) { m._clearCoatGloss } else { 1.0 - m._clearCoatGloss };
+      if (clearcoatRoughness != 0.0) {
+        clearcoat.clearcoatRoughnessFactor = clearcoatRoughness;
+      }
+      self.attachTexture(resources, mat, clearcoat, "clearcoatTexture", "clearCoatMap", json);
+      self.attachRoughnessTexture(resources, mat, clearcoat, "clearcoatRoughnessTexture", "clearCoatGloss", json);
+      if (bool(m._clearCoatNormalMap)) {
+        self.attachTexture(resources, mat, clearcoat, "clearcoatNormalTexture", "clearCoatNormalMap", json);
+        if (m._clearCoatBumpiness != 1.0) {
+          clearcoat.clearcoatNormalTexture.scale = m._clearCoatBumpiness;
+        }
+      }
+      self.addExtension(json, output, "KHR_materials_clearcoat", clearcoat);
+    }
+
+    // KHR_materials_diffuse_transmission
+    if (m._diffuseTransmission > 0.0) {
+      JsValue transmission = object { diffuseTransmissionFactor: m._diffuseTransmission };
+      if (!m._diffuseTransmissionColor.equals(WHITE)) {
+        transmission.diffuseTransmissionColorFactor = linearRgb(m._diffuseTransmissionColor);
+      }
+      self.attachTexture(resources, mat, transmission, "diffuseTransmissionTexture", "diffuseTransmissionMap", json);
+      self.attachTexture(resources, mat, transmission, "diffuseTransmissionColorTexture",
+        "diffuseTransmissionColorMap", json);
+      self.addExtension(json, output, "KHR_materials_diffuse_transmission", transmission);
+    }
+
+    // KHR_materials_dispersion
+    if (m._dispersion != 0.0) {
+      self.addExtension(json, output, "KHR_materials_dispersion", object { dispersion: m._dispersion });
+    }
+
+    // KHR_materials_emissive_strength
+    if (m._useLighting && m._emissiveIntensity != 1.0) {
+      self.addExtension(json, output, "KHR_materials_emissive_strength",
+        object { emissiveStrength: m._emissiveIntensity });
+    }
+
+    // KHR_materials_ior
+    if (m._refractionIndex != DEFAULT_REFRACTION_INDEX && m._refractionIndex > 0.0) {
+      self.addExtension(json, output, "KHR_materials_ior", object { ior: 1.0 / m._refractionIndex });
+    }
+
+    // KHR_materials_iridescence
+    if (m._useIridescence) {
+      JsValue iridescence = object {};
+      if (m._iridescence != 0.0) {
+        iridescence.iridescenceFactor = m._iridescence;
+      }
+      if (m._iridescenceRefractionIndex != 1.3) {
+        iridescence.iridescenceIor = m._iridescenceRefractionIndex;
+      }
+      if (m._iridescenceThicknessMin != 100.0) {
+        iridescence.iridescenceThicknessMinimum = m._iridescenceThicknessMin;
+      }
+      if (m._iridescenceThicknessMax != 400.0) {
+        iridescence.iridescenceThicknessMaximum = m._iridescenceThicknessMax;
+      }
+      self.attachTexture(resources, mat, iridescence, "iridescenceTexture", "iridescenceMap", json);
+      self.attachTexture(resources, mat, iridescence, "iridescenceThicknessTexture", "iridescenceThicknessMap", json);
+      if (hasKeys(iridescence)) {
+        self.addExtension(json, output, "KHR_materials_iridescence", iridescence);
+      }
+    }
+
+    // KHR_materials_sheen, skipped for a black sheen color, which disables the layer
+    if (m._useSheen && !m._sheen.equals(BLACK)) {
+      JsValue sheen = object { sheenColorFactor: linearRgb(m._sheen) };
+
+      // sheenGloss holds roughness when inverted, as the parser sets it, and gloss otherwise
+      float sheenRoughness = if (m._sheenGlossInvert) { m._sheenGloss } else { 1.0 - m._sheenGloss };
+      if (sheenRoughness != 0.0) {
+        sheen.sheenRoughnessFactor = sheenRoughness;
+      }
+      self.attachTexture(resources, mat, sheen, "sheenColorTexture", "sheenMap", json);
+      self.attachRoughnessTexture(resources, mat, sheen, "sheenRoughnessTexture", "sheenGloss", json);
+      self.addExtension(json, output, "KHR_materials_sheen", sheen);
+    }
+
+    // KHR_materials_specular: for a metallic material tinting its specular color, and for a specular-glossiness
+    // material, whose specular color is kept as F0
+    if (m._useMetalnessSpecularColor || !m._useMetalness) {
+      JsValue specular = object {};
+      if (!m._specular.equals(WHITE)) {
+        specular.specularColorFactor = linearRgb(m._specular);
+      }
+      if (m._specularityFactor != 1.0) {
+        specular.specularFactor = m._specularityFactor;
+      }
+      self.attachTexture(resources, mat, specular, "specularColorTexture", "specularMap", json);
+      self.attachTexture(resources, mat, specular, "specularTexture", "specularityFactorMap", json);
+      if (hasKeys(specular)) {
+        self.addExtension(json, output, "KHR_materials_specular", specular);
+      }
+    }
+
+    // KHR_materials_transmission
+    if (m._useDynamicRefraction && (m._refraction != 0.0 || bool(m._refractionMap))) {
+      JsValue transmission = object {};
+      if (m._refraction != 0.0) {
+        transmission.transmissionFactor = m._refraction;
+      }
+      self.attachTexture(resources, mat, transmission, "transmissionTexture", "refractionMap", json);
+      if (hasKeys(transmission)) {
+        self.addExtension(json, output, "KHR_materials_transmission", transmission);
+      }
+    }
+
+    // KHR_materials_unlit
+    if (!m._useLighting) {
+      self.addExtension(json, output, "KHR_materials_unlit", object {});
+    }
+
+    // KHR_materials_volume
+    if (m._useDynamicRefraction && (m._thickness != 0.0 || m._attenuationDistance != 0.0 ||
+        !m._attenuation.equals(WHITE) || bool(m._thicknessMap))) {
+      JsValue volume = object {};
+      if (m._thickness != 0.0) {
+        volume.thicknessFactor = m._thickness;
+      }
+      if (m._attenuationDistance != 0.0) {
+        volume.attenuationDistance = m._attenuationDistance;
+      }
+      if (!m._attenuation.equals(WHITE)) {
+        volume.attenuationColor = linearRgb(m._attenuation);
+      }
+      self.attachTexture(resources, mat, volume, "thicknessTexture", "thicknessMap", json);
+      if (hasKeys(volume)) {
+        self.addExtension(json, output, "KHR_materials_volume", volume);
+      }
+    }
+  }
+
+  void writeMaterials(JsValue resources, JsValue json) {
+    JsValue self = this as JsValue;
+    JsValue materials = resources.materials;
+    int count = lengthOf(materials);
+    if (count == 0) {
+      return;
+    }
+    JsValue[] written = [];
+    for (int i = 0; i < count; i++) {
+      JsValue mat = materials[i];
+      JsValue name = mat.name;
+      JsValue blendType = mat.blendType;
+      JsValue cull = mat.cull;
+      JsValue alphaTest = mat.alphaTest;
+      JsValue material = object { pbrMetallicRoughness: object {} };
+      if (bool(name) && name.length > 0.0) {
+        material.name = name;
+      }
+      if (mat instanceof StandardMaterial) {
+        self.writeStandardMaterial(resources, mat, material, json);
+      }
+
+      if (blendType === Blend.Normal.abi) {
+        material.alphaMode = "BLEND";
+      } else if (blendType === Blend.None.abi && alphaTest !== 0) {
+        material.alphaMode = "MASK";
+        material.alphaCutoff = alphaTest;
+      }
+      if (cull === CullFace.None.abi) {
+        material.doubleSided = true;
+      }
+
+      self.attachTexture(resources, mat, material, "normalTexture", "normalMap", json);
+      self.attachTexture(resources, mat, material, "occlusionTexture", "aoMap", json);
+      JsValue aoIntensity = mat.aoIntensity;
+      if (bool(material.occlusionTexture) && aoIntensity !== 1) {
+        material.occlusionTexture.strength = aoIntensity;
+      }
+      self.attachTexture(resources, mat, material, "emissiveTexture", "emissiveMap", json);
+      written.push(material);
+    }
+    json.materials = written as JsValue;
+  }
+
+  void writeNodes(JsValue resources, JsValue json) {
+    JsValue entities = resources.entities;
+    int count = lengthOf(entities);
+    if (count == 0) {
+      return;
+    }
+    Map<JsValue, int> entityIndices = firstIndices(entities);
+    Map<JsValue, int> meshIndices = nodeEntryIndices(resources.entityMeshInstances);
+    JsValue[] written = [];
+    for (int i = 0; i < count; i++) {
+      written.push(nodeJson(resources, entities[i], entityIndices, meshIndices));
+    }
+    json.nodes = written as JsValue;
+  }
+
+  void writeMeshes(JsValue resources, JsValue json, JsValue options) {
+    JsValue entries = resources.entityMeshInstances;
+    int count = lengthOf(entries);
+    if (count == 0) {
+      return;
+    }
+    json.accessors = newList();
+    json.meshes = newList();
+
+    // all mesh instances of a node are a single glTF mesh with a primitive each
+    for (int i = 0; i < count; i++) {
+      JsValue[] primitives = [];
+      JsValue meshInstances = entries[i].meshInstances;
+      int instanceCount = lengthOf(meshInstances);
+      for (int j = 0; j < instanceCount; j++) {
+        JsValue meshInstance = meshInstances[j];
+        JsValue primitive = createPrimitive(resources, json, meshInstance.mesh, options);
+        primitive.material = resources.materials.indexOf(meshInstance.material);
+        primitives.push(primitive);
+      }
+      json.meshes.push(object { primitives: primitives as JsValue });
+    }
+  }
+
+  void writeSkins(JsValue resources, JsValue json) {
+    JsValue skins = resources.skins;
+    int count = lengthOf(skins);
+    if (count > 0) {
+      JsValue[] written = [];
+      for (int i = 0; i < count; i++) {
+        written.push(skinJson(resources, json, skins[i]));
+      }
+      json.skins = written as JsValue;
+    }
+  }
+
+  JsValue convertTextures(JsValue srcTextures, JsValue options) {
+    JsValue self = this as JsValue;
+    JsValue textureOptions = object { maxTextureSize: options.maxTextureSize };
+    JsValue[] promises = [];
+    int count = lengthOf(srcTextures);
+    for (int i = 0; i < count; i++) {
+      JsValue texture = srcTextures[i];
+      if (texture instanceof ChannelCopy) {
+        promises.push(channelCopyToCanvas(self, texture as ChannelCopy, textureOptions));
+      } else {
+        promises.push(self.textureToCanvas(texture, textureOptions));
+      }
+    }
+    return promises as JsValue;
+  }
+
+  JsValue writeTextures(JsValue resources, JsValue textureCanvases, JsValue json, JsValue options) {
+    JsValue self = this as JsValue;
+    JsValue[] promises = [];
+    int count = lengthOf(textureCanvases);
+    for (int i = 0; i < count; i++) {
+      promises.push(writeTexture(self, resources, json, i, textureCanvases[i]));
+    }
+    return Promise.all(promises as JsValue);
+  }
+
+  JsValue getBlob(JsValue canvas, string mimeType) {
+    if (canvas.toBlob !== undefined) {
+      return new Promise((JsValue resolve) => {
+        canvas.toBlob(resolve, mimeType);
+      });
+    }
+    float quality = if (mimeType == "image/jpeg") { 0.92 } else { 1.0 };
+    return canvas.convertToBlob(object { type: mimeType, quality: quality });
+  }
+
+  JsValue getPaddedArrayBuffer(JsValue arrayBuffer, int paddingByte = 0) {
+    int byteLength = arrayBuffer.byteLength as int;
+    int paddedLength = align4(byteLength);
+    if (paddedLength == byteLength) {
+      return arrayBuffer;
+    }
+    Uint8Array array = new Uint8Array(paddedLength);
+    array.set(new Uint8Array(arrayBuffer as ArrayBuffer), 0);
+    if (paddingByte != 0) {
+      for (int i = byteLength; i < paddedLength; i++) {
+        array[i] = paddingByte;
+      }
+    }
+    return array.buffer as JsValue;
+  }
+
+  JsValue buildJson(JsValue resources, JsValue options) {
+    JsValue self = this as JsValue;
+    JsValue promises = self.convertTextures(resources.textures, options);
+    return Promise.all(promises).then((JsValue textureCanvases) => {
+      int[] rootNodes = [0];
+      JsValue[] scenes = [object { nodes: rootNodes as JsValue }];
+      JsValue json = object {
+        asset: object { version: "2.0", generator: "PlayCanvas GltfExporter" },
+        scenes: scenes as JsValue,
+        images: newList(),
+        samplers: newList(),
+        textures: newList(),
+        scene: 0
+      };
+
+      self.writeBufferViews(resources, json);
+      self.writeCameras(resources, json);
+      self.writeMeshes(resources, json, options);
+      self.writeMaterials(resources, json);
+      self.writeNodes(resources, json, options);
+      self.writeSkins(resources, json);
+      return self.writeTextures(resources, textureCanvases, json, options).then((JsValue written) => {
+        // the lists left empty aren't written
+        if (lengthOf(json.images) == 0) {
+          delete json.images;
+        }
+        if (lengthOf(json.samplers) == 0) {
+          delete json.samplers;
+        }
+        if (lengthOf(json.textures) == 0) {
+          delete json.textures;
+        }
+        return json;
+      });
+    });
+  }
+
+  /**
+   * Converts a hierarchy of entities to GLB format. Clearcoat and sheen gloss maps are exported unchanged as
+   * roughness textures, which is only correct for materials that enable clearCoatGlossInvert or sheenGlossInvert,
+   * such as materials imported from glTF.
+   */
+  JsValue build(JsValue entity, JsValue options = object {}) {
+    JsValue self = this as JsValue;
+    JsValue resources = self.collectResources(entity);
+    return self.buildJson(resources, options).then((JsValue json) => Promise.resolve(packGlb(resources, json)));
+  }
+}
+export constructor GltfExporter;
+
+defMethod(GltfExporter as JsValue, "writeBufferView", writeBufferView);
+defMethod(GltfExporter as JsValue, "createPrimitive", createPrimitive);

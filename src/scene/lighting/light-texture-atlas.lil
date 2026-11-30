@@ -1,0 +1,464 @@
+// Port of src/scene/lighting/light-texture-atlas.js (playcanvas v2.24.3).
+//
+// Runtime allocation of the slots of the shadow and cookie atlases of clustered lighting. The slots are a typed
+// table (rect x, y, w, h in a Float64Array, like upstream's Vec4s; size, light id and used flag per slot) sorted
+// by size once per subdivision; the lights of a frame are sorted by screen size into a reused array. Both sorts
+// are stable insertion sorts, as upstream's comparator sorts.
+import { PIXELFORMAT_SRGBA8, RENDERTARGET_ORIGIN_BOTTOM } from "../../constants/graphics.lil";
+import { LightType, MASK_BAKE, ShadowType } from "../../constants/scene.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { RenderTarget } from "../../graphics/render-target.lil";
+import { Light, LightRenderData } from "../light.lil";
+import { ShadowMap, createAtlasShadowMap, shadowFormat, shadowTypeOf } from "../renderer/shadow-map.lil";
+import { Texture } from "../upstream.lil";
+import { LightingParams } from "./lighting-params.lil";
+
+// a light's `castShadows` getter
+bool lightCastShadows(Light light) {
+  return light._castShadows && light._mask != MASK_BAKE && light._mask != 0;
+}
+
+// a light's `atlasViewport` getter (created on first use)
+Vec4 lightAtlasViewport(Light light) {
+  Vec4 viewport = light._atlasViewport ?? new Vec4(0.0, 0.0, 1.0, 1.0);
+  light._atlasViewport = viewport;
+  return viewport;
+}
+
+// a light's `shadowCascadeCount` getter
+int cascadeCount(Light light) {
+  if (light._shadowBounds != null) return 1;
+  Vec4[]? cascades = light.cascades;
+  return if (cascades != null) { cascades.length } else { 0 };
+}
+
+// a light's `numShadowFaces` getter
+int lightShadowFaces(Light light) {
+  return match (light._type) {
+    LightType.Directional => cascadeCount(light),
+    LightType.Omni => 6,
+    _ => 1
+  };
+}
+
+export class LightTextureAtlas {
+  JsValue device;
+  // incremented each time the slot configuration changes
+  int version = 1;
+
+  int shadowAtlasResolution = 2048;
+  ShadowMap? shadowAtlas = null;
+  // the pixels rendered past the shadow camera angle of clustered lights: one more than a shadow filter reads
+  int shadowEdgePixels = 3;
+
+  int cookieAtlasResolution = 4;
+  JsValue cookieAtlas;
+  RenderTarget? cookieRenderTarget = null;
+
+  // the current subdivision, in the format of LightingParams.atlasSplit
+  float[] atlasSplit = [];
+  // the offsets of the cube map faces inside the 3x3 grid of an atlas slot
+  Vec2[] cubeSlotsOffsets = [
+    new Vec2(0.0, 0.0),
+    new Vec2(0.0, 1.0),
+    new Vec2(1.0, 0.0),
+    new Vec2(1.0, 1.0),
+    new Vec2(2.0, 0.0),
+    new Vec2(2.0, 1.0)
+  ];
+  // the gap left between slots (upstream's `scissorVec` (o, o, -2o, -2o))
+  float _scissorOffset = 0.0;
+
+  // the slots, largest first
+  int _slotCount = 0;
+  Float64Array _slotRects = new Float64Array(4 * 16);
+  Int32Array _slotSizes = new Int32Array(16);
+  Int32Array _slotLightIds = new Int32Array(16);
+  Uint8Array _slotUsed = new Uint8Array(16);
+
+  // the lights of the frame that need the atlas, largest on screen first
+  Light[] _lights = [];
+  // the requested subdivision of the frame
+  float[] _split = [];
+
+  JsValue _shadowAtlasTextureId;
+  JsValue _shadowAtlasParamsId;
+  Float32Array _shadowAtlasParams = new Float32Array(2);
+  JsValue _cookieAtlasTextureId;
+
+  init(JsValue device) {
+    this.device = device;
+
+    int cookieResolution = 4;
+    JsValue cookieAtlas = Texture.createDataTexture2D(device, "CookieAtlas", cookieResolution, cookieResolution,
+      PIXELFORMAT_SRGBA8);
+    this.cookieAtlas = cookieAtlas;
+
+    // the slot math expects viewport rects to address the same texel rows on all graphics APIs (WebGL layout)
+    this.cookieRenderTarget = new RenderTarget(object {
+      colorBuffer: cookieAtlas,
+      depth: false,
+      origin: RENDERTARGET_ORIGIN_BOTTOM
+    });
+
+    JsValue scope = device.scope;
+    this._shadowAtlasTextureId = scope.resolve("shadowAtlasTexture");
+    this._shadowAtlasParamsId = scope.resolve("shadowAtlasParams");
+    this._cookieAtlasTextureId = scope.resolve("cookieAtlasTexture");
+
+    // placeholders, as the shaders require them
+    this.allocateShadowAtlas(1, ShadowType.Pcf332f);
+    this.allocateCookieAtlas(1);
+  }
+
+  void destroy() {
+    this.destroyShadowAtlas();
+    this.destroyCookieAtlas();
+  }
+
+  void destroyShadowAtlas() {
+    ShadowMap? atlas = this.shadowAtlas;
+    if (atlas != null) atlas.destroy();
+    this.shadowAtlas = null;
+  }
+
+  void destroyCookieAtlas() {
+    JsValue cookieAtlas = this.cookieAtlas;
+    if (cookieAtlas.truthy()) cookieAtlas.destroy();
+    this.cookieAtlas = null;
+
+    RenderTarget? target = this.cookieRenderTarget;
+    if (target != null) target.destroy();
+    this.cookieRenderTarget = null;
+  }
+
+  void allocateShadowAtlas(int resolution, ShadowType shadowType) {
+    ShadowMap? atlas = this.shadowAtlas;
+    if (atlas != null && (atlas.texture.width as int) == resolution &&
+        (atlas.texture.format as int) == shadowFormat(shadowType)) {
+      return;
+    }
+
+    // the atlas content is lost, static shadows render again
+    this.version++;
+
+    this.destroyShadowAtlas();
+    ShadowMap created = createAtlasShadowMap(this.device, resolution, shadowType);
+    // lights do not destroy it
+    created.cached = true;
+    this.shadowAtlas = created;
+
+    // a gap between tiles, so shadows and cookies do not sample other tiles (enough for PCF5); this fades
+    // shadows on the edges, which a shader clip would fix
+    this._scissorOffset = 4.0 / float(this.shadowAtlasResolution);
+  }
+
+  void allocateCookieAtlas(int resolution) {
+    if ((this.cookieAtlas.width as int) != resolution) {
+      RenderTarget? target = this.cookieRenderTarget;
+      if (target != null) target.resize(resolution, resolution);
+      // the atlas content is lost, static cookies render again
+      this.version++;
+    }
+  }
+
+  void updateUniforms() {
+    ShadowMap? atlas = this.shadowAtlas;
+    if (atlas != null) this._shadowAtlasTextureId.setValue(atlas.renderTargets[0]._depthBuffer);
+
+    Float32Array params = this._shadowAtlasParams;
+    params[0] = float(this.shadowAtlasResolution);
+    params[1] = float(this.shadowEdgePixels);
+    this._shadowAtlasParamsId.setValue(params);
+
+    this._cookieAtlasTextureId.setValue(this.cookieAtlas);
+  }
+
+  // Splits the atlas into slots by the lighting's `atlasSplit`, or into an equal grid for `numLights`.
+  void subdivide(int numLights, LightingParams lightingParams) {
+    float[] split = this._split;
+    JsValue userSplit = lightingParams.atlasSplit;
+    if (userSplit.truthy()) {
+      int length = userSplit.length.toInt();
+      split.length = length;
+      for (int i = 0; i < length; i++) split[i] = userSplit[i] as float;
+    } else {
+      split.length = 1;
+      split[0] = float(numLights).sqrt().ceil();
+    }
+
+    if (sameSplit(split, this.atlasSplit)) return;
+
+    this.version++;
+    this._slotCount = 0;
+
+    float[] atlasSplit = this.atlasSplit;
+    atlasSplit.length = split.length;
+    for (int i = 0; i < split.length; i++) atlasSplit[i] = split[i];
+
+    // the top level split
+    float splitCount = atlasSplit[0];
+    if (splitCount > 1.0) {
+      float invSize = 1.0 / splitCount;
+      for (int i = 0; float(i) < splitCount; i++) {
+        for (int j = 0; float(j) < splitCount; j++) {
+          float x = float(i) * invSize;
+          float y = float(j) * invSize;
+          float nextLevelSplit = splitAt(atlasSplit, 1.0 + float(i) * splitCount + float(j));
+
+          // split again
+          if (nextLevelSplit > 1.0) {
+            for (int nx = 0; float(nx) < nextLevelSplit; nx++) {
+              for (int ny = 0; float(ny) < nextLevelSplit; ny++) {
+                float invSizeNext = invSize / nextLevelSplit;
+                this.addSlot(x + float(nx) * invSizeNext, y + float(ny) * invSizeNext, invSizeNext, invSizeNext);
+              }
+            }
+          } else {
+            this.addSlot(x, y, invSize, invSize);
+          }
+        }
+      }
+    } else {
+      // a single slot
+      this.addSlot(0.0, 0.0, 1.0, 1.0);
+    }
+
+    this.sortSlots();
+  }
+
+  void addSlot(float x, float y, float w, float h) {
+    int index = this._slotCount;
+    if (index == this._slotSizes.length) {
+      int capacity = index * 2;
+      Float64Array rects = new Float64Array(4 * capacity);
+      rects.set(this._slotRects);
+      this._slotRects = rects;
+      Int32Array sizes = new Int32Array(capacity);
+      sizes.set(this._slotSizes);
+      this._slotSizes = sizes;
+      this._slotLightIds = new Int32Array(capacity);
+      this._slotUsed = new Uint8Array(capacity);
+    }
+
+    Float64Array slotRects = this._slotRects;
+    slotRects[4 * index] = x;
+    slotRects[4 * index + 1] = y;
+    slotRects[4 * index + 2] = w;
+    slotRects[4 * index + 3] = h;
+    // the size normalized to a 1024 atlas
+    this._slotSizes[index] = (w * 1024.0).floor().toInt();
+    this._slotCount = index + 1;
+  }
+
+  // Sorts the new slots by size, largest first (stable), and marks them free.
+  void sortSlots() {
+    Float64Array rects = this._slotRects;
+    Int32Array sizes = this._slotSizes;
+    int count = this._slotCount;
+    for (int i = 1; i < count; i++) {
+      int size = sizes[i];
+      float x = rects[4 * i];
+      float y = rects[4 * i + 1];
+      float w = rects[4 * i + 2];
+      float h = rects[4 * i + 3];
+      int j = i - 1;
+      while (j >= 0 && sizes[j] < size) {
+        sizes[j + 1] = sizes[j];
+        rects[4 * j + 4] = rects[4 * j];
+        rects[4 * j + 5] = rects[4 * j + 1];
+        rects[4 * j + 6] = rects[4 * j + 2];
+        rects[4 * j + 7] = rects[4 * j + 3];
+        j--;
+      }
+      sizes[j + 1] = size;
+      rects[4 * j + 4] = x;
+      rects[4 * j + 5] = y;
+      rects[4 * j + 6] = w;
+      rects[4 * j + 7] = h;
+    }
+    for (int i = 0; i < count; i++) {
+      this._slotLightIds[i] = -1;
+      this._slotUsed[i] = 0;
+    }
+  }
+
+  // The lights that need a shadow or cookie slot, largest on screen first.
+  Light[] collectLights(Light[] localLights, LightingParams lightingParams) {
+    bool cookiesEnabled = lightingParams._cookiesEnabled;
+    bool shadowsEnabled = lightingParams._shadowsEnabled;
+
+    bool needsShadowAtlas = false;
+    bool needsCookieAtlas = false;
+    Light[] lights = this._lights;
+    lights.length = 0;
+
+    if (cookiesEnabled || shadowsEnabled) {
+      for (int i = 0; i < localLights.length; i++) {
+        Light light = localLights[i];
+        if (!light.visibleThisFrame) continue;
+        bool lightShadow = shadowsEnabled && lightCastShadows(light);
+        bool lightCookie = cookiesEnabled && light._cookie.truthy();
+        needsShadowAtlas = needsShadowAtlas || lightShadow;
+        needsCookieAtlas = needsCookieAtlas || lightCookie;
+        if (lightShadow || lightCookie) insertByScreenSize(lights, light);
+      }
+    }
+
+    if (needsShadowAtlas) {
+      this.allocateShadowAtlas(this.shadowAtlasResolution, shadowTypeOf(lightingParams._shadowType));
+    }
+    if (needsCookieAtlas) {
+      this.allocateCookieAtlas(this.cookieAtlasResolution);
+    }
+    if (needsShadowAtlas || needsCookieAtlas) {
+      this.subdivide(lights.length, lightingParams);
+    }
+    return lights;
+  }
+
+  // Sets up the light's viewports in its slot.
+  void setupSlot(Light light, int slot) {
+    Float64Array rects = this._slotRects;
+    float x = rects[4 * slot];
+    float y = rects[4 * slot + 1];
+    float w = rects[4 * slot + 2];
+    float h = rects[4 * slot + 3];
+    lightAtlasViewport(light).set(x, y, w, h);
+
+    bool castShadows = lightCastShadows(light);
+    if (!castShadows && !light._cookie.truthy()) return;
+
+    float offset = this._scissorOffset;
+    float size = -2.0 * offset;
+    int faceCount = lightShadowFaces(light);
+    for (int face = 0; face < faceCount; face++) {
+      float vx = x;
+      float vy = y;
+      float vz = w;
+      float vw = h;
+      float sx = x;
+      float sy = y;
+      float sz = w;
+      float sw = h;
+
+      // spot lights: a slightly smaller viewport, so sampling stays inside the slot
+      if (light._type == LightType.Spot) {
+        vx += offset;
+        vy += offset;
+        vz += size;
+        vw += size;
+      }
+
+      // omni lights: the face's part of the slot (a 3x3 grid)
+      if (light._type == LightType.Omni) {
+        float smallSize = vz / 3.0;
+        Vec2 faceOffset = this.cubeSlotsOffsets[face];
+        vx += smallSize * faceOffset.x;
+        vy += smallSize * faceOffset.y;
+        vz = smallSize;
+        vw = smallSize;
+        sx = vx;
+        sy = vy;
+        sz = vz;
+        sw = vw;
+      }
+
+      if (castShadows) {
+        LightRenderData renderData = light.getRenderData(null, face);
+        renderData.shadowViewport.set(vx, vy, vz, vw);
+        renderData.shadowScissor.set(sx, sy, sz, sw);
+      }
+    }
+  }
+
+  void assignSlot(Light light, int slot, bool slotReassigned) {
+    light.atlasViewportAllocated = true;
+    this._slotLightIds[slot] = light.id;
+    this._slotUsed[slot] = 1;
+
+    // a reassigned slot renders its content again
+    if (slotReassigned) {
+      light.atlasSlotUpdated = true;
+      light.atlasVersion = this.version;
+      light.atlasSlotIndex = slot;
+    }
+  }
+
+  // Assigns the atlas slots to the lights of the frame.
+  void update(Light[] localLights, LightingParams lightingParams) {
+    this.shadowAtlasResolution = lightingParams._shadowAtlasResolution.toInt();
+    this.cookieAtlasResolution = lightingParams._cookieAtlasResolution.toInt();
+
+    Light[] lights = this.collectLights(localLights, lightingParams);
+    if (lights.length > 0) {
+      int slotCount = this._slotCount;
+      Uint8Array used = this._slotUsed;
+      Int32Array sizes = this._slotSizes;
+      for (int i = 0; i < slotCount; i++) used[i] = 0;
+
+      // The slots are sorted by size and the lights by screen size, so each light takes the slot of its rank.
+      // A light keeps its previous slot when that has the same size, so slots are not reassigned when only
+      // their index changes.
+      int assignCount = if (lights.length < slotCount) { lights.length } else { slotCount };
+
+      // first pass: lights keeping their slot
+      for (int i = 0; i < assignCount; i++) {
+        Light light = lights[i];
+        if (lightCastShadows(light)) {
+          light._shadowMap = this.shadowAtlas as JsValue;
+        }
+
+        int previous = light.atlasSlotIndex;
+        if (light.atlasVersion == this.version && previous >= 0 && previous < slotCount &&
+            light.id == this._slotLightIds[previous]) {
+          if (sizes[previous] == sizes[i] && used[previous] == 0) {
+            this.assignSlot(light, previous, false);
+          }
+        }
+      }
+
+      // second pass: the other lights take the free slots in order
+      int usedCount = 0;
+      for (int i = 0; i < assignCount; i++) {
+        while (usedCount < slotCount && used[usedCount] != 0) usedCount++;
+
+        Light light = lights[i];
+        if (!light.atlasViewportAllocated) {
+          this.assignSlot(light, usedCount, true);
+        }
+        this.setupSlot(light, light.atlasSlotIndex);
+      }
+    }
+
+    this.updateUniforms();
+  }
+}
+export constructor LightTextureAtlas;
+
+bool sameSplit(float[] a, float[] b) {
+  if (a.length != b.length) return false;
+  for (int i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+// `split[index]`, or 0 where upstream reads undefined (an index past the end or not a whole number)
+float splitAt(float[] split, float index) {
+  if (index != index.floor() || index >= float(split.length)) return 0.0;
+  return split[index.toInt()];
+}
+
+// Inserts the light after the lights at least as large on screen (upstream's stable descending sort).
+void insertByScreenSize(Light[] lights, Light light) {
+  float size = light.maxScreenSize;
+  int j = lights.length;
+  lights.push(light);
+  while (j > 0 && lights[j - 1].maxScreenSize < size) {
+    lights[j] = lights[j - 1];
+    j--;
+  }
+  lights[j] = light;
+}

@@ -1,6 +1,6 @@
 // Port of upstream scene/shader-lib/programs/lit-shader.js.
 import { Object } from "../host";
-import { Debug } from "../core/debug";
+import { assert as debugAssert, errorOnce as debugErrorOnce } from "./debug";
 import {
   SEMANTIC_ATTR8, SEMANTIC_ATTR9, SEMANTIC_ATTR11, SEMANTIC_ATTR12, SEMANTIC_ATTR14, SEMANTIC_ATTR15,
   SEMANTIC_BLENDINDICES, SEMANTIC_BLENDWEIGHT, SEMANTIC_COLOR, SEMANTIC_NORMAL, SEMANTIC_POSITION, SEMANTIC_TANGENT,
@@ -55,7 +55,7 @@ debug void debugCheckAttributeLocations(JsValue attributes) {
     int location = semanticToLocation[attributes[name]] as int;
     string? prev = used.get(location);
     if (prev != null) {
-      (Debug as JsValue).assert(false,
+      debugAssert(false,
         `Vertex attributes ${prev} and ${name} both use attribute location ${location} and cannot be combined in one shader. UV sets 6 and 7 share their locations with the default instancing vertex format, UV sets 3 and 4 with the MSDF text attributes - use a custom instancing vertex format or a different UV set.`);
     }
     used.set(location, name);
@@ -147,7 +147,7 @@ export class LitShader {
     this.needsTransforms = dynRefr;
 
     if (bool(device.isWebGPU) && lang == SHADERLANGUAGE_GLSL && !bool(device.hasTranspilers)) {
-      (Debug as JsValue).errorOnce("Cannot use GLSL shader on WebGPU without transpilers", object { litShader: this });
+      debugErrorOnce("Cannot use GLSL shader on WebGPU without transpilers", object { litShader: this });
     }
   }
 

@@ -72,6 +72,11 @@ import { ShaderProcessorGLSL } from "./shader-processor-glsl.lil";
 import { WebglShaderProcessorGLSL } from "./webgl/webgl-shader-processor-glsl.lil";
 import { WebglShaderInput } from "./webgl/webgl-shader-input.lil";
 import { Shader } from "./shader.lil";
+import { WebglShader } from "./webgl/webgl-shader.lil";
+import { WebglRenderTarget } from "./webgl/webgl-render-target.lil";
+import { WebglMipmapRenderer } from "./webgl/webgl-mipmap-renderer.lil";
+import { WebglUploadStream } from "./webgl/webgl-upload-stream.lil";
+import { WebglXrBridge } from "./webgl/webgl-xr-bridge.lil";
 
 export {
   Preprocessor, runPreprocessorWith,
@@ -91,7 +96,8 @@ export {
   GraphicsDevice, NullGraphicsDevice, FramePass, RenderPass, validateClearValues, ComputePass, TransformFeedback,
   UploadStream, BufferUtils, XrBridge,
   BindGroupFormat, BindUniformBufferFormat, BindTextureFormat, BindStorageTextureFormat, BindStorageBufferFormat,
-  getViewBindGroupFormat, ShaderProcessorOptions, ShaderProcessorGLSL, WebglShaderProcessorGLSL, WebglShaderInput, Shader
+  getViewBindGroupFormat, ShaderProcessorOptions, ShaderProcessorGLSL, WebglShaderProcessorGLSL, WebglShaderInput, Shader,
+  WebglShader, WebglRenderTarget, WebglMipmapRenderer, WebglUploadStream, WebglXrBridge
 };
 
 export constructor Version;
@@ -172,3 +178,8 @@ export constructor ShaderProcessorGLSL;
 export constructor WebglShaderProcessorGLSL;
 export constructor WebglShaderInput;
 export constructor Shader;
+export constructor WebglShader;
+export constructor WebglRenderTarget;
+export constructor WebglMipmapRenderer;
+export constructor WebglUploadStream;
+export constructor WebglXrBridge;

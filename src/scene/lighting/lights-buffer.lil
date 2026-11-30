@@ -1,0 +1,252 @@
+// Port of src/scene/lighting/lights-buffer.js (playcanvas v2.24.3).
+//
+// Encodes the properties of the clustered lights into a float texture: one row of 9 RGBA32F texels per light,
+// written straight into the texture's Float32Array (and its Uint32Array view for the packed words).
+import { defAccessor } from "../../host.lil";
+import {
+  ADDRESS_CLAMP_TO_EDGE, FILTER_NEAREST, PIXELFORMAT_RGBA32F, SHADERLANGUAGE_GLSL, SHADERLANGUAGE_WGSL,
+  TEXTURETYPE_DEFAULT
+} from "../../constants/graphics.lil";
+import { LightType, MASK_BAKE } from "../../constants/scene.lil";
+import { float2Half } from "../../core/math/float-packing.lil";
+import { Mat4 } from "../../core/math/mat4.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { GraphNode } from "../graph-node.lil";
+import { Light } from "../light.lil";
+import { LightCamera } from "../renderer/light-camera.lil";
+import { chunksOf } from "../../shaderlib/shader-chunks.lil";
+import { Texture } from "../upstream.lil";
+
+// the texels of a light's row
+const int POSITION_RANGE = 0; // position.xyz, range
+const int DIRECTION_FLAGS = 1; // spot direction.xyz, 32bit flags
+const int COLOR_ANGLES_BIAS = 2; // color.rg, color.b and angle flags, cone angles, biases (16-bit values)
+const int PROJ_MAT_0 = 3; // spot light projection matrix, rows 0 - 3 in texels 3 - 6
+const int ATLAS_VIEWPORT = 3; // omni light atlas viewport
+const int AREA_DATA_WIDTH = 7; // area light half-width.xyz
+const int AREA_DATA_HEIGHT = 8; // area light half-height.xyz
+const int TEXELS_PER_LIGHT = 9;
+const int FLOATS_PER_LIGHT = 4 * TEXELS_PER_LIGHT;
+
+// The shader chunk with the texel indices and light enums (upstream builds it from its index and enum tables).
+const string lightBufferDefines = "\n\n    " +
+  "#define {CLUSTER_TEXTURE_POSITION_RANGE} 0\n" +
+  "#define {CLUSTER_TEXTURE_DIRECTION_FLAGS} 1\n" +
+  "#define {CLUSTER_TEXTURE_COLOR_ANGLES_BIAS} 2\n" +
+  "#define {CLUSTER_TEXTURE_PROJ_MAT_0} 3\n" +
+  "#define {CLUSTER_TEXTURE_ATLAS_VIEWPORT} 3\n" +
+  "#define {CLUSTER_TEXTURE_PROJ_MAT_1} 4\n" +
+  "#define {CLUSTER_TEXTURE_PROJ_MAT_2} 5\n" +
+  "#define {CLUSTER_TEXTURE_PROJ_MAT_3} 6\n" +
+  "#define {CLUSTER_TEXTURE_AREA_DATA_WIDTH} 7\n" +
+  "#define {CLUSTER_TEXTURE_AREA_DATA_HEIGHT} 8\n" +
+  "#define {CLUSTER_TEXTURE_COUNT} 9\n    " +
+  "#define {LIGHTSHAPE_PUNCTUAL} 0u\n" +
+  "#define {LIGHTSHAPE_RECT} 1u\n" +
+  "#define {LIGHTSHAPE_DISK} 2u\n" +
+  "#define {LIGHTSHAPE_SPHERE} 3u\n" +
+  "#define {LIGHT_COLOR_DIVIDER} 100.0\n";
+
+Vec3 tempVec3 = new Vec3();
+Vec3 areaHalfAxisWidth = new Vec3(-0.5, 0.0, 0.0);
+Vec3 areaHalfAxisHeight = new Vec3(0.0, 0.0, 0.5);
+
+// a light's `castShadows` getter
+bool lightCastShadows(Light light) {
+  return light._castShadows && light._mask != MASK_BAKE && light._mask != 0;
+}
+
+// a light's `atlasViewport` getter (created on first use)
+Vec4 lightAtlasViewport(Light light) {
+  Vec4 viewport = light._atlasViewport ?? new Vec4(0.0, 0.0, 1.0, 1.0);
+  light._atlasViewport = viewport;
+  return viewport;
+}
+
+// The 2D texture the lights buffer and the clusters store their data in.
+export JsValue createDataTexture(JsValue device, float width, float height, int format, string name) {
+  return new Texture(device, object {
+    name: name,
+    width: width,
+    height: height,
+    mipmaps: false,
+    format: format,
+    addressU: ADDRESS_CLAMP_TO_EDGE,
+    addressV: ADDRESS_CLAMP_TO_EDGE,
+    type: TEXTURETYPE_DEFAULT,
+    magFilter: FILTER_NEAREST,
+    minFilter: FILTER_NEAREST,
+    anisotropy: 1
+  });
+}
+
+export class LightsBuffer {
+  JsValue device;
+  // the light features the textures encode
+  bool cookiesEnabled = false;
+  bool shadowsEnabled = false;
+  // bit mask of the area light shapes the shaders support (1 << LIGHTSHAPE_*)
+  int areaLightShapes = 0;
+
+  JsValue lightsTexture = null;
+  Float32Array lightsFloat = new Float32Array(0);
+  Uint32Array lightsUint = new Uint32Array(0);
+  int _maxLights = 0;
+  JsValue _lightsTextureId;
+
+  // the bounds of the lights (the clusters' volume)
+  Vec3 boundsMin = new Vec3();
+  Vec3 boundsDelta = new Vec3();
+
+  init(JsValue device) {
+    this.device = device;
+
+    chunksOf(device, SHADERLANGUAGE_GLSL).set("lightBufferDefinesPS", lightBufferDefines);
+    chunksOf(device, SHADERLANGUAGE_WGSL).set("lightBufferDefinesPS", lightBufferDefines);
+
+    this._lightsTextureId = device.scope.resolve("lightsTexture");
+
+    // 255 lights and the reserved 'no light' slot
+    this.setMaxLights(256);
+  }
+
+  // Reallocates the storage for `count` lights (one texture row each).
+  void setMaxLights(int count) {
+    if (this._maxLights == count) return;
+    this._maxLights = count;
+
+    this.lightsFloat = new Float32Array(FLOATS_PER_LIGHT * count);
+    this.lightsUint = new Uint32Array(this.lightsFloat.buffer as JsValue as ArrayBuffer);
+
+    JsValue previous = this.lightsTexture;
+    if (previous != null) previous.destroy();
+    this.lightsTexture = createDataTexture(this.device, float(TEXELS_PER_LIGHT), float(count), PIXELFORMAT_RGBA32F,
+      "LightsTexture");
+  }
+
+  void destroy() {
+    JsValue texture = this.lightsTexture;
+    if (texture != null) texture.destroy();
+    this.lightsTexture = null;
+  }
+
+  JsValue createTexture(JsValue device, float width, float height, int format, string name) {
+    return createDataTexture(device, width, height, format, name);
+  }
+
+  void setBounds(Vec3 min, Vec3 delta) {
+    this.boundsMin.copy(min);
+    this.boundsDelta.copy(delta);
+  }
+
+  void uploadTextures() {
+    JsValue texture = this.lightsTexture;
+    texture.lock().set(this.lightsFloat);
+    texture.unlock();
+  }
+
+  void updateUniforms() {
+    this._lightsTextureId.setValue(this.lightsTexture);
+  }
+
+  // Writes the light's row `lightIndex`.
+  void addLightData(Light light, int lightIndex) {
+    bool isSpot = light._type == LightType.Spot;
+    // a light without an atlas viewport did not fit in the atlas
+    bool hasAtlasViewport = light.atlasViewportAllocated;
+    bool isCookie = this.cookiesEnabled && light._cookie.truthy() && hasAtlasViewport;
+    // the mask never contains the punctual shape
+    bool isArea = (this.areaLightShapes & (1 << light._shape.abi)) != 0;
+    bool lightShadows = lightCastShadows(light);
+    bool castShadows = this.shadowsEnabled && lightShadows && hasAtlasViewport;
+    GraphNode node = light._node as JsValue as GraphNode;
+    Vec3 pos = node.getPosition();
+
+    Float32Array dataFloat = this.lightsFloat;
+    Uint32Array dataUint = this.lightsUint;
+    int start = lightIndex * FLOATS_PER_LIGHT;
+
+    // position and range
+    int texel = start + 4 * POSITION_RANGE;
+    dataFloat[texel] = pos.x;
+    dataFloat[texel + 1] = pos.y;
+    dataFloat[texel + 2] = pos.z;
+    dataFloat[texel + 3] = light.attenuationEnd;
+
+    // color, spot angles, biases
+    Uint32Array clusteredData = light.clusteredData;
+    texel = start + 4 * COLOR_ANGLES_BIAS;
+    dataUint[texel] = clusteredData[0];
+    dataUint[texel + 1] = clusteredData[1];
+    dataUint[texel + 2] = clusteredData[2];
+
+    // the biases as two half floats
+    if (lightShadows) {
+      JsValue biases = light._getUniformBiasValues(light.getRenderData(null, 0));
+      int biasHalf = float2Half(biases.bias as float);
+      int normalBiasHalf = float2Half(biases.normalBias as float);
+      dataUint[texel + 3] = biasHalf | (normalBiasHalf << 16);
+    }
+
+    // spot direction: spots shine down the negative Y axis
+    if (isSpot) {
+      node.getWorldTransform().getY(tempVec3).mulScalar(-1.0);
+      tempVec3.normalize(null);
+      texel = start + 4 * DIRECTION_FLAGS;
+      dataFloat[texel] = tempVec3.x;
+      dataFloat[texel + 1] = tempVec3.y;
+      dataFloat[texel + 2] = tempVec3.z;
+    }
+
+    // flags: a light of an area shape the shaders do not support has its shape (bits 29 - 28) cleared, so it
+    // renders as a punctual light
+    int flags = light.getClusteredFlags(castShadows, isCookie);
+    if (!isArea) flags &= ~(0x3 << 28);
+    dataUint[start + 4 * DIRECTION_FLAGS + 3] = flags;
+
+    // the spot light projection matrix (shadow map and cookie), or the omni light atlas viewport
+    if (isSpot) {
+      if (castShadows) {
+        writeMatrix(dataFloat, start + 4 * PROJ_MAT_0, light.getRenderData(null, 0).shadowMatrix);
+      } else if (isCookie) {
+        Mat4 cookieMatrix = (LightCamera as JsValue).evalSpotCookieMatrix(light as JsValue) as Mat4;
+        writeMatrix(dataFloat, start + 4 * PROJ_MAT_0, cookieMatrix);
+      }
+    } else if (castShadows || isCookie) {
+      Vec4 viewport = lightAtlasViewport(light);
+      texel = start + 4 * ATLAS_VIEWPORT;
+      dataFloat[texel] = viewport.x;
+      dataFloat[texel + 1] = viewport.y;
+      dataFloat[texel + 2] = viewport.z / 3.0; // size of a face slot (3x3 grid)
+    }
+
+    // area light half sizes in world space
+    if (isArea) {
+      Mat4 wtm = node.getWorldTransform();
+      wtm.transformVector(areaHalfAxisWidth, tempVec3);
+      texel = start + 4 * AREA_DATA_WIDTH;
+      dataFloat[texel] = tempVec3.x;
+      dataFloat[texel + 1] = tempVec3.y;
+      dataFloat[texel + 2] = tempVec3.z;
+
+      wtm.transformVector(areaHalfAxisHeight, tempVec3);
+      texel = start + 4 * AREA_DATA_HEIGHT;
+      dataFloat[texel] = tempVec3.x;
+      dataFloat[texel + 1] = tempVec3.y;
+      dataFloat[texel + 2] = tempVec3.z;
+    }
+  }
+}
+export constructor LightsBuffer;
+
+void writeMatrix(Float32Array data, int offset, Mat4 matrix) {
+  Float32Array m = matrix.data;
+  for (int i = 0; i < 16; i++) {
+    data[offset + i] = m[i];
+  }
+}
+
+defAccessor((LightsBuffer as JsValue).prototype, "maxLights",
+  (this LightsBuffer self) => self._maxLights,
+  (this LightsBuffer self, int value) => self.setMaxLights(value));

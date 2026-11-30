@@ -7,7 +7,7 @@
 // families (maps, flags, objects) from one setter driven by a `PropSpec` row with int rules, as upstream
 // does with its `defineProp` table.
 import { Math, Object, defAccessor } from "../host";
-import { debugDeprecated, debugRemoved, debugWarnOnce } from "../core/debug";
+import { deprecated as debugDeprecated, removed as debugRemoved, warnOnce as debugWarnOnce } from "./debug";
 import { Color } from "../core/math/color";
 import { Mat4 } from "../core/math/mat4";
 import { Vec2 } from "../core/math/vec2";
@@ -18,7 +18,8 @@ import {
   CUBEPROJ_NONE, DETAILMODE_MUL, DITHER_NONE, FRESNEL_NONE, FRESNEL_SCHLICK, PARALLAX_OFFSET, SHADER_PICK,
   SHADER_PREPASS, SPECOCC_AO, TONEMAP_NONE, tonemapNames
 } from "../constants/scene";
-import { ShaderProcessorOptions, getViewTextures } from "./upstream";
+import { createProcessingOptions } from "./processing-options";
+import { ShaderProcessorOptions } from "../graphics/shader-processor-options";
 import { debugGraphicsToString } from "../graphics/debug-graphics";
 import { shaderPassOf, ShaderPassInfo } from "./shader-pass";
 import { getProgramLibrary } from "./get-program-library";
@@ -644,7 +645,7 @@ export class StandardMaterial extends Material {
 
     // upstream's `isForward && usesDualSourceBlending` is undefined outside the forward pass, whose
     // info is the only one with `isForward`, and the generation key spells it
-    JsValue dualSource = if (passInfo.isForward) { this._blendState.usesDualSourceBlending } else { undefined };
+    JsValue dualSource = if (passInfo.isForward) { this._blendState.getUsesDualSourceBlending() as JsValue } else { undefined };
     options.useDualSourceBlending = dualSource;
     if (!this._useFog) options.defines.set("FOG", "NONE");
     int toneMap = if (minimal) { TONEMAP_NONE } else { options.litOptions.toneMap as int };
@@ -654,14 +655,14 @@ export class StandardMaterial extends Material {
     options.useDualSourceBlending = dualSource;
     if ((options.litOptions.fresnelModel as int) == FRESNEL_NONE) options.litOptions.fresnelModel = FRESNEL_SCHLICK;
 
-    JsValue processingOptions = new ShaderProcessorOptions(params.viewUniformFormat, params.vertexFormat, getViewTextures(params.viewUniformFormat));
+    ShaderProcessorOptions processingOptions = createProcessingOptions(params, true);
     MaterialUniformBufferLayout layout = getMaterialLayout(device, this._mapTransforms.getDescriptors(propertyList), this.getTextureDescriptors(device));
     processingOptions.uniformFormats[BINDGROUP_MATERIAL] = layout.uniformBufferFormat;
     processingOptions.bindGroupFormats[BINDGROUP_MATERIAL] = layout.bindGroupFormat;
 
     JsValue library = getProgramLibrary(device);
     library.register("standard", standard);
-    return library.getProgram("standard", options, processingOptions, this.userId);
+    return library.getProgram("standard", options, processingOptions as JsValue, this.userId);
   }
 
   override void destroy() {

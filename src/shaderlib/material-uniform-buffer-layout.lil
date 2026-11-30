@@ -2,36 +2,40 @@
 // group formats shared by every material with the same typed properties and textures, per device,
 // by layout key.
 
-import { BindGroupFormat, BindTextureFormat, BindUniformBufferFormat, DeviceCache, UniformBufferFormat, UniformFormat } from "./upstream";
-import { SHADERSTAGE_FRAGMENT, SHADERSTAGE_VERTEX, UNIFORM_BUFFER_DEFAULT_SLOT_NAME } from "../constants/graphics";
+import { BindBaseFormat, BindGroupFormat, BindTextureFormat, BindUniformBufferFormat } from "../graphics/bind-group-format";
+import { DeviceCache } from "../graphics/device-cache";
+import { UniformBufferFormat, UniformFormat } from "../graphics/uniform-buffer-format";
+import { SampleType, ShaderStage, TEXTUREDIMENSION_2D, UNIFORM_BUFFER_DEFAULT_SLOT_NAME } from "../constants/graphics";
 import { MaterialProperty } from "./material-property";
-import { Debug } from "../core/debug";
+import { assert as debugAssert } from "./debug";
 import { TypeError } from "../host";
 
 export class MaterialUniformBufferLayout {
   /** The layout key (getMaterialLayoutKey). */
   string key;
   /** The format of the material uniform buffer. */
-  JsValue uniformBufferFormat;
+  UniformBufferFormat uniformBufferFormat;
   /** The texture descriptors ({ name, samplerName }) in bind group slot order. */
   JsValue textures;
   /** The bind group: the uniform buffer, then the textures. */
-  JsValue bindGroupFormat;
+  BindGroupFormat bindGroupFormat;
 
   init(JsValue device, string key, MaterialProperty[] properties, JsValue textures) {
     this.key = key;
-    JsValue[] uniforms = [];
+    UniformFormat[] uniforms = [];
     for (MaterialProperty property of properties) {
-      uniforms.push(new UniformFormat(property.uniformName, property.type, property.count));
+      uniforms.push(new UniformFormat(property.uniformName, property.type, float(property.count)));
     }
     this.uniformBufferFormat = new UniformBufferFormat(device, uniforms, object { pack: true });
     this.textures = textures;
 
-    int stages = SHADERSTAGE_VERTEX | SHADERSTAGE_FRAGMENT;
-    JsValue[] formats = [new BindUniformBufferFormat(UNIFORM_BUFFER_DEFAULT_SLOT_NAME, stages)];
+    ShaderStage stages = ShaderStage.Vertex | ShaderStage.Fragment;
+    BindBaseFormat[] formats = [new BindUniformBufferFormat(UNIFORM_BUFFER_DEFAULT_SLOT_NAME, stages)];
     for (int i = 0; i < (textures.length as JsValue as int); i++) {
       JsValue texture = textures[i];
-      formats.push(new BindTextureFormat(texture.name, stages, undefined, undefined, true, texture.samplerName));
+      JsValue samplerName = texture.samplerName;
+      string? sampler = if (samplerName === undefined || samplerName === null) { null } else { samplerName as string };
+      formats.push(new BindTextureFormat(texture.name as string, stages, TEXTUREDIMENSION_2D, SampleType.Float, true, sampler));
     }
     this.bindGroupFormat = new BindGroupFormat(device, formats);
   }
@@ -52,7 +56,7 @@ class MaterialLayoutCache {
   }
 }
 
-JsValue layoutCache = new DeviceCache();
+DeviceCache layoutCache = new DeviceCache();
 
 // the properties in layout order: by key, so declaration order does not matter (stable, as
 // upstream's sort)
@@ -114,7 +118,7 @@ export MaterialUniformBufferLayout getMaterialLayout(JsValue device, MaterialPro
   MaterialUniformBufferLayout? existing = cache.layouts.get(key);
   if (existing != null) return existing;
   // through the public Debug.assert, which the upstream suite observes
-  (Debug as JsValue).assert(hasUniqueUniformNames(sorted), "Material properties must use unique uniform names.", sorted);
+  debugAssert(hasUniqueUniformNames(sorted), "Material properties must use unique uniform names.", sorted);
   MaterialUniformBufferLayout layout = new MaterialUniformBufferLayout(device, key, sorted, list);
   cache.layouts.set(key, layout);
   return layout;

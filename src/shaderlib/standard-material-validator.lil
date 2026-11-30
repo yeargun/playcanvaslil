@@ -1,6 +1,6 @@
 // Port of upstream scene/materials/standard-material-validator.js.
 import { Array, Object, console } from "../host";
-import { Debug } from "../core/debug";
+import { warn as debugWarn, warnOnce as debugWarnOnce } from "./debug";
 import { Texture } from "./upstream";
 import {
   CULLFACE_BACK, CULLFACE_FRONT, CULLFACE_FRONTANDBACK, CULLFACE_NONE,
@@ -50,7 +50,7 @@ export class StandardMaterialValidator {
 
   void setInvalid(string key, JsValue data) {
     this.valid = false;
-    (Debug as JsValue).warn(`Ignoring invalid StandardMaterial property: ${key}`, data[key]);
+    debugWarn(`Ignoring invalid StandardMaterial property: ${key}`, data[key]);
     if (this.removeInvalid) {
       delete data[key];
     }
@@ -67,7 +67,7 @@ export class StandardMaterialValidator {
         if (bool(REMOVED[key])) {
           delete data[key];
         } else {
-          (Debug as JsValue).warnOnce(`Ignoring unsupported input property to standard material: ${key}`);
+          debugWarnOnce(`Ignoring unsupported input property to standard material: ${key}`);
           this.valid = false;
         }
         continue;

@@ -1,0 +1,216 @@
+// Port of src/platform/graphics/webgl/webgl-xr-bridge.js (playcanvas v2.24.3).
+// WebGL implementation of the XR bridge. The XR session, frame, view and layer objects and the GL objects are host
+// values; the bridge state is typed. The camera framebuffers are created on the first camera image.
+import { defAccessor, globalThis } from "../../host.lil";
+import { PixelFormat } from "../../constants/graphics.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Texture } from "../texture.lil";
+import { XrBridge } from "../xr-bridge.lil";
+
+extern JsValue XRWebGLLayer;
+extern JsValue XRWebGLBinding;
+extern void setTimeout(func()->void callback, float delay);
+
+void setImplFormat(JsValue impl, JsValue internalFormat, JsValue pixelType, JsValue format) {
+  impl._glInternalFormat = internalFormat;
+  impl._glPixelType = pixelType;
+  impl._glFormat = format;
+}
+
+export class WebglXrBridge {
+  JsValue _presentationLayer = null;
+  JsValue _graphicsBinding = null;
+  // read and draw framebuffers which blit the XR camera image into the engine texture
+  JsValue _cameraFbSource = null;
+  JsValue _cameraFbDest = null;
+  XrBridge xrBridge;
+
+  init(XrBridge xrBridge) {
+    this.xrBridge = xrBridge;
+  }
+
+  void destroy(JsValue device) {
+    this._graphicsBinding = null;
+    this._presentationLayer = null;
+    this._deleteCameraFramebuffers(device);
+  }
+
+  void _deleteCameraFramebuffers(JsValue device) {
+    if (this._cameraFbSource != null) {
+      JsValue gl = device.gl;
+      gl.deleteFramebuffer(this._cameraFbSource);
+      this._cameraFbSource = null;
+      gl.deleteFramebuffer(this._cameraFbDest);
+      this._cameraFbDest = null;
+    }
+  }
+
+  // Makes the base layer framebuffer the default one, or the canvas (null) without a base layer, e.g. after GPU
+  // device loss.
+  void beginFrame(JsValue frame, JsValue _referenceSpace) {
+    JsValue baseLayer = frame.session.renderState.baseLayer;
+    this.xrBridge.device.defaultFramebuffer = if (baseLayer.truthy()) { baseLayer.framebuffer } else { null };
+  }
+
+  void endFrame() {
+    this.xrBridge.device.defaultFramebuffer = null;
+  }
+
+  void getFramebufferSize(JsValue frame, Vec2 out) {
+    JsValue baseLayer = frame.session.renderState.baseLayer;
+    if (!baseLayer.truthy()) {
+      out.set(0.0, 0.0);
+      return;
+    }
+    out.set(baseLayer.framebufferWidth as float, baseLayer.framebufferHeight as float);
+  }
+
+  // The viewport of the base layer, or zeros without one.
+  JsValue getViewport(JsValue frame, JsValue xrView) {
+    JsValue baseLayer = frame.session.renderState.baseLayer;
+    if (!baseLayer.truthy()) {
+      return object { x: 0, y: 0, width: 0, height: 0 };
+    }
+    return baseLayer.getViewport(xrView);
+  }
+
+  void attachPresentation(JsValue session, JsValue options) {
+    JsValue device = this.xrBridge.device;
+
+    this._presentationLayer = new XRWebGLLayer(session, device.gl, object {
+      alpha: true,
+      depth: true,
+      stencil: true,
+      framebufferScaleFactor: options.framebufferScaleFactor,
+      antialias: false
+    });
+
+    if (globalThis.window.XRWebGLBinding.truthy()) {
+      try {
+        this._graphicsBinding = new XRWebGLBinding(session, device.gl);
+      } catch (JsValue ex) {
+        JsValue onBindingError = this.xrBridge._onBindingError;
+        if (onBindingError != null) onBindingError(ex);
+      }
+    }
+
+    session.updateRenderState(object {
+      baseLayer: this._presentationLayer,
+      depthNear: options.depthNear,
+      depthFar: options.depthFar
+    });
+  }
+
+  // Clears only the graphics binding, as XrManager#end does.
+  void releasePresentation() {
+    this._graphicsBinding = null;
+  }
+
+  // Copies the XR passthrough camera image into `texture` with a Y-flip to match the engine UV convention. It
+  // does nothing without a graphics binding or a camera image this frame.
+  void syncCameraColorTexture(JsValue xrCamera, Texture texture) {
+    if (this._graphicsBinding == null) return;
+
+    JsValue device = this.xrBridge.device;
+    JsValue gl = device.gl;
+
+    JsValue src = this._graphicsBinding.getCameraImage(xrCamera);
+    if (!src.truthy()) return;
+
+    if (this._cameraFbSource == null) {
+      this._cameraFbSource = gl.createFramebuffer();
+      this._cameraFbDest = gl.createFramebuffer();
+    }
+
+    int width = xrCamera.width as int;
+    int height = xrCamera.height as int;
+
+    // the framebuffer to read from
+    device.setFramebuffer(this._cameraFbSource);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, src, 0);
+
+    // the framebuffer to write to
+    device.setFramebuffer(this._cameraFbDest);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture.impl._glTexture, 0);
+
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this._cameraFbSource);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this._cameraFbDest);
+
+    // copy with a Y flip
+    gl.blitFramebuffer(0, height, width, 0, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+
+    device.setFramebuffer(device.defaultFramebuffer);
+  }
+
+  // Aliases the XR runtime depth GL texture into the implementation of `texture`.
+  void syncCameraDepthTexture(JsValue depthInfo, Texture texture, int depthPixelFormat) {
+    if (!depthInfo.truthy() || !depthInfo.texture.truthy()) return;
+
+    JsValue gl = this.xrBridge.device.gl;
+    JsValue impl = texture.impl;
+
+    impl._glTexture = depthInfo.texture;
+    impl._glTarget = if (depthInfo.textureType === "texture-array") { gl.TEXTURE_2D_ARRAY } else { gl.TEXTURE_2D };
+
+    PixelFormat? format = PixelFormat.from(depthPixelFormat);
+    if (format == PixelFormat.R32f) {
+      setImplFormat(impl, gl.R32F, gl.FLOAT, gl.RED);
+    } else if (format == PixelFormat.Depth) {
+      setImplFormat(impl, gl.DEPTH_COMPONENT16, gl.UNSIGNED_SHORT, gl.DEPTH_COMPONENT);
+    }
+
+    impl._glCreated = true;
+  }
+
+  void onGraphicsDeviceLost() {
+    JsValue session = this.xrBridge._session;
+    if (session == null) return;
+
+    JsValue rs = session.renderState;
+
+    this._graphicsBinding = null;
+    this._presentationLayer = null;
+
+    // the framebuffer handles are invalid after context loss: nulled without gl.delete
+    this._cameraFbSource = null;
+    this._cameraFbDest = null;
+
+    session.updateRenderState(object {
+      baseLayer: this._presentationLayer,
+      depthNear: rs.depthNear,
+      depthFar: rs.depthFar
+    });
+  }
+
+  // Recreates the presentation after a GPU restore; fires "error" on the bridge event handler if that fails.
+  void onGraphicsDeviceRestored() {
+    XrBridge bridge = this.xrBridge;
+    if (bridge._session == null) return;
+
+    JsValue device = bridge.device;
+    JsValue eventHandler = bridge.eventHandler;
+
+    setTimeout(() => {
+      if (bridge._session == null) return;
+
+      device.gl.makeXRCompatible().then((JsValue _) => {
+        JsValue session = bridge._session;
+        if (session == null) return;
+        JsValue rs = session.renderState;
+        bridge.attachPresentation(session, object {
+          framebufferScaleFactor: bridge._framebufferScaleFactor,
+          depthNear: rs.depthNear,
+          depthFar: rs.depthFar,
+          onBindingError: bridge._onBindingError
+        });
+      }).catch((JsValue ex) => {
+        eventHandler.fire("error", ex);
+      });
+    }, 0.0);
+  }
+}
+export constructor WebglXrBridge;
+
+JsValue wxbProto = (WebglXrBridge as JsValue).prototype;
+defAccessor(wxbProto, "presentationLayer", (this WebglXrBridge self) => self._presentationLayer);
+defAccessor(wxbProto, "graphicsBinding", (this WebglXrBridge self) => self._graphicsBinding);

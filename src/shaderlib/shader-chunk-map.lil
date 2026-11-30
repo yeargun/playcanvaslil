@@ -2,7 +2,7 @@
 // Extends native JS Map via [host.javascript] HostMap = "Map" so `instanceof Map`, iteration,
 // `.size`, and insertion order are native JS Map behavior.
 import { Object, defAccessor } from "../host";
-import { Debug } from "../core/debug";
+import { deprecated as debugDeprecated } from "./debug";
 import { hashCode } from "../core/hash";
 import { sortNames } from "./sort";
 
@@ -21,7 +21,7 @@ debug void debugValidateChunk(JsValue validations, string name, JsValue code) {
   if (bool(validation)) {
     bool isDefault = code === validation.defaultCodeGLSL || code === validation.defaultCodeWGSL;
     if (!isDefault) {
-      if (bool(validation.message)) (Debug as JsValue).deprecated(validation.message);
+      if (bool(validation.message)) debugDeprecated(validation.message as JsValue as string);
       if (bool(validation.callback)) validation.callback(name, code);
     }
   }
