@@ -1,5 +1,12 @@
 // Entry of the lane's internals build (scripts/lanes/next/build-internals.mjs): the gsplat modules the package
 // keeps out (internal upstream names) plus the core classes they use, so differentials compare like for like.
+// The foreign bridge goes first: a foreign module must evaluate before any source initializer (compiler issue 18).
+import "../../../src/scene/upstream.lil";
+import { XrView } from "../../../src/next/xr/xr-view.lil";
+import { XrViews } from "../../../src/next/xr/xr-views.lil";
+export { XrView, XrViews };
+export constructor XrView;
+export constructor XrViews;
 import { GSplatData, GSplatCompressedData, ALPHA_VISIBILITY_THRESHOLD, SPLAT_BUDGET_DEFAULT, GsplatAllocId,
   GSplatOctreeNode, INTERVAL_STRIDE, buildGSplatIntervalData, GSplatSortBinWeights, LOD_DEBUG_COLORS,
   getLodDebugColors, lodDebugColorIndex, buildLodTree, GSplatPlacementStateTracker, GSplatBudgetBalancer }
@@ -27,3 +34,20 @@ export constructor Quat;
 export constructor Mat4;
 export constructor Color;
 export constructor BoundingBox;
+// webgpu leaves begin
+import { WebgpuUtils, getCanvasNavigatorGpu, WebgpuDebug, WebgpuQuerySet, WebgpuDrawCommands, WebgpuUploadStream,
+  WebgpuVertexBufferLayout, WebgpuBindGroupFormat } from "../../../src/next/index.lil";
+import { VertexFormat } from "../../../src/graphics/vertex-format.lil";
+import { DebugGraphics } from "../../../src/graphics/debug-graphics.lil";
+export { WebgpuUtils, getCanvasNavigatorGpu, WebgpuDebug, WebgpuQuerySet, WebgpuDrawCommands, WebgpuUploadStream,
+  WebgpuVertexBufferLayout, WebgpuBindGroupFormat, VertexFormat, DebugGraphics };
+export constructor WebgpuUtils;
+export constructor WebgpuDebug;
+export constructor WebgpuQuerySet;
+export constructor WebgpuDrawCommands;
+export constructor WebgpuUploadStream;
+export constructor WebgpuVertexBufferLayout;
+export constructor WebgpuBindGroupFormat;
+export constructor VertexFormat;
+export constructor DebugGraphics;
+// webgpu leaves end

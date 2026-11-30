@@ -1,0 +1,265 @@
+// Port of src/scene/gsplat-unified/gsplat-world-state.js (playcanvas v2.24.3): one immutable snapshot of the
+// splats a GSplatWorld renders, with their work-buffer allocations. Creating it diffs the splats' allocation
+// ids against the world's allocation map, frees and allocates blocks, defragments incrementally when the
+// allocator gets fragmented, and lays the splats out at their blocks' offsets.
+import { debugAssert } from "../../core/debug.lil";
+
+// A block of the world's BlockAllocator.
+extern class AllocBlock {
+  int offset;
+  int size;
+}
+
+// The world's BlockAllocator (work-buffer splat slots).
+extern class WorkBufferAllocator {
+  int capacity;
+  float fragmentation;
+  void free(AllocBlock block);
+  // frees `toFree` and replaces each size in `toAllocate` by its new block; true when everything was repacked
+  bool updateAllocation(AllocBlock[] toFree, JsValue[] toAllocate);
+  // moves up to `maxMoves` blocks (0: all); returns the Set of moved blocks
+  JsValue defrag(int maxMoves);
+}
+
+// The parts of a GSplatInfo the state reads and writes.
+extern class WorldSplat {
+  int allocId;
+  int activeSplats;
+  int parentPlacementId;
+  int numBoundsEntries;
+  int boundsBaseIndex;
+  // half-open [start, end) splat ranges, two numbers per interval, and an allocation id per interval
+  int[] intervals;
+  int[] intervalAllocIds;
+  void setLayout(int[] intervalOffsets);
+  void destroy();
+}
+
+// Scratch reused by every state: the allocation ids present, the ones to (re)allocate with their sizes (which
+// updateAllocation replaces by blocks), the blocks to free, the allocation ids whose data moved, and the bounds
+// group of each placement.
+Set<int> presentAllocIds = new Set();
+int[] toAllocateIds = [];
+JsValue[] toAllocate = [];
+AllocBlock[] toFree = [];
+Set<int> changedAllocIds = new Set();
+Map<int, int> groupOfPlacement = new Map();
+
+class GSplatWorldState {
+  // version of the world this state was built from
+  int version = 0;
+  bool sortParametersSet = false;
+  bool sortedBefore = false;
+  WorldSplat[] splats = [];
+  // side of the square work-buffer texture
+  int textureSize = 0;
+  int totalActiveSplats = 0;
+  int totalIntervals = 0;
+  // `{ splat, boundsBaseIndex, numBoundsEntries }` per placement sharing bounds entries, in first-splat order
+  JsValue[] boundsGroups = [];
+  // `[octree, fileIndex]` pairs whose references are released once this state is done with
+  JsValue[] pendingReleases = [];
+  // splats whose work-buffer data must be (re)written, and the allocation ids to write
+  WorldSplat[] needsUpload = [];
+  Set<int> needsUploadIds = new Set();
+  Map<int, WorldSplat> allocIdToSplat = new Map();
+  // whether every allocation moved (all splats re-uploaded)
+  bool fullRebuild = false;
+
+  init(JsValue device, int version, WorldSplat[] splats, WorkBufferAllocator allocator,
+      Map<int, AllocBlock> allocationMap) {
+    this.version = version;
+    this.splats = splats;
+
+    if (splats.length == 0) {
+      // free all remaining allocations
+      for (int allocId, AllocBlock block of allocationMap) allocator.free(block);
+      allocationMap.clear();
+      this.totalActiveSplats = 0;
+      this.totalIntervals = 0;
+      this.textureSize = 1;
+      return;
+    }
+
+    this.computeAllocationDiff(splats, allocationMap);
+    bool hasChanges = this.applyAllocations(device, allocator, allocationMap);
+    this.assignSplatOffsets(splats, allocationMap, this.fullRebuild, hasChanges);
+    changedAllocIds.clear();
+    this.buildBoundsGroups(splats);
+  }
+
+  void destroy() {
+    WorldSplat[] splats = this.splats;
+    for (int i = 0; i < splats.length; i++) splats[i].destroy();
+    splats.length = 0;
+    this.needsUpload.length = 0;
+    this.needsUploadIds.clear();
+    this.allocIdToSplat.clear();
+    this.boundsGroups.length = 0;
+  }
+
+  void computeAllocationDiff(WorldSplat[] splats, Map<int, AllocBlock> allocationMap) {
+    for (int i = 0; i < splats.length; i++) {
+      WorldSplat splat = splats[i];
+      int[] allocIds = splat.intervalAllocIds;
+      int[] intervals = splat.intervals;
+      int numIntervals = intervals.length >> 1;
+      if (numIntervals > 0 && allocIds.length == numIntervals) {
+        for (int j = 0; j < numIntervals; j++) {
+          diffAlloc(allocIds[j], intervals[j * 2 + 1] - intervals[j * 2], allocationMap);
+        }
+      } else {
+        diffAlloc(splat.allocId, splat.activeSplats, allocationMap);
+      }
+    }
+
+    // free the allocations gone from the new state (entries deleted while iterating are not visited)
+    for (int allocId, AllocBlock block of allocationMap) {
+      if (!presentAllocIds.has(allocId)) {
+        toFree.push(block);
+        allocationMap.delete(allocId);
+      }
+    }
+  }
+
+  // Applies the diff to the allocator; returns whether any allocation id's data moved (into changedAllocIds).
+  bool applyAllocations(JsValue device, WorkBufferAllocator allocator, Map<int, AllocBlock> allocationMap) {
+    bool fullRebuild = false;
+    if (toFree.length > 0 || toAllocate.length > 0) {
+      fullRebuild = allocator.updateAllocation(toFree, toAllocate);
+      for (int i = 0; i < toAllocateIds.length; i++) allocationMap.set(toAllocateIds[i], toAllocate[i] as AllocBlock);
+    }
+    this.fullRebuild = fullRebuild;
+
+    // proactive incremental defrag, scaled to the churn so it keeps pace, to avoid a full one later
+    int churn = toFree.length + toAllocateIds.length;
+    int incrementalDefragMoves = if (churn > 50) { churn } else { 50 };
+    if (!fullRebuild && allocator.fragmentation > 0.3) {
+      JsValue moved = allocator.defrag(incrementalDefragMoves);
+      if ((moved.size as int) > 0) {
+        for (int allocId, AllocBlock block of allocationMap) {
+          if (moved.has(block).truthy()) toAllocateIds.push(allocId);
+        }
+      }
+    }
+
+    // square texture covering the allocator's capacity
+    int cap = allocator.capacity;
+    this.textureSize = if (cap > 0) { float(cap).sqrt().ceil().toInt() } else { 1 };
+    debugAssert(this.textureSize <= (device.maxTextureSize as int),
+      "GSplatWorldState: required texture size " + string(this.textureSize) + " exceeds device limit " +
+      string(device.maxTextureSize));
+
+    for (int i = 0; i < toAllocateIds.length; i++) changedAllocIds.add(toAllocateIds[i]);
+    bool hasChanges = toAllocateIds.length > 0;
+
+    presentAllocIds.clear();
+    toAllocateIds.length = 0;
+    toAllocate.length = 0;
+    toFree.length = 0;
+    return hasChanges;
+  }
+
+  void assignSplatOffsets(WorldSplat[] splats, Map<int, AllocBlock> allocationMap, bool fullRebuild,
+      bool hasChanges) {
+    int totalActiveSplats = 0;
+    int totalIntervals = 0;
+
+    for (int i = 0; i < splats.length; i++) {
+      WorldSplat splat = splats[i];
+      int[] allocIds = splat.intervalAllocIds;
+      int[] intervals = splat.intervals;
+      int numIntervals = intervals.length >> 1;
+      totalIntervals += if (numIntervals > 0) { numIntervals } else { 1 };
+
+      bool splatChanged = fullRebuild;
+      int[] intervalOffsets = [];
+      if (numIntervals > 0 && allocIds.length == numIntervals) {
+        for (int j = 0; j < numIntervals; j++) {
+          int allocId = allocIds[j];
+          this.allocIdToSplat.set(allocId, splat);
+          AllocBlock? block = allocationMap.get(allocId);
+          if (block != null) {
+            intervalOffsets.push(block.offset);
+            totalActiveSplats += intervals[j * 2 + 1] - intervals[j * 2];
+            if (hasChanges && changedAllocIds.has(allocId)) {
+              splatChanged = true;
+              this.needsUploadIds.add(allocId);
+            }
+          }
+        }
+      } else {
+        int allocId = splat.allocId;
+        this.allocIdToSplat.set(allocId, splat);
+        AllocBlock? block = allocationMap.get(allocId);
+        if (block != null) {
+          intervalOffsets.push(block.offset);
+          totalActiveSplats += splat.activeSplats;
+          if (hasChanges && changedAllocIds.has(allocId)) {
+            splatChanged = true;
+            this.needsUploadIds.add(allocId);
+          }
+        }
+      }
+
+      if (intervalOffsets.length > 0) {
+        splat.setLayout(intervalOffsets);
+        if (splatChanged) {
+          this.needsUpload.push(splat);
+          if (fullRebuild) {
+            for (int j = 0; j < allocIds.length; j++) this.needsUploadIds.add(allocIds[j]);
+          }
+        }
+      }
+    }
+
+    this.totalActiveSplats = totalActiveSplats;
+    this.totalIntervals = totalIntervals;
+  }
+
+  // One bounds group per placement, in the order of its first splat, its entries following the previous group's.
+  void buildBoundsGroups(WorldSplat[] splats) {
+    int boundsIndex = 0;
+    for (int i = 0; i < splats.length; i++) {
+      WorldSplat splat = splats[i];
+      int key = splat.parentPlacementId;
+      if (!groupOfPlacement.has(key)) {
+        groupOfPlacement.set(key, this.boundsGroups.length);
+        int numBoundsEntries = splat.numBoundsEntries;
+        this.boundsGroups.push(object {
+          splat: splat as JsValue,
+          boundsBaseIndex: boundsIndex,
+          numBoundsEntries: numBoundsEntries
+        });
+        boundsIndex += numBoundsEntries;
+      }
+    }
+    for (int i = 0; i < splats.length; i++) {
+      JsValue group = this.boundsGroups[groupOfPlacement.get(splats[i].parentPlacementId) ?? 0];
+      splats[i].boundsBaseIndex = group.boundsBaseIndex as int;
+    }
+    groupOfPlacement.clear();
+  }
+}
+
+// Records an allocation id of the new state: it is (re)allocated when new or resized, and kept otherwise.
+void diffAlloc(int allocId, int size, Map<int, AllocBlock> allocationMap) {
+  presentAllocIds.add(allocId);
+  AllocBlock? existing = allocationMap.get(allocId);
+  if (existing != null) {
+    if (existing.size != size) {
+      toFree.push(existing);
+      allocationMap.delete(allocId);
+      if (size > 0) {
+        toAllocateIds.push(allocId);
+        toAllocate.push(size as JsValue);
+      }
+    }
+  } else if (size > 0) {
+    toAllocateIds.push(allocId);
+    toAllocate.push(size as JsValue);
+  }
+}
+
+export { GSplatWorldState };
+export constructor GSplatWorldState;

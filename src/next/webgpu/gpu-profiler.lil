@@ -1,0 +1,63 @@
+// Port of src/platform/graphics/webgpu/webgpu-gpu-profiler.js (playcanvas v2.24.3).
+// GPU pass timings from timestamp queries: two per slot, resolved at the end of a frame and reported when their
+// staging buffer maps.
+import { GpuProfiler } from "../../graphics/gpu-profiler.lil";
+import { WebgpuDeviceHost } from "./gpu-host.lil";
+import { WebgpuQuerySet } from "./query-set.lil";
+
+const int MAX_SLOTS = 1024;
+
+export class WebgpuGpuProfiler extends GpuProfiler {
+  WebgpuDeviceHost device;
+  // null when the device has no timestamp queries
+  WebgpuQuerySet? timestampQueriesSet;
+
+  init(WebgpuDeviceHost device) {
+    super();
+    this.device = device;
+    this.maxCount = MAX_SLOTS;
+    this.timestampQueriesSet = if (device.supportsTimestampQuery) {
+      new WebgpuQuerySet(device, true, 2 * MAX_SLOTS)
+    } else {
+      null
+    };
+  }
+
+  void destroy() {
+    this.invalidateTimings();
+    WebgpuQuerySet? querySet = this.timestampQueriesSet;
+    if (querySet != null) querySet.destroy();
+    this.timestampQueriesSet = null;
+  }
+
+  void frameStart() {
+    this.processEnableRequest();
+  }
+
+  void frameEnd() {
+    if (this._enabled) {
+      // schedule the command buffer that copies the timestamps to the CPU
+      WebgpuQuerySet? querySet = this.timestampQueriesSet;
+      if (querySet != null) querySet.resolve(this.frameAllocations.length * 2);
+    }
+  }
+
+  // Requests the timings of this frame; the device calls it without arguments.
+  override void request(JsValue unused = undefined) {
+    if (this._enabled) {
+      int renderVersion = this.device.renderVersion;
+      WebgpuQuerySet? querySet = this.timestampQueriesSet;
+      if (querySet != null) this.reportWhenResolved(querySet, renderVersion);
+      super.request(renderVersion as JsValue);
+    }
+  }
+
+  async void reportWhenResolved(WebgpuQuerySet querySet, int renderVersion) {
+    JsValue results = await querySet.request(this.frameAllocations.length, renderVersion);
+    // no results are returned when the device is lost
+    if (results.truthy()) {
+      this.report(results.renderVersion as int, results.timings, results.frameTime);
+    }
+  }
+}
+export constructor WebgpuGpuProfiler;

@@ -1,6 +1,6 @@
 // Port of src/framework/anim/evaluator/anim-target-value.js: the value of one animated property across
 // the layers of an AnimComponent (component lane; read through its public members).
-import { truthy, getter } from "../../host.lil";
+import { getter } from "../../host.lil";
 import { blendSet, blend } from "./anim-blend.lil";
 
 const string TYPE_QUAT = "quaternion";
@@ -105,13 +105,13 @@ export class AnimTargetValue {
         } else {
             blend(this.value, value, this.getWeight(index), quat, false);
         }
-        if (truthy(this.setter)) {
+        if (this.setter.truthy()) {
             (this as JsValue).setter(this.value);
         }
     }
 
     void unbind() {
-        if (truthy(this.setter)) {
+        if (this.setter.truthy()) {
             (this as JsValue).setter(this.baseValue);
         }
     }
@@ -123,7 +123,7 @@ export constructor AnimTargetValue;
 getter(AnimTargetValue as JsValue, "_normalizeWeights", (this AnimTargetValue self) => normalizesWeights(self));
 
 bool normalizesWeights(AnimTargetValue target) {
-    return truthy(target._component.normalizeWeights);
+    return target._component.normalizeWeights.truthy();
 }
 
 JsValue layerBlendType(AnimTargetValue target, int index) {

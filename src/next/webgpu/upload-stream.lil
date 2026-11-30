@@ -1,0 +1,161 @@
+// Port of src/platform/graphics/webgpu/webgpu-upload-stream.js (playcanvas v2.24.3).
+// WebGPU implementation of UploadStream: direct buffer writes, or copies through a pool of mapped staging buffers.
+// A staging buffer is pending from its copy until the next upload maps it again, then available.
+import { debugAssert } from "../../core/debug.lil";
+import {
+  GPU_BUFFER_USAGE_COPY_SRC, GPU_BUFFER_USAGE_MAP_WRITE, GPU_MAP_MODE_WRITE, GpuBuffer, GpuDevice, WebgpuDeviceHost,
+  setGpuLabel
+} from "./gpu-host.lil";
+
+// The upstream UploadStream this implements.
+extern class UploadStreamHost {
+  WebgpuDeviceHost device;
+  bool useSingleBuffer;
+}
+
+// The data of an upload: a Uint8Array, Uint32Array or Float32Array.
+extern class UploadData {
+  int BYTES_PER_ELEMENT;
+  ArrayBuffer buffer;
+  int byteOffset;
+}
+
+extern class UploadTargetImpl {
+  GpuBuffer buffer;
+}
+
+// The target StorageBuffer.
+extern class UploadTarget {
+  UploadTargetImpl impl;
+  void write(int bufferOffset, UploadData data, int dataOffset, int size);
+}
+
+int stagingBufferId = 0;
+
+void destroyAll(GpuBuffer[] buffers) {
+  for (int i = 0; i < buffers.length; i++) buffers[i].destroy();
+  buffers.length = 0;
+}
+
+export class WebgpuUploadStream {
+  UploadStreamHost uploadStream;
+  bool useSingleBuffer;
+  // Staging buffers ready for immediate use.
+  GpuBuffer[] availableStagingBuffers = [];
+  // Staging buffers whose copy was recorded and not mapped again yet.
+  GpuBuffer[] pendingStagingBuffers = [];
+  bool destroyed = false;
+  // The device's submitVersion when the last staging copy was recorded, to detect a second upload before submit.
+  int _lastUploadSubmitVersion = -1;
+
+  init(UploadStreamHost uploadStream) {
+    this.uploadStream = uploadStream;
+    this.useSingleBuffer = uploadStream.useSingleBuffer;
+  }
+
+  // Device lost: every staging buffer goes.
+  void _onDeviceLost() {
+    destroyAll(this.availableStagingBuffers);
+    destroyAll(this.pendingStagingBuffers);
+    this._lastUploadSubmitVersion = -1;
+  }
+
+  void destroy() {
+    this.destroyed = true;
+    this._onDeviceLost();
+  }
+
+  // Maps a pending buffer; it becomes available unless the mapping fails (device lost) or the stream or the
+  // GPU device went away in the meantime.
+  async void recycle(WebgpuDeviceHost device, GpuDevice wgpu, GpuBuffer buffer) {
+    bool mapped = await device.mapBufferAsync(buffer, GPU_MAP_MODE_WRITE);
+    if (mapped && !this.destroyed && !device.contextLost && device.wgpu === wgpu) {
+      this.availableStagingBuffers.push(buffer);
+    } else {
+      buffer.destroy();
+    }
+  }
+
+  // Maps the pending staging buffers for reuse and destroys available ones smaller than `minByteSize`.
+  void update(int minByteSize) {
+    WebgpuDeviceHost device = this.uploadStream.device;
+    GpuDevice wgpu = device.wgpu;
+
+    GpuBuffer[] pending = this.pendingStagingBuffers;
+    for (int i = 0; i < pending.length; i++) this.recycle(device, wgpu, pending[i]);
+    pending.length = 0;
+
+    GpuBuffer[] available = this.availableStagingBuffers;
+    for (int i = available.length - 1; i >= 0; i--) {
+      if (available[i].size < minByteSize) {
+        available[i].destroy();
+        available.splice(i, 1);
+      }
+    }
+  }
+
+  // Uploads `size` elements of `data` to `target` at element `offset`; the byte offset and size must be multiples
+  // of 4.
+  void upload(UploadData data, UploadTarget target, int offset, int size) {
+    if (this.useSingleBuffer) {
+      this.uploadDirect(data, target, offset, size);
+    } else {
+      this.uploadStaging(data, target, offset, size);
+    }
+  }
+
+  // Direct, blocking storage buffer write.
+  void uploadDirect(UploadData data, UploadTarget target, int offset, int size) {
+    int byteOffset = offset * data.BYTES_PER_ELEMENT;
+    int byteSize = size * data.BYTES_PER_ELEMENT;
+    debugAssert(byteOffset % 4 == 0, "WebGPU upload offset in bytes (" + byteOffset + ") must be a multiple of 4");
+    debugAssert(byteSize % 4 == 0, "WebGPU upload size in bytes (" + byteSize + ") must be a multiple of 4");
+    target.write(byteOffset, data, 0, size);
+  }
+
+  GpuBuffer createStagingBuffer(int byteSize) {
+    GpuBuffer buffer = this.uploadStream.device.wgpu.createBuffer(object {
+      size: byteSize,
+      usage: GPU_BUFFER_USAGE_MAP_WRITE | GPU_BUFFER_USAGE_COPY_SRC,
+      mappedAtCreation: true
+    });
+    setGpuLabel(buffer as JsValue, "UploadStream-Staging-" + stagingBufferId);
+    stagingBufferId++;
+    return buffer;
+  }
+
+  // Non-blocking upload: the data is written to a mapped staging buffer and copied on the GPU.
+  void uploadStaging(UploadData data, UploadTarget target, int offset, int size) {
+    WebgpuDeviceHost device = this.uploadStream.device;
+    int byteOffset = offset * data.BYTES_PER_ELEMENT;
+    int byteSize = size * data.BYTES_PER_ELEMENT;
+
+    // A staging copy still on an unsubmitted command buffer would be mapped by update() below, and the submit
+    // then fails WebGPU validation ("buffer used in submit while mapped").
+    if (this.pendingStagingBuffers.length > 0) {
+      debugAssert(device.submitVersion != this._lastUploadSubmitVersion,
+        "UploadStream: each instance can only upload once per submit. A previous staging buffer copy has not been " +
+        "submitted yet. This causes WebGPU \"buffer used in submit while mapped\" errors. Ensure the caller defers " +
+        "uploads to one per frame.");
+    }
+
+    this.update(byteSize);
+
+    debugAssert(byteOffset % 4 == 0,
+      "WebGPU upload offset in bytes (" + byteOffset + ") must be a multiple of 4 for copyBufferToBuffer");
+    debugAssert(byteSize % 4 == 0,
+      "WebGPU upload size in bytes (" + byteSize + ") must be a multiple of 4 for copyBufferToBuffer");
+
+    // Every available buffer is large enough after update().
+    GpuBuffer buffer = if (this.availableStagingBuffers.length > 0) { this.availableStagingBuffers.pop() } else { this.createStagingBuffer(byteSize) };
+
+    new Uint8Array(buffer.getMappedRange()).set(new Uint8Array(data.buffer).subarray(data.byteOffset, data.byteOffset + byteSize));
+    buffer.unmap();
+
+    device.getCommandEncoder().copyBufferToBuffer(buffer, 0, target.impl.buffer, byteOffset, byteSize);
+
+    this.pendingStagingBuffers.push(buffer);
+    this._lastUploadSubmitVersion = device.submitVersion;
+  }
+}
+export constructor WebgpuUploadStream;

@@ -1,0 +1,41 @@
+// Slice entry for the gsplat octree, world state, sorter and SOG data ports (gsplat-oct.differential.mjs).
+// The foreign bridges go first: a foreign module must evaluate before any source initializer (compiler issue 18).
+import "../../../src/externs.lil";
+import "../../../src/next/gsplat/upstream-octree.lil";
+import "../../../src/scene/upstream.lil";
+import { GSplatOctree } from "../../../src/next/gsplat/octree.lil";
+import { GSplatOctreeResource } from "../../../src/next/gsplat/octree-resource.lil";
+import { GSplatWorldState } from "../../../src/next/gsplat/world-state.lil";
+import { CACHE_STRIDE } from "../../../src/next/gsplat/projector-constants.lil";
+import { GSplatAssetLoaderBase } from "../../../src/next/gsplat/asset-loader-base.lil";
+import { GSplatHybridRendererScratch } from "../../../src/next/gsplat/hybrid-renderer-scratch.lil";
+import { GSplatSorter } from "../../../src/next/gsplat/gsplat-sorter.lil";
+import { GSplatSogData } from "../../../src/next/gsplat/gsplat-sog-data.lil";
+import { GsplatAllocId, NumericIds } from "../../../src/next/gsplat/alloc-id.lil";
+import { BlockAllocator, MemBlock } from "../../../src/core/block-allocator.lil";
+import { EventHandler } from "../../../src/core/event-handler.lil";
+import { Vec3 } from "../../../src/core/math/vec3.lil";
+import { Vec4 } from "../../../src/core/math/vec4.lil";
+import { Quat } from "../../../src/core/math/quat.lil";
+import { BoundingBox } from "../../../src/core/shape/bounding-box.lil";
+
+export { GSplatOctree, GSplatOctreeResource, GSplatWorldState, CACHE_STRIDE, GSplatAssetLoaderBase,
+  GSplatHybridRendererScratch, GSplatSorter, GSplatSogData, GsplatAllocId, BlockAllocator, MemBlock, EventHandler,
+  Vec3, Vec4, Quat, BoundingBox };
+// NumericIds keeps its class so GsplatAllocId keeps get() (see alloc-id.lil).
+export { NumericIds };
+export constructor NumericIds;
+export constructor GSplatOctree;
+export constructor GSplatOctreeResource;
+export constructor GSplatWorldState;
+export constructor GSplatAssetLoaderBase;
+export constructor GSplatHybridRendererScratch;
+export constructor GSplatSorter;
+export constructor GSplatSogData;
+export constructor BlockAllocator;
+export constructor MemBlock;
+export constructor EventHandler;
+export constructor Vec3;
+export constructor Vec4;
+export constructor Quat;
+export constructor BoundingBox;

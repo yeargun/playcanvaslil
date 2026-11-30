@@ -2,7 +2,7 @@
 // the file requests waiting for a bundle to load. Assets and the registry are host values until the asset slice
 // is native; asset ids are ints. Native maps do not iterate, so the maps that upstream iterates keep their keys
 // in insertion order beside them.
-import { truthy, isNullish } from "../host.lil";
+
 import { decodeURIComponent } from "../../host.lil";
 
 // The bundle assets that contain one asset, in the order they were indexed. The same object is shared by
@@ -93,23 +93,23 @@ export class BundleRegistry {
     }
 
     bool urlIsLoadedOrLoading(string url) {
-        return truthy(findLoadedOrLoadingBundleForUrl(this, url));
+        return (findLoadedOrLoadingBundleForUrl(this, url)).truthy();
     }
 
     // Calls `callback(err, data)` with the url's DataView once a bundle containing it has loaded.
     void loadUrl(string url, JsValue callback) {
         JsValue bundle = findLoadedOrLoadingBundleForUrl(this, url);
-        if (!truthy(bundle)) {
+        if (!bundle.truthy()) {
             callback(`URL ${url} not found in any bundles`);
             return;
         }
-        if (truthy(bundle.loaded)) {
+        if (bundle.loaded.truthy()) {
             string decodedUrl = decodeURIComponent(url);
             JsValue resource = bundle.resource;
-            if (truthy(resource.has(decodedUrl))) {
+            if (resource.has(decodedUrl).truthy()) {
                 callback(null, resource.get(decodedUrl));
                 return;
-            } else if (truthy(resource.loaded)) {
+            } else if (resource.loaded.truthy()) {
                 callback(`Bundle ${string(bundle.id)} does not contain URL ${url}`);
                 return;
             }
@@ -177,7 +177,7 @@ void indexAssetInBundle(BundleRegistry registry, int id, JsValue bundle) {
     }
     set.add(bundle);
     JsValue asset = registry._assets.get(id);
-    if (truthy(asset)) {
+    if (asset.truthy()) {
         indexAssetFileUrls(registry, asset);
     }
 }
@@ -202,7 +202,7 @@ void indexAssetFileUrls(BundleRegistry registry, JsValue asset) {
 // The asset's file url without its query, plus the extra pages of a multi-map font.
 string[]? assetFileUrls(JsValue asset) {
     JsValue fileUrl = asset.getFileUrl();
-    if (!truthy(fileUrl)) {
+    if (!fileUrl.truthy()) {
         return null;
     }
     string url = (fileUrl as string).split("?")[0];
@@ -328,7 +328,7 @@ void onBundleLoadStart(BundleRegistry registry, JsValue asset) {
 }
 
 void onBundleLoad(BundleRegistry registry, JsValue asset) {
-    if (!truthy(asset.resource)) {
+    if (!asset.resource.truthy()) {
         onBundleError(registry, `Bundle ${string(asset.id)} failed to load`);
         return;
     }
@@ -343,14 +343,14 @@ void onBundleLoad(BundleRegistry registry, JsValue asset) {
         string decodedUrl = decodeURIComponent(url);
         JsValue err = undefined;
         JsValue data = undefined;
-        if (truthy(asset.resource.has(decodedUrl))) {
+        if (asset.resource.has(decodedUrl).truthy()) {
             data = asset.resource.get(decodedUrl);
-        } else if (truthy(asset.resource.loaded)) {
+        } else if (asset.resource.loaded.truthy()) {
             err = `Bundle ${string(asset.id)} does not contain URL ${url}` as JsValue;
         } else {
             continue;
         }
-        JsValue result = if (truthy(err)) { err } else { data };
+        JsValue result = if (err.truthy()) { err } else { data };
         for (JsValue callback of requestsFor(registry, url)) {
             callback(err, result);
         }
@@ -361,7 +361,7 @@ void onBundleLoad(BundleRegistry registry, JsValue asset) {
 // Fails the requests no loaded or loading bundle can answer any more.
 void onBundleError(BundleRegistry registry, JsValue err) {
     for (string url of registry._requestUrls.slice()) {
-        if (registry._fileRequests.has(url) && !truthy(findLoadedOrLoadingBundleForUrl(registry, url))) {
+        if (registry._fileRequests.has(url) && !(findLoadedOrLoadingBundleForUrl(registry, url)).truthy()) {
             for (JsValue callback of requestsFor(registry, url)) {
                 callback(err);
             }
@@ -378,9 +378,9 @@ JsValue findLoadedOrLoadingBundleForUrl(BundleRegistry registry, string url) {
     }
     JsValue candidate = null;
     for (JsValue bundle of set.bundles) {
-        if (truthy(bundle.loaded) && truthy(bundle.resource)) {
+        if (bundle.loaded.truthy() && bundle.resource.truthy()) {
             return bundle;
-        } else if (truthy(bundle.loading)) {
+        } else if (bundle.loading.truthy()) {
             candidate = bundle;
         }
     }

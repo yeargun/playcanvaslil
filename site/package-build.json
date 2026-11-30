@@ -1,24 +1,33 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "package": "playcanvaslil",
   "version": "0.1.0",
-  "checkedAt": "2026-11-28T12:26:09.934Z",
-  "compilerSha256": "53867299fb54d3d46cfeea0889b202050dac90f85224ed821031d048285465a1",
+  "checkedAt": "2026-11-29T23:01:21.874Z",
+  "compilerRevision": "62a4d082d08a7602101d865c5e3a7dcf817161a6",
+  "compilerSha256": "78eed609f20568e3641d884afc5f47849f4d30965505b21db3a2cc614018c01b",
   "buildReport": "./comparison/package-build-report.json",
-  "packageBuildSeconds": 29.287,
   "validation": {
     "ok": true,
     "checks": [
       {
-        "suite": "test",
+        "suite": "upstream",
         "command": [
-          "bash",
-          "-c",
-          "npm run test:artifact"
+          "node",
+          "scripts/test-upstream.mjs"
         ],
         "returncode": 0,
-        "log": "./comparison/package-validation/test.log",
-        "logSha256": "4fdd4ef884525e29b99f2ec1228fc5ddb068362975a1dbc0e3f25879cdc8ffb9"
+        "log": "./comparison/package-validation/upstream.log",
+        "logSha256": "f993033f333105e244ffa31e1c028e10f6a827dbabd8876918b3ec8ecaaf74d0"
+      },
+      {
+        "suite": "differential",
+        "command": [
+          "node",
+          "scripts/test-differential.mjs"
+        ],
+        "returncode": 0,
+        "log": "./comparison/package-validation/differential.log",
+        "logSha256": "6842a8b1176dbacd0bad28abc83fb2e3c3b2427127291d7076613c133cd9825a"
       },
       {
         "suite": "pack",
@@ -26,207 +35,41 @@
           "npm",
           "pack",
           "--dry-run",
-          "--json"
+          "--json",
+          "--ignore-scripts"
         ],
         "returncode": 0,
         "log": "./comparison/package-validation/pack.log",
-        "logSha256": "485081000fc2c71c1eb24edf6e989fa0ac818818dd2ddc796ab25de3250036f0"
+        "logSha256": "b8dc7e05f03afbc224471962d7d96c8483aad8f0d7692f252ceb073de082f849"
       }
     ]
   },
-  "sources": [
-    {
-      "path": "config/development.toml",
-      "sha256": "21271a22a7afcdc4e4afd48a7def11bd2e62c12be07ad5d3a9cb7861dcbbc370"
-    },
-    {
-      "path": "config/external-hosts.toml",
-      "sha256": "bff56bbf1da66ab789b187ad8945ff7643112c14e3808f9ec59f19aa0bd100dd"
-    },
-    {
-      "path": "src/shader-processing/closed-world.factory.js",
-      "sha256": "7206750d14955aece52b8420646e98880150e7e9742bf2522892165398b09de3"
-    },
-    {
-      "path": "src/shader-processing/closed-world.js",
-      "sha256": "0789b6e1f0d8e9d969591e9e568f80983d47a8e236a1f98a3f63c15db2b84077"
-    },
-    {
-      "path": "src/shader-processing/entry.lil",
-      "sha256": "ee32f1b85e165521bc83210a3e643c2b3fbc5df65b3f088568955b30652cdc28"
-    },
-    {
-      "path": "src/shader-processing/facade-helpers.lil",
-      "sha256": "6466e1ab3b4fac4c3934d2599391cf7cef3a4d43c90fc0fa18d819ad27eac3b9"
-    },
-    {
-      "path": "src/shader-processing/facade-utils.js",
-      "sha256": "3b923ffe002d909b57be09a17c01b2eafa768fa80c480db618488846a5daf7ca"
-    },
-    {
-      "path": "src/shader-processing/graphics-constants.lil",
-      "sha256": "120970a80f2c1d8fc8a5c58afaf5436c633b76b8304937f9fb87c55374bed046"
-    },
-    {
-      "path": "src/shader-processing/index.facade.js",
-      "sha256": "c1dd633d9dfa0f6e24c4fce7ece630a5fccc256f4f486f92bfef3b3a8ba37194"
-    },
-    {
-      "path": "src/shader-processing/package-closed.lil",
-      "sha256": "a6b8b9d8e1aad41eeaeeafde173e4359ee78ae3e8677ff13c8353a7b64e222ee"
-    },
-    {
-      "path": "src/shader-processing/package-hosts.lil",
-      "sha256": "8c727a19908aa7409ff5e520f7a0c5b01d28c583f8714bca10c7d9c346dabdfa"
-    },
-    {
-      "path": "src/shader-processing/package.lil",
-      "sha256": "caf0e1b92cf80745338b2d367bb198ef532ba20f1c8385380a46c9ead2664c5e"
-    },
-    {
-      "path": "src/shader-processing/preprocessor.facade.js",
-      "sha256": "ab6ff60b9671e113175e08258510cdf4746347fce002abd5f04e147bf8d559c3"
-    },
-    {
-      "path": "src/shader-processing/preprocessor.facade.lil",
-      "sha256": "0f6fe88a04efc8f8f95abbd81d9515e963bc86b85dc3477601179bccce5a14d2"
-    },
-    {
-      "path": "src/shader-processing/preprocessor.factory.js",
-      "sha256": "b23fc46a2ed9f47735c38e911b7376c8b0d031509703c2925d8ccd092a5f4773"
-    },
-    {
-      "path": "src/shader-processing/preprocessor.lil",
-      "sha256": "29445e67d72ae141f2204e338aa60346a2a7ae9a4dac0dba1455a0ee0fb0eb31"
-    },
-    {
-      "path": "src/shader-processing/shader-chunks.lil",
-      "sha256": "e59ba1715204fa283916511266c0fa84e16f28858bac4fad508113793ea32a45"
-    },
-    {
-      "path": "src/shader-processing/shader-definition-utils.debug.js",
-      "sha256": "a47daf8256bdb0046a7b111eec52099e3278bd4e64788d4772cfa87967021060"
-    },
-    {
-      "path": "src/shader-processing/shader-definition-utils.differential.mjs",
-      "sha256": "9071cefbc39273069323ad2c0f2a02dd3b0e9307e6278b4171e78384f761ad42"
-    },
-    {
-      "path": "src/shader-processing/shader-definition-utils.facade.js",
-      "sha256": "ede29f6c7425d37d834dc3036f58ad59fe4bbcaf6de0473aae6374fa4a58efaf"
-    },
-    {
-      "path": "src/shader-processing/shader-definition-utils.facade.lil",
-      "sha256": "e307bced672b07c7c9eacc6f8def12b995c5afb74018200bbdd667016abeaa73"
-    },
-    {
-      "path": "src/shader-processing/shader-definition-utils.factory.js",
-      "sha256": "f6cbed5c96218d6ec255952579f2887d2010b153adab673331cce575debdb663"
-    },
-    {
-      "path": "src/shader-processing/shader-definition-utils.host.js",
-      "sha256": "0da2b4963a4f690efddf636fa926e68a476080be552fbba047862bd6bfb74b87"
-    },
-    {
-      "path": "src/shader-processing/shader-definition-utils.lil",
-      "sha256": "b40ad2cead21994e1ea8bd22ee8fa081fa10cf838eb9a34afb80e7afa8c23c2c"
-    },
-    {
-      "path": "src/shader-processing/shader-processor-glsl.differential.mjs",
-      "sha256": "6f37e9f05b3db5250f1a76c77d1a515328ae3854ef809ea0758d068dd16bf9ab"
-    },
-    {
-      "path": "src/shader-processing/shader-processor-glsl.facade.js",
-      "sha256": "cef3180d4d3f3710d15148194d60b4c56178ec4f827e8fbc4cfe75cee4337355"
-    },
-    {
-      "path": "src/shader-processing/shader-processor-glsl.facade.lil",
-      "sha256": "2e2c007a3c87bbe663bf282e834958538843820fb7138c253df1d12793b5b92f"
-    },
-    {
-      "path": "src/shader-processing/shader-processor-glsl.factory.js",
-      "sha256": "18042841e36647fd9db6f3c927507c2853fcd49fee62f155a964803f5430e839"
-    },
-    {
-      "path": "src/shader-processing/shader-processor-glsl.host.js",
-      "sha256": "98177b20e7b75bf4b25feabb9be658e5de524eca95df0c82f41cf23a34a5be8b"
-    },
-    {
-      "path": "src/shader-processing/shader-processor-glsl.lil",
-      "sha256": "d4c1335b06d8504329b0ae239e98cc4ae2a56b1ad2ecda9a4353d639acb28c99"
-    },
-    {
-      "path": "src/shader-processing/webgpu-shader-processor-wgsl.facade.js",
-      "sha256": "e86fb7e6ed946a159654e51ad1c3b92003af8a4b6812c3da3eab178cadc24f91"
-    },
-    {
-      "path": "src/shader-processing/webgpu-shader-processor-wgsl.facade.lil",
-      "sha256": "9d724a6b447a66f2dde34bdc1aa1256c394bcf2343ae2c1e25c035b9b76ca659"
-    },
-    {
-      "path": "src/shader-processing/webgpu-shader-processor-wgsl.factory.js",
-      "sha256": "da62f18a5c9015e5ca722b06a183d41f64a93be2650c10223898d45f9d567fde"
-    },
-    {
-      "path": "src/shader-processing/webgpu-shader-processor-wgsl.host.js",
-      "sha256": "33c255eda64f70a1f8ba6861c53066f8b716405e90d0b90d827d2cdd8cf62653"
-    },
-    {
-      "path": "src/shader-processing/webgpu-shader-processor-wgsl.lil",
-      "sha256": "fa96ced32badf88b125c342636998d318413a1b314be7a055410cf8d17af7084"
-    }
-  ],
   "artifacts": [
     {
-      "path": "dist/.lilscript/development.json",
-      "bytes": 4154,
-      "sha256": "dffa8ddbcbd2727bccd5b1abd02108561dee262bd171975d98fcd5ab0ca1a017"
+      "path": "dist/playcanvaslil.gzip.mjs",
+      "bytes": 950988,
+      "sha256": "f054d00d2b88032404eb57129aa6b5dc1bc3423d3c6a1ca23df64756ccf424a0"
     },
     {
-      "path": "dist/.lilscript/external-hosts.json",
-      "bytes": 6786,
-      "sha256": "40f0841d09240931e8ac7ce8eb47503f4d97b5764c4898ca029bc90e39ed566a"
+      "path": "dist/playcanvaslil.mjs",
+      "bytes": 951108,
+      "sha256": "686118433f07ccde3da9388e88607fe421cb9a91d842248e40489717d62f4598"
     },
     {
-      "path": "dist/.lilscript/public.json",
-      "bytes": 9590,
-      "sha256": "209b4d2c5c4513f9cae36438122656326b243d39f175e77d0946783389c697f1"
-    },
-    {
-      "path": "dist/lilscript.manifest.json",
-      "bytes": 8469,
-      "sha256": "cbdfe6ac0882ceb40c3cbb40456fd3e6924376d4711082d72ac8966bcbc68647"
-    },
-    {
-      "path": "dist/shader-definition-utils.development.js",
-      "bytes": 24419,
-      "sha256": "76df35df20ede870d29bdd402b79a409287caaa2ac035c9cfe23e65bde5122cb"
-    },
-    {
-      "path": "dist/shader-processing.closed.js",
-      "bytes": 40054,
-      "sha256": "59736f28d3f9272d92db3da5f3a7e9f476e7c7c4c15c9f43456c6aa8aa25d1e4"
-    },
-    {
-      "path": "dist/shader-processing.closed.official.js",
-      "bytes": 67422,
-      "sha256": "3002b5e49f6a2671cc2b43a72f38600fa55ec43cbf51797a5d4ddee29dac067a"
-    },
-    {
-      "path": "dist/shader-processing.external.js",
-      "bytes": 72536,
-      "sha256": "b2844b93592293ff0d2f48b4775483fffb58d7962dea122fbb45755e630a8b37"
+      "path": "dist/playcanvaslil.raw.mjs",
+      "bytes": 949613,
+      "sha256": "7a1c83cd1b1e80da0bfe6762335dd7e9dd536b83eb6a4938cb06e13a49322361"
     },
     {
       "path": "dist/shader-processing.js",
-      "bytes": 42078,
-      "sha256": "ffb6cd8d368e768596d4cb102e23e67631499f6910306a9d71cd342202f5c05e"
+      "bytes": 41530,
+      "sha256": "d0e34a6c03e69fda14b768f49c4fcc96fedec6b641abb72820e8a92e7cd0876d"
     },
     {
-      "path": "dist/shader-processing.official.js",
-      "bytes": 67112,
-      "sha256": "53ac18aca83067eac77e66d5acaf3343facbf9095ca707891b767e388d0f1796"
+      "path": "package.json",
+      "bytes": 3172,
+      "sha256": "a1d999a293fa36903c28b5ab50f3dbf8280ac3a7e9d8b1339243974f9a8116ab"
     }
   ],
-  "scope": "Checked repository package; independent of npm publication. Main-entry objective comparisons have separate artifacts and timings."
+  "scope": "The repository package as built on this machine; npm publication is independent."
 }

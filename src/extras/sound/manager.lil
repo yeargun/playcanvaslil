@@ -15,16 +15,14 @@ const string[] USER_INPUT_EVENTS = ["click", "touchstart", "mousedown"];
 void ignoreEvent(JsValue event) {}
 
 export class SoundManager extends EventHandler {
-  AudioContext? _context;
+  AudioContext? _context = null;
   func(JsValue)->void _unlockHandlerFunc = ignoreEvent;
-  bool _userSuspended;
+  bool _userSuspended = false;
   Listener listener;
   float _volume;
 
   init() {
     super();
-    this._context = null;
-    this._userSuspended = false;
     // The listener's manager is bound once every field is set (`this` cannot be observed before).
     this.listener = new Listener(null);
     this._volume = 1.0;

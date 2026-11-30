@@ -2,9 +2,9 @@
 // hierarchy and settings through the app's "hierarchy" and "scene" handlers. The application is a host value
 // until app-base is native.
 import { pathJoin } from "../../core/path.lil";
-import { debugWarn } from "../../core/debug.lil";
+import { warn } from "../debug.lil";
 import { ABSOLUTE_URL } from "../../constants/asset.lil";
-import { truthy } from "../host.lil";
+
 import { SceneRegistryItem } from "./scene-registry-item.lil";
 
 export class SceneRegistry {
@@ -30,7 +30,7 @@ export class SceneRegistry {
 
     bool add(string name, string url) {
         if (this._index.has(name)) {
-            debugWarn(`SceneRegistry: trying to add more than one scene called: ${name}`);
+            warn(`SceneRegistry: trying to add more than one scene called: ${name}`);
             return false;
         }
         SceneRegistryItem item = new SceneRegistryItem(name, url);
@@ -85,7 +85,7 @@ export class SceneRegistry {
             if (item != null) {
                 item.data = null;
             }
-        } else if (truthy(sceneItem)) {
+        } else if (sceneItem.truthy()) {
             sceneItem.data = null;
         }
     }
@@ -96,12 +96,12 @@ export class SceneRegistry {
 
     void loadSceneSettings(JsValue sceneItem, JsValue callback) {
         loadData(this, sceneItem, false, ((JsValue err, JsValue loaded) => {
-            if (!truthy(err)) {
+            if (!err.truthy()) {
                 this._app.applySceneSettings(loaded.data.settings);
-                if (truthy(callback)) {
+                if (callback.truthy()) {
                     callback(null);
                 }
-            } else if (truthy(callback)) {
+            } else if (callback.truthy()) {
                 callback(err);
             }
         }) as JsValue);
@@ -111,7 +111,7 @@ export class SceneRegistry {
         JsValue app = this._app;
         JsValue onBeforeAddHierarchy = ((SceneRegistryItem item) => {
             JsValue children = app.root.children;
-            while (truthy(children.length)) {
+            while (children.length != 0.0) {
                 children[0].destroy();
             }
             app.applySceneSettings(item.data.settings);
@@ -124,8 +124,8 @@ export class SceneRegistry {
         JsValue handler = app.loader.getHandler("scene");
         string sceneUrl = prefixedUrl(app, url);
         handler.load(sceneUrl, ((JsValue err, JsValue data) => {
-            if (truthy(err)) {
-                if (truthy(callback)) {
+            if (err.truthy()) {
+                if (callback.truthy()) {
                     callback(err);
                 }
                 return;
@@ -134,18 +134,18 @@ export class SceneRegistry {
                 app.systems.script.preloading = true;
                 JsValue scene = handler.open(sceneUrl, data);
                 SceneRegistryItem? item = this.findByUrl(sceneUrl);
-                if (item != null && !truthy(item.data)) {
+                if (item != null && !item.data.truthy()) {
                     item.data = data;
                 }
                 app.systems.script.preloading = false;
                 app.loader.clearCache(sceneUrl, "scene");
                 app.loader.patch(object { resource: scene, type: "scene" }, app.assets);
                 app.root.addChild(scene.root);
-                if (truthy(app.systems.rigidbody)) {
+                if (app.systems.rigidbody.truthy()) {
                     JsValue gravity = scene._gravity;
                     app.systems.rigidbody.gravity.set(gravity.x, gravity.y, gravity.z);
                 }
-                if (truthy(callback)) {
+                if (callback.truthy()) {
                     callback(null, scene);
                 }
             };
@@ -158,7 +158,7 @@ export constructor SceneRegistry;
 // The url with the asset registry's prefix, unless it is absolute.
 string prefixedUrl(JsValue app, string url) {
     JsValue assets = app.assets;
-    if (truthy(assets) && truthy(assets.prefix) && !ABSOLUTE_URL.test(url)) {
+    if (assets.truthy() && assets.prefix.truthy() && !ABSOLUTE_URL.test(url)) {
         return pathJoin(assets.prefix, url);
     }
     return url;
@@ -177,11 +177,11 @@ SceneRegistryItem sceneItemOf(SceneRegistry registry, JsValue sceneItem) {
 void loadData(SceneRegistry registry, JsValue sceneItem, bool storeInCache, JsValue callback) {
     JsValue app = registry._app;
     SceneRegistryItem item = sceneItemOf(registry, sceneItem);
-    if (!truthy(item.url as JsValue)) {
+    if (!(item.url as JsValue).truthy()) {
         callback("Cannot find scene to load");
         return;
     }
-    if (truthy(item.data)) {
+    if (item.data.truthy()) {
         callback(null, item as JsValue);
         return;
     }
@@ -206,13 +206,13 @@ void loadData(SceneRegistry registry, JsValue sceneItem, bool storeInCache, JsVa
 
 void loadHierarchy(SceneRegistry registry, JsValue sceneItem, JsValue onBeforeAddHierarchy, JsValue callback) {
     loadData(registry, sceneItem, false, ((JsValue err, JsValue loaded) => {
-        if (truthy(err)) {
-            if (truthy(callback)) {
+        if (err.truthy()) {
+            if (callback.truthy()) {
                 callback(err);
             }
             return;
         }
-        if (truthy(onBeforeAddHierarchy)) {
+        if (onBeforeAddHierarchy.truthy()) {
             onBeforeAddHierarchy(loaded);
         }
         JsValue app = registry._app;
@@ -226,7 +226,7 @@ void loadHierarchy(SceneRegistry registry, JsValue sceneItem, JsValue onBeforeAd
             app.systems.fire("initialize", entity);
             app.systems.fire("postInitialize", entity);
             app.systems.fire("postPostInitialize", entity);
-            if (truthy(callback)) {
+            if (callback.truthy()) {
                 callback(null, entity);
             }
         };

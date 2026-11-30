@@ -10,7 +10,11 @@ import { BoundingBox } from "../../core/shape/bounding-box.lil";
 import { RenderStyle } from "../../constants/scene.lil";
 import { ClipPlanes } from "../../scene/clip-planes.lil";
 
+// Converted by the scene lane: the native classes, as the dynamic values the components still use.
 export JsValue upstreamGraphNode() { return GraphNode as JsValue; }
+export JsValue upstreamMorphInstance() { return MorphInstance as JsValue; }
+export JsValue upstreamSkinInstanceCache() { return SkinInstanceCache as JsValue; }
+
 
 JsValue _MeshInstance = null;
 export JsValue upstreamMeshInstance() {
@@ -18,9 +22,7 @@ export JsValue upstreamMeshInstance() {
   return _MeshInstance;
 }
 
-export JsValue upstreamMorphInstance() { return MorphInstance as JsValue; }
 
-export JsValue upstreamSkinInstanceCache() { return SkinInstanceCache as JsValue; }
 
 JsValue _Model = null;
 export JsValue upstreamModel() {

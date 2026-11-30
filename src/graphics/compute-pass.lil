@@ -1,0 +1,48 @@
+// Port of src/platform/graphics/compute-pass.js (playcanvas v2.24.3).
+// `computes` is the caller's array, handed as is to the device's dispatch.
+import { defAccessor } from "../host.lil";
+import { FramePass } from "./frame-pass.lil";
+
+export sealed class ComputePass extends FramePass {
+  JsValue computes;
+  // the XR view the pass executes in, or a negative value to execute once before the views
+  int _xrViewIndex = 0;
+
+  init(JsValue graphicsDevice, JsValue computes = undefined) {
+    super(graphicsDevice);
+    JsValue[] none = [];
+    this.computes = if (computes === undefined) { none as JsValue } else { computes };
+  }
+
+  override void render() {
+    // the index of the XR view being rendered, or -1 outside of the views
+    JsValue current = this.device.xrCurrentViewIndex;
+    int viewIndex = if (current == null) { -1 } else { current as int };
+    if (if (viewIndex >= 0) { viewIndex == this._xrViewIndex } else { this._xrViewIndex <= 0 }) {
+      super.render();
+    }
+  }
+
+  override void execute() {
+    JsValue computes = this.computes;
+    if ((computes["length"] as int) > 0) {
+      this.device.computeDispatch(computes, (this as JsValue).name);
+    }
+  }
+
+  override void destroy() {
+    JsValue[] none = [];
+    this.computes = none as JsValue;
+    super.destroy();
+  }
+}
+export constructor ComputePass;
+
+defAccessor((ComputePass as JsValue).prototype, "xrViewIndex",
+  (this ComputePass self) => self._xrViewIndex,
+  (this ComputePass self, int value) => {
+    self._xrViewIndex = value;
+    // a pass executing before the views is moved out of them, ahead of them, while a pass executing in a view
+    // stays with the passes rendering the views, and skips the other views
+    self.perView = value >= 0;
+  });

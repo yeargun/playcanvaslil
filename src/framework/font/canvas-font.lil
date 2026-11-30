@@ -1,0 +1,487 @@
+// Port of src/framework/font/canvas-font.js: a bitmap font rendered from a CSS font into canvas atlases. The DOM
+// (canvas, 2d context, measuring elements) and the atlas textures are host values; the glyph data is the public
+// font json that the text element reads, so it stays a host object. `renderCharacter` is a real override point
+// (tests and users replace it on the instance), so it is called through the host.
+import { Texture as NativeTexture } from "../../graphics/texture.lil";
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { Color } from "../../core/math/color.lil";
+import { clamp } from "../../core/math/math.lil";
+import { stringGetCodePoint, stringGetSymbols } from "../../core/string.lil";
+import { FontType, fontTypeAbi, fontTypeFrom } from "../../constants/font.lil";
+import { ADDRESS_CLAMP_TO_EDGE, FILTER_LINEAR, FILTER_LINEAR_MIPMAP_LINEAR, PIXELFORMAT_SRGBA8 } from "../../constants/graphics.lil";
+import { globalThis, parseInt } from "../../host.lil";
+import { getter, accessor } from "../host.lil";
+
+// Built through the host: the options bag is the public texture descriptor.
+JsValue Texture = NativeTexture as JsValue;
+
+const int MAX_TEXTURE_SIZE = 4096;
+const int DEFAULT_TEXTURE_SIZE = 512;
+
+// One canvas and the texture it is copied to.
+class Atlas {
+    JsValue canvas;
+    JsValue texture;
+    JsValue ctx;
+
+    init(JsValue device, float width, float height, string name) {
+        JsValue document = globalThis.document;
+        JsValue canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        this.canvas = canvas;
+        // filled from the pixels of the canvas by upload()
+        this.texture = new Texture(device, object {
+            name: name,
+            format: PIXELFORMAT_SRGBA8 as JsValue,
+            width: width,
+            height: height,
+            mipmaps: true,
+            minFilter: FILTER_LINEAR_MIPMAP_LINEAR as JsValue,
+            magFilter: FILTER_LINEAR as JsValue,
+            addressU: ADDRESS_CLAMP_TO_EDGE as JsValue,
+            addressV: ADDRESS_CLAMP_TO_EDGE as JsValue
+        });
+        this.ctx = canvas.getContext("2d", object { alpha: true, willReadFrequently: true });
+    }
+
+    void destroy() {
+        this.texture.destroy();
+    }
+
+    void clear() {
+        this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    }
+
+    // Copies the canvas to the texture. A canvas stores premultiplied colors, so its transparent pixels read back
+    // as black, and filtering and mipmaps would blend that black into the glyph edges. Each transparent texel takes
+    // the alpha weighted color of the glyph pixels next to it instead, or the font color away from glyphs, and
+    // stays fully transparent.
+    void upload(Color color) {
+        int width = this.canvas.width as JsValue as int;
+        int height = this.canvas.height as JsValue as int;
+        Uint8Array src = this.ctx.getImageData(0, 0, width, height).data as Uint8Array;
+        Uint8Array dst = this.texture.lock() as Uint8Array;
+        int r = clamp((255.0 * color.r).round(), 0.0, 255.0).toInt();
+        int g = clamp((255.0 * color.g).round(), 0.0, 255.0).toInt();
+        int b = clamp((255.0 * color.b).round(), 0.0, 255.0).toInt();
+
+        for (int y = 0; y < height; y++) {
+            int y0 = if (y > 0) { y - 1 } else { 0 };
+            int y1 = if (y + 1 < height) { y + 1 } else { height - 1 };
+
+            for (int x = 0; x < width; x++) {
+                int i = (y * width + x) * 4;
+
+                if (src[i + 3] > 0) {
+                    dst[i] = src[i];
+                    dst[i + 1] = src[i + 1];
+                    dst[i + 2] = src[i + 2];
+                    dst[i + 3] = src[i + 3];
+                    continue;
+                }
+
+                // the colors of the surrounding pixels, weighted by their alpha
+                int x0 = if (x > 0) { x - 1 } else { 0 };
+                int x1 = if (x + 1 < width) { x + 1 } else { width - 1 };
+                int sr = 0;
+                int sg = 0;
+                int sb = 0;
+                int sa = 0;
+                for (int ny = y0; ny <= y1; ny++) {
+                    for (int nx = x0; nx <= x1; nx++) {
+                        int j = (ny * width + nx) * 4;
+                        int a = src[j + 3];
+                        if (a > 0) {
+                            sr += src[j] * a;
+                            sg += src[j + 1] * a;
+                            sb += src[j + 2] * a;
+                            sa += a;
+                        }
+                    }
+                }
+
+                if (sa > 0) {
+                    dst[i] = sr / sa;
+                    dst[i + 1] = sg / sa;
+                    dst[i + 2] = sb / sa;
+                } else {
+                    dst[i] = r;
+                    dst[i + 1] = g;
+                    dst[i + 2] = b;
+                }
+                dst[i + 3] = 0;
+            }
+        }
+
+        this.texture.unlock();
+    }
+}
+
+struct TextMetrics {
+    float ascent;
+    float descent;
+    float height;
+}
+
+float optionNumber(JsValue value, float fallback) {
+    return if (value.truthy()) { value as float } else { fallback };
+}
+
+string optionString(JsValue value, string fallback) {
+    return if (value.truthy()) { value as string } else { fallback };
+}
+
+string colorToRgbString(Color color, bool alpha) {
+    float r = (255.0 * color.r).round();
+    float g = (255.0 * color.g).round();
+    float b = (255.0 * color.b).round();
+    if (alpha) {
+        return "rgba(" + r + ", " + g + ", " + b + ", " + color.a + ")";
+    }
+    return "rgb(" + r + ", " + g + ", " + b + ")";
+}
+
+// The font json: the text element reads `info` and `chars`.
+JsValue createJson(float intensity, string fontName, float width, float height) {
+    return object {
+        version: 3,
+        intensity: intensity,
+        info: object {
+            face: fontName,
+            width: width,
+            height: height,
+            maps: [object { width: width, height: height }]
+        },
+        chars: object {}
+    };
+}
+
+// Calculates some metrics that aren't available via the browser API, notably character height and descent size.
+TextMetrics getTextMetrics(string text, float fontSize, string fontName) {
+    JsValue document = globalThis.document;
+    JsValue textSpan = document.createElement("span");
+    textSpan.id = "content-span";
+    textSpan.innerHTML = text;
+
+    JsValue block = document.createElement("div");
+    block.id = "content-block";
+    block.style.display = "inline-block";
+    block.style.width = "1px";
+    block.style.height = "0px";
+
+    JsValue div = document.createElement("div");
+    div.appendChild(textSpan);
+    div.appendChild(block);
+    div.style.font = fontSize + "px " + fontName;
+
+    document.body.appendChild(div);
+
+    float ascent = -1.0;
+    float descent = -1.0;
+    float height = -1.0;
+    try {
+        block.style["vertical-align"] = "baseline";
+        ascent = (block.offsetTop - textSpan.offsetTop) as float;
+        block.style["vertical-align"] = "bottom";
+        height = (block.offsetTop - textSpan.offsetTop) as float;
+        descent = height - ascent;
+    } finally {
+        document.body.removeChild(div);
+    }
+    return TextMetrics{ascent, descent, height};
+}
+
+export class CanvasFont extends EventHandler {
+    JsValue app;
+    FontType? _type;            // the public `type` string; null once destroyed
+    float? intensity;
+    string? fontWeight;
+    float? fontSize;
+    float? glyphSize;
+    string? fontName;
+    Color? color;
+    float padding;
+    float width;
+    float height;
+    Atlas[]? atlases;
+    string[]? chars;            // upstream starts with '' here
+    JsValue data;
+
+    init(JsValue app, JsValue options = object {}) {
+        super();
+        this._type = FontType.Bitmap;
+        this.app = app;
+        this.intensity = 0.0;
+        this.fontWeight = optionString(options.fontWeight, "normal");
+        float size = parseInt(options.fontSize as string, 10);
+        this.fontSize = size;
+        this.glyphSize = size;
+        this.fontName = optionString(options.fontName, "Arial");
+        this.color = if (options.color.truthy()) { options.color as Color } else { new Color(1.0, 1.0, 1.0) };
+        this.padding = optionNumber(options.padding, 0.0);
+        this.width = optionNumber(options.width, DEFAULT_TEXTURE_SIZE).min(MAX_TEXTURE_SIZE);
+        this.height = optionNumber(options.height, DEFAULT_TEXTURE_SIZE).min(MAX_TEXTURE_SIZE);
+        Atlas[] atlases = [];
+        string[] chars = [];
+        this.atlases = atlases;
+        this.chars = chars;
+        this.data = object {};
+    }
+
+    string[] _chars() {
+        string[]? chars = this.chars;
+        if (chars == null) {
+            string[] none = [];
+            return none;
+        }
+        return chars;
+    }
+
+    Atlas[] _atlases() {
+        Atlas[]? atlases = this.atlases;
+        if (atlases == null) {
+            Atlas[] none = [];
+            return none;
+        }
+        return atlases;
+    }
+
+    // Renders the necessary textures for all characters in a string to be used for the canvas font.
+    void createTextures(string text) {
+        string[] newChars = this._normalizeCharsSet(text);
+        string[] current = this._chars();
+
+        // different length so definitely update
+        if (newChars.length != current.length) {
+            this._renderAtlas(newChars);
+            return;
+        }
+
+        // compare sorted characters for difference
+        for (int i = 0; i < newChars.length; i++) {
+            if (newChars[i] != current[i]) {
+                this._renderAtlas(newChars);
+                return;
+            }
+        }
+    }
+
+    // Updates the list of characters to include in the atlas to include those provided and re-renders the texture
+    // atlas to include all the characters that have been supplied so far.
+    void updateTextures(string text) {
+        string[] newChars = this._normalizeCharsSet(text);
+        string[] additions = [];
+
+        for (int i = 0; i < newChars.length; i++) {
+            string char = newChars[i];
+            if (!this.data.chars[char].truthy()) {
+                additions.push(char);
+            }
+        }
+
+        if (additions.length > 0) {
+            this._renderAtlas((this._chars()).concat(additions));
+        }
+    }
+
+    // Destroys the font. This also destroys the textures owned by the font.
+    void destroy() {
+        Atlas[] atlases = this._atlases();
+        for (int i = 0; i < atlases.length; i++) {
+            atlases[i].destroy();
+        }
+
+        // null instance variables to make it obvious this font is no longer valid
+        this.chars = null;
+        this.color = null;
+        this.data = null;
+        this.fontName = null;
+        this.fontSize = null;
+        this.glyphSize = null;
+        this.intensity = null;
+        this.atlases = null;
+        this._type = null;
+        this.fontWeight = null;
+    }
+
+    JsValue renderCharacter(JsValue context, string char, float x, float y, string color) {
+        context.fillStyle = color;
+        context.fillText(char, x, y);
+        return undefined;
+    }
+
+    // Returns the atlas at the specified index, creating it when it is the next one.
+    Atlas _getAtlas(int index) {
+        Atlas[] atlases = this._atlases();
+        if (index >= atlases.length) {
+            atlases.push(new Atlas(this.app.graphicsDevice, this.width, this.height,
+                "font-atlas-" + (this.fontName ?? "") + "-" + index));
+        }
+        return atlases[index];
+    }
+
+    // Renders an array of characters into one or more textures atlases.
+    void _renderAtlas(string[] charsArray) {
+        this.chars = charsArray;
+
+        float w = this.width;
+        float h = this.height;
+        float fontSize = this.fontSize ?? 0.0;
+        string fontName = this.fontName ?? "";
+        string fontWeight = this.fontWeight ?? "";
+        float padding = this.padding;
+        Color color = this.color ?? new Color(1.0, 1.0, 1.0);
+
+        // fill color
+        string fill = colorToRgbString(color, false);
+
+        int atlasIndex = 0;
+        Atlas atlas = this._getAtlas(atlasIndex++);
+        atlas.clear();
+
+        this.data = createJson(this.intensity ?? 0.0, fontName, w, h);
+
+        string[] symbols = stringGetSymbols(charsArray.join(""));
+
+        float maxHeight = 0.0;
+        float maxDescent = 0.0;
+        float[] descents = [];
+        for (int i = 0; i < symbols.length; i++) {
+            TextMetrics metrics = getTextMetrics(symbols[i], fontSize, fontName);
+            descents.push(metrics.descent);
+            maxHeight = maxHeight.max(metrics.height);
+            maxDescent = maxDescent.max(metrics.descent);
+        }
+
+        float glyphSize = (this.glyphSize ?? 0.0).max(maxHeight);
+        this.glyphSize = glyphSize;
+
+        float sx = glyphSize + padding * 2.0;
+        float sy = glyphSize + padding * 2.0;
+        float xOffset = glyphSize / 2.0 + padding;
+        float yOffset = sy - maxDescent - padding;
+        float x = 0.0;
+        float y = 0.0;
+
+        for (int i = 0; i < symbols.length; i++) {
+            string ch = symbols[i];
+            int code = stringGetCodePoint(ch) as int;
+
+            float fs = fontSize;
+            atlas.ctx.font = fontWeight + " " + fs + "px " + fontName;
+            atlas.ctx.textAlign = "center";
+            atlas.ctx.textBaseline = "alphabetic";
+
+            float width = atlas.ctx.measureText(ch).width as float;
+
+            if (width > fs) {
+                fs = fontSize * fontSize / width;
+                atlas.ctx.font = fontWeight + " " + fs + "px " + fontName;
+                width = fontSize;
+            }
+
+            (this as JsValue).renderCharacter(atlas.ctx, ch, x + xOffset, y + yOffset, fill);
+
+            float xoffset = padding + (glyphSize - width) / 2.0;
+            float yoffset = -padding + descents[i] - maxDescent;
+            float xadvance = width;
+
+            this._addChar(this.data, ch, code, x, y, sx, sy, xoffset, yoffset, xadvance, atlasIndex - 1, w, h);
+
+            x += sx;
+            if (x + sx > w) {
+                // Wrap to the next row of this canvas if the right edge of the next glyph would overflow
+                x = 0.0;
+                y += sy;
+                if (y + sy > h) {
+                    // We ran out of space on this texture!
+                    atlas = this._getAtlas(atlasIndex++);
+                    atlas.clear();
+                    y = 0.0;
+                }
+            }
+        }
+
+        // remove any unused characters
+        Atlas[] atlases = this._atlases();
+        Atlas[] unused = atlases.splice(atlasIndex, atlases.length - atlasIndex);
+        for (int i = 0; i < unused.length; i++) {
+            unused[i].destroy();
+        }
+
+        // upload textures
+        for (int i = 0; i < atlases.length; i++) {
+            atlases[i].upload(color);
+        }
+
+        // alert text-elements that the font has been re-rendered
+        emit(this, "render");
+    }
+
+    void _addChar(JsValue json, string char, int charCode, float x, float y, float w, float h, float xoffset,
+        float yoffset, float xadvance, int mapNum, float mapW, float mapH) {
+        if (json.info.maps.length < mapNum + 1) {
+            json.info.maps.push(object { width: mapW, height: mapH });
+        }
+
+        float scale = (this.fontSize ?? 0.0) / 32.0;
+
+        json.chars[char] = object {
+            id: charCode,
+            letter: char,
+            x: x,
+            y: y,
+            width: w,
+            height: h,
+            xadvance: xadvance / scale,
+            xoffset: xoffset / scale,
+            yoffset: (yoffset + this.padding) / scale,
+            scale: scale,
+            range: 1,
+            map: mapNum,
+            bounds: [0, 0, w / scale, h / scale]
+        };
+    }
+
+    // Takes a unicode string and produces the sorted set of characters used to create it, e.g. "abcabcabc" ->
+    // ['a', 'b', 'c'].
+    string[] _normalizeCharsSet(string text) {
+        // normalize unicode if needed
+        JsValue unicodeConverter = this.app.systems.element.getUnicodeConverter();
+        if (unicodeConverter.truthy()) {
+            text = unicodeConverter(text) as string;
+        }
+        // strip duplicates
+        Map<string, bool> seen = new Map();
+        string[] chars = [];
+        string[] symbols = stringGetSymbols(text);
+        for (int i = 0; i < symbols.length; i++) {
+            string ch = symbols[i];
+            if (seen.has(ch)) {
+                continue;
+            }
+            seen.set(ch, true);
+            chars.push(ch);
+        }
+        // sort
+        (chars as JsValue).sort();
+        return chars;
+    }
+}
+export constructor CanvasFont;
+
+accessor(CanvasFont as JsValue, "type", (this CanvasFont self) => if (self._type == null) { null } else { fontTypeAbi(self._type ?? FontType.Bitmap) as JsValue },
+    (this CanvasFont self, JsValue value) => {
+        self._type = if (value.truthy()) { fontTypeFrom(value as string) } else { null };
+    });
+
+// nasty, other systems are accessing textures directly
+getter(CanvasFont as JsValue, "textures", (this CanvasFont self) => {
+    JsValue[] textures = [];
+    Atlas[] atlases = self._atlases();
+    for (int i = 0; i < atlases.length; i++) {
+        textures.push(atlases[i].texture);
+    }
+    return textures;
+});
