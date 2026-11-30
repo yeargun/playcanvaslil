@@ -1,0 +1,576 @@
+// Port of src/platform/graphics/webgpu/webgpu-render-pipeline.js (playcanvas v2.24.3).
+// Render pipelines cached by a 20-word key of the render state, hashed with FNV-1a. The cache is an open-addressed
+// table of entry ids; the keys of all entries are stored flat, so a lookup allocates nothing. Descriptor strings
+// come from tables indexed by the engine's int constants.
+import { TRACEID_RENDERPIPELINE_ALLOC } from "../../constants/core.lil";
+import { PRIMITIVE_LINELOOP, PRIMITIVE_LINESTRIP, PRIMITIVE_TRIANGLES, PRIMITIVE_TRIFAN, PRIMITIVE_TRISTRIP,
+  bindGroupNames } from "../../constants/graphics.lil";
+import { debugAssert, debugTrace, debugWarnOnce } from "../../core/debug.lil";
+import { bitPackingGet } from "../../core/math/bit-packing.lil";
+import { BlendState } from "../../graphics/blend-state.lil";
+import { debugGraphicsToString } from "../../graphics/debug-graphics.lil";
+import { DepthState } from "../../graphics/depth-state.lil";
+import { StencilParameters } from "../../graphics/stencil-parameters.lil";
+import { Math, defAccessor, defMethod } from "../../host.lil";
+import { GpuPipelineLayout, GpuRenderPipeline, WebgpuDeviceHost, WebgpuShaderHost, setGpuLabel } from "./gpu-host.lil";
+import { end, validate } from "./debug.lil";
+import { BindGroupFormatImplHost, WebgpuPipeline } from "./pipeline.lil";
+import { WebgpuVertexBufferLayout } from "./vertex-buffer-layout.lil";
+
+const int FNV_OFFSET_BASIS = -2128831035; // 2166136261 as an int32
+const int FNV_PRIME = 16777619;
+const int KEY_WORDS = 20;
+// the word holding the bits of the float slope depth bias
+const int SLOPE_WORD = 19;
+
+// BlendState's packed attachment state (src/graphics/blend-state.lil).
+const int OP_MASK = 7;
+const int FACTOR_MASK = 31;
+const int COLOR_OP_SHIFT = 0;
+const int COLOR_SRC_FACTOR_SHIFT = 3;
+const int COLOR_DST_FACTOR_SHIFT = 8;
+const int ALPHA_OP_SHIFT = 13;
+const int ALPHA_SRC_FACTOR_SHIFT = 16;
+const int ALPHA_DST_FACTOR_SHIFT = 21;
+// red, green, blue and alpha write, in GPUColorWrite's bit order
+const int WRITE_SHIFT = 26;
+const int BLEND_SHIFT = 30;
+
+// DepthState's packed data (src/graphics/depth-state.lil).
+const int DEPTH_FUNC_MASK = 7;
+const int DEPTH_WRITE_BIT = 8;
+
+// GPUPrimitiveTopology by PRIMITIVE_*; line loops and triangle fans have none.
+const string[] topologies = ["point-list", "line-list", "", "line-strip", "triangle-list", "triangle-strip"];
+
+// by BLENDEQUATION_*
+const string[] blendOperations = ["add", "subtract", "reverse-subtract", "min", "max"];
+
+// by BLENDMODE_*
+const string[] blendFactors = ["zero", "one", "src", "one-minus-src", "dst", "one-minus-dst", "src-alpha",
+  "src-alpha-saturated", "one-minus-src-alpha", "dst-alpha", "one-minus-dst-alpha", "constant", "one-minus-constant",
+  "src1", "one-minus-src1", "src1-alpha", "one-minus-src1-alpha"];
+
+// by FUNC_*
+const string[] compareFunctions = ["never", "less", "equal", "less-equal", "greater", "not-equal", "greater-equal",
+  "always"];
+
+// by CULLFACE_*
+const string[] cullModes = ["none", "back", "front"];
+
+// by FRONTFACE_*
+const string[] frontFaces = ["ccw", "cw"];
+
+// by STENCILOP_*
+const string[] stencilOps = ["keep", "zero", "replace", "increment-clamp", "increment-wrap", "decrement-clamp",
+  "decrement-wrap", "invert"];
+
+// GPUIndexFormat by INDEXFORMAT_*; 8-bit indices have none.
+const string[] indexFormats = ["", "uint16", "uint32"];
+
+// The primitive of a draw.
+extern class PrimitiveHost {
+  int type;
+}
+
+// The upstream Shader.
+extern class PipelineShaderHost {
+  int id;
+  WebgpuShaderHost impl;
+  JsValue definition;
+}
+
+// A color or depth attachment of a WebgpuRenderTarget.
+extern class AttachmentHost {
+  // GPUTextureFormat
+  string format;
+}
+
+// The WebgpuRenderTarget.
+extern class PipelineRenderTargetImplHost {
+  int key;
+  AttachmentHost[] colorAttachments;
+  AttachmentHost depthAttachment;
+}
+
+// The upstream RenderTarget.
+extern class PipelineRenderTargetHost {
+  int samples;
+  bool depth;
+  bool stencil;
+  PipelineRenderTargetImplHost impl;
+}
+
+int pipelineId = 0;
+
+// reused destination of BlendState#getAttachment
+BlendState attachmentBlendState = new BlendState();
+
+bool isStrip(int primitiveType) {
+  return primitiveType == PRIMITIVE_LINESTRIP || primitiveType == PRIMITIVE_TRISTRIP;
+}
+
+// WebGPU applies a depth bias only to triangles, and requires it to be zero for other topologies.
+bool usesDepthBias(int primitiveType) {
+  return primitiveType == PRIMITIVE_TRIANGLES || primitiveType == PRIMITIVE_TRISTRIP;
+}
+
+// The same for a GPUPrimitiveTopology, as the public methods take it.
+bool topologyUsesDepthBias(JsValue topology) {
+  return topology === "triangle-list" || topology === "triangle-strip";
+}
+
+// The GPUPrimitiveTopology of a primitive type, undefined for an unsupported one.
+JsValue topologyOf(int primitiveType) {
+  bool supported = primitiveType >= 0 && primitiveType < topologies.length && primitiveType != PRIMITIVE_LINELOOP &&
+    primitiveType != PRIMITIVE_TRIFAN;
+  return if (supported) { topologies[primitiveType] as JsValue } else { undefined };
+}
+
+// A table entry, undefined past its end, as upstream's array lookups.
+JsValue nameAt(string[] table, int index) {
+  return if (index >= 0 && index < table.length) { table[index] as JsValue } else { undefined };
+}
+
+// The index format of a strip topology, which is a part of its pipeline; undefined for any other topology, so that
+// meshes of 16 and 32 bit indices share a pipeline (upstream's static WebgpuRenderPipeline.stripIndexFormat).
+JsValue stripIndexFormat(int primitiveType, JsValue ibFormat) {
+  return if (isStrip(primitiveType)) { ibFormat } else { undefined };
+}
+
+// The key of a bind group format, 0 for a missing one.
+int formatKeyAt(BindGroupFormatImplHost[] formats, int index) {
+  JsValue format = formats[index] as JsValue;
+  return if (format.truthy()) { (format as BindGroupFormatImplHost).key } else { 0 };
+}
+
+// The rendering hash of a vertex format, 0 for none.
+int renderingHashOf(JsValue vertexFormat) {
+  return if (vertexFormat.truthy()) { vertexFormat.renderingHash as int } else { 0 };
+}
+
+// GPUTextureFormats which are blendable and have an alpha channel, which the WebGPU spec requires of the first color
+// attachment when alpha-to-coverage is enabled. 'rgba32float' qualifies too, but only when the float32-blendable
+// feature is available.
+bool isAlphaToCoverageFormat(string format) {
+  return format == "rgba8unorm" || format == "rgba8unorm-srgb" || format == "bgra8unorm" ||
+    format == "bgra8unorm-srgb" || format == "rgb10a2unorm" || format == "rgba16float";
+}
+
+// The GPUBlendState of a packed attachment state, undefined when blending is disabled.
+JsValue blendOf(int state) {
+  if (bitPackingGet(state, BLEND_SHIFT, 1) == 0) return undefined;
+  int colorSrc = bitPackingGet(state, COLOR_SRC_FACTOR_SHIFT, FACTOR_MASK);
+  int colorDst = bitPackingGet(state, COLOR_DST_FACTOR_SHIFT, FACTOR_MASK);
+  int alphaSrc = bitPackingGet(state, ALPHA_SRC_FACTOR_SHIFT, FACTOR_MASK);
+  int alphaDst = bitPackingGet(state, ALPHA_DST_FACTOR_SHIFT, FACTOR_MASK);
+  JsValue blend = object {
+    color: object {
+      operation: nameAt(blendOperations, bitPackingGet(state, COLOR_OP_SHIFT, OP_MASK)),
+      srcFactor: nameAt(blendFactors, colorSrc),
+      dstFactor: nameAt(blendFactors, colorDst)
+    },
+    alpha: object {
+      operation: nameAt(blendOperations, bitPackingGet(state, ALPHA_OP_SHIFT, OP_MASK)),
+      srcFactor: nameAt(blendFactors, alphaSrc),
+      dstFactor: nameAt(blendFactors, alphaDst)
+    }
+  };
+
+  // unsupported blend factors
+  debugAssert(colorSrc < blendFactors.length);
+  debugAssert(colorDst < blendFactors.length);
+  debugAssert(alphaSrc < blendFactors.length);
+  debugAssert(alphaDst < blendFactors.length);
+  return blend;
+}
+
+// The GPUStencilFaceState of stencil parameters.
+JsValue stencilFaceOf(StencilParameters stencil) {
+  return object {
+    compare: nameAt(compareFunctions, stencil._func),
+    failOp: nameAt(stencilOps, stencil._fail),
+    passOp: nameAt(stencilOps, stencil._zpass),
+    depthFailOp: nameAt(stencilOps, stencil._zfail)
+  };
+}
+
+// The GPUDepthStencilState of a render target, undefined for one with neither depth nor stencil.
+JsValue depthStencilOf(DepthState depthState, PipelineRenderTargetHost renderTarget, bool stencilEnabled,
+    StencilParameters stencilFront, StencilParameters stencilBack, bool biasAllowed) {
+  bool depth = renderTarget.depth;
+  bool stencil = renderTarget.stencil;
+  if (!depth && !stencil) return undefined;
+
+  // format of depth-stencil attachment
+  JsValue depthStencil = object { format: renderTarget.impl.depthAttachment.format };
+
+  if (depth) {
+    depthStencil.depthWriteEnabled = (depthState.data & DEPTH_WRITE_BIT) != 0;
+    depthStencil.depthCompare = compareFunctions[depthState.data & DEPTH_FUNC_MASK];
+    // GPUDepthBias is an integer, which the pipeline key relies on as well
+    depthStencil.depthBias = if (biasAllowed) { Math.trunc(depthState._depthBias) } else { 0.0 };
+    depthStencil.depthBiasSlopeScale = if (biasAllowed) { depthState._depthBiasSlope } else { 0.0 };
+  } else {
+    // if render target does not have depth buffer
+    depthStencil.depthWriteEnabled = false;
+    depthStencil.depthCompare = "always";
+  }
+
+  if (stencil && stencilEnabled) {
+    // WebGPU only supports a single mask, the one of the front faces
+    depthStencil.stencilReadMask = stencilFront._readMask;
+    depthStencil.stencilWriteMask = stencilFront._writeMask;
+    depthStencil.stencilFront = stencilFaceOf(stencilFront);
+    depthStencil.stencilBack = stencilFaceOf(stencilBack);
+  }
+  return depthStencil;
+}
+
+void checkDualSourceBlending(BlendState blendState, PipelineShaderHost shader, int colorAttachments) {
+  if (blendState.getUsesDualSourceBlending()) {
+    debugAssert(shader.definition.useDualSourceBlending,
+      "A BlendState using secondary source factors requires a dual-source blending shader.");
+    debugAssert(colorAttachments == 1, "Dual-source blending requires exactly one color attachment.");
+  }
+}
+
+debug void tracePipeline(int id, JsValue desc) {
+  debugTrace(TRACEID_RENDERPIPELINE_ALLOC, "Alloc: Id " + id + ", stack: " + debugGraphicsToString(), desc);
+}
+
+debug void checkFormatsSet(BindGroupFormatImplHost[] formats) {
+  // the layout cannot skip a bind group, which would assign the following ones to wrong slots
+  for (int i = 0; i < bindGroupNames.length; i++) {
+    debugAssert(formats[i] as JsValue, "BindGroup with index " + i + " [" + bindGroupNames[i] + "] is not set.");
+  }
+}
+
+// The render pipelines by key. Entry e has its hash at hashes[e], its key at keys[e * KEY_WORDS] and its pipeline at
+// pipelines[e]; `slots` maps a hash to entry ids + 1 by linear probing, 0 marking a free slot. The device reads
+// `size` and the bucket lengths of `values()`, the pipelines grouped by hash, and clears the cache on context loss.
+class RenderPipelineCache {
+  Int32Array slots = new Int32Array(64);
+  Int32Array hashes = new Int32Array(32);
+  Int32Array keys = new Int32Array(32 * KEY_WORDS);
+  GpuRenderPipeline[] pipelines = [];
+  int count = 0;
+  // the number of distinct hashes
+  int hashCount = 0;
+  // buckets stored by `set`, which only take part in `size`, `values()` and `clear()`, by hash
+  Map<int, int> storedIndex = new Map<int, int>();
+  JsValue[] storedBuckets = [];
+
+  // The entry of `key`, or -1.
+  int find(int hash, Int32Array key) {
+    Int32Array slots = this.slots;
+    int mask = slots.length - 1;
+    int slot = hash & mask;
+    int stored = slots[slot];
+    while (stored != 0) {
+      int entry = stored - 1;
+      if (this.hashes[entry] == hash && this.keyEquals(entry, key)) return entry;
+      slot = (slot + 1) & mask;
+      stored = slots[slot];
+    }
+    return -1;
+  }
+
+  bool keyEquals(int entry, Int32Array key) {
+    Int32Array keys = this.keys;
+    int base = entry * KEY_WORDS;
+    for (int i = 0; i < KEY_WORDS; i++) {
+      if (keys[base + i] != key[i]) return false;
+    }
+    return true;
+  }
+
+  bool hasHash(int hash) {
+    Int32Array slots = this.slots;
+    int mask = slots.length - 1;
+    int slot = hash & mask;
+    while (slots[slot] != 0) {
+      if (this.hashes[slots[slot] - 1] == hash) return true;
+      slot = (slot + 1) & mask;
+    }
+    return false;
+  }
+
+  void add(int hash, Int32Array key, GpuRenderPipeline pipeline) {
+    if (!this.hasHash(hash)) this.hashCount++;
+    int entry = this.count;
+    if (entry == this.hashes.length) this.growEntries();
+    this.hashes[entry] = hash;
+    this.keys.set(key, entry * KEY_WORDS);
+    this.pipelines.push(pipeline);
+    this.count = entry + 1;
+    // at most half of the slots in use
+    if (this.count * 2 > this.slots.length) this.growSlots();
+    this.place(entry);
+  }
+
+  void place(int entry) {
+    Int32Array slots = this.slots;
+    int mask = slots.length - 1;
+    int slot = this.hashes[entry] & mask;
+    while (slots[slot] != 0) slot = (slot + 1) & mask;
+    slots[slot] = entry + 1;
+  }
+
+  void growEntries() {
+    int capacity = this.hashes.length * 2;
+    Int32Array hashes = new Int32Array(capacity);
+    hashes.set(this.hashes);
+    this.hashes = hashes;
+    Int32Array keys = new Int32Array(capacity * KEY_WORDS);
+    keys.set(this.keys);
+    this.keys = keys;
+  }
+
+  // Doubles the slots and places the entries placed so far again; the caller places the newest one.
+  void growSlots() {
+    this.slots = new Int32Array(this.slots.length * 2);
+    for (int entry = 0; entry < this.count - 1; entry++) this.place(entry);
+  }
+
+  void reset() {
+    this.slots.fill(0);
+    this.pipelines.length = 0;
+    this.count = 0;
+    this.hashCount = 0;
+    this.storedIndex.clear();
+    this.storedBuckets.length = 0;
+  }
+
+  int bucketCount() {
+    return this.hashCount + this.storedBuckets.length;
+  }
+
+  void store(int hash, JsValue bucket) {
+    int? index = this.storedIndex.get(hash);
+    if (index == null) {
+      this.storedIndex.set(hash, this.storedBuckets.length);
+      this.storedBuckets.push(bucket);
+    } else {
+      this.storedBuckets[index] = bucket;
+    }
+  }
+
+  // The pipelines grouped by hash in the order their hashes were first added, then the stored buckets.
+  JsValue[] buckets() {
+    Map<int, int> bucketOf = new Map<int, int>();
+    JsValue[] buckets = [];
+    for (int entry = 0; entry < this.count; entry++) {
+      int hash = this.hashes[entry];
+      JsValue pipeline = this.pipelines[entry] as JsValue;
+      int? index = bucketOf.get(hash);
+      if (index == null) {
+        bucketOf.set(hash, buckets.length);
+        JsValue[] bucket = [pipeline];
+        buckets.push(bucket as JsValue);
+      } else {
+        buckets[index].push(pipeline);
+      }
+    }
+    for (int i = 0; i < this.storedBuckets.length; i++) buckets.push(this.storedBuckets[i]);
+    return buckets;
+  }
+}
+
+JsValue cacheProto = (RenderPipelineCache as JsValue).prototype;
+defMethod(cacheProto, "values", (this RenderPipelineCache self) => (self.buckets() as JsValue).values());
+defMethod(cacheProto, "clear", (this RenderPipelineCache self) => self.reset());
+defMethod(cacheProto, "set", (this RenderPipelineCache self, int hash, JsValue bucket) => {
+  self.store(hash, bucket);
+  return self as JsValue;
+});
+defAccessor(cacheProto, "size", (this RenderPipelineCache self) => self.bucketCount());
+
+export class WebgpuRenderPipeline extends WebgpuPipeline {
+  // the cache of vertex buffer layouts
+  WebgpuVertexBufferLayout vertexBufferLayout = new WebgpuVertexBufferLayout();
+  // the cache of render pipelines
+  RenderPipelineCache cache = new RenderPipelineCache();
+  // the key of a lookup, its slope depth bias word written through the float view
+  Int32Array lookupKey;
+  Float32Array lookupKeyFloat;
+
+  init(WebgpuDeviceHost device) {
+    super(device);
+    ArrayBuffer words = new ArrayBuffer(KEY_WORDS * 4);
+    this.lookupKey = new Int32Array(words);
+    this.lookupKeyFloat = new Float32Array(words);
+  }
+
+  // The render pipeline (GPURenderPipeline) of a draw's state. `vertexFormat0`, `vertexFormat1` (VertexFormat) and
+  // `ibFormat` (INDEXFORMAT_*) may be undefined.
+  GpuRenderPipeline get(PrimitiveHost primitive, JsValue vertexFormat0, JsValue vertexFormat1, JsValue ibFormat,
+      PipelineShaderHost shader, PipelineRenderTargetHost renderTarget, BindGroupFormatImplHost[] bindGroupFormats,
+      BlendState blendState, DepthState depthState, int cullMode, bool stencilEnabled, StencilParameters stencilFront,
+      StencilParameters stencilBack, int frontFace, bool alphaToCoverage) {
+    debugAssert(bindGroupFormats.length <= bindGroupNames.length);
+    checkFormatsSet(bindGroupFormats);
+
+    // the index format takes part only for strips, to not split the pipelines of other primitives
+    int primitiveType = primitive.type;
+    JsValue stripFormat = stripIndexFormat(primitiveType, ibFormat);
+    int indexFormat = if (stripFormat.truthy()) { stripFormat as int } else { 0 };
+
+    // alpha to coverage is dropped when the render target cannot support it, so the effective state takes part
+    bool alphaToCoverageEnabled = this.getAlphaToCoverage(alphaToCoverage, renderTarget);
+
+    // the depth bias takes part as WebGPU applies it - only to triangles, and its constant part truncated to an
+    // integer - so that depth states differing only in what WebGPU ignores share a pipeline
+    bool bias = usesDepthBias(primitiveType);
+
+    Int32Array key = this.lookupKey;
+    key[0] = primitiveType;
+    key[1] = shader.id;
+    key[2] = cullMode;
+    key[3] = depthState.data & DEPTH_FUNC_MASK;
+    key[4] = blendState.getKey();
+    key[5] = renderingHashOf(vertexFormat0);
+    key[6] = renderingHashOf(vertexFormat1);
+    key[7] = renderTarget.impl.key;
+    key[8] = formatKeyAt(bindGroupFormats, 0);
+    key[9] = formatKeyAt(bindGroupFormats, 1);
+    key[10] = formatKeyAt(bindGroupFormats, 2);
+    key[11] = formatKeyAt(bindGroupFormats, 3);
+    key[12] = if (stencilEnabled) { stencilFront.getKey() } else { 0 };
+    key[13] = if (stencilEnabled) { stencilBack.getKey() } else { 0 };
+    key[14] = indexFormat;
+    key[15] = frontFace;
+    key[16] = if (alphaToCoverageEnabled) { 1 } else { 0 };
+    key[17] = if ((depthState.data & DEPTH_WRITE_BIT) != 0) { 1 } else { 0 };
+    key[18] = if (bias) { depthState._depthBias.toInt() } else { 0 };
+    this.lookupKeyFloat[SLOPE_WORD] = if (bias) { depthState._depthBiasSlope } else { 0.0 };
+
+    int hash = FNV_OFFSET_BASIS;
+    for (int i = 0; i < KEY_WORDS; i++) hash = Math.imul(hash ^ key[i], FNV_PRIME);
+
+    RenderPipelineCache cache = this.cache;
+    int entry = cache.find(hash, key);
+    if (entry >= 0) return cache.pipelines[entry];
+
+    // a new pipeline; the layouts and the pipeline come from the overridable methods
+    debugAssert(topologyOf(primitiveType), "Unsupported primitive topology", primitive);
+    JsValue self = this as JsValue;
+    JsValue pipelineLayout = self.getPipelineLayout(bindGroupFormats as JsValue);
+    JsValue vertexBufferLayout = (this.vertexBufferLayout as JsValue).get(vertexFormat0, vertexFormat1);
+    GpuRenderPipeline pipeline = self.create(topologyOf(primitiveType), stripFormat, shader as JsValue,
+      renderTarget as JsValue,
+      pipelineLayout, blendState as JsValue, depthState as JsValue, vertexBufferLayout, cullMode, stencilEnabled,
+      stencilFront as JsValue, stencilBack as JsValue, frontFace, alphaToCoverageEnabled) as GpuRenderPipeline;
+    cache.add(hash, key, pipeline);
+    return pipeline;
+  }
+
+  // Alpha to coverage is a part of the immutable pipeline state on WebGPU, which the spec only allows when the
+  // render target is multi-sampled and its first color attachment uses a blendable format with an alpha channel.
+  // A material is not tied to a render target, so the flag is dropped where it cannot be used instead of failing
+  // the pipeline creation, as on WebGL.
+  bool getAlphaToCoverage(bool alphaToCoverage, PipelineRenderTargetHost renderTarget) {
+    // requires a multi-sampled target, which also excludes the depth-only passes
+    if (!alphaToCoverage || renderTarget.samples <= 1) return false;
+
+    AttachmentHost[] colorAttachments = renderTarget.impl.colorAttachments;
+    JsValue first = colorAttachments[0] as JsValue;
+    JsValue format = if (first.truthy()) { first.format } else { undefined };
+    bool supported = false;
+    if (format !== undefined) {
+      string name = format as string;
+      supported = isAlphaToCoverageFormat(name) ||
+        (name == "rgba32float" && (this.device as JsValue).textureFloatBlendable.truthy());
+    }
+
+    // asked for on a multi-sampled target, and not honored only for the format of the first color attachment
+    if (!supported) {
+      debugWarnOnce("Alpha to coverage is ignored, as it requires the first color attachment to use a blendable format with an alpha channel. Format:", format);
+    }
+    return supported;
+  }
+
+  // The GPUBlendState of a blend state's attachment 0, undefined when blending is disabled.
+  JsValue getBlend(BlendState blendState) {
+    return blendOf(blendState.attachment0);
+  }
+
+  // The GPUDepthStencilState of a render target for a GPUPrimitiveTopology.
+  JsValue getDepthStencil(DepthState depthState, PipelineRenderTargetHost renderTarget, bool stencilEnabled,
+      StencilParameters stencilFront, StencilParameters stencilBack, JsValue primitiveTopology) {
+    return depthStencilOf(depthState, renderTarget, stencilEnabled, stencilFront, stencilBack,
+      topologyUsesDepthBias(primitiveTopology));
+  }
+
+  // Creates the render pipeline of a GPUPrimitiveTopology and a strip index format (INDEXFORMAT_*, undefined for
+  // none). The descriptor parts come from the overridable methods, as upstream's.
+  GpuRenderPipeline create(JsValue primitiveTopology, JsValue ibFormat, PipelineShaderHost shader,
+      PipelineRenderTargetHost renderTarget, GpuPipelineLayout pipelineLayout, BlendState blendState,
+      DepthState depthState, JsValue vertexBufferLayout, int cullMode, bool stencilEnabled,
+      StencilParameters stencilFront, StencilParameters stencilBack, int frontFace, bool alphaToCoverageEnabled) {
+    WebgpuDeviceHost device = this.device;
+    WebgpuShaderHost webgpuShader = shader.impl;
+    JsValue self = this as JsValue;
+
+    JsValue primitive = object {
+      topology: primitiveTopology,
+      frontFace: nameAt(frontFaces, frontFace),
+      cullMode: nameAt(cullModes, cullMode)
+    };
+    JsValue desc = object {
+      vertex: object {
+        module: webgpuShader.getVertexShaderModule() as JsValue,
+        entryPoint: webgpuShader.vertexEntryPoint,
+        buffers: vertexBufferLayout
+      },
+      primitive: primitive,
+      depthStencil: self.getDepthStencil(depthState as JsValue, renderTarget as JsValue, stencilEnabled,
+        stencilFront as JsValue, stencilBack as JsValue, primitiveTopology),
+      multisample: object {
+        count: renderTarget.samples,
+        alphaToCoverageEnabled: alphaToCoverageEnabled
+      },
+      // uniform / texture binding layout
+      layout: pipelineLayout as JsValue
+    };
+
+    if (ibFormat.truthy()) primitive.stripIndexFormat = nameAt(indexFormats, ibFormat as int);
+
+    JsValue[] targets = [];
+    desc.fragment = object {
+      module: webgpuShader.getFragmentShaderModule() as JsValue,
+      entryPoint: webgpuShader.fragmentEntryPoint,
+      targets: targets
+    };
+
+    // each color attachment has its own blend state, which without per-target overrides is the one of target 0
+    AttachmentHost[] colorAttachments = renderTarget.impl.colorAttachments;
+    checkDualSourceBlending(blendState, shader, colorAttachments.length);
+    for (int i = 0; i < colorAttachments.length; i++) {
+      BlendState attachmentState = blendState.getAttachment(i, attachmentBlendState);
+      targets.push(object {
+        format: colorAttachments[i].format,
+        writeMask: (attachmentState.attachment0 >> WRITE_SHIFT) & 15,
+        blend: self.getBlend(attachmentState as JsValue)
+      });
+    }
+
+    validate(device);
+
+    pipelineId++;
+    int id = pipelineId;
+    setGpuLabel(desc, "RenderPipelineDescr-" + id);
+
+    GpuRenderPipeline pipeline = device.wgpu.createRenderPipeline(desc);
+
+    setGpuLabel(pipeline as JsValue, "RenderPipeline-" + id);
+    tracePipeline(id, desc);
+
+    end(device, "RenderPipeline creation", object { renderPipeline: this as JsValue, desc: desc, shader: shader as JsValue });
+
+    return pipeline;
+  }
+}
+export constructor WebgpuRenderPipeline;
+
+defMethod(WebgpuRenderPipeline as JsValue, "stripIndexFormat", stripIndexFormat);

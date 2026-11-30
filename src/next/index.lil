@@ -179,3 +179,47 @@ export constructor GSplatCompressedResource;
 export constructor GSplatSogResource;
 export constructor GSplatContainer;
 // gsplat resources end
+
+// webgpu round 9 begin
+// Foreign modules (import extern); the package's generated src/externs.lil orders them first (compiler issue 18).
+import "./webgpu/upstream-shader.lil";
+import "./webgpu/wgsl-upstream.lil";
+import { WebgpuShaderProcessorWGSL } from "./webgpu/shader-processor-wgsl.lil";
+import { WebgpuTexture } from "./webgpu/texture.lil";
+import { WebgpuRenderTarget, ColorAttachment, DepthAttachment } from "./webgpu/render-target.lil";
+import { WebgpuMipmapRenderer } from "./webgpu/mipmap-renderer.lil";
+import { WebgpuShader } from "./webgpu/shader.lil";
+import { WebgpuRenderPipeline } from "./webgpu/render-pipeline.lil";
+import { WebgpuCompute } from "./webgpu/compute.lil";
+import { WebgpuXrBridge } from "./webgpu/xr-bridge.lil";
+export { WebgpuShaderProcessorWGSL, WebgpuTexture, WebgpuRenderTarget, ColorAttachment, DepthAttachment,
+  WebgpuMipmapRenderer, WebgpuShader, WebgpuRenderPipeline, WebgpuCompute, WebgpuXrBridge };
+export constructor WebgpuShaderProcessorWGSL;
+export constructor WebgpuTexture;
+export constructor WebgpuRenderTarget;
+export constructor ColorAttachment;
+export constructor DepthAttachment;
+export constructor WebgpuMipmapRenderer;
+export constructor WebgpuShader;
+export constructor WebgpuRenderPipeline;
+export constructor WebgpuCompute;
+export constructor WebgpuXrBridge;
+// webgpu round 9 end
+
+// gsplat unified round 9 begin
+import "./gsplat/upstream-unified.lil";
+import { GSplatPlacement } from "./gsplat/placement.lil";
+import { GSplatInfo } from "./gsplat/info.lil";
+import { GSplatFrustumCuller } from "./gsplat/frustum-culler.lil";
+import { GSplatIntervalCompaction } from "./gsplat/interval-compaction.lil";
+import { GSplatParams } from "./gsplat/params.lil";
+import { GSplatUnifiedSorter } from "./gsplat/unified-sorter.lil";
+export { GSplatPlacement, GSplatInfo, GSplatFrustumCuller, GSplatIntervalCompaction, GSplatParams,
+  GSplatUnifiedSorter };
+export constructor GSplatPlacement;
+export constructor GSplatInfo;
+export constructor GSplatFrustumCuller;
+export constructor GSplatIntervalCompaction;
+export constructor GSplatParams;
+export constructor GSplatUnifiedSorter;
+// gsplat unified round 9 end

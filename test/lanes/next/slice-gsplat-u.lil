@@ -1,0 +1,44 @@
+// Slice entry for the unified gsplat ports: placement, info, frustum culler, interval compaction, params and
+// the unified sorter (gsplat-u.differential.mjs). The foreign bridges go first: a foreign module must evaluate
+// before any source initializer (compiler issue 18).
+import "../../../src/externs.lil";
+import "../../../src/next/gsplat/upstream-octree.lil";
+import "../../../src/next/gsplat/upstream-unified.lil";
+import { GSplatPlacement } from "../../../src/next/gsplat/placement.lil";
+import { GSplatInfo } from "../../../src/next/gsplat/info.lil";
+import { GSplatFrustumCuller } from "../../../src/next/gsplat/frustum-culler.lil";
+import { GSplatIntervalCompaction } from "../../../src/next/gsplat/interval-compaction.lil";
+import { GSplatParams } from "../../../src/next/gsplat/params.lil";
+import { GSplatUnifiedSorter } from "../../../src/next/gsplat/unified-sorter.lil";
+import { GSplatHybridRendererScratch } from "../../../src/next/gsplat/hybrid-renderer-scratch.lil";
+import { GsplatAllocId, NumericIds } from "../../../src/next/gsplat/alloc-id.lil";
+import { GSplatOctreeNode } from "../../../src/next/gsplat/octree-node.lil";
+import { GraphNode } from "../../../src/scene/graph-node.lil";
+import { Vec2 } from "../../../src/core/math/vec2.lil";
+import { Vec3 } from "../../../src/core/math/vec3.lil";
+import { Vec4 } from "../../../src/core/math/vec4.lil";
+import { Mat4 } from "../../../src/core/math/mat4.lil";
+import { BoundingBox } from "../../../src/core/shape/bounding-box.lil";
+import { Frustum } from "../../../src/core/shape/frustum.lil";
+
+export { GSplatPlacement, GSplatInfo, GSplatFrustumCuller, GSplatIntervalCompaction, GSplatParams,
+  GSplatUnifiedSorter, GSplatHybridRendererScratch, GsplatAllocId, GSplatOctreeNode, GraphNode, Vec2, Vec3, Vec4,
+  Mat4, BoundingBox, Frustum };
+// NumericIds keeps its class so GsplatAllocId keeps get() (see alloc-id.lil).
+export { NumericIds };
+export constructor NumericIds;
+export constructor GSplatPlacement;
+export constructor GSplatInfo;
+export constructor GSplatFrustumCuller;
+export constructor GSplatIntervalCompaction;
+export constructor GSplatParams;
+export constructor GSplatUnifiedSorter;
+export constructor GSplatHybridRendererScratch;
+export constructor GSplatOctreeNode;
+export constructor GraphNode;
+export constructor Vec2;
+export constructor Vec3;
+export constructor Vec4;
+export constructor Mat4;
+export constructor BoundingBox;
+export constructor Frustum;

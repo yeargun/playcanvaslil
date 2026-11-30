@@ -1,0 +1,38 @@
+// Slice entry of the WebGPU backend's render pipeline cache, compute and XR bridge, for webgpu-d.differential.mjs
+// (node scripts/lanes/next/build-internals.mjs --entry test/lanes/next/slice-webgpu-d.lil --name slice-webgpu-d).
+// The foreign bridges go first (compiler issue 18).
+import "../../../src/externs.lil";
+import "../../../src/scene/upstream.lil";
+import "../../../src/shaderlib/upstream.lil";
+import { WebgpuRenderPipeline } from "../../../src/next/webgpu/render-pipeline.lil";
+import { WebgpuVertexBufferLayout } from "../../../src/next/webgpu/vertex-buffer-layout.lil";
+import { WebgpuCompute } from "../../../src/next/webgpu/compute.lil";
+import { WebgpuXrBridge } from "../../../src/next/webgpu/xr-bridge.lil";
+import { BlendState } from "../../../src/graphics/blend-state.lil";
+import { DepthState } from "../../../src/graphics/depth-state.lil";
+import { StencilParameters } from "../../../src/graphics/stencil-parameters.lil";
+import { Compute } from "../../../src/graphics/compute.lil";
+import { UniformBufferFormat, UniformFormat } from "../../../src/graphics/uniform-buffer-format.lil";
+import { StorageBuffer } from "../../../src/graphics/storage-buffer.lil";
+import { Vec2 } from "../../../src/core/math/vec2.lil";
+import { ScopeSpace } from "../../../src/graphics/scope-space.lil";
+import { VertexFormat } from "../../../src/graphics/vertex-format.lil";
+import { WebgpuDebug } from "../../../src/next/webgpu/debug.lil";
+
+export { WebgpuRenderPipeline, WebgpuVertexBufferLayout, WebgpuCompute, WebgpuXrBridge, BlendState, DepthState,
+  StencilParameters, Compute, UniformBufferFormat, UniformFormat, StorageBuffer, Vec2, ScopeSpace, VertexFormat, WebgpuDebug };
+export constructor WebgpuRenderPipeline;
+export constructor WebgpuVertexBufferLayout;
+export constructor WebgpuCompute;
+export constructor WebgpuXrBridge;
+export constructor BlendState;
+export constructor DepthState;
+export constructor StencilParameters;
+export constructor Compute;
+export constructor UniformBufferFormat;
+export constructor UniformFormat;
+export constructor StorageBuffer;
+export constructor Vec2;
+export constructor ScopeSpace;
+export constructor VertexFormat;
+export constructor WebgpuDebug;

@@ -1,0 +1,15 @@
+// Unconverted upstream modules used by the unified gsplat ports (one copy of every class). Replaced with native
+// imports once their owners convert them.
+import extern { BindStorageBufferFormat } from "../../../upstream/engine/src/platform/graphics/bind-group-format.js";
+import extern { PrefixSumKernel } from "../../../upstream/engine/src/scene/graphics/prefix-sum-kernel.js";
+import extern { GSplatVaryings } from "../../../upstream/engine/src/scene/gsplat-unified/gsplat-varyings.js";
+// the unified sort worker has no native delivery yet (lane request 1): its source, with the bin weights class
+// it uses, is posted to the Worker as text
+import extern { UnifiedSortWorker } from "../../../upstream/engine/src/scene/gsplat-unified/gsplat-unified-sort-worker.js";
+import extern { GSplatSortBinWeights } from "../../../upstream/engine/src/scene/gsplat-unified/gsplat-sort-bin-weights.js";
+
+export extern JsValue BindStorageBufferFormat;
+export extern JsValue PrefixSumKernel;
+export extern JsValue GSplatVaryings;
+export extern JsValue UnifiedSortWorker;
+export extern JsValue GSplatSortBinWeights;

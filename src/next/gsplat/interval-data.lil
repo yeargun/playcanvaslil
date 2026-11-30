@@ -20,7 +20,9 @@ extern class IntervalSplat {
   int boundsBaseIndex;
 }
 
-extern class IntervalWorldState {
+export extern class IntervalWorldState {
+  // the world version the state was built from (GSplatIntervalCompaction uploads once per version)
+  int version;
   IntervalSplat[] splats;
   int totalIntervals;
 }

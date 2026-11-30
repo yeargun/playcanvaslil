@@ -1,0 +1,761 @@
+// Port of src/platform/graphics/webgpu/webgpu-texture.js (playcanvas v2.24.3).
+// The GPUTexture of a Texture: its creation, views, samplers per sample type, uploads of typed arrays, images and
+// HTML elements, read back and copies. Decisions use the PixelFormat int; the GPUTextureFormat name is computed
+// once, for the descriptors.
+import { TRACEID_RENDER_QUEUE } from "../../constants/core.lil";
+import { BUFFERUSAGE_COPY_DST, BUFFERUSAGE_READ, FILTER_LINEAR, PIXELFORMAT_DEPTHSTENCIL, SAMPLETYPE_DEPTH,
+  SAMPLETYPE_INT, SAMPLETYPE_UINT, SAMPLETYPE_UNFILTERABLE_FLOAT, getPixelFormatArrayType, isCompressedPixelFormat,
+  isFloat32PixelFormat, isIntegerPixelFormat, pixelFormatInfo, pixelFormatSizes }
+  from "../../constants/graphics.lil";
+import { debugAssert, debugError, debugErrorOnce, debugTrace, debugWarnOnce } from "../../core/debug.lil";
+import { clamp } from "../../core/math/math.lil";
+import { calcLevelDimension, calcLevelGpuSize } from "../../graphics/texture-utils.lil";
+import { globalThis } from "../../host.lil";
+import { GpuSampler, GpuTexture, GpuTextureView, WebgpuDeviceHost, setGpuLabel } from "./gpu-host.lil";
+import { gpuTextureFormats } from "./constants.lil";
+import { end, validate } from "./debug.lil";
+
+// GPUTextureUsage bits, fixed by the WebGPU specification.
+export const int GPU_TEXTURE_USAGE_COPY_SRC = 0x1;
+export const int GPU_TEXTURE_USAGE_COPY_DST = 0x2;
+export const int GPU_TEXTURE_USAGE_TEXTURE_BINDING = 0x4;
+export const int GPU_TEXTURE_USAGE_STORAGE_BINDING = 0x8;
+export const int GPU_TEXTURE_USAGE_RENDER_ATTACHMENT = 0x10;
+export const int GPU_TEXTURE_USAGE_TRANSIENT_ATTACHMENT = 0x20;
+
+// GPUAddressMode of each ADDRESS_*.
+const string[] gpuAddressModes = ["repeat", "clamp-to-edge", "mirror-repeat"];
+
+// Per FILTER_*: whether its level filter and its mip filter are linear. FILTER_NEAREST and FILTER_LINEAR sample
+// only the base level.
+const bool[] linearLevelFilter = [false, true, false, false, true, true];
+const bool[] linearMipFilter = [false, false, false, true, false, true];
+
+string gpuFilterMode(bool linear) { return if (linear) { "linear" } else { "nearest" }; }
+
+// The sampler configuration a sample type selects.
+enum SamplerKind: int { Compare = 0, Unfilterable = 1, Nearest = 2, Filtered = 3 }
+
+// The view dimensions, as GPUTextureViewDimension.
+export enum ViewDimension: int { D2 = 0, D2Array = 1, Cube = 2, D3 = 3 }
+const string[] viewDimensions = ["2d", "2d-array", "cube", "3d"];
+
+// A view layer count that selects the remaining layers (upstream leaves the descriptor's count undefined).
+const int REMAINING_LAYERS = -1;
+
+// The upstream mipmap renderer of the device, which takes this backend texture.
+extern class MipmapGeneratorHost {
+  void generate(WebgpuTexture webgpuTexture);
+}
+
+// The GPU objects of uploads, read back and copies.
+extern class TextureQueueHost {
+  void writeTexture(JsValue destination, JsValue data, JsValue dataLayout, JsValue size);
+  void copyExternalImageToTexture(JsValue source, JsValue destination, JsValue copySize);
+}
+
+extern class TextureGpuDeviceHost {
+  TextureQueueHost queue;
+  GpuTexture createTexture(JsValue descriptor);
+  GpuSampler createSampler(JsValue descriptor);
+}
+
+extern class TextureEncoderHost {
+  void copyTextureToBuffer(JsValue source, JsValue destination, JsValue copySize);
+  void copyTextureToTexture(JsValue source, JsValue destination, JsValue copySize);
+}
+
+// The WebgpuBuffer of a read back.
+extern class StagingBufferHost {
+  JsValue buffer;
+  void allocate(TextureDeviceHost device, int size);
+}
+
+// The upstream WebgpuGraphicsDevice, as far as textures use it.
+extern class TextureDeviceHost {
+  TextureGpuDeviceHost wgpu;
+  bool contextLost;
+  bool _destroyed;
+  bool insideRenderPass;
+  bool extCompressedTextureUnaligned;
+  bool textureFloatFilterable;
+  bool supportsHtmlTextures;
+  float maxTextureAnisotropy;
+  int renderVersion;
+  JsValue _vram;
+  MipmapGeneratorHost mipmapRenderer;
+  void deferDestroy(JsValue gpuObject);
+  void submit();
+  bool _isHTMLElementInterface(JsValue element);
+  StagingBufferHost createBufferImpl(int usageFlags);
+  JsValue readBuffer(StagingBufferHost buffer, int size, JsValue data, bool immediate);
+  TextureEncoderHost getCommandEncoder();
+  void _uploadDirtyTextures();
+}
+
+// The Texture this backend texture belongs to (or a source texture of a copy).
+extern class TextureHost {
+  string name;
+  int format;
+  int width;
+  int height;
+  int depth;
+  int _width;
+  int _height;
+  bool cubemap;
+  bool volume;
+  bool _volume;
+  bool array;
+  int arrayLength;
+  int _arrayLength;
+  bool storage;
+  bool mipmaps;
+  int numLevels;
+  int samples;
+  int addressU;
+  int addressV;
+  int addressW;
+  int minFilter;
+  int magFilter;
+  bool compareOnRead;
+  float _anisotropy;
+  bool _premultiplyAlpha;
+  bool _needsUpload;
+  bool _needsMipmapsUpload;
+  int renderVersionDirty;
+  int _gpuSize;
+  int gpuSize;
+  bool releaseSourceAfterUpload;
+  // the mip levels ([mip], or [mip][face] for a cubemap, [mip][index] for an array): typed arrays and images
+  JsValue _levels;
+  TextureDeviceHost device;
+  WebgpuTexture impl;
+  void adjustVramSizeTracking(JsValue vram, int size);
+  void releaseSources();
+}
+
+// The TextureView of a bound texture.
+extern class TextureViewHost {
+  int key;
+  int baseMipLevel;
+  int mipLevelCount;
+  int baseArrayLayer;
+  int arrayLayerCount;
+}
+
+WebgpuDeviceHost debugDevice(TextureDeviceHost device) { return device as JsValue as WebgpuDeviceHost; }
+
+// `value`, or `fallback` when it is null or undefined (JavaScript's `??`).
+JsValue either(JsValue value, JsValue fallback) {
+  return if (value === undefined || value === null) { fallback } else { value };
+}
+
+int intOption(JsValue value, int fallback) {
+  return if (value === undefined || value === null) { fallback } else { value as int };
+}
+
+bool isInstanceOf(JsValue value, JsValue type) { return type !== undefined && value instanceof type; }
+
+bool isTypedArray(JsValue value) { return globalThis.ArrayBuffer.isView(value).truthy(); }
+
+// Rounds a positive size up to a multiple of the compressed block size 4.
+int roundUpToBlock(int size) { return (size + 3) & ~3; }
+
+int blockCount(int size) { return (size + 3) >> 2; }
+
+// The depthOrArrayLayers of a texture: its faces, array layers or slices.
+int layerCount(TextureHost texture) {
+  if (texture.cubemap) return 6;
+  if (texture.array) return texture.arrayLength;
+  if (texture.volume) return texture.depth;
+  return 1;
+}
+
+// The name of a pixel format, for messages.
+string formatInfoName(int format) {
+  JsValue info = pixelFormatInfo.get(format);
+  return if (info === undefined) { "undefined" } else { string(info.name) };
+}
+
+debug void assertFormat(TextureHost texture, string format) {
+  debugAssert(format !== "", "WebGPU does not support texture format " + texture.format + " [" +
+    formatInfoName(texture.format) + "] for texture " + texture.name, texture as JsValue);
+}
+
+debug void reportUnalignedCompressed(TextureHost texture) {
+  debugAssert(texture.width > 0 && texture.height > 0, "Invalid texture dimensions " + texture.width + "x" +
+    texture.height + " for texture " + texture.name, texture as JsValue);
+  debugError("Compressed texture '" + texture.name + "' [" + formatInfoName(texture.format) +
+    "] dimensions " + texture.width + "x" + texture.height + " are not a multiple of the block size 4. WebGPU " +
+    "requires compressed texture dimensions to be multiples of the block size, unless the device supports the " +
+    "texture-compression-unaligned feature. Rounding up to " + roundUpToBlock(texture.width) + "x" +
+    roundUpToBlock(texture.height) + ", which may cause minor rendering artifacts.", texture as JsValue);
+}
+
+debug void labelTexture(GpuTexture gpuTexture, TextureHost texture) {
+  setGpuLabel(gpuTexture as JsValue, texture.name + (if (texture.cubemap) { "[cubemap]" } else { "" }) +
+    (if (texture.volume) { "[3d]" } else { "" }));
+}
+
+debug void labelView(GpuTextureView view, JsValue viewDescr, TextureHost texture) {
+  string kind = if (viewDescr === undefined || viewDescr === null) { "DefaultView" } else {
+    "CustomView" + string(globalThis.JSON.stringify(viewDescr))
+  };
+  setGpuLabel(view as JsValue, kind + ":" + texture.name);
+}
+
+debug void labelSampler(GpuSampler sampler, SamplerKind kind, TextureHost texture, bool linearMip) {
+  string label = match (kind) {
+    SamplerKind.Compare => "Compare",
+    SamplerKind.Unfilterable => "Unfilterable",
+    SamplerKind.Nearest => "Nearest",
+    SamplerKind.Filtered => "Texture:" + texture.magFilter + "-" + texture.minFilter + "-" + gpuFilterMode(linearMip)
+  };
+  setGpuLabel(sampler as JsValue, label);
+}
+
+debug void assertView(WebgpuTexture texture) {
+  if (texture.view == null) {
+    debugErrorOnce("View failed to be created for texture, texture is possibly destroyed", texture as JsValue);
+  }
+}
+
+debug void assertOutsideRenderPass(TextureDeviceHost device, TextureHost texture) {
+  debugAssert(!device.insideRenderPass, "Texture.upload() for \"" + texture.name + "\" was called while inside a " +
+    "render pass, which is not currently supported. Move texture updates to the before() or after() function of " +
+    "the RenderPass.");
+}
+
+debug void warnRecreate(WebgpuTexture impl, TextureHost texture) {
+  debugWarnOnce("Texture '" + texture.name + "' is being recreated due to dimension change from " + impl.width +
+    "x" + impl.height + " to " + texture.width + "x" + texture.height + ". Consider creating the texture with " +
+    "correct dimensions to avoid recreation.");
+}
+
+debug void reportSource(string message, JsValue source) { debugError(message, source); }
+
+debug void assertMipLevel(WebgpuTexture impl, int mipLevel) {
+  debugAssert(mipLevel < impl.mipLevelCount, "Accessing mip level " + mipLevel + " of texture with " +
+    impl.mipLevelCount + " mip levels", impl as JsValue);
+}
+
+debug void traceUpload(string kind, int mipLevel, int index, TextureHost texture) {
+  debugTrace(TRACEID_RENDER_QUEUE, kind + ": mip:" + mipLevel + " index:" + index + " " + texture.name);
+}
+
+debug void assertUploadSize(TextureHost texture, JsValue data, int width, int height, int depth) {
+  int byteSize = calcLevelGpuSize(width, height, depth, texture.format);
+  debugAssert(data.byteLength === (byteSize as JsValue), "Error uploading data to texture, the data byte size of " +
+    data.byteLength + " does not match required " + byteSize, texture as JsValue);
+  debugAssert(pixelFormatInfo.get(texture.format) !== undefined);
+}
+
+debug void reportUnsupportedUpload(TextureHost texture) {
+  debugAssert(false, "WebGPU does not yet support texture format " + formatInfoName(texture.format) +
+    " for texture " + texture.name, texture as JsValue);
+}
+
+export class WebgpuTexture {
+  TextureHost texture;
+  GpuTexture? gpuTexture = null;
+  // the default view
+  GpuTextureView? view = null;
+  // per SAMPLETYPE_*
+  GpuSampler?[] samplers = [];
+  // the GPUTextureDescriptor of the texture
+  JsValue desc = undefined;
+  // GPUTextureFormat
+  string format;
+  // views of TextureViews, by their key
+  Map<int, GpuTextureView> viewCache = new Map();
+  // the size and mip level count of the GPU texture, 0 before its creation
+  int width = 0;
+  int height = 0;
+  int mipLevelCount = 0;
+
+  init(TextureHost texture) {
+    this.texture = texture;
+    this.format = gpuTextureFormats[texture.format];
+    assertFormat(texture, this.format);
+    if (!texture.device.contextLost) this.create(texture.device);
+  }
+
+  void create(TextureDeviceHost device) {
+    TextureHost texture = this.texture;
+    int numLevels = texture.numLevels;
+    bool compressed = isCompressedPixelFormat(texture.format);
+    if (compressed && !device.extCompressedTextureUnaligned && (texture.width % 4 != 0 || texture.height % 4 != 0)) {
+      reportUnalignedCompressed(texture);
+      texture._width = roundUpToBlock(texture.width);
+      texture._height = roundUpToBlock(texture.height);
+    }
+
+    int width = texture.width;
+    int height = texture.height;
+    int layers = layerCount(texture);
+    int usage = GPU_TEXTURE_USAGE_TEXTURE_BINDING | GPU_TEXTURE_USAGE_COPY_DST | GPU_TEXTURE_USAGE_COPY_SRC |
+      (if (compressed) { 0 } else { GPU_TEXTURE_USAGE_RENDER_ATTACHMENT }) |
+      (if (texture.storage) { GPU_TEXTURE_USAGE_STORAGE_BINDING } else { 0 });
+    this.width = width;
+    this.height = height;
+    this.mipLevelCount = numLevels;
+    JsValue desc = object {
+      size: object { width: width, height: height, depthOrArrayLayers: layers },
+      format: this.format,
+      mipLevelCount: numLevels,
+      sampleCount: texture.samples,
+      dimension: if (texture.volume) { "3d" } else { "2d" },
+      usage: usage
+    };
+    this.desc = desc;
+
+    validate(debugDevice(device));
+    GpuTexture gpuTexture = device.wgpu.createTexture(desc);
+    this.gpuTexture = gpuTexture;
+    labelTexture(gpuTexture, texture);
+
+    // a depth-stencil texture is sampled by its depth
+    if (texture.format == PIXELFORMAT_DEPTHSTENCIL) {
+      this.view = this.createView(object { format: "depth24plus", aspect: "depth-only" });
+    } else {
+      this.view = this.createView();
+    }
+
+    end(debugDevice(device), "Texture creation", object { desc: desc, texture: texture as JsValue });
+    this.viewCache.clear();
+  }
+
+  void destroy(TextureDeviceHost device) {
+    device.deferDestroy(this.gpuTexture as JsValue);
+    this.gpuTexture = null;
+    this.view = null;
+    this.viewCache.clear();
+    this.samplers = [];
+  }
+
+  void propertyChanged(int flag) {
+    // samplers are recreated with the new properties
+    this.samplers = [];
+  }
+
+  GpuTextureView? getView(TextureDeviceHost device, TextureViewHost? textureView = null) {
+    this.uploadImmediate(device, this.texture);
+    if (textureView != null) {
+      int key = textureView.key;
+      GpuTextureView? cached = this.viewCache.get(key);
+      if (cached != null) return cached;
+      validate(debugDevice(device));
+      GpuTextureView view = this.viewOf(this.format, this.defaultDimension(), "all", textureView.baseMipLevel,
+        textureView.mipLevelCount, textureView.baseArrayLayer, textureView.arrayLayerCount);
+      labelView(view, object {
+        baseMipLevel: textureView.baseMipLevel,
+        mipLevelCount: textureView.mipLevelCount,
+        baseArrayLayer: textureView.baseArrayLayer,
+        arrayLayerCount: textureView.arrayLayerCount
+      }, this.texture);
+      end(debugDevice(device), "TextureView creation", object {
+        textureView: textureView as JsValue,
+        texture: this.texture as JsValue
+      });
+      this.viewCache.set(key, view);
+      return view;
+    }
+    assertView(this);
+    return this.view;
+  }
+
+  ViewDimension defaultDimension() {
+    TextureHost texture = this.texture;
+    if (texture.cubemap) return ViewDimension.Cube;
+    if (texture.volume) return ViewDimension.D3;
+    if (texture.array) return ViewDimension.D2Array;
+    return ViewDimension.D2;
+  }
+
+  // The layer count of a view that names none: one slice of a volume, else the remaining layers.
+  int defaultLayerCount() { return if (this.texture.volume) { 1 } else { REMAINING_LAYERS }; }
+
+  // A view of the GPU texture, with upstream's descriptor key order.
+  GpuTextureView viewOf(string format, ViewDimension dimension, string aspect, int baseMipLevel, int mipLevelCount,
+                        int baseArrayLayer, int arrayLayerCount) {
+    JsValue layers = if (arrayLayerCount == REMAINING_LAYERS) { undefined } else { arrayLayerCount as JsValue };
+    // a destroyed texture has no GPU texture, and the call throws as upstream's does
+    GpuTexture gpuTexture = this.gpuTexture as JsValue as GpuTexture;
+    return gpuTexture.createView(object {
+      format: format,
+      dimension: viewDimensions[dimension.abi],
+      aspect: aspect,
+      baseMipLevel: baseMipLevel,
+      mipLevelCount: mipLevelCount,
+      baseArrayLayer: baseArrayLayer,
+      arrayLayerCount: layers
+    });
+  }
+
+  // A view of one mip level of a layer (or of every slice, for a volume), as createView makes it from a descriptor
+  // of only these members.
+  GpuTextureView levelView(ViewDimension dimension, int mipLevel, int baseArrayLayer) {
+    return this.viewOf(this.format, dimension, "all", mipLevel, 1, baseArrayLayer, this.defaultLayerCount());
+  }
+
+  // A view described by a GPUTextureViewDescriptor whose missing members default to the texture's.
+  GpuTextureView createView(JsValue viewDescr = undefined) {
+    GpuTextureView view = if (viewDescr === undefined || viewDescr === null) {
+      this.viewOf(this.format, this.defaultDimension(), "all", 0, this.mipLevelCount, 0, this.defaultLayerCount())
+    } else {
+      this.customView(viewDescr)
+    };
+    labelView(view, viewDescr, this.texture);
+    return view;
+  }
+
+  GpuTextureView customView(JsValue options) {
+    int layers = this.defaultLayerCount();
+    GpuTexture gpuTexture = this.gpuTexture as JsValue as GpuTexture;
+    return gpuTexture.createView(object {
+      format: either(options.format, this.format),
+      dimension: either(options.dimension, viewDimensions[this.defaultDimension().abi]),
+      aspect: either(options.aspect, "all"),
+      baseMipLevel: either(options.baseMipLevel, 0),
+      mipLevelCount: either(options.mipLevelCount, this.mipLevelCount),
+      baseArrayLayer: either(options.baseArrayLayer, 0),
+      arrayLayerCount: either(options.arrayLayerCount, if (layers == REMAINING_LAYERS) { undefined } else { layers })
+    });
+  }
+
+  GpuSampler getSampler(TextureDeviceHost device, int sampleType = 0) {
+    GpuSampler? cached = if (sampleType < this.samplers.length) { this.samplers[sampleType] } else { null };
+    if (cached != null) return cached;
+
+    TextureHost texture = this.texture;
+    // a texture compared on read samples as depth
+    int resolvedType = if (sampleType == 0 && texture.compareOnRead) { SAMPLETYPE_DEPTH } else { sampleType };
+    SamplerKind kind = this.samplerKind(device, resolvedType);
+    int minFilter = texture.minFilter;
+    int magFilter = texture.magFilter;
+
+    JsValue desc = object {
+      addressModeU: gpuAddressModes[texture.addressU],
+      addressModeV: gpuAddressModes[texture.addressV],
+      addressModeW: gpuAddressModes[texture.addressW]
+    };
+    bool allLinear = false;
+    match (kind) {
+      SamplerKind.Compare => this.compareFilters(desc),
+      SamplerKind.Unfilterable => this.nearestFilters(desc),
+      SamplerKind.Nearest => this.nearestFilters(desc),
+      SamplerKind.Filtered => this.textureFilters(desc, minFilter, magFilter)
+    };
+    if (kind == SamplerKind.Filtered) {
+      allLinear = linearLevelFilter[minFilter] && linearLevelFilter[magFilter] && linearMipFilter[minFilter];
+    }
+    desc.maxAnisotropy = if (allLinear) {
+      clamp(texture._anisotropy.round(), 1.0, device.maxTextureAnisotropy)
+    } else { 1.0 };
+
+    GpuSampler sampler = device.wgpu.createSampler(desc);
+    labelSampler(sampler, kind, texture, kind == SamplerKind.Filtered && linearMipFilter[minFilter]);
+    while (this.samplers.length <= resolvedType) this.samplers.push(null);
+    this.samplers[resolvedType] = sampler;
+    return sampler;
+  }
+
+  SamplerKind samplerKind(TextureDeviceHost device, int sampleType) {
+    if (sampleType == SAMPLETYPE_DEPTH || sampleType == SAMPLETYPE_INT || sampleType == SAMPLETYPE_UINT) {
+      return SamplerKind.Compare;
+    }
+    if (sampleType == SAMPLETYPE_UNFILTERABLE_FLOAT) return SamplerKind.Unfilterable;
+    int format = this.texture.format;
+    // 32-bit float formats filter only with the float32-filterable feature
+    bool forceNearest = !device.textureFloatFilterable && isFloat32PixelFormat(format);
+    if (forceNearest || format == PIXELFORMAT_DEPTHSTENCIL || isIntegerPixelFormat(format)) return SamplerKind.Nearest;
+    return SamplerKind.Filtered;
+  }
+
+  void compareFilters(JsValue desc) {
+    desc.compare = "less";
+    desc.magFilter = "linear";
+    desc.minFilter = "linear";
+  }
+
+  void nearestFilters(JsValue desc) {
+    desc.magFilter = "nearest";
+    desc.minFilter = "nearest";
+    desc.mipmapFilter = "nearest";
+  }
+
+  void textureFilters(JsValue desc, int minFilter, int magFilter) {
+    desc.magFilter = gpuFilterMode(linearLevelFilter[magFilter]);
+    desc.minFilter = gpuFilterMode(linearLevelFilter[minFilter]);
+    desc.mipmapFilter = gpuFilterMode(linearMipFilter[minFilter]);
+    // a filter without mipmapping samples the base level only
+    if (minFilter <= FILTER_LINEAR) desc.lodMaxClamp = 0.25;
+  }
+
+  void loseContext() {
+    this.gpuTexture = null;
+    this.view = null;
+    this.viewCache.clear();
+    this.samplers = [];
+  }
+
+  void uploadImmediate(TextureDeviceHost device, TextureHost texture) {
+    if (device.contextLost || device._destroyed) return;
+    if (texture._needsUpload || texture._needsMipmapsUpload) {
+      assertOutsideRenderPass(device, texture);
+      validate(debugDevice(device));
+      // through the instance: the upload is an override point
+      (this as JsValue).uploadData(device as JsValue);
+      end(debugDevice(device), "Texture upload", object { texture: texture as JsValue });
+      texture._needsUpload = false;
+      texture._needsMipmapsUpload = false;
+    }
+  }
+
+  void uploadData(TextureDeviceHost device) {
+    TextureHost texture = this.texture;
+    if (this.desc !== undefined && (this.width != texture.width || this.height != texture.height)) {
+      warnRecreate(this, texture);
+      device.deferDestroy(this.gpuTexture as JsValue);
+      this.create(device);
+      texture.renderVersionDirty = device.renderVersion;
+    }
+
+    JsValue levels = texture._levels;
+    if (!levels.truthy()) return;
+
+    bool anyUploads = false;
+    bool anyLevelMissing = false;
+    int requiredMipLevels = texture.numLevels;
+    for (int mipLevel = 0; mipLevel < requiredMipLevels; mipLevel++) {
+      JsValue mipObject = levels[mipLevel];
+      if (!mipObject.truthy()) {
+        anyLevelMissing = true;
+      } else if (texture.cubemap) {
+        for (int face = 0; face < 6; face++) {
+          JsValue faceSource = mipObject[face];
+          if (!faceSource.truthy()) {
+            anyLevelMissing = true;
+          } else if (this.uploadSource(device, faceSource, mipLevel, face)) {
+            anyUploads = true;
+          } else {
+            reportSource("Unsupported texture source data for cubemap face", faceSource);
+          }
+        }
+      } else if (texture._volume) {
+        if (isTypedArray(mipObject)) {
+          this.uploadTypedArrayData(device, mipObject, mipLevel, 0);
+          anyUploads = true;
+        } else {
+          reportSource("Unsupported texture source data for a volume texture, only typed arrays are supported", mipObject);
+        }
+      } else if (texture.array) {
+        if (mipObject.length == float(texture.arrayLength)) {
+          for (int index = 0; index < texture._arrayLength; index++) {
+            JsValue arraySource = mipObject[index];
+            if (this.uploadSource(device, arraySource, mipLevel, index)) {
+              anyUploads = true;
+            } else {
+              reportSource("Unsupported texture source data for texture array entry", arraySource);
+            }
+          }
+        } else {
+          anyLevelMissing = true;
+        }
+      } else if (device._isHTMLElementInterface(mipObject) && device.supportsHtmlTextures) {
+        this.uploadElementImage(device, mipObject, mipLevel, 0);
+        anyUploads = true;
+      } else if (this.uploadSource(device, mipObject, mipLevel, 0)) {
+        anyUploads = true;
+      } else {
+        reportSource("Unsupported texture source data", mipObject);
+      }
+    }
+
+    int format = texture.format;
+    if (anyUploads && anyLevelMissing && texture.mipmaps && !isCompressedPixelFormat(format) &&
+        !isIntegerPixelFormat(format)) {
+      device.mipmapRenderer.generate(this);
+    }
+
+    if (texture._gpuSize != 0) texture.adjustVramSizeTracking(device._vram, -texture._gpuSize);
+    texture._gpuSize = texture.gpuSize;
+    texture.adjustVramSizeTracking(device._vram, texture._gpuSize);
+
+    if (texture.releaseSourceAfterUpload) texture.releaseSources();
+  }
+
+  // Uploads an image or typed array to a layer of a mip level; false for an unsupported source.
+  bool uploadSource(TextureDeviceHost device, JsValue source, int mipLevel, int index) {
+    if (this.isExternalImage(source)) {
+      this.uploadExternalImage(device, source, mipLevel, index);
+      return true;
+    }
+    if (isTypedArray(source)) {
+      this.uploadTypedArrayData(device, source, mipLevel, index);
+      return true;
+    }
+    return false;
+  }
+
+  bool isExternalImage(JsValue image) {
+    return isInstanceOf(image, globalThis.ImageBitmap) || isInstanceOf(image, globalThis.HTMLVideoElement) ||
+      isInstanceOf(image, globalThis.HTMLCanvasElement) || isInstanceOf(image, globalThis.OffscreenCanvas);
+  }
+
+  void uploadExternalImage(TextureDeviceHost device, JsValue image, int mipLevel, int index) {
+    assertMipLevel(this, mipLevel);
+    JsValue src = object { source: image, origin: [0, 0], flipY: false };
+    JsValue dst = object {
+      texture: this.gpuTexture as JsValue,
+      mipLevel: mipLevel,
+      origin: [0, 0, index],
+      aspect: "all",
+      premultipliedAlpha: this.texture._premultiplyAlpha
+    };
+    // a single layer
+    JsValue copySize = object { width: this.width, height: this.height, depthOrArrayLayers: 1 };
+
+    device.submit();
+    // a canvas is current only after its 2d context is fetched
+    if (isInstanceOf(image, globalThis.HTMLCanvasElement)) image.getContext("2d");
+    traceUpload("IMAGE-TO-TEX", mipLevel, index, this.texture);
+    device.wgpu.queue.copyExternalImageToTexture(src, dst, copySize);
+  }
+
+  // An HTML element drawn into the texture (the HTML-in-canvas proposal).
+  void uploadElementImage(TextureDeviceHost device, JsValue element, int mipLevel, int index) {
+    assertMipLevel(this, mipLevel);
+    GpuTexture? gpuTexture = this.gpuTexture;
+    bool premultipliedAlpha = this.texture._premultiplyAlpha;
+    int width = calcLevelDimension(this.texture.width, mipLevel);
+    int height = calcLevelDimension(this.texture.height, mipLevel);
+
+    device.submit();
+    traceUpload("ELEMENT-TO-TEX", mipLevel, index, this.texture);
+    JsValue source = object { source: element };
+    JsValue queue = device.wgpu.queue as JsValue;
+    if (queue.drawElementImageToTexture.truthy()) {
+      queue.drawElementImageToTexture(source, object {
+        texture: gpuTexture as JsValue,
+        mipLevel: mipLevel,
+        origin: [0, 0, index],
+        aspect: "all",
+        premultipliedAlpha: premultipliedAlpha,
+        size: object { width: width, height: height }
+      });
+    } else {
+      queue.copyElementImageToTexture(source, object {
+        destination: object {
+          texture: gpuTexture as JsValue,
+          mipLevel: mipLevel,
+          origin: [0, 0, index],
+          aspect: "all",
+          premultipliedAlpha: premultipliedAlpha
+        },
+        width: width,
+        height: height
+      });
+    }
+  }
+
+  void uploadTypedArrayData(TextureDeviceHost device, JsValue data, int mipLevel, int index) {
+    TextureHost texture = this.texture;
+    JsValue dest = object { texture: this.gpuTexture as JsValue, origin: [0, 0, index], mipLevel: mipLevel };
+    int width = calcLevelDimension(texture.width, mipLevel);
+    int height = calcLevelDimension(texture.height, mipLevel);
+    int depth = if (texture.volume) { calcLevelDimension(texture.depth, mipLevel) } else { 1 };
+    int format = texture.format;
+    assertUploadSize(texture, data, width, height, depth);
+
+    // per pixel for an uncompressed format, per block of 4x4 pixels for a compressed one
+    int size = pixelFormatSizes[format];
+    JsValue dataLayout = undefined;
+    JsValue extent = undefined;
+    if (size == 0) {
+      reportUnsupportedUpload(texture);
+    } else if (!isCompressedPixelFormat(format)) {
+      dataLayout = object { offset: 0, bytesPerRow: size * width, rowsPerImage: height };
+      extent = object { width: width, height: height, depthOrArrayLayers: depth };
+    } else {
+      dataLayout = object { offset: 0, bytesPerRow: size * blockCount(width), rowsPerImage: blockCount(height) };
+      extent = object { width: roundUpToBlock(width), height: roundUpToBlock(height), depthOrArrayLayers: depth };
+    }
+
+    device.submit();
+    traceUpload("WRITE-TEX", mipLevel, index, texture);
+    device.wgpu.queue.writeTexture(dest, data, dataLayout, extent);
+  }
+
+  // Reads a rectangle of a mip level (a layer, a face, or the slices of a volume) back into `options.data` or a new
+  // typed array of the format, through a staging buffer whose rows are padded to 256 bytes.
+  JsValue read(int x, int y, int width, int height, JsValue options) {
+    int mipLevel = intOption(options.mipLevel, 0);
+    JsValue data = either(options.data, null);
+    bool immediate = either(options.immediate, false).truthy();
+    TextureHost texture = this.texture;
+    int format = texture.format;
+    bool volume = texture.volume;
+    int layer = if (volume) { intOption(options.slice, 0) } else {
+      intOption(options.layer, intOption(options.face, 0))
+    };
+    int layerCount = if (volume && options.slice === undefined) { calcLevelDimension(texture.depth, mipLevel) } else { 1 };
+    int bytesPerRow = width * pixelFormatSizes[format];
+    int paddedBytesPerRow = (bytesPerRow + 255) & ~255;
+    int size = paddedBytesPerRow * height * layerCount;
+
+    TextureDeviceHost device = texture.device;
+    StagingBufferHost stagingBuffer = device.createBufferImpl(BUFFERUSAGE_READ | BUFFERUSAGE_COPY_DST);
+    stagingBuffer.allocate(device, size);
+
+    JsValue src = object { texture: this.gpuTexture as JsValue, mipLevel: mipLevel, origin: [x, y, layer] };
+    JsValue dst = object { buffer: stagingBuffer.buffer, offset: 0, bytesPerRow: paddedBytesPerRow, rowsPerImage: height };
+    JsValue copySize = object { width: width, height: height, depthOrArrayLayers: layerCount };
+    device.getCommandEncoder().copyTextureToBuffer(src, dst, copySize);
+
+    return device.readBuffer(stagingBuffer, size, null, immediate).then((JsValue temp) => {
+      JsValue arrayType = getPixelFormatArrayType(format);
+      int rowCount = height * layerCount;
+      bool hasData = data !== null;
+      JsValue targetBuffer = if (hasData) { either(data.buffer, null) } else { null };
+      if (targetBuffer === null) targetBuffer = new ArrayBuffer(rowCount * bytesPerRow) as JsValue;
+      int targetOffset = if (hasData) { intOption(data.byteOffset, 0) } else { 0 };
+      JsValue byteArray = globalThis.Uint8Array;
+      JsValue target = new byteArray(targetBuffer, targetOffset, rowCount * bytesPerRow);
+      for (int i = 0; i < rowCount; i++) {
+        int srcOffset = i * paddedBytesPerRow;
+        target.set(temp.subarray(srcOffset, srcOffset + bytesPerRow), i * bytesPerRow);
+      }
+      return if (hasData) { data } else { new arrayType(targetBuffer) };
+    });
+  }
+
+  // Copies a region of a mip level of `source` (a layer, a face, or the slices of a volume) into this texture.
+  bool copy(TextureHost source, JsValue options) {
+    TextureDeviceHost device = this.texture.device;
+    int sourceMipLevel = intOption(options.sourceMipLevel, 0);
+    int destMipLevel = intOption(options.destMipLevel, 0);
+    bool volume = source.volume;
+    int layer = if (volume) { intOption(options.slice, 0) } else {
+      intOption(options.layer, intOption(options.face, 0))
+    };
+    int layerCount = if (volume && options.slice === undefined) {
+      calcLevelDimension(source.depth, sourceMipLevel)
+    } else { 1 };
+    int sx = intOption(options.sourceX, 0);
+    int sy = intOption(options.sourceY, 0);
+    int dx = intOption(options.destX, 0);
+    int dy = intOption(options.destY, 0);
+    int w = intOption(options.width, calcLevelDimension(source.width, sourceMipLevel));
+    int h = intOption(options.height, calcLevelDimension(source.height, sourceMipLevel));
+
+    device._uploadDirtyTextures();
+    device.getCommandEncoder().copyTextureToTexture(
+      object { texture: source.impl.gpuTexture as JsValue, mipLevel: sourceMipLevel, origin: [sx, sy, layer] },
+      object { texture: this.gpuTexture as JsValue, mipLevel: destMipLevel, origin: [dx, dy, layer] },
+      object { width: w, height: h, depthOrArrayLayers: layerCount }
+    );
+    return true;
+  }
+}
+export constructor WebgpuTexture;

@@ -1,0 +1,363 @@
+// Port of src/platform/graphics/webgpu/webgpu-xr-bridge.js (playcanvas v2.24.3).
+// The WebGPU side of an XrBridge: the XRGPUBinding and its projection layer, the per-view sub-images handed to the
+// device each frame, and the recovery of a layer whose textures the runtime lost. The session, frame, views, binding
+// and layer are WebXR objects (JsValue); the bridge is the upstream XrBridge.
+import { debugWarnOnce } from "../../core/debug.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Error, Object, globalThis, defAccessor } from "../../host.lil";
+import { GpuCommandEncoder, setGpuLabel } from "./gpu-host.lil";
+
+// how many frames in a row that cannot acquire a texture pass between attempts to make the projection layer again,
+// after the first: about a second at a headset's frame rate
+const int LAYER_RETRY_FRAMES = 60;
+
+// The WebgpuGraphicsDevice, as far as the bridge uses it.
+extern class XrGpuDeviceHost {
+  JsValue wgpu;
+  JsValue[] xrSubImages;
+  JsValue xrColorTexture;
+  JsValue xrColorTextureViewFormat;
+  void _clearXrState();
+  void setXrBackBufferFormat(JsValue format);
+  GpuCommandEncoder getCommandEncoder();
+}
+
+// The upstream XrBridge.
+extern class XrBridgeHost {
+  XrGpuDeviceHost device;
+  JsValue _session;
+  JsValue _framebufferScaleFactor;
+  JsValue _onBindingError;
+  JsValue eventHandler;
+  void attachPresentation(JsValue session, JsValue options);
+}
+
+// True when the n-th failure in a row makes the presentation again: the second, then every LAYER_RETRY_FRAMES.
+bool retriesAt(int failures) {
+  return failures == 2 || (failures > 2 && (failures - 2) % LAYER_RETRY_FRAMES == 0);
+}
+
+bool isSet(JsValue value) { return value !== undefined && value !== null; }
+
+export class WebgpuXrBridge {
+  XrBridgeHost xrBridge;
+  JsValue binding = null;
+  JsValue layer = null;
+  Vec2 cachedFramebufferSize = new Vec2();
+  // frames in a row that could not acquire a view's texture
+  int _acquireFailures = 0;
+  // the depth textures and array layers of a frame's views, in pairs; cleared once every view acquired its texture
+  JsValue[] depthClears = [];
+
+  init(JsValue xrBridge) {
+    this.xrBridge = xrBridge as XrBridgeHost;
+  }
+
+  // Calls the application's binding error handler, as a method of the bridge.
+  void reportBindingError(JsValue error) {
+    JsValue bridge = this.xrBridge as JsValue;
+    if (isSet(bridge._onBindingError)) bridge._onBindingError(error);
+  }
+
+  void destroy(JsValue device) {
+    this.binding = null;
+    this.layer = null;
+    this._acquireFailures = 0;
+    this.cachedFramebufferSize.set(0.0, 0.0);
+    device._clearXrState();
+  }
+
+  void beginFrame(JsValue frame, JsValue referenceSpace) {
+    XrGpuDeviceHost device = this.xrBridge.device;
+    device._clearXrState();
+
+    if (!this.binding.truthy() || !this.layer.truthy() || !referenceSpace.truthy()) return;
+
+    JsValue pose = frame.getViewerPose(referenceSpace);
+    if (!pose.truthy() || !pose.views.truthy() || !(pose.views.length > 0.0)) return;
+
+    JsValue[] depthClears = this.depthClears;
+    depthClears.length = 0;
+
+    JsValue[] subImages = device.xrSubImages;
+    JsValue views = pose.views;
+    for (int i = 0; i < views.length; i++) {
+      JsValue sub = undefined;
+      try {
+        sub = this.binding.getViewSubImage(this.layer, views[i]);
+      } catch (JsValue error) {
+        // drop the views acquired before this one, which would otherwise render into a layer about to be destroyed
+        subImages.length = 0;
+        depthClears.length = 0;
+        this.reportBindingError(error);
+        // A runtime can lose the projection layer's textures, after which every getViewSubImage fails to acquire
+        // one and nothing reaches the display: the Quest Browser does when the headset sleeps and wakes. Once a
+        // second frame in a row fails, a new binding and layer, as after a lost device, take effect from the next
+        // frame; while they go on failing, or cannot be made, they are made again about once a second.
+        this._acquireFailures++;
+        if (retriesAt(this._acquireFailures)) this.recreatePresentation();
+        return;
+      }
+
+      if (!isSet(sub)) continue;
+      JsValue colorTexture = sub.colorTexture;
+      if (!colorTexture.truthy()) continue;
+
+      // the per-view GPUTextureViewDescriptor, when the sub-image has one: a layered (texture-array) stereo texture
+      // needs it for each eye to bind its own slice
+      JsValue viewDescriptor = null;
+      if (typeof sub.getViewDescriptor === "function") {
+        try {
+          JsValue desc = sub.getViewDescriptor();
+          if (desc.truthy()) viewDescriptor = Object.assign(object {}, desc);
+        } catch (JsValue ignored) {
+          // the descriptor is optional - the default view
+        }
+      }
+
+      // Workaround for Safari on visionOS (https://bugs.webkit.org/show_bug.cgi?id=327533): the layer is created
+      // without a depthStencilFormat, so per the WebXR/WebGPU binding spec it should have no depth texture, but
+      // Safari hands out one it does not clear and its compositor reads it to reproject a late frame, so the
+      // engine clears it to the far plane. A runtime that follows the spec provides none. Remove once Safari is
+      // fixed.
+      JsValue depthTexture = sub.depthStencilTexture;
+      if (depthTexture.truthy()) {
+        JsValue baseArrayLayer = if (isSet(viewDescriptor)) { viewDescriptor.baseArrayLayer } else { undefined };
+        depthClears.push(depthTexture);
+        depthClears.push(if (isSet(baseArrayLayer)) { baseArrayLayer } else { 0 });
+      }
+
+      // the view descriptor's format first: a runtime may declare a per-eye view format (bgra8unorm-srgb over a
+      // bgra8unorm texture) so shader writes are gamma-encoded for the compositor
+      JsValue viewFormat = if (isSet(viewDescriptor)) { viewDescriptor.format } else { undefined };
+      if (!isSet(viewFormat)) viewFormat = colorTexture.format;
+      subImages.push(object {
+        colorTexture: colorTexture,
+        viewDescriptor: viewDescriptor,
+        viewport: sub.viewport,
+        viewFormat: viewFormat
+      });
+    }
+
+    for (int i = 0; i < depthClears.length; i += 2) this.clearDepth(depthClears[i], depthClears[i + 1]);
+    depthClears.length = 0;
+
+    // the first view seeds the device's XR state for frameStart, and the framebuffer size for a layer without one
+    JsValue first = subImages[0];
+    if (first.truthy()) {
+      this._acquireFailures = 0;
+      device.xrColorTexture = first.colorTexture;
+      device.xrColorTextureViewFormat = first.viewFormat;
+      // the back buffer takes the projection layer's format, so sRGB decisions and the scene color grab match what
+      // is rendered into; device._clearXrState reverts it to the canvas format
+      device.setXrBackBufferFormat(first.viewFormat);
+      this.cachedFramebufferSize.set(first.colorTexture.width as float, first.colorTexture.height as float);
+    }
+  }
+
+  void recreatePresentation() {
+    XrBridgeHost bridge = this.xrBridge;
+    JsValue session = bridge._session;
+    if (!session.truthy()) return;
+
+    JsValue lost = this.layer;
+    try {
+      bridge.attachPresentation(session, object {
+        framebufferScaleFactor: bridge._framebufferScaleFactor,
+        onBindingError: bridge._onBindingError
+      });
+    } catch (JsValue error) {
+      // this runs inside the XR frame, which an exception would abandon
+      this.reportBindingError(error);
+      return;
+    }
+
+    JsValue layer = this.layer;
+    if (layer !== lost) {
+      // keep the fixed foveation the application set on the lost layer
+      if (isSet(lost.fixedFoveation) && isSet(layer.fixedFoveation)) layer.fixedFoveation = lost.fixedFoveation;
+
+      // free the lost layer's textures now rather than once it is garbage collected
+      if (isSet(lost.destroy)) lost.destroy();
+    }
+  }
+
+  void clearDepth(JsValue texture, JsValue baseArrayLayer) {
+    JsValue attachment = object {
+      view: texture.createView(object {
+        dimension: "2d",
+        baseMipLevel: 0,
+        mipLevelCount: 1,
+        baseArrayLayer: baseArrayLayer,
+        arrayLayerCount: 1
+      }),
+      depthClearValue: 1,
+      depthLoadOp: "clear",
+      depthStoreOp: "store"
+    };
+    if (texture.format.includes("stencil").truthy()) {
+      attachment.stencilLoadOp = "clear";
+      attachment.stencilStoreOp = "store";
+    }
+
+    JsValue passEncoder = this.xrBridge.device.getCommandEncoder().beginRenderPass(object {
+      colorAttachments: [],
+      depthStencilAttachment: attachment
+    });
+    setGpuLabel(passEncoder, "XrDepthClear-PassEncoder");
+    passEncoder.end();
+  }
+
+  void endFrame() {
+    JsValue device = this.xrBridge.device as JsValue;
+    if (isSet(device)) device._clearXrState();
+  }
+
+  void getFramebufferSize(JsValue frame, Vec2 out) {
+    JsValue layer = this.layer;
+    if (layer.truthy()) {
+      JsValue width = layer.textureWidth;
+      if (!isSet(width)) width = layer.width;
+      JsValue height = layer.textureHeight;
+      if (!isSet(height)) height = layer.height;
+      if (width > 0 && height > 0) {
+        out.set(width as float, height as float);
+        return;
+      }
+    }
+    Vec2 cached = this.cachedFramebufferSize;
+    if (cached.x > 0.0 && cached.y > 0.0) {
+      out.copy(cached);
+      return;
+    }
+    out.set(0.0, 0.0);
+  }
+
+  JsValue getViewport(JsValue frame, JsValue xrView) {
+    if (this.binding.truthy() && this.layer.truthy()) {
+      try {
+        JsValue sub = this.binding.getViewSubImage(this.layer, xrView);
+        if (isSet(sub) && sub.viewport.truthy()) return sub.viewport;
+      } catch (JsValue ignored) {
+        // no sub-image for the view - an empty viewport
+      }
+    }
+    return object { x: 0, y: 0, width: 0, height: 0 };
+  }
+
+  void attachPresentation(JsValue session, JsValue options) {
+    JsValue bindingCtor = globalThis.XRGPUBinding;
+    if (typeof bindingCtor === "undefined") {
+      this.reportBindingError(new Error("XRGPUBinding is not available in this browser."));
+      return;
+    }
+
+    JsValue binding = undefined;
+    try {
+      binding = new bindingCtor(session, this.xrBridge.device.wgpu);
+    } catch (JsValue error) {
+      this.reportBindingError(error);
+      return;
+    }
+
+    JsValue colorFormat = binding.getPreferredColorFormat();
+    JsValue scaleFactor = options.framebufferScaleFactor;
+
+    // a texture array for stereo (a layer per eye) first; some runtimes only support single textures
+    JsValue layer = undefined;
+    try {
+      layer = binding.createProjectionLayer(object {
+        colorFormat: colorFormat,
+        scaleFactor: scaleFactor,
+        textureType: "texture-array"
+      });
+    } catch (JsValue ignored) {
+      layer = binding.createProjectionLayer(object {
+        colorFormat: colorFormat,
+        scaleFactor: scaleFactor,
+        textureType: "texture"
+      });
+    }
+
+    this.binding = binding;
+    this.layer = layer;
+
+    JsValue renderState = object { layers: [layer] };
+    if (options.depthNear !== undefined && options.depthFar !== undefined) {
+      renderState.depthNear = options.depthNear;
+      renderState.depthFar = options.depthFar;
+    }
+    session.updateRenderState(renderState);
+  }
+
+  void syncCameraColorTexture(JsValue xrCamera, JsValue texture) {
+    JsValue binding = this.binding;
+    if (!isSet(binding) || !binding.getCameraImage.truthy()) return;
+
+    JsValue src = binding.getCameraImage(xrCamera);
+    if (!src.truthy()) return;
+
+    JsValue impl = texture.impl;
+    JsValue dst = if (isSet(impl)) { impl.gpuTexture } else { undefined };
+    if (!dst.truthy()) return;
+
+    GpuCommandEncoder encoder = this.xrBridge.device.getCommandEncoder();
+    (encoder as JsValue).copyTextureToTexture(object { texture: src }, object { texture: dst },
+      [xrCamera.width, xrCamera.height, 1]);
+  }
+
+  void syncCameraDepthTexture(JsValue depthInfo, JsValue texture, JsValue depthPixelFormat) {
+    if (isSet(depthInfo) && depthInfo.texture.truthy()) {
+      debugWarnOnce("WebXR GPU depth textures are not supported on WebGPU in this engine build; use CPU depth or WebGL until XRGPUBinding exposes depth.");
+    }
+  }
+
+  void releasePresentation() {
+    this.binding = null;
+  }
+
+  void onGraphicsDeviceLost() {
+    XrBridgeHost bridge = this.xrBridge;
+    JsValue session = bridge._session;
+    if (!session.truthy()) return;
+
+    JsValue renderState = session.renderState;
+    this.binding = null;
+    this.layer = null;
+    this._acquireFailures = 0;
+    this.cachedFramebufferSize.set(0.0, 0.0);
+    bridge.device._clearXrState();
+
+    session.updateRenderState(object {
+      layers: [],
+      depthNear: renderState.depthNear,
+      depthFar: renderState.depthFar
+    });
+  }
+
+  void onGraphicsDeviceRestored() {
+    XrBridgeHost bridge = this.xrBridge;
+    if (!bridge._session.truthy()) return;
+
+    JsValue eventHandler = bridge.eventHandler;
+    globalThis.setTimeout(() => {
+      if (!bridge._session.truthy()) return;
+      try {
+        JsValue renderState = bridge._session.renderState;
+        bridge.attachPresentation(bridge._session, object {
+          framebufferScaleFactor: bridge._framebufferScaleFactor,
+          depthNear: renderState.depthNear,
+          depthFar: renderState.depthFar,
+          onBindingError: bridge._onBindingError
+        });
+      } catch (JsValue error) {
+        eventHandler.fire("error", error);
+      }
+    }, 0);
+  }
+}
+
+JsValue xrBridgeProto = (WebgpuXrBridge as JsValue).prototype;
+defAccessor(xrBridgeProto, "presentationLayer", (this WebgpuXrBridge self) => self.layer);
+defAccessor(xrBridgeProto, "graphicsBinding", (this WebgpuXrBridge self) => self.binding);
+export constructor WebgpuXrBridge;

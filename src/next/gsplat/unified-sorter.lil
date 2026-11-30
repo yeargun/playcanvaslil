@@ -1,0 +1,193 @@
+// Port of src/scene/gsplat-unified/gsplat-unified-sorter.js (playcanvas v2.24.3): drives the unified sort
+// worker. It mirrors the splat centers into the worker per resource id, posts sort jobs with pooled order
+// buffers, and keeps the latest result until the frame applies it (firing `sorted`). The applied result stays
+// for a device restore. Messages are the worker protocol (`addCenters`, `removeCenters`, `sort`, parameters).
+import { EventHandler, emit } from "../../core/event-handler.lil";
+import { platform } from "../../core/platform.lil";
+import { defAccessor } from "../../host.lil";
+import { GSplatSortBinWeights, UnifiedSortWorker } from "./upstream-unified.lil";
+
+extern JsValue Worker;
+extern JsValue URL;
+extern JsValue Blob;
+
+// A splat of the world state (a GSplatInfo): its resource has an id and centers.
+extern class CentersSplat {
+  JsValue resource;
+}
+
+// Resource ids of the current splats, rebuilt per updateCentersForSplats.
+Set<int> neededIds = new Set<int>();
+
+export class GSplatUnifiedSorter extends EventHandler {
+  JsValue worker = null;
+  // splats in each order buffer (the work buffer's texture area)
+  int bufferLength = 0;
+  // order buffers back from the worker, ready for the next job
+  Uint32Array[] availableOrderData = [];
+  int jobsInFlight = 0;
+  // the sort parameters changed since the last job
+  bool hasNewVersion = false;
+  // the latest result not applied yet; `pendingIsLast` when it is the applied one re-queued
+  Uint32Array? pendingOrder = null;
+  int pendingCount = 0;
+  int pendingVersion = 0;
+  bool pendingIsLast = false;
+  // the applied result
+  Uint32Array? lastOrder = null;
+  int lastCount = 0;
+  int lastVersion = 0;
+  // resource ids whose centers the worker holds
+  Set<int> centersSet = new Set<int>();
+  bool destroyed = false;
+  JsValue scene = null;
+
+  init(JsValue scene = undefined) {
+    super();
+    this.scene = scene ?? null;
+    // the worker runs upstream's source, with the bin weights class it uses defined first
+    bool node = platform.environment === "node";
+    string workerPort = if (node) { "require(\"node:worker_threads\").parentPort" } else { "self" };
+    string workerSource = "\n            const GSplatSortBinWeights = " + string(GSplatSortBinWeights.toString()) +
+      ";\n            (" + string(UnifiedSortWorker.toString()) + ")(" + workerPort + ")\n        ";
+    JsValue messageHandler = (JsValue message) => this.onSorted(message);
+    if (node) {
+      this.worker = new Worker(workerSource, object { eval: true });
+      this.worker.on("message", messageHandler);
+    } else {
+      JsValue blob = new Blob([workerSource], object { type: "application/javascript" });
+      this.worker = new Worker(URL.createObjectURL(blob));
+      this.worker.addEventListener("message", messageHandler);
+    }
+  }
+
+  void onSorted(JsValue message) {
+    if (this.destroyed) return;
+    JsValue msgData = message.data ?? message;
+    // the sort time goes to the scene even when the result is dropped
+    JsValue scene = this.scene;
+    if (scene.truthy() && msgData.sortTime !== undefined) scene.fire("gsplat:sorted", msgData.sortTime);
+
+    Uint32Array orderData = new Uint32Array(msgData.order as ArrayBuffer);
+    this.jobsInFlight--;
+    // a result not applied goes back to the pool, unless it is the re-queued applied one, which owns its buffer
+    Uint32Array? replaced = this.pendingOrder;
+    if (replaced != null && !this.pendingIsLast) this.releaseOrderData(replaced);
+    this.pendingOrder = orderData;
+    this.pendingCount = msgData.count as int;
+    this.pendingVersion = msgData.version as int;
+    this.pendingIsLast = false;
+  }
+
+  // Fires `sorted` (count, version, orderData) for the latest result.
+  void applyPendingSorted() {
+    Uint32Array? order = this.pendingOrder;
+    if (order == null) return;
+    bool reapplied = this.pendingIsLast;
+    int count = this.pendingCount;
+    int version = this.pendingVersion;
+    this.pendingOrder = null;
+    emit(this, "sorted", count, version, order);
+    // keep the applied result for a device restore, and reuse the previous one's buffer
+    Uint32Array? previous = this.lastOrder;
+    if (previous != null && !reapplied) this.releaseOrderData(previous);
+    this.lastOrder = order;
+    this.lastCount = count;
+    this.lastVersion = version;
+  }
+
+  // Queues the applied result again (its GPU copy was lost).
+  void reapplyLastSorted() {
+    Uint32Array? last = this.lastOrder;
+    if (this.pendingOrder == null && last != null) {
+      this.pendingOrder = last;
+      this.pendingCount = this.lastCount;
+      this.pendingVersion = this.lastVersion;
+      this.pendingIsLast = true;
+    }
+  }
+
+  // Pools a buffer of the current size; buffers of an older size are dropped.
+  void releaseOrderData(Uint32Array orderData) {
+    if (orderData.length == this.bufferLength) {
+      this.availableOrderData.push(orderData);
+    }
+  }
+
+  void destroy() {
+    this.destroyed = true;
+    this.pendingOrder = null;
+    this.lastOrder = null;
+    this.worker.terminate();
+    this.worker = null;
+  }
+
+  // Adds the centers of resource `id` to the worker (a copy, transferred), or removes them for null centers.
+  void setCenters(int id, JsValue centers) {
+    if (centers.truthy()) {
+      if (!this.centersSet.has(id)) {
+        this.centersSet.add(id);
+        // a copy: several sorters may sort the same resource
+        JsValue centersBuffer = centers.buffer.slice();
+        this.worker.postMessage(object { command: "addCenters", id: id, centers: centersBuffer }, [centersBuffer]);
+      }
+    } else if (this.centersSet.has(id)) {
+      this.centersSet.delete(id);
+      this.worker.postMessage(object { command: "removeCenters", id: id });
+    }
+  }
+
+  // Mirrors the centers of exactly the splats' resources.
+  void updateCentersForSplats(CentersSplat[] splats) {
+    for (CentersSplat splat of splats) {
+      JsValue resource = splat.resource;
+      int id = resource.id as int;
+      neededIds.add(id);
+      if (!this.centersSet.has(id)) {
+        this.setCenters(id, resource.centers);
+      }
+    }
+    for (int id of this.centersSet) {
+      if (!neededIds.has(id)) {
+        this.setCenters(id, null);
+      }
+    }
+    neededIds.clear();
+  }
+
+  // Posts a new world layout; order buffers are textureSize² splats, and the pool empties when that changes.
+  void setSortParameters(JsValue payload) {
+    this.hasNewVersion = true;
+    int textureSize = payload.textureSize as int;
+    int newLength = textureSize * textureSize;
+    if (newLength != this.bufferLength) {
+      this.bufferLength = newLength;
+      this.availableOrderData.length = 0;
+    }
+    this.worker.postMessage(payload);
+  }
+
+  // Posts a sort job when the layout changed or no job is in flight; returns whether it did.
+  bool setSortParams(JsValue params, bool radialSorting, float nearClip, bool logDepthKeys) {
+    if (!this.hasNewVersion && this.jobsInFlight != 0) return false;
+    Uint32Array orderData = if (this.availableOrderData.length > 0) { this.availableOrderData.pop() }
+      else { new Uint32Array(this.bufferLength) };
+    this.jobsInFlight++;
+    this.hasNewVersion = false;
+    JsValue buffer = (orderData as JsValue).buffer;
+    this.worker.postMessage(object {
+      command: "sort",
+      sortParams: params,
+      radialSorting: radialSorting,
+      nearClip: nearClip,
+      logDepthKeys: logDepthKeys,
+      order: buffer
+    }, [buffer]);
+    return true;
+  }
+}
+export constructor GSplatUnifiedSorter;
+
+// The manager tests whether a result waits.
+defAccessor((GSplatUnifiedSorter as JsValue).prototype, "pendingSorted",
+  (this GSplatUnifiedSorter self) => self.pendingOrder);
