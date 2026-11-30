@@ -1,0 +1,396 @@
+// The public ParticleSystemComponentSystem (upstream framework/components/particle-system/system.js).
+//
+// Options are applied in upstream's property order through the component's typed setters, with JSON vectors and
+// curves turned into Vec3, Curve and CurveSet values on the way. The per-frame update walks the dense component
+// list (insertion order, as upstream's `for…in` over the store) and advances each playing emitter in upstream's
+// fixed steps.
+
+import { debugDeprecated } from "../../core/debug.lil";
+import { CurveType } from "../../core/math/constants.lil";
+import { Curve } from "../../core/math/curve.lil";
+import { CurveSet } from "../../core/math/curve-set.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { SHADERLANGUAGE_GLSL, SHADERLANGUAGE_WGSL } from "../../constants/graphics.lil";
+import { Blend, EmitterShape, ParticleOrientation, ParticleSort } from "../../constants/scene.lil";
+import { chunksOf } from "../../shaderlib/shader-chunks.lil";
+import { particleChunkCodeGLSL, particleChunkNamesGLSL } from "../../shaderlib/chunks/glsl/collections.lil";
+import { particleChunkCodeWGSL, particleChunkNamesWGSL } from "../../shaderlib/chunks/wgsl/collections.lil";
+import { ComponentSystem, baseInitComponentData, baseDestroySystem } from "../system.lil";
+import { upstreamAsset } from "../upstream.lil";
+import {
+  ParticleAppHost, ParticleEmitterHost, ParticleLayerCompositionHost, ParticleLayerHost, ParticleStatsHost,
+  ParticleSystemComponent, TextureHost, setAlignToMotion, setAlphaGraph, setAlphaGraph2, setAnimIndex, setAnimLoop,
+  setAnimNumAnimations, setAnimNumFrames, setAnimSpeed, setAnimStartFrame, setAnimTilesX, setAnimTilesY,
+  setBlendType, setColorGraph, setColorGraph2, setColorMap, setColorMapAsset, setDepthSoftening, setDepthWrite,
+  setEmitterExtents, setEmitterExtentsInner, setEmitterRadius, setEmitterRadiusInner, setEmitterShape,
+  setHalfLambert, setInitialVelocity, setIntensity, setLayers, setLifetime, setLighting, setLocalSpace,
+  setLocalVelocityGraph, setLocalVelocityGraph2, setLoop, setMesh, setMeshAsset, setNormalMap, setNormalMapAsset,
+  setNumParticles, setOrientation, setParticleNormal, setPreWarm, setRadialSpeedGraph, setRadialSpeedGraph2,
+  setRandomizeAnimIndex, setRate, setRate2, setRenderAsset, setRotationSpeedGraph, setRotationSpeedGraph2,
+  setScaleGraph, setScaleGraph2, setScreenSpace, setSort, setStartAngle, setStartAngle2, setStretch, setUseFog,
+  setUseTonemap, setVelocityGraph, setVelocityGraph2, setWrap, setWrapBounds
+} from "./component.lil";
+
+// --- option conversion (null passes through, as upstream skips converting it) ---
+
+// A vec3 option: an `[x, y, z]` array becomes a Vec3; anything else is kept.
+Vec3 vec3Option(JsValue value) {
+  if (value.isArray()) return new Vec3(value[0], value[1] as float, value[2] as float);
+  return value as Vec3;
+}
+
+// A curve option: `{ type, keys }` data becomes a Curve of that type.
+Curve? curveOption(JsValue value) {
+  if (value === null || value instanceof Curve) return value as Curve?;
+  Curve curve = new Curve(value.keys);
+  curve.type = value.type as CurveType;
+  return curve;
+}
+
+// A curve set option: `{ type, keys }` data becomes a CurveSet of that type.
+CurveSet? curveSetOption(JsValue value) {
+  if (value === null || value instanceof CurveSet) return value as CurveSet?;
+  CurveSet curves = new CurveSet(value.keys);
+  CurveType type = value.type as CurveType;
+  curves._type = type;
+  for (int i = 0; i < curves.curves.length; i++) curves.curves[i].type = type;
+  return curves;
+}
+
+// The `useFog` option, migrating the legacy `noFog` (an explicit `useFog` wins).
+JsValue useFogOption(JsValue data) {
+  JsValue noFog = data.noFog;
+  if (noFog === undefined) return data.useFog;
+  debugDeprecated("ParticleSystemComponent#noFog is deprecated. Use ParticleSystemComponent#useFog instead.");
+  if (data.useFog === undefined) return !noFog.truthy();
+  return data.useFog;
+}
+
+// Applies the options in upstream's `_properties` order; `mesh` holds a mesh or a model only (an Asset or asset id
+// given as `mesh` was moved to `meshAsset`).
+void applyOptions(ParticleSystemComponent c, JsValue data, JsValue mesh, JsValue meshAsset, JsValue useFog) {
+  JsValue v = data.autoPlay;
+  if (v !== undefined) c._autoPlay = v as bool;
+  v = data.numParticles;
+  if (v !== undefined) setNumParticles(c, v as int);
+  v = data.lifetime;
+  if (v !== undefined) setLifetime(c, v as float);
+  v = data.rate;
+  if (v !== undefined) setRate(c, v as float);
+  v = data.rate2;
+  if (v !== undefined) setRate2(c, v as float?);
+  v = data.startAngle;
+  if (v !== undefined) setStartAngle(c, v as float);
+  v = data.startAngle2;
+  if (v !== undefined) setStartAngle2(c, v as float?);
+  v = data.loop;
+  if (v !== undefined) setLoop(c, v as bool);
+  v = data.preWarm;
+  if (v !== undefined) setPreWarm(c, v as bool);
+  v = data.lighting;
+  if (v !== undefined) setLighting(c, v as bool);
+  v = data.halfLambert;
+  if (v !== undefined) setHalfLambert(c, v as bool);
+  v = data.intensity;
+  if (v !== undefined) setIntensity(c, v as float);
+  v = data.depthWrite;
+  if (v !== undefined) setDepthWrite(c, v as bool);
+  if (useFog !== undefined) setUseFog(c, useFog as bool);
+  v = data.useTonemap;
+  if (v !== undefined) setUseTonemap(c, v as bool);
+  v = data.depthSoftening;
+  if (v !== undefined) setDepthSoftening(c, v as float);
+  v = data.sort;
+  if (v !== undefined) setSort(c, v as ParticleSort);
+  v = data.blendType;
+  if (v !== undefined) setBlendType(c, v as Blend);
+  v = data.stretch;
+  if (v !== undefined) setStretch(c, v as float);
+  v = data.alignToMotion;
+  if (v !== undefined) setAlignToMotion(c, v as bool);
+  v = data.emitterShape;
+  if (v !== undefined) setEmitterShape(c, v as EmitterShape);
+  v = data.emitterExtents;
+  if (v !== undefined) setEmitterExtents(c, vec3Option(v));
+  v = data.emitterExtentsInner;
+  if (v !== undefined) setEmitterExtentsInner(c, vec3Option(v));
+  v = data.emitterRadius;
+  if (v !== undefined) setEmitterRadius(c, v as float);
+  v = data.emitterRadiusInner;
+  if (v !== undefined) setEmitterRadiusInner(c, v as float);
+  v = data.initialVelocity;
+  if (v !== undefined) setInitialVelocity(c, v as float);
+  v = data.wrap;
+  if (v !== undefined) setWrap(c, v as bool);
+  v = data.wrapBounds;
+  if (v !== undefined) setWrapBounds(c, vec3Option(v));
+  v = data.localSpace;
+  if (v !== undefined) setLocalSpace(c, v as bool);
+  v = data.screenSpace;
+  if (v !== undefined) setScreenSpace(c, v as bool);
+  v = data.colorMapAsset;
+  if (v !== undefined) setColorMapAsset(c, v);
+  v = data.normalMapAsset;
+  if (v !== undefined) setNormalMapAsset(c, v);
+  if (mesh !== undefined) setMesh(c, mesh);
+  if (meshAsset !== undefined) setMeshAsset(c, meshAsset);
+  v = data.renderAsset;
+  if (v !== undefined) setRenderAsset(c, v);
+  v = data.orientation;
+  if (v !== undefined) setOrientation(c, v as ParticleOrientation);
+  v = data.particleNormal;
+  if (v !== undefined) setParticleNormal(c, vec3Option(v));
+  v = data.localVelocityGraph;
+  if (v !== undefined) setLocalVelocityGraph(c, curveSetOption(v));
+  v = data.localVelocityGraph2;
+  if (v !== undefined) setLocalVelocityGraph2(c, curveSetOption(v));
+  v = data.velocityGraph;
+  if (v !== undefined) setVelocityGraph(c, curveSetOption(v));
+  v = data.velocityGraph2;
+  if (v !== undefined) setVelocityGraph2(c, curveSetOption(v));
+  v = data.rotationSpeedGraph;
+  if (v !== undefined) setRotationSpeedGraph(c, curveOption(v));
+  v = data.rotationSpeedGraph2;
+  if (v !== undefined) setRotationSpeedGraph2(c, curveOption(v));
+  v = data.radialSpeedGraph;
+  if (v !== undefined) setRadialSpeedGraph(c, curveOption(v));
+  v = data.radialSpeedGraph2;
+  if (v !== undefined) setRadialSpeedGraph2(c, curveOption(v));
+  v = data.scaleGraph;
+  if (v !== undefined) setScaleGraph(c, curveOption(v));
+  v = data.scaleGraph2;
+  if (v !== undefined) setScaleGraph2(c, curveOption(v));
+  v = data.colorGraph;
+  if (v !== undefined) setColorGraph(c, curveSetOption(v));
+  v = data.colorGraph2;
+  if (v !== undefined) setColorGraph2(c, curveSetOption(v));
+  v = data.alphaGraph;
+  if (v !== undefined) setAlphaGraph(c, curveOption(v));
+  v = data.alphaGraph2;
+  if (v !== undefined) setAlphaGraph2(c, curveOption(v));
+  v = data.colorMap;
+  if (v !== undefined) setColorMap(c, v as TextureHost?);
+  v = data.normalMap;
+  if (v !== undefined) setNormalMap(c, v as TextureHost?);
+  v = data.animTilesX;
+  if (v !== undefined) setAnimTilesX(c, v as int);
+  v = data.animTilesY;
+  if (v !== undefined) setAnimTilesY(c, v as int);
+  v = data.animStartFrame;
+  if (v !== undefined) setAnimStartFrame(c, v as int);
+  v = data.animNumFrames;
+  if (v !== undefined) setAnimNumFrames(c, v as int);
+  v = data.animNumAnimations;
+  if (v !== undefined) setAnimNumAnimations(c, v as int);
+  v = data.animIndex;
+  if (v !== undefined) setAnimIndex(c, v as int);
+  v = data.randomizeAnimIndex;
+  if (v !== undefined) setRandomizeAnimIndex(c, v as bool);
+  v = data.animSpeed;
+  if (v !== undefined) setAnimSpeed(c, v as float);
+  v = data.animLoop;
+  if (v !== undefined) setAnimLoop(c, v as bool);
+  v = data.layers;
+  if (v !== undefined) {
+    // the list is copied, as the component keeps the one it is given
+    if (v.truthy() && v.isArray()) v = v.slice(0);
+    setLayers(c, v as int[]);
+  }
+}
+
+// Advances one enabled component on an enabled entity, as upstream's update loop body.
+void updateComponent(ParticleSystemComponent component, ParticleLayerCompositionHost composition,
+                     ParticleStatsHost stats, float dt) {
+  ParticleEmitterHost? emitter = component.emitter;
+  if (emitter == null || !emitter.meshInstance.visible) return;
+
+  // if emitter is using lighting, enable light cube on all layers it is assigned to
+  if (emitter.lighting) {
+    int[] layers = component._layers;
+    for (int i = 0; i < layers.length; i++) {
+      ParticleLayerHost? layer = composition.getLayerById(layers[i]);
+      if (layer != null) layer.requiresLightCube = true;
+    }
+  }
+
+  if (component._paused) return;
+  float numSteps = 0.0;
+  emitter.simTime += dt;
+  if (emitter.simTime >= emitter.fixedTimeStep) {
+    numSteps = (emitter.simTime / emitter.fixedTimeStep).floor();
+    emitter.simTime -= numSteps * emitter.fixedTimeStep;
+  }
+  if (numSteps != 0.0 && numSteps == numSteps) {
+    numSteps = numSteps.min(emitter.maxSubSteps);
+    for (int i = 0; i < numSteps; i++) emitter.addTime(emitter.fixedTimeStep, false);
+    stats._updatesPerFrame += numSteps;
+    stats._frameTime += emitter._addTimeTime;
+    emitter._addTimeTime = 0.0;
+  }
+  emitter.finishFrame();
+}
+
+export class ParticleSystemComponentSystem extends ComponentSystem {
+  init(JsValue app) {
+    super(app);
+    this.id = "particlesystem";
+    this.ComponentType = ParticleSystemComponent as JsValue;
+
+    JsValue self = this as JsValue;
+    this.on("beforeremove", self.onBeforeRemove, self);
+    this.app.systems.on("update", self.onUpdate, self);
+
+    // register particle shader chunks
+    registerChunks(chunksOf(app.graphicsDevice, SHADERLANGUAGE_GLSL), particleChunkNamesGLSL, particleChunkCodeGLSL);
+    registerChunks(chunksOf(app.graphicsDevice, SHADERLANGUAGE_WGSL), particleChunkNamesWGSL, particleChunkCodeWGSL);
+  }
+
+  override void initializeComponentData(JsValue component, JsValue data = undefined, JsValue properties = undefined) {
+    ParticleSystemComponent particles = component as ParticleSystemComponent;
+
+    // we store the mesh asset id as "mesh" (it should be "meshAsset"): an Asset or an asset id moves there
+    JsValue mesh = data.mesh;
+    JsValue meshAsset = data.meshAsset;
+    if (mesh instanceof upstreamAsset() || typeof mesh === "number") {
+      meshAsset = mesh;
+      mesh = undefined;
+    }
+    JsValue useFog = useFogOption(data);
+
+    // store the enabled state before applying the other properties, so that their initialization-time side
+    // effects (e.g. asset loading) respect it; the field is written directly so no enable or disable runs yet
+    JsValue enabled = data.enabled;
+    if (enabled !== undefined) particles._enabled = enabled as bool;
+
+    applyOptions(particles, data, mesh, meshAsset, useFog);
+
+    baseInitComponentData(this, component, data);
+  }
+
+  override JsValue cloneComponent(JsValue entity, JsValue clone) {
+    ParticleSystemComponent c = entity.particlesystem as ParticleSystemComponent;
+    return this.addComponent(clone, cloneOptions(c));
+  }
+
+  void onUpdate(float dt) {
+    ParticleAppHost app = this.app as ParticleAppHost;
+    ParticleStatsHost stats = app.stats.particles;
+    ParticleLayerCompositionHost composition = app.scene.layers as JsValue as ParticleLayerCompositionHost;
+
+    // disable light cube on all layers first
+    ParticleLayerHost[] layerList = composition.layerList;
+    for (int i = 0; i < layerList.length; i++) layerList[i].requiresLightCube = false;
+
+    this._beginIteration();
+    try {
+      int count = this.componentCount();
+      for (int i = 0; i < count; i++) {
+        ParticleSystemComponent? component = this.componentAt(i) as? ParticleSystemComponent;
+        if (component != null && component._active()) updateComponent(component, composition, stats, dt);
+      }
+    } finally {
+      this._endIteration();
+    }
+  }
+
+  void onBeforeRemove(JsValue entity, JsValue component) {
+    (component as ParticleSystemComponent).onBeforeRemove();
+  }
+
+  override void destroy() {
+    baseDestroySystem(this);
+
+    JsValue self = this as JsValue;
+    this.app.systems.off("update", self.onUpdate, self);
+  }
+}
+export constructor ParticleSystemComponentSystem;
+
+void registerChunks(JsValue chunks, string[] names, string[] code) {
+  for (int i = 0; i < names.length; i++) chunks.set(names[i], code[i]);
+}
+
+// The clone's options in upstream's `_properties` order: vectors and curves are copied, the layer list is copied,
+// and null values are left out (a null asset id would clear what an earlier option set).
+JsValue cloneOptions(ParticleSystemComponent c) {
+  JsValue data = object { enabled: c._enabled };
+  data.autoPlay = c._autoPlay;
+  data.numParticles = c._numParticles;
+  data.lifetime = c._lifetime;
+  data.rate = c._rate;
+  if (c._rate2 != null) data.rate2 = c._rate2;
+  data.startAngle = c._startAngle;
+  if (c._startAngle2 != null) data.startAngle2 = c._startAngle2;
+  data.loop = c._loop;
+  data.preWarm = c._preWarm;
+  data.lighting = c._lighting;
+  data.halfLambert = c._halfLambert;
+  data.intensity = c._intensity;
+  data.depthWrite = c._depthWrite;
+  data.useFog = c._useFog;
+  data.useTonemap = c._useTonemap;
+  data.depthSoftening = c._depthSoftening;
+  data.sort = c._sort;
+  data.blendType = c._blendType;
+  data.stretch = c._stretch;
+  data.alignToMotion = c._alignToMotion;
+  data.emitterShape = c._emitterShape;
+  data.emitterExtents = c._emitterExtents.clone();
+  data.emitterExtentsInner = c._emitterExtentsInner.clone();
+  data.emitterRadius = c._emitterRadius;
+  data.emitterRadiusInner = c._emitterRadiusInner;
+  data.initialVelocity = c._initialVelocity;
+  data.wrap = c._wrap;
+  data.wrapBounds = c._wrapBounds.clone();
+  data.localSpace = c._localSpace;
+  data.screenSpace = c._screenSpace;
+  if (c._colorMapAsset != null) data.colorMapAsset = c._colorMapAsset;
+  if (c._normalMapAsset != null) data.normalMapAsset = c._normalMapAsset;
+  JsValue mesh = c._mesh as JsValue;
+  if (mesh !== null && mesh !== undefined) data.mesh = mesh;
+  if (c._meshAsset != null) data.meshAsset = c._meshAsset;
+  if (c._renderAsset != null) data.renderAsset = c._renderAsset;
+  data.orientation = c._orientation;
+  data.particleNormal = c._particleNormal.clone();
+  CurveSet? localVelocityGraph = c._localVelocityGraph;
+  if (localVelocityGraph != null) data.localVelocityGraph = localVelocityGraph.clone();
+  CurveSet? localVelocityGraph2 = c._localVelocityGraph2;
+  if (localVelocityGraph2 != null) data.localVelocityGraph2 = localVelocityGraph2.clone();
+  CurveSet? velocityGraph = c._velocityGraph;
+  if (velocityGraph != null) data.velocityGraph = velocityGraph.clone();
+  CurveSet? velocityGraph2 = c._velocityGraph2;
+  if (velocityGraph2 != null) data.velocityGraph2 = velocityGraph2.clone();
+  Curve? rotationSpeedGraph = c._rotationSpeedGraph;
+  if (rotationSpeedGraph != null) data.rotationSpeedGraph = rotationSpeedGraph.clone();
+  Curve? rotationSpeedGraph2 = c._rotationSpeedGraph2;
+  if (rotationSpeedGraph2 != null) data.rotationSpeedGraph2 = rotationSpeedGraph2.clone();
+  Curve? radialSpeedGraph = c._radialSpeedGraph;
+  if (radialSpeedGraph != null) data.radialSpeedGraph = radialSpeedGraph.clone();
+  Curve? radialSpeedGraph2 = c._radialSpeedGraph2;
+  if (radialSpeedGraph2 != null) data.radialSpeedGraph2 = radialSpeedGraph2.clone();
+  Curve? scaleGraph = c._scaleGraph;
+  if (scaleGraph != null) data.scaleGraph = scaleGraph.clone();
+  Curve? scaleGraph2 = c._scaleGraph2;
+  if (scaleGraph2 != null) data.scaleGraph2 = scaleGraph2.clone();
+  CurveSet? colorGraph = c._colorGraph;
+  if (colorGraph != null) data.colorGraph = colorGraph.clone();
+  CurveSet? colorGraph2 = c._colorGraph2;
+  if (colorGraph2 != null) data.colorGraph2 = colorGraph2.clone();
+  Curve? alphaGraph = c._alphaGraph;
+  if (alphaGraph != null) data.alphaGraph = alphaGraph.clone();
+  Curve? alphaGraph2 = c._alphaGraph2;
+  if (alphaGraph2 != null) data.alphaGraph2 = alphaGraph2.clone();
+  if (c._colorMap != null) data.colorMap = c._colorMap;
+  if (c._normalMap != null) data.normalMap = c._normalMap;
+  data.animTilesX = c._animTilesX;
+  data.animTilesY = c._animTilesY;
+  data.animStartFrame = c._animStartFrame;
+  data.animNumFrames = c._animNumFrames;
+  data.animNumAnimations = c._animNumAnimations;
+  data.animIndex = c._animIndex;
+  data.randomizeAnimIndex = c._randomizeAnimIndex;
+  data.animSpeed = c._animSpeed;
+  data.animLoop = c._animLoop;
+  data.layers = c._layers.slice(0);
+  return data;
+}
