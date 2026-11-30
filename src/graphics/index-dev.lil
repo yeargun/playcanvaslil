@@ -1,0 +1,190 @@
+// Private build barrel of the graphics device agents: the lane barrel plus WebglShader, WebglRenderTarget,
+// WebglMipmapRenderer, WebglUploadStream, WebglXrBridge, WebglGraphicsDevice and createGraphicsDevice.
+// Lane barrel of `graphics`: every public name (plus internal APIs consumed by tests & other lanes).
+// scripts/lane-entry.mjs re-exports them from the package entry.
+// The upstream bridge first: its foreign modules must evaluate before any source initializer (compiler issue 18),
+// which matters when this barrel is the build entry (the lane build).
+import "../shaderlib/upstream.lil";
+import { Preprocessor, runPreprocessorWith } from "./preprocessor.lil";
+import { Version } from "./version.lil";
+import { VersionedObject } from "./versioned-object.lil";
+import { GpuProfiler } from "./gpu-profiler.lil";
+import { BlendState } from "./blend-state.lil";
+import { DepthState } from "./depth-state.lil";
+import { StencilParameters } from "./stencil-parameters.lil";
+import { getSingleAttachmentBlendState } from "./blend-state-utils.lil";
+import { DeviceCache } from "./device-cache.lil";
+import { DrawCommands } from "./draw-commands.lil";
+import { getPrimitiveCount } from "./primitive-utils.lil";
+import { DebugGraphics } from "./debug-graphics.lil";
+import { ShaderDefinitionUtils } from "./shader-definition-utils.lil";
+import { StorageBuffer } from "./storage-buffer.lil";
+import { TextureUtils } from "./texture-utils.lil";
+import { TextureView } from "./texture-view.lil";
+import { ScopeId } from "./scope-id.lil";
+import { VertexFormat } from "./vertex-format.lil";
+import { RenderTarget } from "./render-target.lil";
+import { MeshInstanceStorage } from "./mesh-instance-storage.lil";
+import { getMultisampledTextureCache } from "./multi-sampled-texture-cache.lil";
+import {
+  NullBindGroupFormat, NullBindGroup, NullDrawCommands, NullIndexBuffer,
+  NullRenderTarget, NullShader, NullTexture, NullUniformBuffer, NullVertexBuffer
+} from "./null/null-leaves.lil";
+import { WebglBuffer } from "./webgl/webgl-buffer.lil";
+import { WebglGpuProfiler } from "./webgl/webgl-gpu-profiler.lil";
+import { WebglBindGroup } from "./webgl/webgl-bind-group.lil";
+import { WebglBindGroupFormat } from "./webgl/webgl-bind-group-format.lil";
+import { WebglDrawCommands } from "./webgl/webgl-draw-commands.lil";
+import { WebglIndexBuffer } from "./webgl/webgl-index-buffer.lil";
+import { WebglUniformBuffer } from "./webgl/webgl-uniform-buffer.lil";
+
+import { BindGroup, DynamicBindGroup } from "./bind-group.lil";
+import { ScopeSpace } from "./scope-space.lil";
+import { UniformFormat, UniformBufferFormat } from "./uniform-buffer-format.lil";
+import { UniformBuffer } from "./uniform-buffer.lil";
+import { Texture } from "./texture.lil";
+import { BuiltInTextures } from "./built-in-textures.lil";
+import { SceneColorMapHandle } from "./scene-color-map-handle.lil";
+import { SceneDepthMapHandle } from "./scene-depth-map-handle.lil";
+import { VertexBuffer } from "./vertex-buffer.lil";
+import { IndexBuffer } from "./index-buffer.lil";
+import { VertexIterator, VertexIteratorAccessor } from "./vertex-iterator.lil";
+import { DynamicBuffer } from "./dynamic-buffer.lil";
+import { DynamicBuffers, DynamicBufferAllocation } from "./dynamic-buffers.lil";
+import { Compute, ComputeParameter } from "./compute.lil";
+import { NullDynamicBuffers } from "./null/null-dynamic-buffers.lil";
+import { WebglTexture } from "./webgl/webgl-texture.lil";
+import { WebglVertexBuffer, WebglVertexArrayEntry } from "./webgl/webgl-vertex-buffer.lil";
+import { WebglDynamicBuffer } from "./webgl/webgl-dynamic-buffer.lil";
+import { WebglDynamicBuffers } from "./webgl/webgl-dynamic-buffers.lil";
+import { WebglXrMsaaCopy } from "./webgl/webgl-xr-msaa-copy.lil";
+import { WebglUploadStream } from "./webgl/webgl-upload-stream.lil";
+import { WebglXrBridge } from "./webgl/webgl-xr-bridge.lil";
+import { GraphicsDevice } from "./graphics-device.lil";
+import { NullGraphicsDevice } from "./null/null-graphics-device.lil";
+import { FramePass } from "./frame-pass.lil";
+import { RenderPass, validateClearValues } from "./render-pass.lil";
+import { ComputePass } from "./compute-pass.lil";
+import { TransformFeedback } from "./transform-feedback.lil";
+import { UploadStream } from "./upload-stream.lil";
+import { BufferUtils } from "./buffer-utils.lil";
+import { XrBridge } from "./xr-bridge.lil";
+import { BindGroupFormat, BindUniformBufferFormat, BindTextureFormat, BindStorageTextureFormat, BindStorageBufferFormat } from "./bind-group-format.lil";
+import { getViewBindGroupFormat } from "./view-bind-group-format.lil";
+import { ShaderProcessorOptions } from "./shader-processor-options.lil";
+import { ShaderProcessorGLSL } from "./shader-processor-glsl.lil";
+import { WebglShaderProcessorGLSL } from "./webgl/webgl-shader-processor-glsl.lil";
+import { WebglShaderInput } from "./webgl/webgl-shader-input.lil";
+import { Shader } from "./shader.lil";
+import { WebglShader } from "./webgl/webgl-shader.lil";
+import { WebglRenderTarget } from "./webgl/webgl-render-target.lil";
+import { WebglMipmapRenderer } from "./webgl/webgl-mipmap-renderer.lil";
+import { WebglGraphicsDevice } from "./webgl/webgl-graphics-device.lil";
+import { createGraphicsDevice } from "./graphics-device-create.lil";
+
+export {
+  Preprocessor, runPreprocessorWith,
+  Version, VersionedObject, GpuProfiler,
+  BlendState, DepthState, StencilParameters, getSingleAttachmentBlendState,
+  DeviceCache, DrawCommands, getPrimitiveCount, DebugGraphics,
+  ShaderDefinitionUtils, StorageBuffer, TextureUtils, TextureView,
+  ScopeId, VertexFormat, RenderTarget, MeshInstanceStorage, getMultisampledTextureCache,
+  NullBindGroupFormat, NullBindGroup, NullDrawCommands, NullIndexBuffer,
+  NullRenderTarget, NullShader, NullTexture, NullUniformBuffer, NullVertexBuffer,
+  WebglBuffer, WebglGpuProfiler, WebglBindGroup, WebglBindGroupFormat,
+  WebglDrawCommands, WebglIndexBuffer, WebglUniformBuffer,
+  BindGroup, DynamicBindGroup, ScopeSpace, UniformFormat, UniformBufferFormat, UniformBuffer, Texture, BuiltInTextures,
+  SceneColorMapHandle, SceneDepthMapHandle, VertexBuffer, IndexBuffer, VertexIterator, VertexIteratorAccessor,
+  DynamicBuffer, DynamicBuffers, DynamicBufferAllocation, Compute, ComputeParameter, NullDynamicBuffers,
+  WebglTexture, WebglVertexBuffer, WebglVertexArrayEntry, WebglDynamicBuffer, WebglDynamicBuffers, WebglXrMsaaCopy, WebglUploadStream, WebglXrBridge,
+  GraphicsDevice, NullGraphicsDevice, FramePass, RenderPass, validateClearValues, ComputePass, TransformFeedback,
+  UploadStream, BufferUtils, XrBridge,
+  BindGroupFormat, BindUniformBufferFormat, BindTextureFormat, BindStorageTextureFormat, BindStorageBufferFormat,
+  getViewBindGroupFormat, ShaderProcessorOptions, ShaderProcessorGLSL, WebglShaderProcessorGLSL, WebglShaderInput, Shader,
+  WebglShader, WebglRenderTarget, WebglMipmapRenderer, WebglGraphicsDevice, createGraphicsDevice
+};
+
+export constructor Version;
+export constructor VersionedObject;
+export constructor GpuProfiler;
+export constructor BlendState;
+export constructor DepthState;
+export constructor StencilParameters;
+export constructor DeviceCache;
+export constructor DrawCommands;
+export constructor DebugGraphics;
+export constructor ShaderDefinitionUtils;
+export constructor StorageBuffer;
+export constructor TextureUtils;
+export constructor TextureView;
+export constructor ScopeId;
+export constructor VertexFormat;
+export constructor RenderTarget;
+export constructor MeshInstanceStorage;
+export constructor NullBindGroupFormat;
+export constructor NullBindGroup;
+export constructor NullDrawCommands;
+export constructor NullIndexBuffer;
+export constructor NullRenderTarget;
+export constructor NullShader;
+export constructor NullTexture;
+export constructor NullUniformBuffer;
+export constructor NullVertexBuffer;
+export constructor WebglBuffer;
+export constructor WebglGpuProfiler;
+export constructor WebglBindGroup;
+export constructor WebglBindGroupFormat;
+export constructor WebglDrawCommands;
+export constructor WebglIndexBuffer;
+export constructor WebglUniformBuffer;
+export constructor ScopeSpace;
+export constructor UniformFormat;
+export constructor UniformBufferFormat;
+export constructor UniformBuffer;
+export constructor Texture;
+export constructor BuiltInTextures;
+export constructor SceneColorMapHandle;
+export constructor SceneDepthMapHandle;
+export constructor VertexBuffer;
+export constructor IndexBuffer;
+export constructor VertexIterator;
+export constructor VertexIteratorAccessor;
+export constructor DynamicBuffer;
+export constructor DynamicBuffers;
+export constructor DynamicBufferAllocation;
+export constructor Compute;
+export constructor ComputeParameter;
+export constructor NullDynamicBuffers;
+export constructor WebglTexture;
+export constructor WebglVertexBuffer;
+export constructor WebglVertexArrayEntry;
+export constructor WebglDynamicBuffer;
+export constructor WebglDynamicBuffers;
+export constructor WebglXrMsaaCopy;
+export constructor WebglUploadStream;
+export constructor WebglXrBridge;
+export constructor BindGroup;
+export constructor DynamicBindGroup;
+export constructor GraphicsDevice;
+export constructor NullGraphicsDevice;
+export constructor FramePass;
+export constructor RenderPass;
+export constructor ComputePass;
+export constructor TransformFeedback;
+export constructor UploadStream;
+export constructor BufferUtils;
+export constructor XrBridge;
+export constructor BindGroupFormat;
+export constructor BindUniformBufferFormat;
+export constructor BindTextureFormat;
+export constructor BindStorageTextureFormat;
+export constructor BindStorageBufferFormat;
+export constructor ShaderProcessorOptions;
+export constructor ShaderProcessorGLSL;
+export constructor WebglShaderProcessorGLSL;
+export constructor WebglShaderInput;
+export constructor Shader;
+export constructor WebglShader;
+export constructor WebglRenderTarget;
+export constructor WebglMipmapRenderer;
+export constructor WebglGraphicsDevice;
