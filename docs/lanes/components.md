@@ -76,8 +76,29 @@ The 8 `components/*/constants.js` files are the integrator's (`src/constants/com
   components (extern views of upstream scene/framework objects, user option bags); this has to come down as the
   scene/framework lanes land native classes.
 
-Converted: 50 / 62 files (814,411 B of 1,250,286 B by the status file's byte count). Left: element
-image-element + text-element, animation, collision, rigid-body, joint, particle-system (component + system each).
+Round 8b (30 Nov): every file in the lane is `converted`, 62 / 62 (1,250,286 B). Native ImageElement and
+TextElement landed first (`cw/image`, `cw/text`). After them came the last ten files, drafted in side worktrees
+`../.cw/{physics,jointanim,particle}` and finished here: `animation`, `collision`, `rigid-body`, `joint` and
+`particle-system` (component + system each). Fixes on the way:
+- rigid-body `teleport`/`apply*` omitted numeric arguments default to NaN. Upstream passes `undefined` through, so
+  `teleport(p, n, n, 0)` gives a NaN rotation.
+- animation `updateSkeleton` reads `duration` before `loop`, as upstream does, and uses the native Asset and
+  AssetRegistry.
+- the animation and particle differentials log throws as behaviour.
+
+Evidence:
+- upstream suite, 312 files: 4,774 / 4,818 passed, 44 pending, same list as upstream, 402 redirected;
+- physics differential: 300 cases / 37,801 entries identical;
+- joint differential: 300 cases / 4,523 entries identical;
+- particle-system differential: 1,000 cases / 56,039 entries identical;
+- animation differential: 996 / 1,000 identical. The 4 that differ (cases 247, 326, 829, 921) come from the scene
+  lane's native `Skeleton.addTime`: it tests `anim != null`, where upstream tests `!== null`. After a blended
+  `play()` whose previous animation was deleted, `fromSkel.animation = undefined`; upstream throws a TypeError
+  there and the native Skeleton returns. That belongs to the scene lane (integrator note below).
+
+Native audit, lane (76 files, 22,625 lines): jsvalue 3,175, stringCmp 109, optionals 1,165. The next rounds cut
+these, starting with the biggest files. The particle system still bridges the upstream `ParticleEmitter` (scene
+lane, todo).
 
 Round 5 evidence (lane build `node scripts/build.mjs --lane components --out .lane-out/components.mjs`, see
 request 6 for why the out path is one level deep):
@@ -494,6 +515,12 @@ Stable once slice A lands. Everything here is also reachable as upstream's JS su
    and device caches split (23 false failures after merging main). `scripts/lanes/components/test.mjs` runs the
    merged-package shape instead (every converted row of `PORT_STATUS.md` plus the lane status file via
    `--also`). Consider making that the `--lane` default.
+
+10. **`.tmp/` must exist** (new, r8b). `scripts/build.mjs` writes `.tmp/entry-<pid>.toml` without creating
+    `.tmp/`; a checkout whose `.tmp/` was cleaned fails with ENOENT. Please `mkdirSync('.tmp', {recursive: true})`.
+11. **Scene lane:** `src/scene/animation/skeleton.lil` `addTime` should keep upstream's `this._animation !== null`
+    (undefined passes the test and then throws). Repro: `node test/lanes/components/animation.differential.mjs 300
+    .lane-out/components.mjs` stops at case 247.
 
 ## Compiler issues
 
