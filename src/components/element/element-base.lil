@@ -11,10 +11,9 @@
 //   `removeModelFromLayers()` and its events (`resize`, `set:screen`, `screen:set:*`, `enableelement`, ...).
 // - ElementSystemBase: `getImageElementMaterial()`, `getTextElementMaterial()`, the `default*Material` slots,
 //   `defaultImageMaterials`, `getUnicodeConverter()` and `getRtlReorder()`.
-// The element holds the native ImageElement (image-element.lil, imported back here) and the text through the
-// TextElementHost view below, which names every member the element reads or calls on it. A native port replaces
-// that view with its class, and keeps those member names: upstream code (the batch manager) and tests read
-// `_image`, `_text`, `_renderable.model`, `_model` and `_maskRef`.
+// The element holds the native ImageElement (image-element.lil) and TextElement (text-element.lil), both imported
+// back here. They keep the member names upstream code (the batch manager) and tests read: `_image`, `_text`,
+// `_renderable.model`, `_model` and `_maskRef`.
 //
 // The element patches its entity's `_sync`, `setPosition` and `setLocalPosition` (upstream behaviour, public); the
 // patched functions are module functions with the entity as receiver, and the element's own position updates call
@@ -40,6 +39,7 @@ import { ComponentSystem } from "../system.lil";
 import { ScreenComponent } from "../screen/component.lil";
 import { upstreamStandardMaterial, upstreamTexture } from "./upstream-element.lil";
 import { ImageElement } from "./image-element.lil";
+import { TextElement } from "./text-element.lil";
 
 // --- host views (upstream scene, graphics and app objects) ---
 
@@ -141,18 +141,6 @@ export extern class StandardMaterialHost {
 }
 
 // --- text element view (see the file comment) ---
-
-export extern class TextElementHost {
-  ModelHost? _model;
-  float width;
-  float height;
-  Vec2 alignment;
-  JsValue aabb;
-  void _setStencil(StencilParameters? stencil);
-  void onEnable();
-  void onDisable();
-  void destroy();
-}
 
 // `BatchGroup.ELEMENT`, the batcher's key for element components.
 const string BATCH_GROUP_ELEMENT = "element";
@@ -344,7 +332,7 @@ export class ElementComponentBase extends Component {
   // the entity of the screen this element renders in
   GraphNode? screen = null;
   ImageElement? _image = null;
-  TextElementHost? _text = null;
+  TextElement? _text = null;
   float _drawOrder = 0.0;
   FitMode _fitMode = FitMode.Stretch;
   bool _useInput = false;
@@ -535,7 +523,7 @@ export class ElementComponentBase extends Component {
   // Adds the image's or the text's model to the layers (group elements have neither).
   void addRenderModel() {
     ImageElement? image = this._image;
-    TextElementHost? text = this._text;
+    TextElement? text = this._text;
     if (image != null) {
       ModelHost? model = image._renderable.model;
       if (model != null) this.addModelToLayers(model);
@@ -999,7 +987,7 @@ export class ElementComponentBase extends Component {
   // only inside the mask. A mask's own stencil parameters are set in _updateMask.
   void _setMaskedBy(GraphNode? mask) {
     ImageElement? image = this._image;
-    TextElementHost? text = this._text;
+    TextElement? text = this._text;
     if (mask != null) {
       int ref = maskRef(mask);
       debugTrace(TRACEID_ELEMENT, `masking: ${this.node().name} with ${ref}`);
@@ -1219,7 +1207,7 @@ export class ElementComponentBase extends Component {
   // The image's or the text's model.
   ModelHost? renderModel() {
     ImageElement? image = this._image;
-    TextElementHost? text = this._text;
+    TextElement? text = this._text;
     if (image != null) return image._renderable.model;
     if (text != null) return text._model;
     return null;
@@ -1255,7 +1243,7 @@ export class ElementComponentBase extends Component {
 
     ImageElement? image = this._image;
     if (image != null) image.onEnable();
-    TextElementHost? text = this._text;
+    TextElement? text = this._text;
     if (text != null) text.onEnable();
 
     ElementInputHost? input = app.elementInput;
@@ -1293,7 +1281,7 @@ export class ElementComponentBase extends Component {
 
     ImageElement? image = this._image;
     if (image != null) image.onDisable();
-    TextElementHost? text = this._text;
+    TextElement? text = this._text;
     if (text != null) text.onDisable();
 
     ElementInputHost? input = app.elementInput;
@@ -1322,7 +1310,7 @@ export class ElementComponentBase extends Component {
 
     ImageElement? image = this._image;
     if (image != null) image.destroy();
-    TextElementHost? text = this._text;
+    TextElement? text = this._text;
     if (text != null) text.destroy();
 
     ElementInputHost? input = this.app().elementInput;
@@ -1384,13 +1372,13 @@ export class ElementComponentBase extends Component {
     // the configured size), so cull against the actual content bounds rather than the box - otherwise visible text
     // whose box falls outside the clip region is wrongly culled (see https://github.com/playcanvas/engine/issues/4615).
     Vec3[] hitCorners = this.screenCornersValue();
-    TextElementHost? text = this._text;
+    TextElement? text = this._text;
     if (text != null) {
       float overflowX = (text.width - this._calculatedWidth).max(0.0);
       float overflowY = (text.height - this._calculatedHeight).max(0.0);
       if (overflowX > 0.0 || overflowY > 0.0) {
-        float ha = text.alignment.x;
-        float va = text.alignment.y;
+        float ha = text._alignment.x;
+        float va = text._alignment.y;
         hitCorners = this._calcScreenCorners(
           this.absLeft() - ha * overflowX,
           this.absBottom() - va * overflowY,

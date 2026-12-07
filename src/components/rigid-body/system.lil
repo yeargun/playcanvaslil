@@ -1,0 +1,829 @@
+// The public RigidBodyComponentSystem (upstream framework/components/rigid-body/system.js).
+//
+// The physics world is the user-supplied backend (the PhysicsWorld interface, framework lane, still upstream),
+// reached through the typed extern views below. The backend reports contacts through the three functions of
+// `_contactListener` each step. Stored collisions stay the public guid-keyed `collisions` record; the per-pass set
+// upstream rebuilt as a fresh `frameCollisions` object lives on each record as a reused list stamped with the
+// contact pass that filled it. Contact points and results come from typed pools, the per-pair contact lists from a
+// reused list pool, all reset when the pass ends.
+
+import { defAccessor, defMethod, globalThis } from "../../host.lil";
+import { Debug, debugDeprecated } from "../../core/debug.lil";
+import { now } from "../../core/time.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { BODYGROUP_TRIGGER, BODYMASK_NOT_STATIC, BodyType } from "../../constants/components/rigid-body.lil";
+import { CollisionType } from "../enums.lil";
+import { ComponentSystem, baseDestroySystem, baseInitComponentData } from "../system.lil";
+import { emit } from "../../core/event-handler.lil";
+import { loadUpstream } from "../upstream.lil";
+import { CollisionComponent, EntityHost } from "../collision/component.lil";
+import { AssetRegistryHost, CollisionComponentSystem, dispatchRecreate } from "../collision/system.lil";
+import { Trigger } from "../collision/trigger.lil";
+import {
+  RigidBodyComponent, setAngularDamping, setAngularFactor, setFriction, setGravityScale, setGroup, setLinearDamping,
+  setLinearFactor, setMask, setMass, setRestitution, setRollingFriction, setType, setBody, typeValue
+} from "./component.lil";
+import { ContactPoint } from "./contact-point.lil";
+import { ContactResult } from "./contact-result.lil";
+import { RaycastResult } from "./raycast-result.lil";
+import { SingleContactResult } from "./single-contact-result.lil";
+
+// An opaque shape handle of the backend
+export extern class PhysicsShape {}
+
+export extern class PhysicsBodyHost {
+  JsValue nativeBody;
+  void setFriction(float friction);
+  void setRollingFriction(float friction);
+  void setRestitution(float restitution);
+  void setDamping(float linear, float angular);
+  void setLinearFactor(Vec3 factor);
+  void setAngularFactor(Vec3 factor);
+  void setGravityScale(float scale);
+  void setLinearVelocity(Vec3 velocity);
+  void getLinearVelocity(Vec3 velocity);
+  void setAngularVelocity(Vec3 velocity);
+  void getAngularVelocity(Vec3 velocity);
+  void setMass(float mass);
+  bool isActive();
+  void activate();
+  void setTransform(Vec3 position, Quat rotation);
+  void getTransform(Vec3 position, Quat rotation);
+  void setKinematicTarget(Vec3 position, Quat rotation);
+  void applyForce(Vec3 force, Vec3 relativePoint);
+  void applyTorque(Vec3 torque);
+  void applyImpulse(Vec3 impulse, Vec3 relativePoint);
+  void applyTorqueImpulse(Vec3 torque);
+}
+
+export extern class PhysicsWorldHost {
+  JsValue contactListener;
+  JsValue nativeWorld;
+  JsValue collisionConfiguration;
+  JsValue dispatcher;
+  JsValue overlappingPairCache;
+  JsValue solver;
+  bool supportsMeshScaling;
+  void destroy();
+  void setGravity(Vec3 gravity);
+  void step(float dt, int maxSubSteps, float fixedTimeStep);
+  void flushContacts();
+  PhysicsBodyHost createBody(JsValue desc);
+  void destroyBody(PhysicsBodyHost body);
+  void addBody(PhysicsBodyHost body, int group, int mask);
+  void removeBody(PhysicsBodyHost body);
+  PhysicsShape? createShape(JsValue desc);
+  void destroyShape(PhysicsShape shape);
+  void updateCompoundChild(PhysicsShape? compound, PhysicsShape? child, Vec3 position, Quat rotation);
+  void removeCompoundChild(PhysicsShape? compound, PhysicsShape? child);
+  int getCompoundChildCount(PhysicsShape? compound);
+  JsValue raycastFirst(Vec3 start, Vec3 end, JsValue options);
+  RaycastResult[] raycastAll(Vec3 start, Vec3 end, JsValue options);
+}
+
+// One pair of touching bodies reported by the backend
+export extern class ContactPairHost {
+  EntityHost entityA;
+  EntityHost entityB;
+  bool triggerA;
+  bool triggerB;
+  int contactCount;
+  void readContact(int index, ContactPoint contact);
+}
+
+extern class FrameStatsHost {
+  float physicsStart;
+  float physicsTime;
+}
+
+extern class StatsHost { FrameStatsHost frame; }
+
+export extern class SystemsHost {
+  RigidBodyComponentSystem? rigidbody;
+  CollisionComponentSystem? collision;
+  void on(string name, JsValue callback, JsValue scope);
+  void off(string name, JsValue callback, JsValue scope);
+}
+
+export extern class AppHost {
+  SystemsHost systems;
+  AssetRegistryHost assets;
+  StatsHost stats;
+}
+
+export class ContactPointPool {
+  ContactPoint[] _pool = [new ContactPoint()];
+  int _count = 0;
+
+  ContactPoint take() {
+    ContactPoint[] pool = this._pool;
+    if (this._count >= pool.length) {
+      for (int i = pool.length; i > 0; i--) pool.push(new ContactPoint());
+    }
+    return pool[this._count++];
+  }
+
+  void reset() {
+    this._count = 0;
+  }
+}
+
+JsValue contactPointPoolProto = (ContactPointPool as JsValue).prototype;
+defMethod(contactPointPoolProto, "allocate", (this ContactPointPool pool) => pool.take());
+defMethod(contactPointPoolProto, "freeAll", (this ContactPointPool pool) => { pool.reset(); });
+
+export class ContactResultPool {
+  ContactResult[] _pool = [new ContactResult()];
+  int _count = 0;
+
+  ContactResult take() {
+    ContactResult[] pool = this._pool;
+    if (this._count >= pool.length) {
+      for (int i = pool.length; i > 0; i--) pool.push(new ContactResult());
+    }
+    return pool[this._count++];
+  }
+
+  void reset() {
+    this._count = 0;
+  }
+}
+
+JsValue contactResultPoolProto = (ContactResultPool as JsValue).prototype;
+defMethod(contactResultPoolProto, "allocate", (this ContactResultPool pool) => pool.take());
+defMethod(contactResultPoolProto, "freeAll", (this ContactResultPool pool) => { pool.reset(); });
+
+export class SingleContactResultPool {
+  SingleContactResult[] _pool = [new SingleContactResult()];
+  int _count = 0;
+
+  SingleContactResult take() {
+    SingleContactResult[] pool = this._pool;
+    if (this._count >= pool.length) {
+      for (int i = pool.length; i > 0; i--) pool.push(new SingleContactResult());
+    }
+    return pool[this._count++];
+  }
+
+  void reset() {
+    this._count = 0;
+  }
+}
+
+JsValue singleContactResultPoolProto = (SingleContactResultPool as JsValue).prototype;
+defMethod(singleContactResultPoolProto, "allocate", (this SingleContactResultPool pool) => pool.take());
+defMethod(singleContactResultPoolProto, "freeAll", (this SingleContactResultPool pool) => { pool.reset(); });
+
+// The stored collisions of one entity (`collisions[guid]`): `others` persists across steps; `_frameOthers` are the
+// entities it touched in contact pass `_frame`. Entries written by user code carry no frame and read as untouched.
+class CollisionRecord {
+  EntityHost[] others = [];
+  EntityHost entity;
+  int _frame = -1;
+  EntityHost[]? _frameOthers = null;
+
+  init(EntityHost entity) {
+    this.entity = entity;
+  }
+}
+
+void clearList(JsValue list) {
+  list.length = 0;
+}
+
+JsValue byHitFraction = (RaycastResult a, RaycastResult b) => a.hitFraction - b.hitFraction;
+
+JsValue orNull(JsValue value) {
+  if (value === undefined) return null;
+  return value;
+}
+
+bool isDefined(JsValue data, string name) {
+  return data.hasOwnProperty(name) as bool;
+}
+
+Vec3 toVec3(JsValue value) {
+  if (value.isArray()) return new Vec3(value[0] as float, value[1] as float, value[2] as float);
+  return value as Vec3;
+}
+
+bool hasContactEvent(EntityHost entity) {
+  CollisionComponent? c = entity.collision;
+  if (c != null && (c.hasEvent("collisionstart") || c.hasEvent("collisionend") || c.hasEvent("contact"))) {
+    return true;
+  }
+  RigidBodyComponent? r = entity.rigidbody;
+  return r != null && (r.hasEvent("collisionstart") || r.hasEvent("collisionend") || r.hasEvent("contact"));
+}
+
+bool hasTriggerEvent(EntityHost entity) {
+  CollisionComponent? c = entity.collision;
+  return c != null && (c.hasEvent("triggerenter") || c.hasEvent("triggerleave"));
+}
+
+bool hasBodyTriggerEvent(EntityHost entity) {
+  RigidBodyComponent? r = entity.rigidbody;
+  return r != null && (r.hasEvent("triggerenter") || r.hasEvent("triggerleave"));
+}
+
+// Fires `contact`, then `collisionstart` for a new collision, on the entity's collision and rigidbody components
+void fireContact(EntityHost entity, ContactResult result, bool newCollision) {
+  CollisionComponent? collision = entity.collision;
+  if (collision != null) {
+    emit(collision, "contact", result);
+    if (newCollision) emit(collision, "collisionstart", result);
+  }
+  RigidBodyComponent? rigidbody = entity.rigidbody;
+  if (rigidbody != null) {
+    emit(rigidbody, "contact", result);
+    if (newCollision) emit(rigidbody, "collisionstart", result);
+  }
+}
+
+export class RigidBodyComponentSystem extends ComponentSystem {
+  int maxSubSteps = 10;
+  float fixedTimeStep = 1.0 / 60.0;
+  float timeScale = 1.0;
+  Vec3 gravity = new Vec3(0.0, -9.81, 0.0);
+  Vec3 _appliedGravity = new Vec3();
+  PhysicsWorldHost? _world = null;
+  RigidBodyComponent[] _dynamic = [];
+  RigidBodyComponent[] _kinematic = [];
+  Trigger[] _triggers = [];
+  CollisionComponent[] _compounds = [];
+  JsValue _contactListener = null;
+  FrameStatsHost _stats;
+  ContactPointPool? contactPointPool = null;
+  ContactResultPool? contactResultPool = null;
+  SingleContactResultPool? singleContactResultPool = null;
+  Record<CollisionRecord> collisions = record {};
+  int _contactPass = 0;
+  ContactPoint[][] _contactLists = [];
+  int _contactListCount = 0;
+
+  init(JsValue app) {
+    super(app);
+    this.id = "rigidbody";
+    this._stats = (app as AppHost).stats.frame;
+    this.ComponentType = RigidBodyComponent as JsValue;
+
+    RigidBodyComponentSystem system = this;
+    this._contactListener = object {
+      onContactsBegin: () => { system.onContactsBegin(); },
+      onContactPair: (ContactPairHost pair) => { system.onContactPair(pair); },
+      onContactsEnd: () => { system.onContactsEnd(); }
+    };
+
+    JsValue self = this as JsValue;
+    this.on("beforeremove", self.onBeforeRemove, self);
+    this.on("remove", self.onRemove, self);
+  }
+
+  AppHost host() {
+    return this.app as AppHost;
+  }
+
+  void onLibraryLoaded() {
+    if (this._world == null && typeof globalThis.Ammo !== "undefined") {
+      JsValue AmmoPhysicsWorld = loadUpstream("./framework/physics/ammo/ammo-physics-world.js", "AmmoPhysicsWorld");
+      this.setPhysicsWorld(new AmmoPhysicsWorld() as PhysicsWorldHost);
+    }
+  }
+
+  void setPhysicsWorld(PhysicsWorldHost world) {
+    (Debug as JsValue).assert(this._world == null,
+      "RigidBodyComponentSystem#setPhysicsWorld: a physics world is already installed.");
+    this._world = world;
+    world.contactListener = this._contactListener;
+
+    // the backend gets the current gravity before any bodies are added; step() re-applies it when it changes
+    this._appliedGravity.copy(this.gravity);
+    world.setGravity(this.gravity);
+
+    this.contactPointPool = new ContactPointPool();
+    this.contactResultPool = new ContactResultPool();
+    this.singleContactResultPool = new SingleContactResultPool();
+
+    JsValue self = this as JsValue;
+    this.host().systems.on("update", self.onUpdate, self);
+  }
+
+  override void initializeComponentData(JsValue component, JsValue data = undefined, JsValue properties = undefined) {
+    RigidBodyComponent c = component as RigidBodyComponent;
+    // upstream's `_properties` order, through the public setters
+    if (isDefined(data, "mass")) setMass(c, data.mass as float);
+    if (isDefined(data, "linearDamping")) setLinearDamping(c, data.linearDamping as float);
+    if (isDefined(data, "angularDamping")) setAngularDamping(c, data.angularDamping as float);
+    if (isDefined(data, "linearFactor")) setLinearFactor(c, toVec3(data.linearFactor));
+    if (isDefined(data, "angularFactor")) setAngularFactor(c, toVec3(data.angularFactor));
+    if (isDefined(data, "friction")) setFriction(c, data.friction as float);
+    if (isDefined(data, "rollingFriction")) setRollingFriction(c, data.rollingFriction as float);
+    if (isDefined(data, "gravityScale")) setGravityScale(c, data.gravityScale as float);
+    if (isDefined(data, "restitution")) setRestitution(c, data.restitution as float);
+    if (isDefined(data, "type")) setType(c, data.type);
+    if (isDefined(data, "group")) setGroup(c, data.group as int);
+    if (isDefined(data, "mask")) setMask(c, data.mask as int);
+    baseInitComponentData(this, component, data);
+  }
+
+  override JsValue cloneComponent(JsValue entity, JsValue clone) {
+    RigidBodyComponent c = entity.rigidbody as RigidBodyComponent;
+    JsValue data = object {
+      enabled: c._enabled,
+      mass: c._mass,
+      linearDamping: c._linearDamping,
+      angularDamping: c._angularDamping,
+      linearFactor: c._linearFactor,
+      angularFactor: c._angularFactor,
+      friction: c._friction,
+      rollingFriction: c._rollingFriction,
+      gravityScale: c._gravityScale,
+      restitution: c._restitution,
+      type: typeValue(c),
+      group: c._group,
+      mask: c._mask
+    };
+    return this.addComponent(clone, data);
+  }
+
+  void onBeforeRemove(JsValue entity, RigidBodyComponent component) {
+    if (component._enabled) {
+      (component as JsValue).enabled = false;
+    }
+    PhysicsBodyHost? body = component._body;
+    if (body != null) {
+      (this._world as JsValue as PhysicsWorldHost).destroyBody(body);
+      setBody(component, null);
+    }
+  }
+
+  void onRemove(JsValue entity) {
+    EntityHost host = entity as EntityHost;
+    if (host._destroying || this._world == null) return;
+    CollisionComponent? collision = host.collision;
+    if (collision != null) {
+      this.clearEntityCollisions(host);
+      dispatchRecreate(collision);
+    }
+  }
+
+  void addBody(PhysicsBodyHost body, int group, int mask) {
+    (this._world as JsValue as PhysicsWorldHost).addBody(body, group, mask);
+  }
+
+  void removeBody(PhysicsBodyHost body) {
+    (this._world as JsValue as PhysicsWorldHost).removeBody(body);
+  }
+
+  void enableSimulation(RigidBodyComponent component) {
+    CollisionComponent? collision = component.host().collision;
+    if (collision == null || !collision._enabled || component._simulationEnabled) return;
+    PhysicsBodyHost? body = component._body;
+    if (body == null) return;
+
+    // addBody also applies the backend's per-type activation policy
+    this.addBody(body, component._group, component._mask);
+
+    BodyType? type = component._type;
+    if (type == BodyType.Dynamic) {
+      // adding a body hands it the world gravity, so a scaled body takes its own value afterwards
+      if (component._gravityScale != 1.0) {
+        body.setGravityScale(component._gravityScale);
+      }
+      this._dynamic.push(component);
+      component.syncEntityToBody();
+    } else if (type == BodyType.Kinematic) {
+      this._kinematic.push(component);
+      component.syncEntityToBody();
+    } else if (type == BodyType.Static) {
+      component.syncEntityToBody();
+    }
+
+    // a static body's shape only changes when it is rebuilt, so its compound children are not tracked per step
+    if (collision._type == CollisionType.Compound && type != BodyType.Static) {
+      this._compounds.push(collision);
+    }
+
+    body.activate();
+    component._simulationEnabled = true;
+
+    // internal event: the joint system (re)creates constraints against bodies present in the world
+    emit(component, "simulationenabled");
+  }
+
+  void disableSimulation(RigidBodyComponent component) {
+    PhysicsBodyHost? body = component._body;
+    if (body == null || !component._simulationEnabled) return;
+
+    CollisionComponent? collision = component.host().collision;
+    if (collision != null) {
+      int compound = this._compounds.indexOf(collision);
+      if (compound > -1) this._compounds.splice(compound, 1);
+    }
+    int idx = this._dynamic.indexOf(component);
+    if (idx > -1) this._dynamic.splice(idx, 1);
+    idx = this._kinematic.indexOf(component);
+    if (idx > -1) this._kinematic.splice(idx, 1);
+
+    // removeBody also drops the body out of the active state
+    this.removeBody(body);
+    component._simulationEnabled = false;
+
+    // internal event: the joint system destroys constraints referencing this body, now inert but still valid
+    emit(component, "simulationdisabled");
+  }
+
+  void addTrigger(Trigger trigger) {
+    if (this._triggers.indexOf(trigger) < 0) {
+      // addBody also puts the body into the active state, so it is simulated properly again
+      this.addBody(trigger.body as PhysicsBodyHost, BODYGROUP_TRIGGER, BODYMASK_NOT_STATIC ^ BODYGROUP_TRIGGER);
+      this._triggers.push(trigger);
+    }
+  }
+
+  void removeTrigger(Trigger trigger) {
+    int idx = this._triggers.indexOf(trigger);
+    if (idx > -1) {
+      // removeBody also drops the body out of the active state, so it deactivates once removed
+      this.removeBody(trigger.body as PhysicsBodyHost);
+      this._triggers.splice(idx, 1);
+    }
+  }
+
+  JsValue raycastFirst(Vec3 start, Vec3 end, JsValue options = undefined) {
+    if (options === undefined) options = object {};
+    PhysicsWorldHost? world = this._world;
+    if (world == null) {
+      (Debug as JsValue).warnOnce("RigidBodyComponentSystem#raycastFirst: no physics backend is installed, so the ray cannot hit anything.");
+      return null;
+    }
+
+    // tags and a custom callback need every result: keep the closest, without sorting or writing a sort flag into
+    // the caller's options
+    if (options.filterTags.truthy() || options.filterCallback.truthy()) {
+      RaycastResult[] results = this.raycastAll(start, end, options);
+      RaycastResult? closest = null;
+      for (int i = 0; i < results.length; i++) {
+        RaycastResult result = results[i];
+        if (closest == null || result.hitFraction < closest.hitFraction) {
+          closest = result;
+        }
+      }
+      if (closest == null) return null;
+      return closest as JsValue;
+    }
+
+    return world.raycastFirst(start, end, options);
+  }
+
+  RaycastResult[] raycastAll(Vec3 start, Vec3 end, JsValue options = undefined) {
+    if (options === undefined) options = object {};
+    PhysicsWorldHost? world = this._world;
+    if (world == null) {
+      (Debug as JsValue).warnOnce("RigidBodyComponentSystem#raycastAll: no physics backend is installed, so the ray cannot hit anything.");
+      return [];
+    }
+    RaycastResult[] results = world.raycastAll(start, end, options);
+    if (options.sort.truthy()) {
+      (results as JsValue).sort(byHitFraction);
+    }
+    return results;
+  }
+
+  // Records that `entity` touches `other` in this contact pass; true when the collision is new
+  bool _storeCollision(EntityHost entity, EntityHost other) {
+    string guid = entity.guid;
+    CollisionRecord? stored = this.collisions[guid];
+    CollisionRecord entry;
+    if (stored != null) {
+      entry = stored;
+    } else {
+      entry = new CollisionRecord(entity);
+      this.collisions[guid] = entry;
+    }
+
+    bool isNewCollision = false;
+    if (entry.others.indexOf(other) < 0) {
+      entry.others.push(other);
+      isNewCollision = true;
+    }
+
+    EntityHost[]? frameOthers = entry._frameOthers;
+    if (frameOthers == null) {
+      EntityHost[] list = [other];
+      entry._frameOthers = list;
+    } else {
+      if (entry._frame != this._contactPass) clearList(frameOthers as JsValue);
+      frameOthers.push(other);
+    }
+    entry._frame = this._contactPass;
+    return isNewCollision;
+  }
+
+  ContactPoint _createReverseContactPoint(ContactPoint forward) {
+    ContactPoint contact = (this.contactPointPool as JsValue as ContactPointPool).take();
+    contact.localPoint.copy(forward.localPointOther);
+    contact.localPointOther.copy(forward.localPoint);
+    contact.point.copy(forward.pointOther);
+    contact.pointOther.copy(forward.point);
+    contact.normal.copy(forward.normal).mulScalar(-1.0);
+    contact.impulse = forward.impulse;
+    return contact;
+  }
+
+  SingleContactResult _createSingleContactResult(EntityHost a, EntityHost b, ContactPoint contactPoint) {
+    SingleContactResult result = (this.singleContactResultPool as JsValue as SingleContactResultPool).take();
+    result.a = a as JsValue;
+    result.b = b as JsValue;
+    result.localPointA = contactPoint.localPoint;
+    result.localPointB = contactPoint.localPointOther;
+    result.pointA = contactPoint.point;
+    result.pointB = contactPoint.pointOther;
+    result.normal = contactPoint.normal;
+    result.impulse = contactPoint.impulse;
+    return result;
+  }
+
+  ContactResult _createContactResult(EntityHost other, ContactPoint[] contacts) {
+    ContactResult result = (this.contactResultPool as JsValue as ContactResultPool).take();
+    result.other = other as JsValue;
+    result.contacts = contacts as JsValue;
+    return result;
+  }
+
+  // An emptied contact list for this pass
+  ContactPoint[] _takeContactList() {
+    ContactPoint[][] lists = this._contactLists;
+    int index = this._contactListCount;
+    this._contactListCount = index + 1;
+    if (index < lists.length) {
+      ContactPoint[] list = lists[index];
+      clearList(list as JsValue);
+      return list;
+    }
+    ContactPoint[] list = [];
+    lists.push(list);
+    return list;
+  }
+
+  // Ends the collisions the last contact pass did not report, firing the leave and end events
+  void _cleanOldCollisions() {
+    Record<CollisionRecord> collisions = this.collisions;
+    int pass = this._contactPass;
+    // a null-prototype record: for-in sees only its own keys
+    for (string guid in collisions) {
+      CollisionRecord collision = collisions[guid] as JsValue as CollisionRecord;
+      EntityHost entity = collision.entity;
+      CollisionComponent? entityCollision = entity.collision;
+      RigidBodyComponent? entityRigidbody = entity.rigidbody;
+      EntityHost[]? touched = if (collision._frame == pass) { collision._frameOthers } else { null };
+      EntityHost[] others = collision.others;
+      for (int i = others.length - 1; i >= 0; i--) {
+        EntityHost other = others[i];
+        if (touched != null && touched.indexOf(other) >= 0) continue;
+        others.splice(i, 1);
+        if (entity.trigger != null) {
+          if (entityCollision != null) emit(entityCollision, "triggerleave", other);
+          RigidBodyComponent? otherBody = other.rigidbody;
+          if (otherBody != null) emit(otherBody, "triggerleave", entity);
+        } else if (other.trigger == null) {
+          // a trigger on the other side suppresses the events
+          if (entityRigidbody != null) emit(entityRigidbody, "collisionend", other);
+          if (entityCollision != null) emit(entityCollision, "collisionend", other);
+        }
+      }
+      if (others.length == 0) {
+        delete (collisions as JsValue)[guid];
+      }
+    }
+  }
+
+  void clearEntityCollisions(EntityHost entity) {
+    delete (this.collisions as JsValue)[entity.guid];
+  }
+
+  void onContactsBegin() {
+    this._contactPass++;
+  }
+
+  void onContactPair(ContactPairHost pair) {
+    EntityHost e0 = pair.entityA;
+    EntityHost e1 = pair.entityB;
+    if (pair.triggerA || pair.triggerB) {
+      this._triggerPair(pair, e0, e1);
+    } else {
+      this._contactPair(pair, e0, e1);
+    }
+  }
+
+  // A pair with a trigger fires trigger events only
+  void _triggerPair(ContactPairHost pair, EntityHost e0, EntityHost e1) {
+    bool e0Events = hasTriggerEvent(e0);
+    bool e1Events = hasTriggerEvent(e1);
+    bool e0BodyEvents = hasBodyTriggerEvent(e0);
+    bool e1BodyEvents = hasBodyTriggerEvent(e1);
+    bool newCollision = false;
+
+    // triggerenter for triggers
+    if (e0Events) {
+      newCollision = this._storeCollision(e0, e1);
+      if (newCollision && !pair.triggerB) {
+        emit(e0.collision as JsValue as CollisionComponent, "triggerenter", e1);
+      }
+    }
+    if (e1Events) {
+      newCollision = this._storeCollision(e1, e0);
+      if (newCollision && !pair.triggerA) {
+        emit(e1.collision as JsValue as CollisionComponent, "triggerenter", e0);
+      }
+    }
+
+    // triggerenter for rigidbodies
+    if (e0BodyEvents) {
+      if (!newCollision) {
+        newCollision = this._storeCollision(e1, e0);
+      }
+      if (newCollision) {
+        emit(e0.rigidbody as JsValue as RigidBodyComponent, "triggerenter", e1);
+      }
+    }
+    if (e1BodyEvents) {
+      if (!newCollision) {
+        newCollision = this._storeCollision(e0, e1);
+      }
+      if (newCollision) {
+        emit(e1.rigidbody as JsValue as RigidBodyComponent, "triggerenter", e0);
+      }
+    }
+  }
+
+  void _contactPair(ContactPairHost pair, EntityHost e0, EntityHost e1) {
+    bool e0Events = hasContactEvent(e0);
+    bool e1Events = hasContactEvent(e1);
+    bool globalEvents = this.hasEvent("contact");
+    if (!globalEvents && !e0Events && !e1Events) return;
+
+    ContactPointPool points = this.contactPointPool as JsValue as ContactPointPool;
+    ContactPoint[] forwardContacts = this._takeContactList();
+    ContactPoint[] reverseContacts = this._takeContactList();
+    int contactCount = pair.contactCount;
+    for (int j = 0; j < contactCount; j++) {
+      ContactPoint contactPoint = points.take();
+      pair.readContact(j, contactPoint);
+
+      if (e0Events || e1Events) {
+        forwardContacts.push(contactPoint);
+        reverseContacts.push(this._createReverseContactPoint(contactPoint));
+      }
+
+      if (globalEvents) {
+        // the global contact event fires for every contact
+        emit(this, "contact", this._createSingleContactResult(e0, e1, contactPoint));
+      }
+    }
+
+    if (e0Events) {
+      ContactResult forwardResult = this._createContactResult(e1, forwardContacts);
+      fireContact(e0, forwardResult, this._storeCollision(e0, e1));
+    }
+
+    if (e1Events) {
+      ContactResult reverseResult = this._createContactResult(e0, reverseContacts);
+      fireContact(e1, reverseResult, this._storeCollision(e1, e0));
+    }
+  }
+
+  void onContactsEnd() {
+    // end the collisions that no longer exist
+    this._cleanOldCollisions();
+
+    (this.contactPointPool as JsValue as ContactPointPool).reset();
+    (this.contactResultPool as JsValue as ContactResultPool).reset();
+    (this.singleContactResultPool as JsValue as SingleContactResultPool).reset();
+    this._contactListCount = 0;
+  }
+
+  void step(float dt) {
+    PhysicsWorldHost? world = this._world;
+    if (world == null) return;
+
+    FrameStatsHost stats = this._stats;
+    stats.physicsStart = now() as float;
+
+    // gravity reaches the backend only when it changed since last applied, so in-place edits of the vector are
+    // picked up without a backend call every step
+    Vec3 gravity = this.gravity;
+    RigidBodyComponent[] dynamic = this._dynamic;
+    if (!this._appliedGravity.equals(gravity)) {
+      this._appliedGravity.copy(gravity);
+      world.setGravity(gravity);
+
+      // bodies with a gravity scale hold their own copy of the world gravity
+      int scaledCount = dynamic.length;
+      for (int i = 0; i < scaledCount; i++) {
+        RigidBodyComponent component = dynamic[i];
+        if (component._gravityScale != 1.0) {
+          (component._body as JsValue as PhysicsBodyHost).setGravityScale(component._gravityScale);
+        }
+      }
+    }
+
+    // rebuild the mesh shapes whose entity world scale changed, before the loops below capture their lengths
+    CollisionComponentSystem? collisionSystem = this.host().systems.collision;
+    if (collisionSystem != null) collisionSystem._updateMeshScales();
+
+    Trigger[] triggers = this._triggers;
+    int triggersCount = triggers.length;
+    for (int i = 0; i < triggersCount; i++) {
+      triggers[i].updateTransform();
+    }
+
+    CollisionComponent[] compounds = this._compounds;
+    int compoundsCount = compounds.length;
+    for (int i = 0; i < compoundsCount; i++) {
+      compounds[i]._updateCompound();
+    }
+
+    // kinematic bodies follow their entity transforms
+    RigidBodyComponent[] kinematic = this._kinematic;
+    int kinematicCount = kinematic.length;
+    for (int i = 0; i < kinematicCount; i++) {
+      kinematic[i]._updateKinematic();
+    }
+
+    world.step(dt, this.maxSubSteps, this.fixedTimeStep);
+
+    // entities follow their dynamic bodies
+    int dynamicCount = dynamic.length;
+    for (int i = 0; i < dynamicCount; i++) {
+      dynamic[i]._updateDynamic();
+    }
+
+    // a no-op on backends that report contacts from inside step()
+    world.flushContacts();
+
+    stats.physicsTime = (now() as float) - stats.physicsStart;
+  }
+
+  void onUpdate(float dt) {
+    float timeScale = this.timeScale;
+    if (!(timeScale > 0.0)) {
+      // paused: nothing was simulated this frame
+      this._stats.physicsTime = 0.0;
+      return;
+    }
+    this.step(dt * timeScale);
+  }
+
+  override void destroy() {
+    baseDestroySystem(this);
+    JsValue self = this as JsValue;
+    this.host().systems.off("update", self.onUpdate, self);
+    PhysicsWorldHost? world = this._world;
+    if (world != null) {
+      world.destroy();
+      this._world = null;
+    }
+  }
+
+  void setGravity(JsValue x, JsValue y = undefined, float z = 0.0) {
+    debugDeprecatedGravity();
+    if (y === undefined) {
+      this.gravity.copy(x as Vec3);
+    } else {
+      this.gravity.set(x as float, y as float, z);
+    }
+  }
+}
+export constructor RigidBodyComponentSystem;
+
+void debugDeprecatedGravity() {
+  debugDeprecated("RigidBodyComponentSystem#setGravity is deprecated. Use RigidBodyComponentSystem#gravity instead.");
+}
+
+JsValue rigidBodySystemCtor = RigidBodyComponentSystem as JsValue;
+rigidBodySystemCtor.EVENT_CONTACT = "contact";
+
+JsValue rigidBodySystemProto = rigidBodySystemCtor.prototype;
+defAccessor(rigidBodySystemProto, "physicsWorld", (this RigidBodyComponentSystem self) => self._world);
+defAccessor(rigidBodySystemProto, "dynamicsWorld", (this RigidBodyComponentSystem self) => {
+  PhysicsWorldHost? world = self._world;
+  return if (world != null) { orNull(world.nativeWorld) } else { null };
+});
+defAccessor(rigidBodySystemProto, "collisionConfiguration", (this RigidBodyComponentSystem self) => {
+  PhysicsWorldHost? world = self._world;
+  return if (world != null) { orNull(world.collisionConfiguration) } else { null };
+});
+defAccessor(rigidBodySystemProto, "dispatcher", (this RigidBodyComponentSystem self) => {
+  PhysicsWorldHost? world = self._world;
+  return if (world != null) { orNull(world.dispatcher) } else { null };
+});
+defAccessor(rigidBodySystemProto, "overlappingPairCache", (this RigidBodyComponentSystem self) => {
+  PhysicsWorldHost? world = self._world;
+  return if (world != null) { orNull(world.overlappingPairCache) } else { null };
+});
+defAccessor(rigidBodySystemProto, "solver", (this RigidBodyComponentSystem self) => {
+  PhysicsWorldHost? world = self._world;
+  return if (world != null) { orNull(world.solver) } else { null };
+});
