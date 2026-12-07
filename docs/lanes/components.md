@@ -540,6 +540,12 @@ Stable once slice A lands. Everything here is also reachable as upstream's JS su
 
 ## Integrator notes
 
+- **Round 9 (integrator), merged `3fcc919`.** The production build miscompiled `lastElementChild` in
+  `element/image-element.lil` (recursive `GraphNode?` return folded to `null`, compiler issue 23), so every unmask
+  mesh sat at its own element's draw order + 0.5 and `ElementComponent Draw Order Unmask drawOrder` failed on the
+  merged production package (lane builds are development mode, which likely hid it). Main now has the loop form; keep it,
+  and test with a production build (`node scripts/build.mjs --internal`) before calling a slice green.
+
 - **Round 5 (integrator), merged `dcaf40a`.** Resolved `anim/upstream-anim.lil` and `camera/upstream-camera.lil`
   to native classes where main has them: `AnimEvaluator`, `AnimStateGraph`, `AnimController` (framework lane),
   `Camera` (scene), `ShaderPass` (shaderlib); `DefaultAnimBinder` and `Entity` still go through `loadUpstream`.

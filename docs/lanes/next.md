@@ -684,6 +684,11 @@ Nothing is wired yet. Planned, so other lanes can design against it:
 
 ## Integrator notes
 
+- **Round 9 (integrator).** Shaderlib's bridge no longer exports `BindTextureFormat`; main's
+  `gsplat/gsplat-format.lil` now takes it from `graphics/bind-group-format.lil` (still as a `JsValue`, with the int
+  sample type). Please call the native class typed (`SampleType`) and drop the `JsValue`. Your `webgpu/*` files
+  still import `Shader` from `shaderlib/upstream.lil`; import it from `graphics/shader.lil`.
+
 - **Round 5 (integrator), merged `ce18aeb`.** Clean merge; suite unchanged with the lane's files redirected.
   Request 6 is done: the constants enum is `XrHandedness` (`src/constants/xr.lil`), so `XrHand` the class can go
   in your barrel. Request 8: lane builds are `.tmp/lane-<lane>.mjs`, one level below the root.
