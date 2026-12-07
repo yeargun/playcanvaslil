@@ -1,0 +1,359 @@
+// Port of src/scene/gsplat-unified/gsplat-interval-compaction.js (playcanvas v2.24.3): GPU stream compaction of
+// the visible splats of a world state, per interval (one octree node or one whole splat). Three compute passes:
+// cull each interval's bounding sphere and write its splat count (or 0), prefix-sum the counts, and scatter the
+// work-buffer indices of the visible intervals into the shared compacted list. A fourth pass turns the visible
+// count into indirect draw and dispatch arguments. WebGPU only.
+import { debugAssert, DebugHelper } from "../../core/debug.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { BUFFERUSAGE_COPY_DST, BUFFERUSAGE_COPY_SRC, SHADERLANGUAGE_WGSL, SHADERSTAGE_COMPUTE, UNIFORMTYPE_FLOAT,
+  UNIFORMTYPE_UINT, UNIFORMTYPE_VEC3, UNIFORMTYPE_VEC4, UNIFORMTYPE_UVEC4 } from "../../constants/graphics.lil";
+import { Compute } from "../../graphics/compute.lil";
+import { StorageBuffer } from "../../graphics/storage-buffer.lil";
+import { UniformBufferFormat, UniformFormat } from "../../graphics/uniform-buffer-format.lil";
+import { BindGroupFormat, BindUniformBufferFormat, Shader } from "../../shaderlib/upstream.lil";
+import { computeGsplatIntervalCullSource, computeGsplatIntervalScatterSource, computeGsplatWriteIndirectArgsSource }
+  from "../../shaderlib/chunks/wgsl/gsplat.lil";
+import { BindStorageBufferFormat, PrefixSumKernel } from "./upstream-unified.lil";
+import { SPLAT_INSTANCE_SIZE } from "./gsplat-resource-base.lil";
+import { GSplatFrustumCuller } from "./frustum-culler.lil";
+import { IntervalWorldState, INTERVAL_STRIDE, buildGSplatIntervalData } from "./interval-data.lil";
+
+// The renderer-owned candidate list shared with the shadow cull (GSplatHybridRendererScratch).
+extern class CompactionScratch {
+  StorageBuffer? ensureCompactedSplatIds(int capacity);
+}
+
+const int WORKGROUP_SIZE = 256;
+// indices per instance of the splat quad mesh
+const int INDEX_COUNT = 6 * SPLAT_INSTANCE_SIZE;
+
+// The cull pass of one projection (perspective planes or fisheye cone): created on first use, one Compute per
+// dispatch index (several views per frame).
+class CullPass {
+  bool fisheye;
+  JsValue shader = null;
+  JsValue bindGroupFormat = null;
+  Compute?[] computes = [];
+
+  init(bool fisheye) {
+    this.fisheye = fisheye;
+  }
+
+  Compute compute(JsValue device, int index) {
+    if (this.shader == null) this.createShader(device);
+    string name = if (this.fisheye) { "GSplatIntervalCullFisheye" } else { "GSplatIntervalCull" };
+    return computeAt(this.computes, index, device, this.shader, name);
+  }
+
+  void createShader(JsValue device) {
+    this.bindGroupFormat = new BindGroupFormat(device, [
+      new BindUniformBufferFormat("uniforms", SHADERSTAGE_COMPUTE),
+      new BindStorageBufferFormat("intervals", SHADERSTAGE_COMPUTE, true),
+      new BindStorageBufferFormat("countBuffer", SHADERSTAGE_COMPUTE, false),
+      new BindStorageBufferFormat("boundsBuffer", SHADERSTAGE_COMPUTE, true),
+      new BindStorageBufferFormat("transformsBuffer", SHADERSTAGE_COMPUTE, true)
+    ]);
+    Map<string, JsValue> cdefines = new Map<string, JsValue>();
+    cdefines.set("{WORKGROUP_SIZE}", WORKGROUP_SIZE.toString());
+    if (this.fisheye) {
+      cdefines.set("GSPLAT_FISHEYE", "");
+    }
+    UniformBufferFormat uniforms = if (this.fisheye) {
+      new UniformBufferFormat(device, [
+        new UniformFormat("cameraWorldPos", UNIFORMTYPE_VEC3),
+        new UniformFormat("maxTheta", UNIFORMTYPE_FLOAT),
+        new UniformFormat("cameraForward", UNIFORMTYPE_VEC3),
+        new UniformFormat("numIntervals", UNIFORMTYPE_UINT)
+      ])
+    } else {
+      new UniformBufferFormat(device, [
+        new UniformFormat("frustumPlanes", UNIFORMTYPE_VEC4, 6.0),
+        new UniformFormat("numIntervals", UNIFORMTYPE_UINT)
+      ])
+    };
+    string suffix = if (this.fisheye) { "Fisheye" } else { "" };
+    this.shader = createComputeShader(device, "GSplatIntervalCull" + suffix, computeGsplatIntervalCullSource,
+      cdefines, this.bindGroupFormat, uniforms);
+  }
+
+  void destroy() {
+    destroyComputes(this.computes);
+    if (this.shader != null) this.shader.destroy();
+    if (this.bindGroupFormat != null) this.bindGroupFormat.destroy();
+    this.shader = null;
+    this.bindGroupFormat = null;
+  }
+}
+
+JsValue createComputeShader(JsValue device, string name, string source, Map<string, JsValue> cdefines,
+                            JsValue bindGroupFormat, UniformBufferFormat uniforms) {
+  return new Shader(device, object {
+    name: name,
+    shaderLanguage: SHADERLANGUAGE_WGSL,
+    cshader: source,
+    cdefines: cdefines,
+    computeBindGroupFormat: bindGroupFormat,
+    computeUniformBufferFormats: object { uniforms: uniforms }
+  });
+}
+
+// The Compute of dispatch `index`, created on first use (the list may have holes).
+Compute computeAt(Compute?[] computes, int index, JsValue device, JsValue shader, string name) {
+  Compute? existing = if (index < computes.length) { computes[index] } else { null };
+  if (existing != null) return existing;
+  Compute compute = new Compute(device, shader, name);
+  computes[index] = compute;
+  return compute;
+}
+
+void destroyComputes(Compute?[] computes) {
+  for (Compute? compute of computes) {
+    if (compute != null) compute.destroy();
+  }
+  computes.length = 0;
+}
+
+int maxWorkgroupsPerDimension(JsValue device) {
+  JsValue limit = device.limits.maxComputeWorkgroupsPerDimension;
+  return if (limit.truthy()) { limit as int } else { 65535 };
+}
+
+void destroyBuffer(StorageBuffer? buffer) {
+  if (buffer != null) buffer.destroy();
+}
+
+void nameBuffer(StorageBuffer buffer, string name) {
+  (DebugHelper as JsValue).setName(buffer as JsValue, name);
+}
+
+export class GSplatIntervalCompaction {
+  JsValue device;
+  CompactionScratch scratch;
+  // the compacted work-buffer indices, borrowed from the scratch (never freed here)
+  StorageBuffer? compactedSplatIds = null;
+  // INTERVAL_STRIDE u32s per interval
+  StorageBuffer? intervalsBuffer = null;
+  // a count per interval plus a sentinel; prefix-summed in place
+  StorageBuffer? countBuffer = null;
+  JsValue prefixSumKernel = null;
+  // the visible splat count, for the vertex shader and the sort
+  StorageBuffer? numSplatsBuffer = null;
+  StorageBuffer? sortElementCountBuffer = null;
+  int allocatedIntervalCount = 0;
+  int allocatedCountBufferSize = 0;
+  int uploadedVersion = -1;
+  CullPass perspectiveCull = new CullPass(false);
+  CullPass fisheyeCull = new CullPass(true);
+  Compute?[] scatterComputes = [];
+  JsValue scatterShader = null;
+  Vec2 scatterDispatchSize = new Vec2(1.0, 1.0);
+  Compute? writeIndirectArgsCompute = null;
+  JsValue scatterBindGroupFormat = null;
+  JsValue writeArgsBindGroupFormat = null;
+  UniformBufferFormat? scatterUniformBufferFormat = null;
+  UniformBufferFormat? writeArgsUniformBufferFormat = null;
+
+  init(JsValue device, CompactionScratch scratch) {
+    debugAssert(device.supportsCompute, "GSplatIntervalCompaction requires compute shader support (WebGPU)");
+    debugAssert(scratch, "GSplatIntervalCompaction requires a shared scratch (GSplatHybridRendererScratch)");
+    this.device = device;
+    this.scratch = scratch;
+    StorageBuffer numSplats = new StorageBuffer(device, 4, BUFFERUSAGE_COPY_SRC | BUFFERUSAGE_COPY_DST);
+    StorageBuffer sortElementCount = new StorageBuffer(device, 4, BUFFERUSAGE_COPY_SRC | BUFFERUSAGE_COPY_DST);
+    nameBuffer(numSplats, "GsplatIntervalCompaction.numSplats");
+    nameBuffer(sortElementCount, "GsplatIntervalCompaction.sortElementCount");
+    this.numSplatsBuffer = numSplats;
+    this.sortElementCountBuffer = sortElementCount;
+    this.prefixSumKernel = new PrefixSumKernel(device);
+
+    UniformBufferFormat scatterUniforms = new UniformBufferFormat(device, [
+      new UniformFormat("numIntervals", UNIFORMTYPE_UINT),
+      new UniformFormat("pad0", UNIFORMTYPE_UINT),
+      new UniformFormat("pad1", UNIFORMTYPE_UINT),
+      new UniformFormat("pad2", UNIFORMTYPE_UINT)
+    ]);
+    UniformBufferFormat writeArgsUniforms = new UniformBufferFormat(device, [
+      new UniformFormat("drawSlot", UNIFORMTYPE_UINT),
+      new UniformFormat("indexCount", UNIFORMTYPE_UINT),
+      new UniformFormat("dispatchSlotBase", UNIFORMTYPE_UINT),
+      new UniformFormat("totalSplats", UNIFORMTYPE_UINT),
+      new UniformFormat("sortIndirectInfo", UNIFORMTYPE_UVEC4)
+    ]);
+    this.scatterUniformBufferFormat = scatterUniforms;
+    this.writeArgsUniformBufferFormat = writeArgsUniforms;
+    this.createScatterShader(scatterUniforms);
+    this.createWriteIndirectArgsCompute(writeArgsUniforms);
+  }
+
+  void destroy() {
+    destroyBuffer(this.intervalsBuffer);
+    destroyBuffer(this.countBuffer);
+    if (this.prefixSumKernel != null) this.prefixSumKernel.destroy();
+    destroyBuffer(this.numSplatsBuffer);
+    destroyBuffer(this.sortElementCountBuffer);
+    this.perspectiveCull.destroy();
+    this.fisheyeCull.destroy();
+    destroyComputes(this.scatterComputes);
+    if (this.scatterShader != null) this.scatterShader.destroy();
+    if (this.scatterBindGroupFormat != null) this.scatterBindGroupFormat.destroy();
+    Compute? writeArgs = this.writeIndirectArgsCompute;
+    if (writeArgs != null) {
+      writeArgs.destroy();
+      if (writeArgs.shader != null) writeArgs.shader.destroy();
+    }
+    if (this.writeArgsBindGroupFormat != null) this.writeArgsBindGroupFormat.destroy();
+    this.compactedSplatIds = null;
+    this.intervalsBuffer = null;
+    this.countBuffer = null;
+    this.prefixSumKernel = null;
+    this.numSplatsBuffer = null;
+    this.sortElementCountBuffer = null;
+    this.scatterShader = null;
+    this.scatterBindGroupFormat = null;
+    this.writeIndirectArgsCompute = null;
+    this.writeArgsBindGroupFormat = null;
+    this.scatterUniformBufferFormat = null;
+    this.writeArgsUniformBufferFormat = null;
+  }
+
+  void createScatterShader(UniformBufferFormat uniforms) {
+    JsValue device = this.device;
+    this.scatterBindGroupFormat = new BindGroupFormat(device, [
+      new BindUniformBufferFormat("uniforms", SHADERSTAGE_COMPUTE),
+      new BindStorageBufferFormat("intervals", SHADERSTAGE_COMPUTE, true),
+      new BindStorageBufferFormat("prefixSumBuffer", SHADERSTAGE_COMPUTE, true),
+      new BindStorageBufferFormat("compactedOutput", SHADERSTAGE_COMPUTE, false)
+    ]);
+    Map<string, JsValue> cdefines = new Map<string, JsValue>();
+    cdefines.set("{WORKGROUP_SIZE}", WORKGROUP_SIZE.toString());
+    this.scatterShader = createComputeShader(device, "GSplatIntervalScatter", computeGsplatIntervalScatterSource,
+      cdefines, this.scatterBindGroupFormat, uniforms);
+  }
+
+  void createWriteIndirectArgsCompute(UniformBufferFormat uniforms) {
+    JsValue device = this.device;
+    this.writeArgsBindGroupFormat = new BindGroupFormat(device, [
+      new BindStorageBufferFormat("prefixSumBuffer", SHADERSTAGE_COMPUTE, true),
+      new BindStorageBufferFormat("indirectDrawArgs", SHADERSTAGE_COMPUTE, false),
+      new BindStorageBufferFormat("numSplatsBuf", SHADERSTAGE_COMPUTE, false),
+      new BindStorageBufferFormat("indirectDispatchArgs", SHADERSTAGE_COMPUTE, false),
+      new BindStorageBufferFormat("sortElementCountBuf", SHADERSTAGE_COMPUTE, false),
+      new BindUniformBufferFormat("uniforms", SHADERSTAGE_COMPUTE)
+    ]);
+    Map<string, JsValue> cdefines = new Map<string, JsValue>();
+    cdefines.set("{INSTANCE_SIZE}", SPLAT_INSTANCE_SIZE);
+    cdefines.set("{KEYGEN_THREADS_PER_WORKGROUP}", 256);
+    cdefines.set("{MAX_WORKGROUPS_PER_DIM}", maxWorkgroupsPerDimension(device));
+    JsValue shader = createComputeShader(device, "GSplatIntervalWriteIndirectArgs",
+      computeGsplatWriteIndirectArgsSource, cdefines, this.writeArgsBindGroupFormat, uniforms);
+    this.writeIndirectArgsCompute = new Compute(device, shader, "GSplatIntervalWriteIndirectArgs");
+  }
+
+  // Borrows the compacted list for `totalActiveSplats` and grows the count buffer to numIntervals + 1 entries.
+  void ensureCapacity(int numIntervals, int totalActiveSplats) {
+    this.compactedSplatIds = this.scratch.ensureCompactedSplatIds(totalActiveSplats);
+    int requiredCountSize = numIntervals + 1;
+    if (requiredCountSize > this.allocatedCountBufferSize) {
+      destroyBuffer(this.countBuffer);
+      this.allocatedCountBufferSize = requiredCountSize;
+      StorageBuffer buffer = new StorageBuffer(this.device, requiredCountSize * 4);
+      nameBuffer(buffer, "GsplatIntervalCompaction.count");
+      this.countBuffer = buffer;
+      if (this.prefixSumKernel.truthy()) {
+        this.prefixSumKernel.destroyPasses();
+      }
+    }
+  }
+
+  // Forces the next uploadIntervals to upload (the layout changed within a world version).
+  void invalidateUpload() {
+    this.uploadedVersion = -1;
+  }
+
+  // Uploads the interval metadata of a world state, once per state version.
+  void uploadIntervals(IntervalWorldState worldState) {
+    if (worldState.version == this.uploadedVersion) return;
+    this.uploadedVersion = worldState.version;
+    int numIntervals = worldState.totalIntervals;
+    if (numIntervals == 0) return;
+
+    if (numIntervals > this.allocatedIntervalCount) {
+      destroyBuffer(this.intervalsBuffer);
+      this.allocatedIntervalCount = numIntervals;
+      StorageBuffer buffer = new StorageBuffer(this.device, numIntervals * INTERVAL_STRIDE * 4, BUFFERUSAGE_COPY_DST);
+      nameBuffer(buffer, "GsplatIntervalCompaction.intervals");
+      this.intervalsBuffer = buffer;
+    }
+    Uint32Array data = buildGSplatIntervalData(worldState);
+    StorageBuffer? target = this.intervalsBuffer;
+    if (target != null) target.write(0, data, 0, numIntervals * INTERVAL_STRIDE);
+  }
+
+  // Culls, counts and scatters the visible intervals into compactedSplatIds. `index` selects the Compute
+  // instances, so several views can dispatch in one frame.
+  void dispatchCompact(GSplatFrustumCuller frustumCuller, int numIntervals, int totalActiveSplats,
+                       bool fisheyeEnabled, int index = 0) {
+    if (numIntervals == 0) return;
+    this.ensureCapacity(numIntervals, totalActiveSplats);
+    JsValue device = this.device;
+
+    // pass 1: interval cull and count
+    Compute cull = if (fisheyeEnabled) { this.fisheyeCull.compute(device, index) }
+      else { this.perspectiveCull.compute(device, index) };
+    cull.setParameter("intervals", this.intervalsBuffer);
+    cull.setParameter("countBuffer", this.countBuffer);
+    cull.setParameter("boundsBuffer", frustumCuller.boundsBuffer);
+    cull.setParameter("transformsBuffer", frustumCuller.transformsBuffer);
+    if (fisheyeEnabled) {
+      cull.setParameter("cameraWorldPos", frustumCuller.fisheyeCameraPos);
+      cull.setParameter("maxTheta", frustumCuller.fisheyeMaxTheta);
+      cull.setParameter("cameraForward", frustumCuller.fisheyeCameraForward);
+    } else {
+      cull.setParameter("frustumPlanes[0]", frustumCuller.frustumPlanes);
+    }
+    cull.setParameter("numIntervals", numIntervals);
+    cull.setupDispatchThreads(numIntervals);
+    device.computeDispatch([cull], "GSplatIntervalCull");
+
+    // pass 2: prefix sum over numIntervals + 1 counts
+    this.prefixSumKernel.resize(this.countBuffer, numIntervals + 1);
+    this.prefixSumKernel.dispatch(device, index);
+
+    // pass 3: one workgroup per interval scatters its visible indices
+    Compute scatter = computeAt(this.scatterComputes, index, device, this.scatterShader, "GSplatIntervalScatter");
+    scatter.setParameter("intervals", this.intervalsBuffer);
+    scatter.setParameter("prefixSumBuffer", this.countBuffer);
+    scatter.setParameter("compactedOutput", this.compactedSplatIds);
+    scatter.setParameter("numIntervals", numIntervals);
+    scatter.setParameter("pad0", 0);
+    scatter.setParameter("pad1", 0);
+    scatter.setParameter("pad2", 0);
+    // the interval count can exceed the per-dimension workgroup limit: tile over x and y; the shader rebuilds
+    // the linear index and skips the excess workgroups
+    Vec2 size = this.scatterDispatchSize;
+    (Compute as JsValue).calcDispatchSize(numIntervals, size, maxWorkgroupsPerDimension(device));
+    scatter.setupDispatch(size.x.toInt(), size.y, 1);
+    device.computeDispatch([scatter], "GSplatIntervalScatter");
+  }
+
+  // Writes the indirect draw and dispatch arguments from the visible count (prefix sum entry numIntervals).
+  void writeIndirectArgs(int drawSlot, int dispatchSlotBase, int numIntervals, JsValue sortIndirectInfo) {
+    Compute? created = this.writeIndirectArgsCompute;
+    if (created == null) return;
+    Compute compute = created;
+    JsValue device = this.device;
+    compute.setParameter("prefixSumBuffer", this.countBuffer);
+    compute.setParameter("indirectDrawArgs", device.indirectDrawBuffer);
+    compute.setParameter("numSplatsBuf", this.numSplatsBuffer);
+    compute.setParameter("indirectDispatchArgs", device.indirectDispatchBuffer);
+    compute.setParameter("sortElementCountBuf", this.sortElementCountBuffer);
+    compute.setParameter("drawSlot", drawSlot);
+    compute.setParameter("indexCount", INDEX_COUNT);
+    compute.setParameter("dispatchSlotBase", dispatchSlotBase);
+    compute.setParameter("totalSplats", numIntervals);
+    compute.setParameter("sortIndirectInfo", sortIndirectInfo);
+    compute.setupDispatch(1);
+    device.computeDispatch([compute], "GSplatIntervalWriteIndirectArgs");
+  }
+}
+export constructor GSplatIntervalCompaction;

@@ -1,0 +1,443 @@
+// Port of src/scene/gsplat-unified/gsplat-params.js (playcanvas v2.24.3): the scene-wide settings of unified
+// splat rendering (`app.scene.gsplat`): renderer choice, sorting, LOD and budget, debug views, the shared
+// splat material and the work-buffer format. Settings that change the LOD selection set `dirty` (cleared by
+// frameEnd); material-backed settings live as material parameters and defines.
+//
+// Upstream's public string and number constants are converted to enums at the property edge; a value outside a
+// family is ignored where upstream ignores it, and otherwise maps to the family's default.
+import { defAccessor } from "../../host.lil";
+import { debugDeprecated, debugRemoved, debugWarnOnce } from "../../core/debug.lil";
+import { PIXELFORMAT_R32U, PIXELFORMAT_RG32U, PIXELFORMAT_RGBA16F, PIXELFORMAT_RGBA16U, PIXELFORMAT_RGBA32U }
+  from "../../constants/graphics.lil";
+import { DitherMode, ditherModeAbi, ditherModeFrom, GsplatData, gsplatDataAbi, gsplatDataFrom, GsplatDebug,
+  GsplatRenderer, GSPLAT_BUDGET_LIMIT, GSPLAT_BUDGET_TARGET, GSPLAT_LODMODE_DISTANCE } from "../../constants/scene.lil";
+import { ShaderMaterial } from "../../shaderlib/shader-material.lil";
+import { glslCompactRead, glslPackedRead } from "../../shaderlib/chunks/glsl/gsplat-vert-formats.lil";
+import { glslCompactWrite, glslPackedWrite } from "../../shaderlib/chunks/glsl/gsplat-frag-formats.lil";
+import { wgslCompactRead, wgslPackedRead } from "../../shaderlib/chunks/wgsl/gsplat-vert-formats.lil";
+import { wgslCompactWrite, wgslPackedWrite } from "../../shaderlib/chunks/wgsl/gsplat-frag-formats.lil";
+import { SPLAT_BUDGET_DEFAULT } from "./constants.lil";
+import { LOD_DEBUG_COLORS } from "./lod-colors.lil";
+import { GSplatFormat, streamDesc } from "./gsplat-format.lil";
+import { GSplatVaryings } from "./upstream-unified.lil";
+
+// GSPLAT_BUDGET_*
+enum BudgetMode: int { Target = 0, Limit = 1 }
+
+const string LOD_RANGE_MIN_DEPRECATED = "GSplatParams#lodRangeMin is deprecated. Use lodRangeMin on the GSplatComponent instead.";
+const string LOD_RANGE_MAX_DEPRECATED = "GSplatParams#lodRangeMax is deprecated. Use lodRangeMax on the GSplatComponent instead.";
+const string LOD_MODE_REMOVED = "GSplatParams#lodMode is removed. LOD levels are always chosen by distance, see GSplatComponent#lodBaseDistance and GSplatParams#splatBudgetMode.";
+const string COLOR_UPDATE_DISTANCE_REMOVED = "GSplatParams#colorUpdateDistance is removed. Use colorUpdateAngle instead.";
+const string DISTANCE_LOD_SCALE_REMOVED = "GSplatParams#colorUpdateDistanceLodScale is removed. Per-node distance scaling is now automatic.";
+const string ANGLE_LOD_SCALE_REMOVED = "GSplatParams#colorUpdateAngleLodScale is removed. Per-node distance scaling is now automatic.";
+
+// The work-buffer format of a data layout. Compact (20 bytes per splat): RGB 11+11+10 bits, center xyz floats
+// with log scales and alpha, half-angle quaternion. Large (32 bytes per splat): half float RGBA (16-bit uint
+// where half floats are not renderable), center and rotation xy, rotation z and scale.
+GSplatFormat createFormat(JsValue device, GsplatData dataFormat) {
+  GSplatFormat format = match (dataFormat) {
+    GsplatData.Compact => createCompactFormat(device),
+    GsplatData.Large => createLargeFormat(device)
+  };
+  format.allowStreamRemoval = true;
+  format.dataKind = dataFormat;
+  return format;
+}
+
+GSplatFormat createCompactFormat(JsValue device) {
+  GSplatFormat format = new GSplatFormat(device, [
+    streamDesc("dataColor", PIXELFORMAT_R32U),
+    streamDesc("dataTransformA", PIXELFORMAT_RGBA32U),
+    streamDesc("dataTransformB", PIXELFORMAT_R32U)
+  ], object { readGLSL: glslCompactRead, readWGSL: wgslCompactRead });
+  format.setWriteCode(glslCompactWrite, wgslCompactWrite);
+  return format;
+}
+
+GSplatFormat createLargeFormat(JsValue device) {
+  JsValue hdr = device.getRenderableHdrFormat([PIXELFORMAT_RGBA16F]);
+  int colorFormat = if (hdr.truthy()) { hdr as int } else { PIXELFORMAT_RGBA16U };
+  GSplatFormat format = new GSplatFormat(device, [
+    streamDesc("dataColor", colorFormat),
+    streamDesc("dataTransformA", PIXELFORMAT_RGBA32U),
+    streamDesc("dataTransformB", PIXELFORMAT_RG32U)
+  ], object { readGLSL: glslPackedRead, readWGSL: wgslPackedRead });
+  format.setWriteCode(glslPackedWrite, wgslPackedWrite);
+  return format;
+}
+
+// AUTO sorts on the GPU on WebGPU and on the CPU elsewhere; GPU sorting needs WebGPU.
+GsplatRenderer resolveRenderer(JsValue device, GsplatRenderer value) {
+  bool webgpu = device.isWebGPU.truthy();
+  return match (value) {
+    GsplatRenderer.Auto => if (webgpu) { GsplatRenderer.RasterGpuSort } else { GsplatRenderer.RasterCpuSort },
+    GsplatRenderer.RasterGpuSort => if (webgpu) { value } else { GsplatRenderer.RasterCpuSort },
+    _ => value
+  };
+}
+
+bool boolOr(JsValue value, bool fallback) {
+  return if (value != null) { value as bool } else { fallback };
+}
+
+float floatOr(JsValue value, float fallback) {
+  return if (value != null) { value as float } else { fallback };
+}
+
+export class GSplatParams {
+  ShaderMaterial shaderMaterial = new ShaderMaterial();   // public as `material`
+  GSplatFormat splatFormat;                               // public as `format`
+  JsValue device;
+  GsplatData dataKind = GsplatData.Compact;               // public as `dataFormat`
+  // GSplatParams#antiAlias: true or false for every splat, null to follow each resource
+  bool? antiAliasOverride = null;
+  bool radialSorting = false;
+  bool stochastic = false;
+  DitherMode ditherMode = DitherMode.Bluenoise;          // public as `dither`
+  GsplatRenderer rendererMode = GsplatRenderer.Auto;      // public as `renderer`
+  GsplatRenderer resolvedRenderer = GsplatRenderer.RasterCpuSort;   // public as `currentRenderer`
+  // a setting changed the LOD selection this frame
+  bool dirty = false;
+  GsplatDebug debugMode = GsplatDebug.None;               // public as `debug`
+  bool idsEnabled = false;                                // public as `enableIds`
+  float lodUpdateDistance = 1.0;
+  float lodUpdateAngle = 90.0;
+  float behindPenalty = 1.5;                              // public as `lodBehindPenalty`
+  float underfillLimit = 0.0;                             // public as `lodUnderfillLimit`
+  int budget = SPLAT_BUDGET_DEFAULT;                      // public as `splatBudget`
+  BudgetMode budgetMode = BudgetMode.Target;              // public as `splatBudgetMode`
+  JsValue colorRampTexture = null;                        // public as `colorRamp`
+  float colorRampIntensity = 1.0;
+  bool useFog = true;
+  bool useTonemap = true;
+  float colorUpdateAngle = 10.0;
+  float fisheyeAmount = 0.0;                              // public as `fisheye`
+  int cooldownTicks = 100;
+  bool sceneDepthWrite = false;
+  JsValue varyingsSet;                                    // public as `varyings`
+  int appliedVaryingsVersion = 0;
+
+  init(JsValue device) {
+    this.device = device;
+    this.resolvedRenderer = resolveRenderer(device, GsplatRenderer.Auto);
+    this.splatFormat = createFormat(device, GsplatData.Compact);
+    this.varyingsSet = new GSplatVaryings(device);
+    ShaderMaterial material = this.shaderMaterial;
+    material.setParameter("alphaClip", 0.3);
+    material.setParameter("alphaClipForward", 1.0 / 255.0);
+    material.setParameter("minPixelSize", 2.0);
+    material.setParameter("minContribution", 2.0);
+    material.setParameter("foveationStrength", 0);
+    material.setParameter("foveationCenter", 0.3);
+    material.setParameter("antiAliasFilterSize", 0.1);
+  }
+
+  void setRenderer(int value) {
+    GsplatRenderer renderer = GsplatRenderer.from(value) ?? GsplatRenderer.Auto;
+    if (renderer == GsplatRenderer.Compute) {
+      debugRemoved("GSplatParams#renderer: GSPLAT_RENDERER_COMPUTE has been removed. Falling back to GSPLAT_RENDERER_AUTO.");
+      renderer = GsplatRenderer.Auto;
+    }
+    if (this.rendererMode != renderer) {
+      this.rendererMode = renderer;
+      this.resolvedRenderer = resolveRenderer(this.device, renderer);
+    }
+  }
+
+  // Switching LOD colors on or off changes the LOD selection.
+  void setDebug(int value) {
+    GsplatDebug mode = GsplatDebug.from(value) ?? GsplatDebug.None;
+    if (mode == GsplatDebug.Heatmap) {
+      debugRemoved("GSplatParams#debug: GSPLAT_DEBUG_HEATMAP has been removed and is ignored.");
+      return;
+    }
+    if (this.debugMode != mode) {
+      GsplatDebug previous = this.debugMode;
+      this.debugMode = mode;
+      if (mode == GsplatDebug.Lod || previous == GsplatDebug.Lod) {
+        this.dirty = true;
+      }
+    }
+  }
+
+  // The deprecated boolean debug switches select their mode or none.
+  void setDebugFlag(bool enabled, GsplatDebug mode) {
+    this.setDebug(if (enabled) { mode.abi } else { GsplatDebug.None.abi });
+  }
+
+  // `pcId` (R32U) carries the component id per splat, for picking.
+  void setEnableIds(JsValue value) {
+    bool enable = value.truthy();
+    if (enable && !this.idsEnabled) {
+      this.idsEnabled = true;
+      if (!this.splatFormat.getStream("pcId").truthy()) {
+        this.splatFormat.addExtraStreams([object { name: "pcId", format: PIXELFORMAT_R32U }]);
+      }
+    } else if (!enable && this.idsEnabled) {
+      this.idsEnabled = false;
+      this.splatFormat.removeExtraStreams(["pcId"]);
+    }
+  }
+
+  void setBehindPenalty(float value) {
+    if (this.behindPenalty != value) {
+      this.behindPenalty = value;
+      this.dirty = true;
+    }
+  }
+
+  void setUnderfillLimit(float value) {
+    if (this.underfillLimit != value) {
+      this.underfillLimit = value;
+      this.dirty = true;
+    }
+  }
+
+  void setBudget(int value) {
+    if (this.budget != value) {
+      this.budget = value;
+      this.dirty = true;
+    }
+  }
+
+  void setBudgetMode(JsValue value) {
+    BudgetMode mode = BudgetMode.Target;
+    if (value === GSPLAT_BUDGET_LIMIT) {
+      mode = BudgetMode.Limit;
+    } else if (value !== GSPLAT_BUDGET_TARGET) {
+      debugWarnOnce("GSplatParams#splatBudgetMode: ignoring invalid value '" + string(value) +
+        "', expected GSPLAT_BUDGET_TARGET or GSPLAT_BUDGET_LIMIT.");
+      return;
+    }
+    if (this.budgetMode != mode) {
+      this.budgetMode = mode;
+      this.dirty = true;
+    }
+  }
+
+  string budgetModeName() {
+    return match (this.budgetMode) {
+      BudgetMode.Target => GSPLAT_BUDGET_TARGET,
+      BudgetMode.Limit => GSPLAT_BUDGET_LIMIT
+    };
+  }
+
+  void setColorRamp(JsValue value) {
+    if (this.colorRampTexture !== value) {
+      this.colorRampTexture = value;
+      this.dirty = true;
+    }
+  }
+
+  void setMaterialParameter(string name, JsValue value) {
+    this.shaderMaterial.setParameter(name, value);
+    this.shaderMaterial.update();
+  }
+
+  // The material parameter's value, or `fallback` when it has none.
+  JsValue materialParameter(string name, JsValue fallback) {
+    JsValue parameter = this.shaderMaterial.getParameter(name);
+    JsValue data = if (parameter != null) { parameter.data } else { undefined };
+    return data ?? fallback;
+  }
+
+  void setMaterialDefine(string name, JsValue value) {
+    this.shaderMaterial.setDefine(name, value);
+    this.shaderMaterial.update();
+  }
+
+  // The GSPLAT_FISHEYE define follows whether the fisheye amount is above zero.
+  void setFisheye(float value) {
+    if (this.fisheyeAmount != value) {
+      bool wasEnabled = this.fisheyeAmount > 0.0;
+      this.fisheyeAmount = value;
+      bool isEnabled = value > 0.0;
+      if (wasEnabled != isEnabled) {
+        this.setMaterialDefine("GSPLAT_FISHEYE", isEnabled);
+      }
+    }
+  }
+
+  void setAntiAlias(JsValue value) {
+    if (value === true || value === false) {
+      this.antiAliasOverride = value as bool;
+    } else {
+      this.antiAliasOverride = null;
+    }
+  }
+
+  JsValue antiAliasValue() {
+    bool? value = this.antiAliasOverride;
+    return if (value != null) { value as JsValue } else { undefined };
+  }
+
+  // A new data layout re-creates the format, keeping its extra streams.
+  void setDataFormat(JsValue value) {
+    GsplatData kind = gsplatDataFrom(value as string) ?? GsplatData.Large;
+    if (this.dataKind == kind) return;
+    this.dataKind = kind;
+    JsValue[] extraStreams = [];
+    for (JsValue stream of this.splatFormat.extraDescs) {
+      extraStreams.push(object { name: stream.name, format: stream.format, storage: stream.storage });
+    }
+    this.splatFormat = createFormat(this.device, kind);
+    if (extraStreams.length > 0) {
+      this.splatFormat.addExtraStreams(extraStreams);
+    }
+    this.dirty = true;
+  }
+
+  // Applies the scene's render settings; a setting they leave out keeps its value.
+  void applySettings(JsValue render) {
+    this.radialSorting = boolOr(render.gsplatRadialSorting, this.radialSorting);
+    this.lodUpdateDistance = floatOr(render.gsplatLodUpdateDistance, this.lodUpdateDistance);
+    this.lodUpdateAngle = floatOr(render.gsplatLodUpdateAngle, this.lodUpdateAngle);
+    this.setBehindPenalty(floatOr(render.gsplatLodBehindPenalty, this.behindPenalty));
+    this.setUnderfillLimit(floatOr(render.gsplatLodUnderfillLimit, this.underfillLimit));
+    this.setBudget((render.gsplatSplatBudget ?? this.budget) as int);
+    this.setBudgetMode(render.gsplatSplatBudgetMode ?? this.budgetModeName());
+    this.applyMaterialSetting(render.gsplatAlphaClip, "alphaClip", 0.1);
+    this.applyMaterialSetting(render.gsplatAlphaClipForward, "alphaClipForward", 1.0 / 255.0);
+    this.applyMaterialSetting(render.gsplatMinPixelSize, "minPixelSize", 2.0);
+    this.applyMaterialSetting(render.gsplatMinContribution, "minContribution", 2.0);
+    this.applyMaterialSetting(render.gsplatFoveationStrength, "foveationStrength", 0);
+    this.applyMaterialSetting(render.gsplatFoveationCenter, "foveationCenter", 0.1);
+    this.setAntiAlias(render.gsplatAntiAlias ?? this.antiAliasValue());
+    this.useFog = boolOr(render.gsplatUseFog, this.useFog);
+    this.useTonemap = boolOr(render.gsplatUseTonemap, this.useTonemap);
+    this.colorUpdateAngle = floatOr(render.gsplatColorUpdateAngle, this.colorUpdateAngle);
+    this.cooldownTicks = (render.gsplatCooldownTicks ?? this.cooldownTicks) as int;
+    this.setDataFormat(render.gsplatDataFormat ?? gsplatDataAbi(this.dataKind));
+    this.setEnableIds(render.gsplatEnableIds ?? this.idsEnabled);
+  }
+
+  // Sets the parameter to the setting, or again to its current value (as upstream's setter round trip).
+  void applyMaterialSetting(JsValue setting, string name, JsValue fallback) {
+    this.setMaterialParameter(name, setting ?? this.materialParameter(name, fallback));
+  }
+
+  void frameEnd() {
+    this.dirty = false;
+  }
+
+  // Applies the user varyings to the material when they changed.
+  void frameUpdate() {
+    int version = this.varyingsSet.version as int;
+    if (this.appliedVaryingsVersion != version) {
+      this.appliedVaryingsVersion = version;
+      this.varyingsSet.apply(this.shaderMaterial);
+    }
+  }
+}
+export constructor GSplatParams;
+
+JsValue paramsProto = (GSplatParams as JsValue).prototype;
+
+defAccessor(paramsProto, "material", (this GSplatParams self) => self.shaderMaterial);
+defAccessor(paramsProto, "format", (this GSplatParams self) => self.splatFormat);
+defAccessor(paramsProto, "varyings", (this GSplatParams self) => self.varyingsSet);
+defAccessor(paramsProto, "dataFormat", (this GSplatParams self) => gsplatDataAbi(self.dataKind),
+  (this GSplatParams self, JsValue value) => self.setDataFormat(value));
+defAccessor(paramsProto, "dither", (this GSplatParams self) => ditherModeAbi(self.ditherMode),
+  (this GSplatParams self, JsValue value) => {
+    self.ditherMode = ditherModeFrom(value as string) ?? self.ditherMode;
+  });
+defAccessor(paramsProto, "renderer", (this GSplatParams self) => self.rendererMode.abi,
+  (this GSplatParams self, int value) => self.setRenderer(value));
+defAccessor(paramsProto, "currentRenderer", (this GSplatParams self) => self.resolvedRenderer.abi);
+defAccessor(paramsProto, "debug", (this GSplatParams self) => self.debugMode.abi,
+  (this GSplatParams self, int value) => self.setDebug(value));
+defAccessor(paramsProto, "debugLodColors", (this GSplatParams self) => LOD_DEBUG_COLORS);
+
+defAccessor(paramsProto, "colorizeLod", (this GSplatParams self) => self.debugMode == GsplatDebug.Lod,
+  (this GSplatParams self, JsValue value) => {
+    debugDeprecated("GSplatParams#colorizeLod is deprecated. Use GSplatParams#debug = GSPLAT_DEBUG_LOD instead.");
+    self.setDebugFlag(value.truthy(), GsplatDebug.Lod);
+  });
+defAccessor(paramsProto, "debugAabbs", (this GSplatParams self) => self.debugMode == GsplatDebug.Aabbs,
+  (this GSplatParams self, JsValue value) => {
+    debugDeprecated("GSplatParams#debugAabbs is deprecated. Use GSplatParams#debug = GSPLAT_DEBUG_AABBS instead.");
+    self.setDebugFlag(value.truthy(), GsplatDebug.Aabbs);
+  });
+defAccessor(paramsProto, "debugNodeAabbs", (this GSplatParams self) => self.debugMode == GsplatDebug.NodeAabbs,
+  (this GSplatParams self, JsValue value) => {
+    debugDeprecated("GSplatParams#debugNodeAabbs is deprecated. Use GSplatParams#debug = GSPLAT_DEBUG_NODE_AABBS instead.");
+    self.setDebugFlag(value.truthy(), GsplatDebug.NodeAabbs);
+  });
+defAccessor(paramsProto, "colorizeColorUpdate", (this GSplatParams self) => self.debugMode == GsplatDebug.ShUpdate,
+  (this GSplatParams self, JsValue value) => {
+    debugDeprecated("GSplatParams#colorizeColorUpdate is deprecated. Use GSplatParams#debug = GSPLAT_DEBUG_SH_UPDATE instead.");
+    self.setDebugFlag(value.truthy(), GsplatDebug.ShUpdate);
+  });
+
+defAccessor(paramsProto, "enableIds", (this GSplatParams self) => self.idsEnabled,
+  (this GSplatParams self, JsValue value) => self.setEnableIds(value));
+defAccessor(paramsProto, "lodBehindPenalty", (this GSplatParams self) => self.behindPenalty,
+  (this GSplatParams self, float value) => self.setBehindPenalty(value));
+defAccessor(paramsProto, "lodUnderfillLimit", (this GSplatParams self) => self.underfillLimit,
+  (this GSplatParams self, float value) => self.setUnderfillLimit(value));
+defAccessor(paramsProto, "splatBudget", (this GSplatParams self) => self.budget,
+  (this GSplatParams self, int value) => self.setBudget(value));
+defAccessor(paramsProto, "splatBudgetMode", (this GSplatParams self) => self.budgetModeName(),
+  (this GSplatParams self, JsValue value) => self.setBudgetMode(value));
+defAccessor(paramsProto, "colorRamp", (this GSplatParams self) => self.colorRampTexture,
+  (this GSplatParams self, JsValue value) => self.setColorRamp(value));
+defAccessor(paramsProto, "fisheye", (this GSplatParams self) => self.fisheyeAmount,
+  (this GSplatParams self, float value) => self.setFisheye(value));
+defAccessor(paramsProto, "antiAlias", (this GSplatParams self) => self.antiAliasValue(),
+  (this GSplatParams self, JsValue value) => self.setAntiAlias(value));
+
+// Material-backed settings.
+defAccessor(paramsProto, "alphaClip", (this GSplatParams self) => self.materialParameter("alphaClip", 0.1),
+  (this GSplatParams self, JsValue value) => self.setMaterialParameter("alphaClip", value));
+defAccessor(paramsProto, "alphaClipForward",
+  (this GSplatParams self) => self.materialParameter("alphaClipForward", 1.0 / 255.0),
+  (this GSplatParams self, JsValue value) => self.setMaterialParameter("alphaClipForward", value));
+defAccessor(paramsProto, "minPixelSize", (this GSplatParams self) => self.materialParameter("minPixelSize", 2.0),
+  (this GSplatParams self, JsValue value) => self.setMaterialParameter("minPixelSize", value));
+defAccessor(paramsProto, "minContribution",
+  (this GSplatParams self) => self.materialParameter("minContribution", 2.0),
+  (this GSplatParams self, JsValue value) => self.setMaterialParameter("minContribution", value));
+defAccessor(paramsProto, "foveationStrength",
+  (this GSplatParams self) => self.materialParameter("foveationStrength", 0),
+  (this GSplatParams self, JsValue value) => self.setMaterialParameter("foveationStrength", value));
+defAccessor(paramsProto, "foveationCenter",
+  (this GSplatParams self) => self.materialParameter("foveationCenter", 0.1),
+  (this GSplatParams self, JsValue value) => self.setMaterialParameter("foveationCenter", value));
+defAccessor(paramsProto, "antiAliasFilterSize",
+  (this GSplatParams self) => self.materialParameter("antiAliasFilterSize", 0.1),
+  (this GSplatParams self, JsValue value) => self.setMaterialParameter("antiAliasFilterSize", value));
+defAccessor(paramsProto, "twoDimensional", (this GSplatParams self) => self.shaderMaterial.getDefine("GSPLAT_2DGS"),
+  (this GSplatParams self, JsValue value) => self.setMaterialDefine("GSPLAT_2DGS", value));
+
+// Deprecated and removed settings: warnings and fixed values.
+defAccessor(paramsProto, "lodRangeMin", (this GSplatParams self) => {
+    debugWarnOnce(LOD_RANGE_MIN_DEPRECATED);
+    return 0;
+  },
+  (this GSplatParams self, JsValue value) => debugWarnOnce(LOD_RANGE_MIN_DEPRECATED));
+defAccessor(paramsProto, "lodRangeMax", (this GSplatParams self) => {
+    debugWarnOnce(LOD_RANGE_MAX_DEPRECATED);
+    return 99;
+  },
+  (this GSplatParams self, JsValue value) => debugWarnOnce(LOD_RANGE_MAX_DEPRECATED));
+defAccessor(paramsProto, "lodMode", (this GSplatParams self) => {
+    debugRemoved(LOD_MODE_REMOVED);
+    return GSPLAT_LODMODE_DISTANCE;
+  },
+  (this GSplatParams self, JsValue value) => debugRemoved(LOD_MODE_REMOVED));
+defAccessor(paramsProto, "colorUpdateDistance", (this GSplatParams self) => {
+    debugRemoved(COLOR_UPDATE_DISTANCE_REMOVED);
+    return 0;
+  },
+  (this GSplatParams self, JsValue value) => debugRemoved(COLOR_UPDATE_DISTANCE_REMOVED));
+defAccessor(paramsProto, "colorUpdateDistanceLodScale", (this GSplatParams self) => {
+    debugRemoved(DISTANCE_LOD_SCALE_REMOVED);
+    return 0;
+  },
+  (this GSplatParams self, JsValue value) => debugRemoved(DISTANCE_LOD_SCALE_REMOVED));
+defAccessor(paramsProto, "colorUpdateAngleLodScale", (this GSplatParams self) => {
+    debugRemoved(ANGLE_LOD_SCALE_REMOVED);
+    return 0;
+  },
+  (this GSplatParams self, JsValue value) => debugRemoved(ANGLE_LOD_SCALE_REMOVED));

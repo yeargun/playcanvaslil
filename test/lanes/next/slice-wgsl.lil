@@ -1,0 +1,16 @@
+// Slice entry of the WebGPU WGSL shader processor, for wgsl.differential.mjs and the upstream suite
+// (node scripts/lanes/next/build-internals.mjs --entry test/lanes/next/slice-wgsl.lil --name slice-wgsl). The
+// foreign bridges go first (compiler issue 18).
+import "../../../src/externs.lil";
+import "../../../src/next/webgpu/wgsl-upstream.lil";
+import "../../../src/scene/upstream.lil";
+import "../../../src/shaderlib/upstream.lil";
+import { WebgpuShaderProcessorWGSL } from "../../../src/next/webgpu/shader-processor-wgsl.lil";
+import { UniformFormat, UniformBufferFormat } from "../../../src/graphics/uniform-buffer-format.lil";
+import { ScopeSpace } from "../../../src/graphics/scope-space.lil";
+
+export { WebgpuShaderProcessorWGSL, UniformFormat, UniformBufferFormat, ScopeSpace };
+export constructor WebgpuShaderProcessorWGSL;
+export constructor UniformFormat;
+export constructor UniformBufferFormat;
+export constructor ScopeSpace;

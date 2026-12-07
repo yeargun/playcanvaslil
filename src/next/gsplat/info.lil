@@ -1,0 +1,296 @@
+// Port of src/scene/gsplat-unified/gsplat-info.js (playcanvas v2.24.3): the snapshot of one placement a world
+// state renders. It holds the placement's active splat intervals (half-open, two ints per interval), their
+// work-buffer offsets, the sub-draw texture that maps work-buffer rows back to source splats, and the bounds
+// entries the GPU frustum culler tests.
+import { Math, defAccessor } from "../../host.lil";
+import { Mat4 } from "../../core/math/mat4.lil";
+import { Vec2 } from "../../core/math/vec2.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Vec4 } from "../../core/math/vec4.lil";
+import { BoundingBox } from "../../core/shape/bounding-box.lil";
+import { debugAssert } from "../../core/debug.lil";
+import { PIXELFORMAT_RGBA32U } from "../../constants/graphics.lil";
+import { Texture, createDataTexture2D } from "../../graphics/texture.lil";
+import { calcTextureSize } from "../../graphics/texture-utils.lil";
+import { GraphNode, nodeWorldTransform } from "../../scene/graph-node.lil";
+import { WorkBufferMode } from "../../constants/scene.lil";
+import { GSplatOctreeNode } from "./octree-node.lil";
+import { GSplatPlacement } from "./placement.lil";
+
+// The octree instance's per-node record.
+extern class OctreeNodeInfo {
+  int allocId;
+}
+
+Vec2 tmpSize = new Vec2();
+// Sub-draw records of the latest update, four uints each; grows, never shrinks.
+Uint32Array subDrawScratch = new Uint32Array(0);
+
+export class GSplatInfo {
+  JsValue device;
+  // the GSplatResource rendered (a plain resource, or one file of an octree)
+  JsValue resource;
+  GraphNode node;
+  int lodIndex;
+  int placementId;
+  int allocId;
+  // the allocation id the bounds and transforms of this splat are grouped under (the parent for octree LODs)
+  int parentPlacementId;
+  int numSplats;
+  int activeSplats = 0;
+  int[] intervals = [];
+  int[] intervalOffsets = [];
+  int[] intervalAllocIds = [];
+  int[] intervalNodeIndices = [];
+  Mat4 previousWorldTransform = new Mat4();
+  BoundingBox aabb = new BoundingBox();
+  Texture? subDrawTexture = null;
+  int subDrawCount = 0;
+  int numBoundsEntries = 0;
+  int boundsBaseIndex = 0;
+  GSplatOctreeNode[]? octreeNodes = null;
+  OctreeNodeInfo[]? nodeInfos = null;
+  float colorAccumulatedTranslation = 0.0;
+  JsValue parameters = null;
+  GSplatPlacement placement;
+  int lastDirtyVersion = -1;
+  int lastFormatVersion = -1;
+
+  init(JsValue device, JsValue resource, GSplatPlacement placement, GSplatOctreeNode[]? octreeNodes = null,
+       OctreeNodeInfo[]? nodeInfos = null) {
+    debugAssert(resource);
+    debugAssert(placement);
+    this.device = device;
+    this.resource = resource;
+    this.placement = placement;
+    this.node = placement.node;
+    this.lodIndex = placement.lodIndex;
+    this.placementId = placement.id;
+    this.allocId = placement.allocId;
+    GSplatPlacement? parent = placement.parentPlacement;
+    this.parentPlacementId = if (octreeNodes != null && parent != null) { parent.allocId } else { placement.allocId };
+    this.numSplats = resource.numSplats as int;
+    this.aabb.copy(placement.currentAabb() as BoundingBox);
+    this.parameters = placement.parameters;
+    this.octreeNodes = octreeNodes;
+    this.nodeInfos = nodeInfos;
+    this.updateIntervals(placement.intervals);
+  }
+
+  void destroy() {
+    this.intervals.length = 0;
+    this.intervalOffsets.length = 0;
+    this.intervalAllocIds.length = 0;
+    this.intervalNodeIndices.length = 0;
+    this.releaseSubDraws();
+  }
+
+  void releaseSubDraws() {
+    Texture? texture = this.subDrawTexture;
+    if (texture != null) texture.destroy();
+    this.subDrawTexture = null;
+    this.subDrawCount = 0;
+  }
+
+  JsValue getWorkBufferModifier() {
+    return this.placement.modifier();
+  }
+
+  JsValue getInstanceStreams() {
+    return this.placement.activeStreams();
+  }
+
+  // Sets the work-buffer offset of each interval; the sub-draws are rebuilt on next use.
+  void setLayout(int[] intervalOffsets) {
+    this.intervalOffsets = intervalOffsets;
+    this.releaseSubDraws();
+  }
+
+  void ensureSubDrawTexture(int textureWidth) {
+    if (this.subDrawTexture == null && textureWidth > 0) {
+      this.updateSubDraws(textureWidth);
+    }
+  }
+
+  // Converts the placement's inclusive [x, y] node intervals to half-open ranges. Without intervals the whole
+  // resource is active, bounded by the splats a growable container holds.
+  void updateIntervals(Map<int, Vec2> intervals) {
+    JsValue resource = this.resource;
+    int[] ranges = this.intervals;
+    ranges.length = 0;
+    this.intervalAllocIds.length = 0;
+    this.intervalNodeIndices.length = 0;
+    this.activeSplats = resource.numSplats as int;
+
+    if (intervals.size > 0) {
+      int totalCount = 0;
+      int k = 0;
+      ranges.length = intervals.size * 2;
+      OctreeNodeInfo[]? nodeInfos = this.nodeInfos;
+      for (int nodeIndex, Vec2 interval of intervals) {
+        int first = interval.x.toInt();
+        int last = interval.y.toInt();
+        ranges[k++] = first;
+        ranges[k++] = last + 1;
+        totalCount += last - first + 1;
+        if (nodeInfos != null) {
+          this.intervalAllocIds.push(nodeInfos[nodeIndex].allocId);
+          this.intervalNodeIndices.push(nodeIndex);
+        }
+      }
+      GSplatOctreeNode[]? octreeNodes = this.octreeNodes;
+      if (octreeNodes != null) {
+        this.activeSplats = totalCount;
+        this.numBoundsEntries = octreeNodes.length;
+      } else if (totalCount == this.numSplats) {
+        // one interval covering every splat: no intervals needed
+        ranges.length = 0;
+      } else {
+        this.activeSplats = totalCount;
+      }
+    } else {
+      this.numBoundsEntries = 1;
+      this.intervalAllocIds.push(this.allocId);
+      int capacity = (resource.maxSplats ?? 0) as int;
+      if (capacity > 0 && this.activeSplats < capacity) {
+        ranges[0] = 0;
+        ranges[1] = this.activeSplats;
+      }
+    }
+  }
+
+  // Appends the sub-draws placing `size` source splats from `sourceBase` at work-buffer pixel `targetOffset`:
+  // a partial first row, a block of full rows, a partial last row. Each record is four uints: row | rowCount
+  // << 16, first column, end column, source base. Returns the new sub-draw count.
+  int appendSubDraws(Uint32Array subDrawData, int subDrawCount, int sourceBase, int size, int targetOffset,
+                     int textureWidth) {
+    int remaining = size;
+    int row = targetOffset / textureWidth;
+    int col = targetOffset % textureWidth;
+    int count = subDrawCount;
+    int source = sourceBase;
+
+    if (col > 0) {
+      int span = if (remaining < textureWidth - col) { remaining } else { textureWidth - col };
+      writeSubDraw(subDrawData, count, row | (1 << 16), col, col + span, source);
+      count++;
+      source += span;
+      remaining -= span;
+      row++;
+    }
+
+    int fullRows = remaining / textureWidth;
+    if (fullRows > 0) {
+      writeSubDraw(subDrawData, count, row | (fullRows << 16), 0, textureWidth, source);
+      count++;
+      source += fullRows * textureWidth;
+      remaining -= fullRows * textureWidth;
+      row += fullRows;
+    }
+
+    if (remaining > 0) {
+      writeSubDraw(subDrawData, count, row | (1 << 16), 0, remaining, source);
+      count++;
+    }
+    return count;
+  }
+
+  // Builds the sub-draw texture for a work buffer `textureWidth` pixels wide.
+  void updateSubDraws(int textureWidth) {
+    int[] ranges = this.intervals;
+    int numIntervals = ranges.length / 2;
+    int needed = (if (numIntervals == 0) { 1 } else { numIntervals }) * 3 * 4;
+    if (subDrawScratch.length < needed) {
+      subDrawScratch = new Uint32Array(needed);
+    }
+    Uint32Array subDrawData = subDrawScratch;
+
+    int subDrawCount = 0;
+    if (numIntervals == 0) {
+      subDrawCount = this.appendSubDraws(subDrawData, 0, 0, this.activeSplats, this.intervalOffsets[0], textureWidth);
+    } else {
+      for (int i = 0; i < numIntervals; i++) {
+        int start = ranges[i * 2];
+        subDrawCount = this.appendSubDraws(subDrawData, subDrawCount, start, ranges[i * 2 + 1] - start,
+          this.intervalOffsets[i], textureWidth);
+      }
+    }
+    this.subDrawCount = subDrawCount;
+
+    Vec2 size = calcTextureSize(float(subDrawCount), tmpSize) as Vec2;
+    Texture texture = createDataTexture2D(this.device, "subDrawData", size.x.toInt(), size.y.toInt(),
+      PIXELFORMAT_RGBA32U, undefined);
+    this.subDrawTexture = texture;
+    JsValue texData = texture.lock();
+    texData.set(subDrawData.subarray(0, subDrawCount * 4));
+    texture.unlock();
+  }
+
+  // Tracks the world transform; true when the work-buffer data must be re-rendered (moved, marked dirty,
+  // updated every frame, or the format's extra streams changed).
+  bool update() {
+    Mat4 worldMatrix = nodeWorldTransform(this.node);
+    bool dirty = !this.previousWorldTransform.equals(worldMatrix);
+    if (dirty) {
+      this.previousWorldTransform.copy(worldMatrix);
+    }
+
+    GSplatPlacement source = this.placement.parentPlacement ?? this.placement;
+    if (this.lastDirtyVersion != source.dirtyVersion) {
+      this.lastDirtyVersion = source.dirtyVersion;
+      dirty = true;
+    }
+    if (source.updateMode == WorkBufferMode.UpdateAlways) {
+      dirty = true;
+    }
+
+    JsValue resource = this.resource;
+    JsValue format = if (resource != null) { resource.format } else { undefined };
+    if (format.truthy()) {
+      int version = format.extraStreamsVersion as int;
+      if (this.lastFormatVersion != version) {
+        this.lastFormatVersion = version;
+        dirty = true;
+      }
+    }
+    return dirty;
+  }
+
+  // Writes one bounding sphere (x, y, z, radius) per bounds entry at `offset`.
+  void writeBoundsSpheres(Float32Array data, int offset) {
+    GSplatOctreeNode[]? octreeNodes = this.octreeNodes;
+    if (octreeNodes != null) {
+      int o = offset;
+      for (GSplatOctreeNode octreeNode of octreeNodes) {
+        Vec4 s = octreeNode.boundingSphere;
+        data[o] = s.x;
+        data[o + 1] = s.y;
+        data[o + 2] = s.z;
+        data[o + 3] = s.w;
+        o += 4;
+      }
+    } else {
+      BoundingBox aabb = this.resource.aabb as BoundingBox;
+      Vec3 he = aabb.halfExtents;
+      Vec3 center = aabb.center;
+      data[offset] = center.x;
+      data[offset + 1] = center.y;
+      data[offset + 2] = center.z;
+      data[offset + 3] = Math.sqrt(he.x * he.x + he.y * he.y + he.z * he.z);
+    }
+  }
+}
+export constructor GSplatInfo;
+
+void writeSubDraw(Uint32Array data, int index, int rowAndCount, int colStart, int colEnd, int sourceBase) {
+  int i = index * 4;
+  data[i] = rowAndCount;
+  data[i + 1] = colStart;
+  data[i + 2] = colEnd;
+  data[i + 3] = sourceBase;
+}
+
+defAccessor((GSplatInfo as JsValue).prototype, "hasSphericalHarmonics", (this GSplatInfo self) => {
+  JsValue data = self.resource.gsplatData;
+  return data != null && data.shBands > 0;
+});

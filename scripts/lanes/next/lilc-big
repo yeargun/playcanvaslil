@@ -1,0 +1,4 @@
+#!/bin/bash
+# The locked lane compiler with a larger retained-storage ceiling: the lane's full test build exceeds the CLI's
+# default 256 MB (Candidate(Budget(MemoryExhausted(Baseline))), round 9). Lane-request 13 asks build.mjs for it.
+exec "$HOME/eddocu-work/playcanvaslil/lilc" --retained-bytes 2000000000 "$@"

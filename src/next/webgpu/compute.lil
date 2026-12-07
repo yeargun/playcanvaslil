@@ -1,0 +1,346 @@
+// Port of src/platform/graphics/webgpu/webgpu-compute.js (playcanvas v2.24.3).
+// The WebGPU side of a Compute: its bind groups (the caller's format at group 0, the reflected resources at their
+// own group), their uniform buffers, and the compute pipeline. The parameters of every slot are looked up by name
+// once per parameter set, then assigned by index on each dispatch.
+import { debugAssert, debugWarnOnce } from "../../core/debug.lil";
+import { BindGroup } from "../../graphics/bind-group.lil";
+import { Compute, ComputeParameter } from "../../graphics/compute.lil";
+import { popGpuMarker, pushGpuMarker } from "../../graphics/debug-graphics.lil";
+import { StorageBuffer } from "../../graphics/storage-buffer.lil";
+import { UniformBuffer } from "../../graphics/uniform-buffer.lil";
+import { UniformBufferFormat, UniformFormat } from "../../graphics/uniform-buffer-format.lil";
+import { Object } from "../../host.lil";
+import { GpuComputePipeline, HostSet } from "./gpu-host.lil";
+
+// size of an indirect dispatch entry in bytes, 3 x 32bit (x, y, z workgroup counts)
+const int INDIRECT_DISPATCH_ENTRY_BYTE_SIZE = 3 * 4;
+
+// A slot of a bind group format: a texture, storage texture or storage buffer.
+extern class SlotFormatHost {
+  string name;
+  // the built-in texture bound when the texture is missing
+  JsValue substituteTexture;
+}
+
+// The upstream BindGroupFormat.
+extern class ComputeBindGroupFormatHost {
+  SlotFormatHost[] textureFormats;
+  SlotFormatHost[] storageTextureFormats;
+  SlotFormatHost[] storageBufferFormats;
+}
+
+// The upstream WebgpuShader of a compute shader.
+extern class ComputeShaderImplHost {
+  JsValue computeBindGroupFormat;
+  // uniform buffer formats by the name of their slot in the caller's format
+  JsValue computeUniformBufferFormats;
+  JsValue computeReflectedBindGroupFormat;
+  JsValue computeReflectedUniformBufferFormat;
+  int computeReflectedGroupIndex;
+}
+
+extern class ComputeShaderHost {
+  ComputeShaderImplHost impl;
+}
+
+// GPUComputePassEncoder.
+extern class GpuComputePassEncoder {
+  void setPipeline(GpuComputePipeline? pipeline);
+  void dispatchWorkgroups(JsValue x, JsValue y, JsValue z);
+  void dispatchWorkgroupsIndirect(JsValue indirectBuffer, int indirectOffset);
+}
+
+// The WebgpuComputePipeline cache.
+extern class ComputePipelinesHost {
+  GpuComputePipeline get(JsValue shader, JsValue[] bindGroupFormats);
+}
+
+// The upstream WebgpuGraphicsDevice, as far as a compute uses it.
+extern class ComputeDeviceHost {
+  ComputePipelinesHost computePipeline;
+  HostSet _computes;
+  GpuComputePassEncoder passEncoder;
+  JsValue builtInTextures;
+  JsValue indirectDispatchBuffer;
+  int renderVersion;
+  int submitVersion;
+  void setBindGroup(int index, JsValue bindGroup);
+}
+
+ComputeDeviceHost deviceOf(Compute compute) { return compute.device as ComputeDeviceHost; }
+
+ComputeBindGroupFormatHost formatOf(BindGroup bindGroup) { return bindGroup.format as ComputeBindGroupFormatHost; }
+
+// The value of a slot's parameter, undefined without one.
+JsValue valueOf(ComputeParameter? parameter) {
+  return if (parameter == null) { undefined } else { parameter.value };
+}
+
+debug void nameBindGroup(BindGroup bindGroup, string prefix) {
+  (bindGroup as JsValue).name = prefix + bindGroup.id;
+}
+
+// The hint of a missing parameter, by what declares it.
+string missingHint(string name) {
+  if (name == "uSceneColorMap" || name == "uSceneDepthMap") {
+    string kind = if (name == "uSceneColorMap") { "Color" } else { "Depth" };
+    return "A compute shader does not read the scene maps from the global scope - include the scene" + kind +
+      "CS chunk and attach the map using Compute#setScene" + kind + "Map.";
+  }
+  if (name.startsWith("computeSceneDepth")) {
+    return "The shader includes the sceneDepthCS chunk - attach a scene depth map using Compute#setSceneDepthMap.";
+  }
+  if (name == "computeSceneColorMap") {
+    return "The shader includes the sceneColorCS chunk - attach a scene color map using Compute#setSceneColorMap.";
+  }
+  if (name.startsWith("computeDispatch")) {
+    return "The shader includes the dispatchThreadsCS chunk - set up the dispatch using Compute#setupDispatchThreads.";
+  }
+  return "Set it using Compute#setParameter.";
+}
+
+// The parameters of the slots of a bind group, in the order of the slots of its format; null for a slot without
+// one. The uniforms of all its uniform buffers are in one list, in buffer then uniform order.
+class SlotParameters {
+  ComputeParameter?[] textures = [];
+  ComputeParameter?[] storageTextures = [];
+  ComputeParameter?[] storageBuffers = [];
+  ComputeParameter?[] uniforms = [];
+}
+
+ComputeParameter?[] parametersOf(Map<string, ComputeParameter> parameters, SlotFormatHost[] formats) {
+  ComputeParameter?[] slots = [];
+  for (int i = 0; i < formats.length; i++) slots.push(parameters.get(formats[i].name));
+  return slots;
+}
+
+export class WebgpuCompute {
+  Compute compute;
+  UniformBuffer[] uniformBuffers = [];
+  // by bind group index, without gaps as WebGPU pipeline layouts require
+  BindGroup[] bindGroups = [];
+  GpuComputePipeline? pipeline = null;
+  // by bind group index
+  SlotParameters[] slotParameters = [];
+  // the parameters version of the compute the slot parameters were looked up for
+  int slotParametersVersion = -1;
+  // the missing parameters already reported, each reported once (debug)
+  Set<string>? reportedMissing = null;
+  // the submit version of the last dispatch, to detect a second dispatch in a submit (debug)
+  int dispatchSubmitVersion = -1;
+
+  init(Compute compute) {
+    this.compute = compute;
+    JsValue device = compute.device;
+    JsValue shader = compute.activeShader;
+
+    pushGpuMarker(device, "Compute:" + compute.name);
+
+    ComputeShaderImplHost impl = (shader as ComputeShaderHost).impl;
+    JsValue bindGroupFormat = impl.computeBindGroupFormat;
+    JsValue uniformBufferFormats = impl.computeUniformBufferFormats;
+    JsValue reflectedBindGroupFormat = impl.computeReflectedBindGroupFormat;
+    JsValue reflectedUniformBufferFormat = impl.computeReflectedUniformBufferFormat;
+
+    // caller uniform buffers are bound into the caller bind group, so the format is required
+    debugAssert(!uniformBufferFormats.truthy() || bindGroupFormat.truthy(),
+      "Compute shader specifies computeUniformBufferFormats but no computeBindGroupFormat to bind them into", shader);
+
+    // ordered, gapless list of bind group formats (index === bind group index)
+    JsValue[] formats = [];
+
+    // group 0: caller-provided resources
+    if (bindGroupFormat.truthy()) {
+      BindGroup bindGroup = new BindGroup(device, bindGroupFormat);
+      nameBindGroup(bindGroup, "Compute-BindGroup_");
+      if (uniformBufferFormats.truthy()) {
+        for (JsValue key of Object.keys(uniformBufferFormats)) {
+          string name = key as string;
+          // TODO: investigate implications of using a non-persistent uniform buffer
+          UniformBuffer uniformBuffer = new UniformBuffer(device, uniformBufferFormats[name] as UniformBufferFormat, true);
+          this.uniformBuffers.push(uniformBuffer);
+          bindGroup.setUniformBuffer(name, uniformBuffer as JsValue);
+        }
+      }
+      formats[0] = bindGroupFormat;
+      this.bindGroups[0] = bindGroup;
+    }
+
+    // auto-reflected resources, at their own bind group (0 without a caller format, 1 otherwise)
+    if (reflectedBindGroupFormat.truthy()) {
+      BindGroup reflectedBindGroup = new BindGroup(device, reflectedBindGroupFormat);
+      nameBindGroup(reflectedBindGroup, "Compute-ReflectedBindGroup_");
+      if (reflectedUniformBufferFormat.truthy()) {
+        // matches the generated 'ub_compute' uniform buffer (see WebgpuShaderProcessorWGSL.runCompute)
+        UniformBuffer uniformBuffer = new UniformBuffer(device, reflectedUniformBufferFormat as UniformBufferFormat, true);
+        this.uniformBuffers.push(uniformBuffer);
+        reflectedBindGroup.setUniformBuffer("ub_compute", uniformBuffer as JsValue);
+      }
+      int groupIndex = impl.computeReflectedGroupIndex;
+      formats[groupIndex] = reflectedBindGroupFormat;
+      this.bindGroups[groupIndex] = reflectedBindGroup;
+    }
+
+    ComputeDeviceHost computeDevice = device as ComputeDeviceHost;
+    this.pipeline = computeDevice.computePipeline.get(shader, formats);
+    computeDevice._computes.add(this as JsValue);
+
+    popGpuMarker(device);
+  }
+
+  void destroy() {
+    deviceOf(this.compute)._computes.delete(this as JsValue);
+    this.pipeline = null;
+
+    for (int i = 0; i < this.uniformBuffers.length; i++) this.uniformBuffers[i].destroy();
+    this.uniformBuffers.length = 0;
+
+    for (int i = 0; i < this.bindGroups.length; i++) this.bindGroups[i].destroy();
+    this.bindGroups.length = 0;
+  }
+
+  void loseContext() {
+    this.pipeline = null;
+  }
+
+  void restoreContext() {
+    Compute compute = this.compute;
+    JsValue[] formats = [];
+    for (int i = 0; i < this.bindGroups.length; i++) formats.push(this.bindGroups[i].format);
+    this.pipeline = deviceOf(compute).computePipeline.get(compute.activeShader, formats);
+  }
+
+  void lookUpSlotParameters() {
+    Compute compute = this.compute;
+    Map<string, ComputeParameter> parameters = compute.parameters;
+    this.slotParameters.length = 0;
+    for (int i = 0; i < this.bindGroups.length; i++) {
+      BindGroup bindGroup = this.bindGroups[i];
+      ComputeBindGroupFormatHost format = formatOf(bindGroup);
+      SlotParameters slots = new SlotParameters();
+      slots.textures = parametersOf(parameters, format.textureFormats);
+      slots.storageTextures = parametersOf(parameters, format.storageTextureFormats);
+      slots.storageBuffers = parametersOf(parameters, format.storageBufferFormats);
+      JsValue[] uniformBuffers = bindGroup.uniformBuffers;
+      for (int u = 0; u < uniformBuffers.length; u++) {
+        UniformFormat[] uniforms = (uniformBuffers[u] as UniformBuffer).format.uniforms;
+        for (int k = 0; k < uniforms.length; k++) slots.uniforms.push(parameters.get(uniforms[k].name));
+      }
+      this.slotParameters.push(slots);
+    }
+    this.slotParametersVersion = compute.parametersVersion;
+  }
+
+  void updateBindGroup() {
+    Compute compute = this.compute;
+    if (this.slotParametersVersion != compute.parametersVersion) this.lookUpSlotParameters();
+
+    // the compute owns its bind groups, and assigns every slot from its own parameters
+    for (int i = 0; i < this.bindGroups.length; i++) {
+      BindGroup bindGroup = this.bindGroups[i];
+      SlotParameters slots = this.slotParameters[i];
+      ComputeBindGroupFormatHost format = formatOf(bindGroup);
+
+      // uniform buffers
+      JsValue[] uniformBuffers = bindGroup.uniformBuffers;
+      int uniformSlot = 0;
+      for (int u = 0; u < uniformBuffers.length; u++) {
+        UniformBuffer uniformBuffer = uniformBuffers[u] as UniformBuffer;
+        UniformFormat[] uniforms = uniformBuffer.format.uniforms;
+        uniformBuffer.startUpdate();
+        for (int k = 0; k < uniforms.length; k++) {
+          JsValue value = valueOf(slots.uniforms[uniformSlot + k]);
+          if (value !== undefined && value !== null) {
+            uniformBuffer.setUniform(uniforms[k], value);
+          } else {
+            reportMissing(this, uniforms[k].name);
+          }
+        }
+        uniformSlot += uniforms.length;
+        uniformBuffer.endUpdate();
+      }
+
+      // textures, bound to a substitute when missing, to keep going
+      SlotFormatHost[] textureFormats = format.textureFormats;
+      for (int k = 0; k < textureFormats.length; k++) {
+        JsValue value = valueOf(slots.textures[k]);
+        if (!value.truthy()) {
+          reportMissing(this, textureFormats[k].name);
+          value = deviceOf(compute).builtInTextures[textureFormats[k].substituteTexture];
+        }
+        bindGroup.setTextureAt(k, value);
+      }
+
+      SlotFormatHost[] storageTextureFormats = format.storageTextureFormats;
+      for (int k = 0; k < storageTextureFormats.length; k++) {
+        JsValue value = valueOf(slots.storageTextures[k]);
+        if (value.truthy()) {
+          bindGroup.setStorageTextureAt(k, value);
+        } else {
+          reportMissing(this, storageTextureFormats[k].name);
+        }
+      }
+
+      SlotFormatHost[] storageBufferFormats = format.storageBufferFormats;
+      for (int k = 0; k < storageBufferFormats.length; k++) {
+        JsValue value = valueOf(slots.storageBuffers[k]);
+        if (!value.truthy()) reportMissing(this, storageBufferFormats[k].name);
+        bindGroup.setStorageBufferAt(k, value);
+      }
+
+      bindGroup.commit();
+    }
+
+    checkSingleDispatch(this);
+  }
+
+  void dispatch(JsValue x, JsValue y, JsValue z) {
+    Compute compute = this.compute;
+    ComputeDeviceHost device = deviceOf(compute);
+    for (int i = 0; i < this.bindGroups.length; i++) device.setBindGroup(i, this.bindGroups[i] as JsValue);
+
+    GpuComputePassEncoder passEncoder = device.passEncoder;
+    passEncoder.setPipeline(this.pipeline);
+
+    int slotIndex = compute.indirectSlotIndex;
+    if (slotIndex >= 0) {
+      JsValue gpuBuffer = undefined;
+      StorageBuffer? indirectBuffer = compute.indirectBuffer;
+      if (indirectBuffer != null) {
+        // custom buffer - the user owns its lifetime, no frame validation
+        gpuBuffer = indirectBuffer.impl.buffer;
+      } else {
+        // built-in buffer - validate the frame stamp
+        debugAssert(compute.indirectFrameStamp == device.renderVersion,
+          "Indirect dispatch slot must be set each frame using setupIndirectDispatch()");
+        gpuBuffer = device.indirectDispatchBuffer.impl.buffer;
+      }
+      passEncoder.dispatchWorkgroupsIndirect(gpuBuffer, slotIndex * INDIRECT_DISPATCH_ENTRY_BYTE_SIZE);
+    } else {
+      passEncoder.dispatchWorkgroups(x, y, z);
+    }
+  }
+}
+// Reports a uniform or resource the shader declares, but the compute has no value for, once per name (debug).
+debug void reportMissing(WebgpuCompute gpuCompute, string name) {
+  Set<string> reported = gpuCompute.reportedMissing ?? new Set<string>();
+  gpuCompute.reportedMissing = reported;
+  if (!reported.has(name)) {
+    reported.add(name);
+    Compute compute = gpuCompute.compute;
+    debugAssert(false, "Compute " + compute.name + ": the shader uses " + name + ", which has no value. " +
+      missingHint(name), compute as JsValue);
+  }
+}
+
+// The uniform buffers of a compute are uploaded when it is dispatched, and the GPU executes the dispatches after
+// they are submitted, so a compute is dispatched at most once in a submit (debug).
+debug void checkSingleDispatch(WebgpuCompute gpuCompute) {
+  Compute compute = gpuCompute.compute;
+  int submitVersion = deviceOf(compute).submitVersion;
+  if (gpuCompute.dispatchSubmitVersion == submitVersion) {
+    debugWarnOnce("Compute " + compute.name + ": dispatched more than once in the same frame. A compute instance is dispatched at most once in a frame - use a separate compute instance for each dispatch, which can share the shader.", compute as JsValue);
+  }
+  gpuCompute.dispatchSubmitVersion = submitVersion;
+}
+export constructor WebgpuCompute;

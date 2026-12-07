@@ -1,0 +1,284 @@
+// Port of src/platform/graphics/webgpu/webgpu-mipmap-renderer.js (playcanvas v2.24.3).
+// Generates the mip levels of a texture by rendering each level from the previous one with a full screen quad,
+// per face or layer of a 2D texture and per depth slice of a volume. A shader variant reads the previous level
+// unfiltered for 32-bit float formats the device cannot filter.
+import { MipmapFilter, PIXELFORMAT_R32F, PIXELFORMAT_RG32F, PIXELFORMAT_RGBA32F, SHADERLANGUAGE_WGSL,
+  MIPMAPFILTER_BOX, mipmapFilterFrom } from "../../constants/graphics.lil";
+import { debugAssert } from "../../core/debug.lil";
+import { popGpuMarker, pushGpuMarker } from "../../graphics/debug-graphics.lil";
+import { webgpuMipmap3dFS, webgpuMipmapFS } from "../../graphics/shader-chunks.lil";
+import { GpuBindGroup, GpuRenderPipeline, GpuSampler, GpuTextureView, ShaderHost, WebgpuDeviceHost, setGpuLabel }
+  from "./gpu-host.lil";
+import { pixelFormatOfGpuFormat } from "./constants.lil";
+import { end, validate } from "./debug.lil";
+import { ViewDimension, WebgpuTexture } from "./texture.lil";
+import { Shader } from "../../shaderlib/upstream.lil";
+
+// The shader variants: 2D textures (with cubemaps and arrays) and volumes, filtered by the sampler or, for formats
+// that cannot be filtered, in the shader; Gaussian filtering of 2D textures has wider taps.
+enum MipmapVariant: int { Box2D = 0, Unfilterable2D = 1, Gaussian2D = 2, Box3D = 3, Unfilterable3D = 4 }
+const string[] variantNames = ["2d", "2d-unfilterable", "2d-gaussian", "3d", "3d-unfilterable"];
+const string[] variantDefines = ["", "#define UNFILTERABLE\n", "#define GAUSSIAN\n", "", "#define UNFILTERABLE\n"];
+
+string variantSource(MipmapVariant variant) {
+  return match (variant) {
+    MipmapVariant.Box2D => webgpuMipmapFS,
+    MipmapVariant.Unfilterable2D => webgpuMipmapFS,
+    MipmapVariant.Gaussian2D => webgpuMipmapFS,
+    MipmapVariant.Box3D => webgpuMipmap3dFS,
+    MipmapVariant.Unfilterable3D => webgpuMipmap3dFS
+  };
+}
+
+// Pipelines are keyed by variant and the PixelFormat of their target format.
+const int FORMAT_RANGE = 256;
+
+extern class MipmapGpuHost {
+  GpuSampler createSampler(JsValue descriptor);
+}
+
+extern class MipmapPassHost {
+  void setPipeline(GpuRenderPipeline pipeline);
+  void setBindGroup(int index, GpuBindGroup bindGroup);
+  void draw(int... counts);
+  void end();
+}
+
+extern class MipmapEncoderHost {
+  MipmapPassHost beginRenderPass(JsValue descriptor);
+}
+
+debug void labelPipeline(GpuRenderPipeline pipeline, MipmapVariant variant, string format) {
+  setGpuLabel(pipeline as JsValue, "RenderPipeline-MipmapRenderer-" + variantNames[variant.abi] + ":" + format);
+}
+
+debug void labelPass(MipmapPassHost pass, int mipLevel) {
+  setGpuLabel(pass as JsValue, "MipmapRenderer-PassEncoder_" + mipLevel);
+}
+
+debug void labelVolumePass(MipmapPassHost pass, int mipLevel, int slice) {
+  setGpuLabel(pass as JsValue, "MipmapRenderer3d-PassEncoder_" + mipLevel + "_" + slice);
+}
+
+debug void assertLayers(int firstFace, int lastFace, int numFaces, JsValue layer, string name) {
+  debugAssert(firstFace >= 0 && lastFace <= numFaces, "MipmapRenderer: layer " + string(layer) +
+    " is out of range for texture " + name);
+}
+
+export class WebgpuMipmapRenderer {
+  WebgpuDeviceHost device;
+  Map<int, GpuRenderPipeline> pipelineCache = new Map();
+  // the shaders of the variants, in creation order
+  MipmapVariant[] shaderVariants = [];
+  ShaderHost[] shaders = [];
+  GpuSampler? linearSampler = null;
+  // samples the previous level minified, the only filtering a box filter needs
+  GpuSampler? minSampler = null;
+  // the source view of each face of the generation in progress
+  GpuTextureView?[] faceViews = [];
+
+  init(WebgpuDeviceHost device) {
+    this.device = device;
+    this.getShader(MipmapVariant.Box2D);
+    this.minSampler = this.gpu().createSampler(object { minFilter: "linear" });
+  }
+
+  MipmapGpuHost gpu() { return this.device.wgpu as JsValue as MipmapGpuHost; }
+
+  void destroy() {
+    ShaderHost[] shaders = this.shaders;
+    for (int i = 0; i < shaders.length; i++) shaders[i].destroy();
+    this.shaders = [];
+    this.shaderVariants = [];
+    this.pipelineCache.clear();
+  }
+
+  ShaderHost getShader(MipmapVariant variant) {
+    int index = this.shaderVariants.indexOf(variant);
+    if (index >= 0) return this.shaders[index];
+    string code = variantDefines[variant.abi] + variantSource(variant);
+    ShaderHost shader = new Shader(this.device, object {
+      name: "WebGPUMipmapRendererShader-" + variantNames[variant.abi],
+      shaderLanguage: SHADERLANGUAGE_WGSL,
+      vshader: code,
+      fshader: code
+    }) as ShaderHost;
+    this.shaderVariants.push(variant);
+    this.shaders.push(shader);
+    return shader;
+  }
+
+  GpuRenderPipeline getPipeline(MipmapVariant variant, string format) {
+    int key = variant.abi * FORMAT_RANGE + pixelFormatOfGpuFormat(format) + 1;
+    GpuRenderPipeline? cached = this.pipelineCache.get(key);
+    if (cached != null) return cached;
+
+    auto webgpuShader = this.getShader(variant).impl;
+    GpuRenderPipeline pipeline = this.device.wgpu.createRenderPipeline(object {
+      layout: "auto",
+      vertex: object {
+        module: webgpuShader.getVertexShaderModule() as JsValue,
+        entryPoint: webgpuShader.vertexEntryPoint
+      },
+      fragment: object {
+        module: webgpuShader.getFragmentShaderModule() as JsValue,
+        entryPoint: webgpuShader.fragmentEntryPoint,
+        targets: [object { format: format }]
+      },
+      primitive: object { topology: "triangle-strip" }
+    });
+    labelPipeline(pipeline, variant, format);
+    this.pipelineCache.set(key, pipeline);
+    return pipeline;
+  }
+
+  // 32-bit float formats filter only with the float32-filterable feature.
+  bool isUnfilterable(string format) {
+    if (this.device.textureFloatFilterable) return false;
+    int pixelFormat = pixelFormatOfGpuFormat(format);
+    return pixelFormat == PIXELFORMAT_R32F || pixelFormat == PIXELFORMAT_RG32F || pixelFormat == PIXELFORMAT_RGBA32F;
+  }
+
+  GpuSampler linearFilter() {
+    GpuSampler? existing = this.linearSampler;
+    if (existing != null) return existing;
+    GpuSampler sampler = this.gpu().createSampler(object { minFilter: "linear", magFilter: "linear" });
+    this.linearSampler = sampler;
+    return sampler;
+  }
+
+  GpuBindGroup createBindGroup(GpuRenderPipeline pipeline, GpuTextureView srcView, GpuSampler? sampler) {
+    JsValue entries = if (sampler != null) {
+      [object { binding: 0, resource: sampler as JsValue }, object { binding: 1, resource: srcView as JsValue }] as JsValue
+    } else {
+      [object { binding: 0, resource: srcView as JsValue }] as JsValue
+    };
+    return this.device.wgpu.createBindGroup(object {
+      layout: pipeline.getBindGroupLayout(0) as JsValue,
+      entries: entries
+    });
+  }
+
+  // Generates the mip levels of every face or layer, or of the one `layer`, with the MIPMAPFILTER_* `filter`.
+  void generate(WebgpuTexture webgpuTexture, JsValue layer = undefined, string filter = MIPMAPFILTER_BOX) {
+    int mipLevelCount = webgpuTexture.mipLevelCount;
+    if (mipLevelCount <= 1) return;
+    auto texture = webgpuTexture.texture;
+    if (texture.volume) {
+      this.generateVolume(webgpuTexture);
+      return;
+    }
+
+    WebgpuDeviceHost device = this.device;
+    validate(device);
+
+    string format = webgpuTexture.format;
+    bool unfilterable = this.isUnfilterable(format);
+    bool gaussian = mipmapFilterFrom(filter) == MipmapFilter.Gaussian && !unfilterable && !texture.cubemap &&
+      !texture.array;
+    MipmapVariant variant = MipmapVariant.Box2D;
+    if (unfilterable) {
+      variant = MipmapVariant.Unfilterable2D;
+    } else if (gaussian) {
+      variant = MipmapVariant.Gaussian2D;
+    }
+    GpuRenderPipeline pipeline = this.getPipeline(variant, format);
+    // the Gaussian taps fall between the texels of the previous level, which the sampler interpolates
+    GpuSampler? sampler = null;
+    if (gaussian) {
+      sampler = this.linearFilter();
+    } else if (!unfilterable) {
+      sampler = this.minSampler;
+    }
+
+    int numFaces = 1;
+    if (texture.cubemap) {
+      numFaces = 6;
+    } else if (texture.array) {
+      numFaces = texture.arrayLength;
+    }
+    // a null layer is upstream's `layer ?? 0` to `layer + 1`
+    int firstFace = 0;
+    int lastFace = numFaces;
+    if (layer === null) {
+      lastFace = 1;
+    } else if (layer !== undefined) {
+      firstFace = layer as int;
+      lastFace = firstFace + 1;
+    }
+    assertLayers(firstFace, lastFace, numFaces, layer, texture.name);
+
+    GpuTextureView?[] srcViews = this.faceViews;
+    while (srcViews.length < lastFace) srcViews.push(null);
+    for (int face = firstFace; face < lastFace; face++) {
+      srcViews[face] = webgpuTexture.levelView(ViewDimension.D2, 0, face);
+    }
+
+    MipmapEncoderHost commandEncoder = device.getCommandEncoder() as JsValue as MipmapEncoderHost;
+    pushGpuMarker(device as JsValue, "MIPMAP-RENDERER");
+
+    for (int i = 1; i < mipLevelCount; i++) {
+      for (int face = firstFace; face < lastFace; face++) {
+        GpuTextureView dstView = webgpuTexture.levelView(ViewDimension.D2, i, face);
+        MipmapPassHost passEncoder = commandEncoder.beginRenderPass(object {
+          colorAttachments: [object { view: dstView as JsValue, loadOp: "clear", storeOp: "store" }]
+        });
+        labelPass(passEncoder, i);
+        passEncoder.setPipeline(pipeline);
+        passEncoder.setBindGroup(0, this.createBindGroup(pipeline, srcViews[face] as JsValue as GpuTextureView, sampler));
+        passEncoder.draw(4);
+        passEncoder.end();
+        srcViews[face] = dstView;
+      }
+    }
+    // the views are released with the generation
+    for (int face = firstFace; face < lastFace; face++) srcViews[face] = null;
+
+    popGpuMarker(device as JsValue);
+    device.pipeline = null;
+    end(device, "Mipmap generation", object { texture: texture as JsValue, layer: layer });
+  }
+
+  // A volume's depth can stay while its width and height shrink (or the other way around), so every level of it
+  // is filtered, one render pass per depth slice.
+  void generateVolume(WebgpuTexture webgpuTexture) {
+    WebgpuDeviceHost device = this.device;
+    validate(device);
+
+    auto texture = webgpuTexture.texture;
+    string format = webgpuTexture.format;
+    bool unfilterable = this.isUnfilterable(format);
+    GpuRenderPipeline pipeline = this.getPipeline(
+      if (unfilterable) { MipmapVariant.Unfilterable3D } else { MipmapVariant.Box3D }, format);
+    GpuSampler? sampler = if (unfilterable) { null } else { this.linearFilter() };
+
+    MipmapEncoderHost commandEncoder = device.getCommandEncoder() as JsValue as MipmapEncoderHost;
+    pushGpuMarker(device as JsValue, "MIPMAP-RENDERER-3D");
+
+    int mipLevelCount = webgpuTexture.mipLevelCount;
+    for (int i = 1; i < mipLevelCount; i++) {
+      GpuTextureView srcView = webgpuTexture.levelView(ViewDimension.D3, i - 1, 0);
+      GpuTextureView dstView = webgpuTexture.levelView(ViewDimension.D3, i, 0);
+      GpuBindGroup bindGroup = this.createBindGroup(pipeline, srcView, sampler);
+
+      // the slice is the instance index
+      int depth = texture.depth >> i;
+      if (depth < 1) depth = 1;
+      for (int slice = 0; slice < depth; slice++) {
+        MipmapPassHost passEncoder = commandEncoder.beginRenderPass(object {
+          colorAttachments: [object { view: dstView as JsValue, depthSlice: slice, loadOp: "clear", storeOp: "store" }]
+        });
+        labelVolumePass(passEncoder, i, slice);
+        passEncoder.setPipeline(pipeline);
+        passEncoder.setBindGroup(0, bindGroup);
+        passEncoder.draw(4, 1, 0, slice);
+        passEncoder.end();
+      }
+    }
+
+    popGpuMarker(device as JsValue);
+    device.pipeline = null;
+    end(device, "Mipmap generation", object { texture: texture as JsValue });
+  }
+}
+export constructor WebgpuMipmapRenderer;
