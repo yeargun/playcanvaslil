@@ -1,0 +1,13 @@
+// Type-check entry for round 7 slices C and D (texture/atlas/sprite/font/render handlers, image parsers):
+//   lilc test/lanes/framework/check-c.lil --config lilscript.toml --target js-module --check --diagnostics json
+import "../../../src/externs.lil";
+import { TextureHandler } from "../../../src/framework/handlers/texture.lil";
+import { FontHandler } from "../../../src/framework/handlers/font.lil";
+import { RenderHandler } from "../../../src/framework/handlers/render.lil";
+import { SpriteHandler } from "../../../src/framework/handlers/sprite.lil";
+import { TextureAtlasHandler } from "../../../src/framework/handlers/texture-atlas.lil";
+import { basisInitialize } from "../../../src/framework/handlers/basis.lil";
+import { BasisParser } from "../../../src/framework/parsers/texture/basis.lil";
+import { ImgParser } from "../../../src/framework/parsers/texture/img.lil";
+import { Ktx2Parser } from "../../../src/framework/parsers/texture/ktx2.lil";
+export { TextureHandler, FontHandler, RenderHandler, SpriteHandler, TextureAtlasHandler, basisInitialize, BasisParser, ImgParser, Ktx2Parser };

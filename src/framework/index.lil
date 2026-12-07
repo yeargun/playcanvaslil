@@ -101,8 +101,17 @@ export constructor LocalizedAsset;
 export constructor AppOptions;
 export constructor CanvasFont;
 
-// script/ (script, script-type, script-attributes, script-registry, script-create) is native but not exported yet:
-// the upstream tests' user module scripts import upstream script.js by absolute file: URL (request 18).
+// script/: Script (ESM), ScriptType (legacy), attributes, registry, createScript/registerScript.
+import { Script } from "./script/script.lil";
+import { ScriptType } from "./script/script-type.lil";
+import { ScriptAttributes } from "./script/script-attributes.lil";
+import { ScriptRegistry } from "./script/script-registry.lil";
+import { createScript, registerScript, getReservedScriptNames } from "./script/script-create.lil";
+export { Script, ScriptType, ScriptAttributes, ScriptRegistry, createScript, registerScript, getReservedScriptNames };
+export constructor Script;
+export constructor ScriptType;
+export constructor ScriptAttributes;
+export constructor ScriptRegistry;
 
 // handlers/loader, the text/json/binary handlers and parsers; texture, anim, audio parsers; SceneUtils.
 // handler.lil first: the handler subclasses extend ResourceHandler.
@@ -149,3 +158,29 @@ export constructor AnimClipParser;
 export constructor AnimStateGraphParser;
 export constructor AudioParser;
 export constructor SceneUtils;
+
+// handlers for anim, audio, bundles, fonts, renders, sprites, atlases and textures; the image/ktx2/basis parsers.
+import { Entity } from "./entity.lil";
+import { basisInitialize } from "./handlers/basis.lil";
+import { AnimClipHandler } from "./handlers/anim-clip.lil";
+import { AnimStateGraphHandler } from "./handlers/anim-state-graph.lil";
+import { AnimationHandler } from "./handlers/animation.lil";
+import { AudioHandler } from "./handlers/audio.lil";
+import { BundleHandler } from "./handlers/bundle.lil";
+import { FontHandler } from "./handlers/font.lil";
+import { RenderHandler } from "./handlers/render.lil";
+import { SpriteHandler } from "./handlers/sprite.lil";
+import { TextureHandler } from "./handlers/texture.lil";
+import { TextureAtlasHandler } from "./handlers/texture-atlas.lil";
+export { Entity, basisInitialize, AnimClipHandler, AnimStateGraphHandler, AnimationHandler, AudioHandler, BundleHandler, FontHandler, RenderHandler, SpriteHandler, TextureHandler, TextureAtlasHandler };
+export constructor AnimClipHandler;
+export constructor AnimStateGraphHandler;
+export constructor AnimationHandler;
+export constructor AudioHandler;
+export constructor BundleHandler;
+export constructor Entity;
+export constructor FontHandler;
+export constructor RenderHandler;
+export constructor SpriteHandler;
+export constructor TextureHandler;
+export constructor TextureAtlasHandler;

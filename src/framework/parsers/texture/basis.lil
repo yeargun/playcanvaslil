@@ -1,0 +1,75 @@
+// Port of src/framework/parsers/texture/basis.js: the basis parser. Files are fetched and handed to the basis
+// transcoder; `open` turns its result (which the ktx2 parser shares) into a Texture.
+import { Http } from "../../../extras/net/http.lil";
+import { globalThis } from "../../../host.lil";
+import { ADDRESS_CLAMP_TO_EDGE, ADDRESS_REPEAT, TEXHINT_ASSET } from "../../../constants/graphics.lil";
+import { Texture } from "../../../graphics/texture.lil";
+import { basisTranscode } from "../../handlers/basis.lil";
+import { TextureParser } from "./texture.lil";
+
+// The `opt` bit of a basis file variant that flags a swizzled (GGGR) normal map.
+const int OPT_SWIZZLED_GGGR = 8;
+
+// Whether the basis variant of an asset's file is a swizzled normal map (`asset?.file?.variants?.basis?.opt & 8`).
+export bool basisVariantIsGGGR(JsValue asset) {
+    if (asset == null || asset.file == null || asset.file.variants == null || asset.file.variants.basis == null) {
+        return false;
+    }
+    return ((asset.file.variants.basis.opt as int) & OPT_SWIZZLED_GGGR) != 0;
+}
+
+// The Texture of a transcoded basis or ktx2 file: `data` is the transcoder's result.
+export JsValue basisTexture(string url, JsValue data, JsValue device, JsValue textureOptions) {
+    int address = if (data.cubemap.truthy()) { ADDRESS_CLAMP_TO_EDGE } else { ADDRESS_REPEAT };
+    JsValue options = object {
+        name: url,
+        profilerHint: TEXHINT_ASSET as JsValue,
+        addressU: address as JsValue,
+        addressV: address as JsValue,
+        width: data.width,
+        height: data.height,
+        format: data.format,
+        cubemap: data.cubemap,
+        levels: data.levels,
+
+        // derive mipmaps from the actual level count, so a single-level file isn't treated as an incomplete mip
+        // chain (which renders black); matches the dds parser
+        mipmaps: (data.levels["length"] as int) > 1
+    };
+    globalThis.Object.assign(options, textureOptions);
+    Texture texture = new Texture(device, options);
+    texture.upload();
+    return texture as JsValue;
+}
+
+export class BasisParser extends TextureParser {
+    JsValue device;
+
+    init(JsValue device) {
+        super();
+        this.device = device;
+    }
+
+    bool canParse(JsValue context) {
+        return context.ext === "basis";
+    }
+
+    override void load(JsValue url, JsValue callback, JsValue asset) {
+        JsValue device = this.device;
+        this.handler.fetch(url, (Http as JsValue).ResponseType.ARRAY_BUFFER, ((JsValue err, JsValue result) => {
+            if (err.truthy()) {
+                callback(err);
+                return;
+            }
+            if (!basisTranscode(device, url.load as string, result, callback, basisVariantIsGGGR(asset))) {
+                callback(`Basis module not found. Asset [${string(asset.name)}](${string(asset.getFileUrl())}) basis texture variant will not be loaded.`);
+            }
+        }) as JsValue, asset);
+    }
+
+    // the transcoder's result has the structure the texture needs
+    override JsValue open(string url, JsValue data, JsValue device, JsValue textureOptions = object {}) {
+        return basisTexture(url, data, device, textureOptions);
+    }
+}
+export constructor BasisParser;

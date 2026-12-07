@@ -1,0 +1,411 @@
+// Port of src/framework/entity.js: the GraphNode that carries components.
+//
+// Components stay host values: component systems (lane `components`, user and third-party systems) write them
+// into the public `c` bag and the per-name fields, tests replace `onEnable`/`onDisable` per instance, and a
+// component's sort key is its class's static `order`. The app is upstream's `AppBase`, whose `_entityIndex` is a
+// plain guid-keyed object.
+//
+// GraphNode calls `_notifyHierarchyStateChanged`, `_onHierarchyStateChanged`, `destroy` and `clone` through the
+// object, so those are Entity's override points. GraphNode is not sealed, so they are installed on the prototype
+// (after the class) and reach GraphNode's own bodies through its prototype, as `super.x()` does.
+import { console } from "../host.lil";
+import { defMethod } from "../host.lil";
+import { createGuid } from "../core/guid.lil";
+import { GraphNode } from "../scene/graph-node.lil";
+import { getApplication } from "./globals.lil";
+import { accessor } from "./host.lil";
+import { warn, warnOnce } from "./debug.lil";
+
+export class Entity extends GraphNode {
+  // The component of each built-in system, written by the system (undefined while the entity has none).
+  JsValue anim = undefined;
+  JsValue animation = undefined;
+  JsValue audiolistener = undefined;
+  JsValue button = undefined;
+  JsValue camera = undefined;
+  JsValue collision = undefined;
+  JsValue element = undefined;
+  JsValue gsplat = undefined;
+  JsValue joint = undefined;
+  JsValue layoutchild = undefined;
+  JsValue layoutgroup = undefined;
+  JsValue light = undefined;
+  JsValue model = undefined;
+  JsValue particlesystem = undefined;
+  JsValue render = undefined;
+  JsValue rigidbody = undefined;
+  JsValue screen = undefined;
+  JsValue script = undefined;
+  JsValue scrollbar = undefined;
+  JsValue scrollview = undefined;
+  JsValue sound = undefined;
+  JsValue sprite = undefined;
+  // Every component by system name, including systems this class does not know.
+  JsValue c = object {};
+  JsValue _app;
+  bool _destroying = false;
+  string? _guid = null;
+  // Set on the entities of a parsed template (they are enabled when the instance is added to the scene).
+  bool _template = false;
+  // True while this entity's subtree is being notified of a hierarchy state change (read by ScriptComponent).
+  bool _beingEnabled = false;
+  // The template asset id from the scene data.
+  JsValue template = undefined;
+
+  init(string name = "Untitled", JsValue app = getApplication()) {
+    super(name);
+    assertApp(app);
+    this._app = app;
+  }
+
+  JsValue addComponent(string type, JsValue data = undefined) {
+    JsValue system = this._app.systems[type];
+    if (!system.truthy()) {
+      reportError(`addComponent: System '${type}' doesn't exist`);
+      return null;
+    }
+    if (this.c[type].truthy()) {
+      warn(`addComponent: Entity already has '${type}' component`);
+      return null;
+    }
+    return system.addComponent(this, data);
+  }
+
+  void removeComponent(string type) {
+    JsValue system = this._app.systems[type];
+    if (!system.truthy()) {
+      reportError(`removeComponent: System '${type}' doesn't exist`);
+      return;
+    }
+    if (!this.c[type].truthy()) {
+      warn(`removeComponent: Entity doesn't have '${type}' component`);
+      return;
+    }
+    system.removeComponent(this);
+  }
+
+  // The first component of this type in the subtree (depth first, this entity first), or null.
+  JsValue findComponent(string type) {
+    Entity? entity = findWithComponent(this, type);
+    return if (entity != null) { entity.c[type] } else { null };
+  }
+
+  JsValue[] findComponents(string type) {
+    JsValue[] results = [];
+    collectComponents(this, type, results);
+    return results;
+  }
+
+  // The first script instance of this name or class in the subtree, or undefined.
+  JsValue findScript(JsValue nameOrType) {
+    return findScriptIn(this, nameOrType);
+  }
+
+  JsValue[] findScripts(JsValue nameOrType) {
+    JsValue[] results = [];
+    collectScripts(this, nameOrType, results);
+    return results;
+  }
+
+  string getGuid() {
+    warnOnce("DEPRECATED: Entity#getGuid is deprecated. Use Entity#guid instead.");
+    return entityGuid(this);
+  }
+
+  void setGuid(string guid) {
+    warnOnce("DEPRECATED: Entity#setGuid is deprecated. Use Entity#guid instead.");
+    setEntityGuid(this, guid);
+  }
+
+  // This entity or the descendant with this guid, or null.
+  Entity? findByGuid(JsValue guid) {
+    if ((this._guid as JsValue) === guid) return this;
+    JsValue found = this._app._entityIndex[guid];
+    if (found.truthy()) {
+      Entity entity = found as Entity;
+      if (entity === this || entity.isDescendantOf(this)) return entity;
+    }
+    return null;
+  }
+}
+export constructor Entity;
+
+debug void assertApp(JsValue app) {
+  if (!app.truthy()) console.error("ASSERT FAILED: ", "Could not find current application");
+}
+
+debug void reportError(string message) {
+  console.error(message);
+}
+
+// --- guid and the app's entity index
+
+// Upstream `get guid`: a guid is created on first read.
+export string entityGuid(Entity entity) {
+  string? guid = entity._guid;
+  if (guid != null && guid != "") return guid;
+  string created = createGuid();
+  setEntityGuid(entity, created);
+  return created;
+}
+
+export void setEntityGuid(Entity entity, string value) {
+  JsValue index = entity._app._entityIndex;
+  string? old = entity._guid;
+  if (old != null && old != "") delete index[old];
+  entity._guid = value;
+  index[value] = entity;
+}
+
+// --- component searches (pre-order, as GraphNode's find/findOne)
+
+Entity? findWithComponent(GraphNode node, string type) {
+  Entity? entity = node as? Entity;
+  if (entity != null && entity.c[type].truthy()) return entity;
+  GraphNode[] children = node._children;
+  int len = children.length;
+  for (int i = 0; i < len; i++) {
+    Entity? result = findWithComponent(children[i], type);
+    if (result != null) return result;
+  }
+  return null;
+}
+
+void collectComponents(GraphNode node, string type, JsValue[] results) {
+  Entity? entity = node as? Entity;
+  if (entity != null) {
+    JsValue component = entity.c[type];
+    if (component.truthy()) results.push(component);
+  }
+  GraphNode[] children = node._children;
+  int len = children.length;
+  for (int i = 0; i < len; i++) collectComponents(children[i], type, results);
+}
+
+// The node's script instance of this name or class, or undefined (also while its type is still loading).
+JsValue scriptOf(GraphNode node, JsValue nameOrType) {
+  Entity? entity = node as? Entity;
+  if (entity == null) return undefined;
+  JsValue component = entity.c.script;
+  if (component == null) return undefined;
+  return component.get(nameOrType);
+}
+
+JsValue findScriptIn(GraphNode node, JsValue nameOrType) {
+  JsValue script = scriptOf(node, nameOrType);
+  if (script.truthy()) return script;
+  GraphNode[] children = node._children;
+  int len = children.length;
+  for (int i = 0; i < len; i++) {
+    JsValue result = findScriptIn(children[i], nameOrType);
+    if (result.truthy()) return result;
+  }
+  return undefined;
+}
+
+void collectScripts(GraphNode node, JsValue nameOrType, JsValue[] results) {
+  JsValue script = scriptOf(node, nameOrType);
+  if (script.truthy()) results.push(script);
+  GraphNode[] children = node._children;
+  int len = children.length;
+  for (int i = 0; i < len; i++) collectScripts(children[i], nameOrType, results);
+}
+
+// --- components in their systems' static `order` (stable, so equal orders keep insertion order)
+
+// Reused arrays: a component's onEnable may enable another entity while the outer list is in use.
+JsValue[][] componentListPool = [];
+
+JsValue[] sortedComponents(Entity entity) {
+  JsValue components = entity.c;
+  JsValue[] sorted = if (componentListPool.length > 0) { componentListPool.pop() } else { [] };
+  bool needSort = false;
+  for (string type in components) {
+    if (components.hasOwnProperty(type).truthy()) {
+      JsValue component = components[type];
+      if (component.constructor.order !== 0) needSort = true;
+      sorted.push(component);
+    }
+  }
+  if (needSort && sorted.length > 1) (sorted as JsValue).sort(compareOrder);
+  return sorted;
+}
+
+float compareOrder(JsValue a, JsValue b) {
+  return (a.constructor.order as float) - (b.constructor.order as float);
+}
+
+void releaseComponents(JsValue[] list) {
+  (list as JsValue).length = 0;
+  componentListPool.push(list);
+}
+
+// --- hierarchy state
+
+JsValue graphNodeProto = (GraphNode as JsValue).prototype;
+JsValue baseOnHierarchyStateChanged = graphNodeProto._onHierarchyStateChanged;
+JsValue baseDestroy = graphNodeProto.destroy;
+
+// Entities whose components get onPostStateChange once the outermost notification is done.
+Entity[] postStateChangeList = [];
+
+void notifyHierarchyStateChanged(Entity self, GraphNode node, bool enabled) {
+  bool enableFirst = node === self && postStateChangeList.length == 0;
+  Entity? entity = node as? Entity;
+  if (entity != null) {
+    entity._beingEnabled = true;
+    onHierarchyStateChanged(entity, enabled);
+    postStateChangeList.push(entity);
+  } else {
+    (node as JsValue)._onHierarchyStateChanged(enabled);
+  }
+  GraphNode[] children = node._children;
+  int len = children.length;
+  for (int i = 0; i < len; i++) {
+    if (children[i]._enabled) notifyHierarchyStateChanged(self, children[i], enabled);
+  }
+  if (entity != null) entity._beingEnabled = false;
+  if (enableFirst) {
+    // the list may grow while it is walked
+    for (int i = 0; i < postStateChangeList.length; i++) onHierarchyStatePostChanged(postStateChangeList[i]);
+    (postStateChangeList as JsValue).length = 0;
+  }
+}
+
+void onHierarchyStateChanged(Entity entity, bool enabled) {
+  baseOnHierarchyStateChanged.call(entity, enabled);
+  JsValue[] components = sortedComponents(entity);
+  for (int i = 0; i < components.length; i++) {
+    JsValue component = components[i];
+    if (component.enabled.truthy()) {
+      if (enabled) component.onEnable();
+      else component.onDisable();
+    }
+  }
+  releaseComponents(components);
+}
+
+void onHierarchyStatePostChanged(Entity entity) {
+  JsValue[] components = sortedComponents(entity);
+  for (int i = 0; i < components.length; i++) components[i].onPostStateChange();
+  releaseComponents(components);
+}
+
+// --- destroy and clone
+
+// Disables every component, removes them from their systems, then destroys the node and its subtree.
+export void destroyEntity(Entity entity) {
+  entity._destroying = true;
+  for (string name in entity.c) entity.c[name].enabled = false;
+  for (string name in entity.c) entity.c[name].system.removeComponent(entity);
+  baseDestroy.call(entity);
+  string? guid = entity._guid;
+  if (guid != null && guid != "") delete entity._app._entityIndex[guid];
+  entity._destroying = false;
+}
+
+// A deep copy of the subtree with its components; entity references inside the subtree point into the copy.
+export Entity cloneEntity(Entity entity) {
+  JsValue duplicatedIdsMap = object {};
+  Entity clone = cloneRecursively(entity, duplicatedIdsMap);
+  duplicatedIdsMap[entityGuid(entity)] = clone;
+  resolveDuplicatedReferences(entity, entity, clone, duplicatedIdsMap);
+  return clone;
+}
+
+Entity cloneRecursively(Entity entity, JsValue duplicatedIdsMap) {
+  // the entity's own class, so subclass instances clone as the subclass
+  JsValue ctor = (entity as JsValue).constructor;
+  Entity clone = new ctor(undefined, entity._app) as Entity;
+  entity._cloneInternal(clone);
+  JsValue components = entity.c;
+  for (string type in components) components[type].system.cloneComponent(entity, clone);
+  GraphNode[] children = entity._children;
+  for (int i = 0; i < children.length; i++) {
+    Entity? oldChild = children[i] as? Entity;
+    if (oldChild != null) {
+      Entity newChild = cloneRecursively(oldChild, duplicatedIdsMap);
+      clone.addChild(newChild);
+      duplicatedIdsMap[entityGuid(oldChild)] = newChild;
+    }
+  }
+  return clone;
+}
+
+// Repoints the copy's entity-typed component properties (and the components that hold entity references
+// themselves) from the original subtree to the copy. `oldRoot` stays the original root on every level, so a
+// reference to an ancestor inside the subtree is resolved too.
+void resolveDuplicatedReferences(Entity oldRoot, Entity oldEntity, Entity newEntity, JsValue duplicatedIdsMap) {
+  JsValue components = oldEntity.c;
+  for (string componentName in components) {
+    JsValue component = components[componentName];
+    JsValue entityProperties = component.system.getPropertiesOfType("entity");
+    int len = entityProperties["length"] as int;
+    for (int i = 0; i < len; i++) {
+      JsValue propertyName = entityProperties[i].name;
+      JsValue oldId = component[propertyName];
+      if (oldRoot.findByGuid(oldId) != null) {
+        JsValue newId = duplicatedIdsMap[oldId].guid;
+        if (newId.truthy()) {
+          newEntity.c[componentName][propertyName] = newId;
+        } else {
+          warn("Could not find corresponding entity id when resolving duplicated entity references");
+        }
+      }
+    }
+  }
+  resolveComponentReferences(components.script, newEntity.script, duplicatedIdsMap);
+  resolveComponentReferences(components.render, newEntity.render, duplicatedIdsMap);
+  resolveComponentReferences(components.button, newEntity.button, duplicatedIdsMap);
+  resolveComponentReferences(components.joint, newEntity.joint, duplicatedIdsMap);
+  resolveComponentReferences(components.scrollview, newEntity.scrollview, duplicatedIdsMap);
+  resolveComponentReferences(components.scrollbar, newEntity.scrollbar, duplicatedIdsMap);
+  resolveComponentReferences(components.anim, newEntity.anim, duplicatedIdsMap);
+
+  // the entity children of both, pairwise (components may have added plain GraphNode children to either)
+  GraphNode[] oldChildren = oldEntity._children;
+  GraphNode[] newChildren = newEntity._children;
+  int j = 0;
+  for (int i = 0; i < oldChildren.length; i++) {
+    Entity? oldChild = oldChildren[i] as? Entity;
+    if (oldChild != null) j = resolveWithNextEntity(oldRoot, oldChild, newChildren, j, duplicatedIdsMap);
+  }
+}
+
+// Pairs `oldChild` with the next Entity in `newChildren` from index `j` on; returns the index after it.
+int resolveWithNextEntity(Entity oldRoot, Entity oldChild, GraphNode[] newChildren, int j, JsValue duplicatedIdsMap) {
+  int next = j;
+  while (next < newChildren.length) {
+    Entity? newChild = newChildren[next] as? Entity;
+    next++;
+    if (newChild != null) {
+      resolveDuplicatedReferences(oldRoot, oldChild, newChild, duplicatedIdsMap);
+      return next;
+    }
+  }
+  return next;
+}
+
+void resolveComponentReferences(JsValue oldComponent, JsValue newComponent, JsValue duplicatedIdsMap) {
+  if (oldComponent.truthy()) newComponent.resolveDuplicatedEntityReferenceProperties(oldComponent, duplicatedIdsMap);
+}
+
+// --- prototype: the override points and the guid accessor
+
+JsValue entityCtor = Entity as JsValue;
+JsValue entityProto = entityCtor.prototype;
+entityCtor.EVENT_DESTROY = "destroy";
+defMethod(entityProto, "_notifyHierarchyStateChanged", (this Entity self, GraphNode node, bool enabled) => {
+  notifyHierarchyStateChanged(self, node, enabled);
+});
+defMethod(entityProto, "_onHierarchyStateChanged", (this Entity self, bool enabled) => {
+  onHierarchyStateChanged(self, enabled);
+});
+defMethod(entityProto, "destroy", (this Entity self) => {
+  destroyEntity(self);
+});
+defMethod(entityProto, "clone", (this Entity self) => cloneEntity(self));
+accessor(entityCtor, "guid", (this Entity self) => entityGuid(self),
+  (this Entity self, string value) => {
+    setEntityGuid(self, value);
+  });

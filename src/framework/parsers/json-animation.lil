@@ -1,0 +1,98 @@
+// Port of src/framework/parsers/json-animation.js: parses PlayCanvas JSON animation files (versions 3 and 4)
+// into Animation resources; the catch-all (non-glb) animation parser.
+import { TypeError } from "../../host.lil";
+import { Http } from "../../extras/net/http.lil";
+import { Quat } from "../../core/math/quat.lil";
+import { Vec3 } from "../../core/math/vec3.lil";
+import { Animation, AnimationKey, AnimationNode } from "../../scene/animation/animation.lil";
+
+AnimationKey makeKey(float time, JsValue p, JsValue r, JsValue s) {
+    Vec3 pos = new Vec3(p[0] as float, p[1] as float, p[2] as float);
+    Quat rot = new Quat().setFromEulerAngles(r[0], r[1] as float, r[2] as float);
+    Vec3 scl = new Vec3(s[0] as float, s[1] as float, s[2] as float);
+    return new AnimationKey(time, pos, rot, scl);
+}
+
+Animation parseV3(JsValue data) {
+    JsValue animData = data.animation;
+    Animation anim = new Animation();
+    anim.name = animData.name as string;
+    anim.duration = animData.duration as float;
+
+    JsValue nodes = animData.nodes;
+    for (int i = 0; i < nodes.length; i++) {
+        JsValue n = nodes[i];
+        AnimationNode node = new AnimationNode();
+        node._name = n.name as string;
+
+        JsValue keys = n.keys;
+        for (int j = 0; j < keys.length; j++) {
+            JsValue k = keys[j];
+            node._keys.push(makeKey(k.time as float, k.pos, k.rot, k.scale));
+        }
+        anim.addNode(node);
+    }
+    return anim;
+}
+
+Animation parseV4(JsValue data) {
+    JsValue animData = data.animation;
+    Animation anim = new Animation();
+    anim.name = animData.name as string;
+    anim.duration = animData.duration as float;
+
+    JsValue nodes = animData.nodes;
+    for (int i = 0; i < nodes.length; i++) {
+        JsValue n = nodes[i];
+        AnimationNode node = new AnimationNode();
+        node._name = n.name as string;
+
+        JsValue defPos = n.defaults.p;
+        JsValue defRot = n.defaults.r;
+        JsValue defScl = n.defaults.s;
+
+        JsValue keys = n.keys;
+        for (int j = 0; j < keys.length; j++) {
+            JsValue k = keys[j];
+            JsValue p = if (defPos.truthy()) { defPos } else { k.p };
+            JsValue r = if (defRot.truthy()) { defRot } else { k.r };
+            JsValue s = if (defScl.truthy()) { defScl } else { k.s };
+            node._keys.push(makeKey(k.t as float, p, r, s));
+        }
+        anim.addNode(node);
+    }
+    return anim;
+}
+
+export class JsonAnimationParser {
+    // Set by the resource handler's addParser; `fetch` is the handler's.
+    JsValue handler;
+
+    init() {
+        this.handler = undefined;
+    }
+
+    bool canParse() {
+        return true;
+    }
+
+    void load(JsValue url, JsValue callback, JsValue asset) {
+        JsValue original = if (typeof url === "string") { url } else { url.original };
+        this.handler.fetch(url, (Http as JsValue).ResponseType.JSON, ((JsValue err, JsValue response) => {
+            if (err.truthy()) {
+                callback(`Error loading animation resource: ${string(original)} [${string(err)}]`);
+                return;
+            }
+            // a missing or unknown version throws, as the dynamic method lookup upstream does
+            float version = response.animation.version as float;
+            if (version == 3.0) {
+                callback(null, parseV3(response));
+            } else if (version == 4.0) {
+                callback(null, parseV4(response));
+            } else {
+                throw new TypeError(`this._parseAnimationV${string(response.animation.version)} is not a function`);
+            }
+        }) as JsValue, asset);
+    }
+}
+export constructor JsonAnimationParser;

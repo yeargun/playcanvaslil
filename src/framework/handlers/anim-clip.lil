@@ -1,0 +1,11 @@
+// Port of src/framework/handlers/anim-clip.js: loads a PlayCanvas JSON animation clip into an AnimTrack.
+import { AnimClipParser } from "../parsers/anim-clip.lil";
+import { ResourceHandler } from "./handler.lil";
+
+export sealed class AnimClipHandler extends ResourceHandler {
+    init(JsValue app) {
+        super(app, "animclip");
+        this.addParser(new AnimClipParser() as JsValue);
+    }
+}
+export constructor AnimClipHandler;

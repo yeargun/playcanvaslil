@@ -1,0 +1,118 @@
+// Port of src/framework/parsers/texture/ktx2.js: the ktx2 parser. The header is validated natively; basis
+// supercompressed and UASTC files are handed to the basis transcoder, whose result `open` turns into a Texture.
+import { Http } from "../../../extras/net/http.lil";
+import { ReadStream } from "../../../core/read-stream.lil";
+import { basisTranscode } from "../../handlers/basis.lil";
+import { warn } from "../../debug.lil";
+import { TextureParser } from "./texture.lil";
+import { basisTexture, basisVariantIsGGGR } from "./basis.lil";
+
+// The data format descriptor color model of UASTC data, and the supercompression scheme of basis LZ data.
+const int KHR_DF_MODEL_UASTC = 166;
+const int SUPERCOMPRESSION_BASIS_LZ = 1;
+const int CUBEMAP_FACES = 6;
+
+// The parts of a ktx2 file that decide how it is transcoded.
+struct Ktx2Header {
+    float faceCount;
+    float supercompressionScheme;
+    int colorModel;
+}
+
+// Reads the header, index and data format descriptor of a ktx2 file, or null (with a warning) when they are invalid.
+export Ktx2Header? parseKtx2Header(JsValue arraybuffer) {
+    ReadStream rs = new ReadStream(arraybuffer);
+
+    // check magic header bits: '«', 'K', 'T', 'X', ' ', '2', '0', '»', '\r', '\n', '\x1A', '\n'
+    // (0xAB4B5458, 0x203230BB, 0x0D0A1A0A)
+    float magic0 = rs.readU32be();
+    float magic1 = rs.readU32be();
+    float magic2 = rs.readU32be();
+    if (magic0 != 2873840728.0 || magic1 != 540160187.0 || magic2 != 218765834.0) {
+        warn("Invalid definition header found in KTX2 file. Expected 0xAB4B5458, 0x203131BB, 0x0D0A1A0A");
+        return null;
+    }
+
+    // header: vkFormat, typeSize, pixelWidth, pixelHeight, pixelDepth and layerCount are not needed
+    rs.skip(24);
+    float faceCount = rs.readU32();
+    float levelCount = rs.readU32();
+    float supercompressionScheme = rs.readU32();
+
+    // index (the supercompression global data offset and length are not needed)
+    float dfdByteOffset = rs.readU32();
+    rs.readU32();
+    float kvdByteOffset = rs.readU32();
+    rs.readU32();
+    rs.readU64();
+    rs.readU64();
+
+    // the level index: byte offset, byte length and uncompressed byte length of each level
+    float levels = (1.0).max(levelCount);
+    for (float i = 0.0; i < levels; ++i) {
+        rs.readU64();
+        rs.readU64();
+        rs.readU64();
+    }
+
+    // data format descriptor
+    float dfdTotalSize = rs.readU32();
+    if (dfdTotalSize != kvdByteOffset - dfdByteOffset) {
+        warn("Invalid file data encountered.");
+        return null;
+    }
+    rs.skip(8);
+    int colorModel = rs.readU8();
+
+    return Ktx2Header{faceCount, supercompressionScheme, colorModel};
+}
+
+export class Ktx2Parser extends TextureParser {
+    JsValue device;
+
+    init(JsValue device) {
+        super();
+        this.device = device;
+    }
+
+    bool canParse(JsValue context) {
+        return context.ext === "ktx2";
+    }
+
+    override void load(JsValue url, JsValue callback, JsValue asset) {
+        Ktx2Parser self = this;
+        this.handler.fetch(url, (Http as JsValue).ResponseType.ARRAY_BUFFER, ((JsValue err, JsValue result) => {
+            if (err.truthy()) {
+                callback(err, result);
+            } else {
+                self.parse(result, url, callback, asset);
+            }
+        }) as JsValue, asset);
+    }
+
+    override JsValue open(string url, JsValue data, JsValue device, JsValue textureOptions = object {}) {
+        return basisTexture(url, data, device, textureOptions);
+    }
+
+    void parse(JsValue arraybuffer, JsValue url, JsValue callback, JsValue asset) {
+        Ktx2Header? header = parseKtx2Header(arraybuffer);
+        if (header == null) {
+            return;
+        }
+
+        if (header.supercompressionScheme != float(SUPERCOMPRESSION_BASIS_LZ) && header.colorModel != KHR_DF_MODEL_UASTC) {
+            // TODO: load non-supercompressed formats
+            callback("unsupported KTX2 pixel format");
+            return;
+        }
+
+        // assume for now all supercompressed images are basis; a six-face file is a cubemap
+        bool cubemap = header.faceCount == float(CUBEMAP_FACES);
+        bool found = basisTranscode(this.device, url.load as string, arraybuffer, callback, basisVariantIsGGGR(asset), true,
+            cubemap);
+        if (!found) {
+            callback(`Basis module not found. Asset [${string(asset.name)}](${string(asset.getFileUrl())}) basis texture variant will not be loaded.`);
+        }
+    }
+}
+export constructor Ktx2Parser;
