@@ -334,6 +334,14 @@ copies.
   `me[spec.backing]`), so they buy no speed either. Other per-file deltas are small (material 9,653 / 9,486,
   lit-shader 9,041 / 10,777, options builder 6,756 / 8,330, standard 6,456 / 6,753). Graphics' own: texture
   11,210 / 9,257, preprocessor 8,672 / 6,505. Enum validators from `X.from(int)` are 12 functions, 1,062 B (C17).
+  Next fix (planned): one typed `TexSlot` per map (texture, tiling, offset, rotation, uv, channel, vertex color,
+  vertex color channel) in an array indexed by the map number of `standard-material-tex-options.lil`, created and
+  reset by one loop; accessors close over the map number; `StandardMaterialMapTransforms` keeps its state in flat
+  typed arrays by map number instead of string-keyed `Map`s. Nothing outside the materials reads the private
+  `_<name>Map*` fields (upstream `src/` and `test/` checked).
+- Round 12 bench (min ratio lane/upstream), after typing `StandardMaterialOptionsBuilder` (options, material and
+  camera params typed, per-map loop over a precomputed table, `TexKind` enum instead of name compares; JsValue
+  78 → 56 in the file): `variantHit` 0.935 → 0.825, `update` 0.489, `setParameters` 0.352, `variantMiss` 0.353.
 - Materials API differential (round 11): `[material layout]` shows 901 of 4,019 checks differing, not 12: the same
   graphics difference (native `BindTextureFormat` own fields, G-Include), present unchanged on the round 10 commit
   rebuilt against this `main`, so round 10's count was taken before main's natives reached every layout.
