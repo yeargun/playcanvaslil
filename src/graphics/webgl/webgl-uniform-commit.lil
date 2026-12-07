@@ -1,0 +1,134 @@
+// Uploads a uniform's value to the bound WebGL program (upstream's per-type `commitFunction` table of
+// src/platform/graphics/webgl/webgl-graphics-device.js, playcanvas v2.24.3, as one `match`). Scalars and vectors skip
+// the GL call when the value equals the last committed one (`uniform.value`); matrices and arrays always upload.
+import { UniformType } from "../../constants/graphics.lil";
+import { WebglShaderInput } from "./webgl-shader-input.lil";
+
+// gl.uniform{n}fv, gl.uniform{n}iv and gl.uniform{n}uiv for n of 1 to 4
+void uploadFloats(JsValue gl, JsValue location, JsValue value, int n) {
+  match (n) {
+    1 => gl.uniform1fv(location, value),
+    2 => gl.uniform2fv(location, value),
+    3 => gl.uniform3fv(location, value),
+    _ => gl.uniform4fv(location, value)
+  };
+}
+
+void uploadInts(JsValue gl, JsValue location, JsValue value, int n) {
+  match (n) {
+    1 => gl.uniform1iv(location, value),
+    2 => gl.uniform2iv(location, value),
+    3 => gl.uniform3iv(location, value),
+    _ => gl.uniform4iv(location, value)
+  };
+}
+
+void uploadUints(JsValue gl, JsValue location, JsValue value, int n) {
+  match (n) {
+    1 => gl.uniform1uiv(location, value),
+    2 => gl.uniform2uiv(location, value),
+    3 => gl.uniform3uiv(location, value),
+    _ => gl.uniform4uiv(location, value)
+  };
+}
+
+// gl.uniformMatrix{n}fv for n of 2 to 4
+void uploadMatrix(JsValue gl, JsValue location, JsValue value, int n) {
+  match (n) {
+    2 => gl.uniformMatrix2fv(location, false, value),
+    3 => gl.uniformMatrix3fv(location, false, value),
+    _ => gl.uniformMatrix4fv(location, false, value)
+  };
+}
+
+// Copies `value` into `cache` when any of their first `n` components differ, and reports whether they did.
+bool updateVector(JsValue cache, JsValue value, int n) {
+  for (int i = 0; i < n; i++) {
+    if (cache[i] !== value[i]) {
+      for (int j = 0; j < n; j++) {
+        cache[j] = value[j];
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+bool updateScalar(WebglShaderInput uniform, JsValue value) {
+  if (uniform.value === value) return false;
+  uniform.value = value;
+  return true;
+}
+
+void commitInt(JsValue gl, WebglShaderInput uniform, JsValue value) {
+  if (updateScalar(uniform, value)) gl.uniform1i(uniform.locationId, value);
+}
+
+void commitFloat(JsValue gl, WebglShaderInput uniform, JsValue value) {
+  if (updateScalar(uniform, value)) gl.uniform1f(uniform.locationId, value);
+}
+
+void commitUint(JsValue gl, WebglShaderInput uniform, JsValue value) {
+  if (updateScalar(uniform, value)) gl.uniform1ui(uniform.locationId, value);
+}
+
+void commitFloats(JsValue gl, WebglShaderInput uniform, JsValue value, int n) {
+  if (updateVector(uniform.value, value, n)) uploadFloats(gl, uniform.locationId, value, n);
+}
+
+void commitInts(JsValue gl, WebglShaderInput uniform, JsValue value, int n) {
+  if (updateVector(uniform.value, value, n)) uploadInts(gl, uniform.locationId, value, n);
+}
+
+void commitUints(JsValue gl, WebglShaderInput uniform, JsValue value, int n) {
+  if (updateVector(uniform.value, value, n)) uploadUints(gl, uniform.locationId, value, n);
+}
+
+void skipCommit() {}
+
+// Booleans upload as ints, as upstream does.
+export void commitUniform(JsValue gl, WebglShaderInput uniform, JsValue value) {
+  UniformType? kind = UniformType.from(uniform.dataType);
+  if (kind == null) return;
+  JsValue location = uniform.locationId;
+  match (kind) {
+    UniformType.Bool => commitInt(gl, uniform, value),
+    UniformType.Int => commitInt(gl, uniform, value),
+    UniformType.Float => commitFloat(gl, uniform, value),
+    UniformType.Uint => commitUint(gl, uniform, value),
+    UniformType.Vec2 => commitFloats(gl, uniform, value, 2),
+    UniformType.Vec3 => commitFloats(gl, uniform, value, 3),
+    UniformType.Vec4 => commitFloats(gl, uniform, value, 4),
+    UniformType.Ivec2 => commitInts(gl, uniform, value, 2),
+    UniformType.Ivec3 => commitInts(gl, uniform, value, 3),
+    UniformType.Ivec4 => commitInts(gl, uniform, value, 4),
+    UniformType.Bvec2 => commitInts(gl, uniform, value, 2),
+    UniformType.Bvec3 => commitInts(gl, uniform, value, 3),
+    UniformType.Bvec4 => commitInts(gl, uniform, value, 4),
+    UniformType.Uvec2 => commitUints(gl, uniform, value, 2),
+    UniformType.Uvec3 => commitUints(gl, uniform, value, 3),
+    UniformType.Uvec4 => commitUints(gl, uniform, value, 4),
+    UniformType.Mat2 => uploadMatrix(gl, location, value, 2),
+    UniformType.Mat3 => uploadMatrix(gl, location, value, 3),
+    UniformType.Mat4 => uploadMatrix(gl, location, value, 4),
+    UniformType.Mat4array => uploadMatrix(gl, location, value, 4),
+    UniformType.Floatarray => uploadFloats(gl, location, value, 1),
+    UniformType.Vec2array => uploadFloats(gl, location, value, 2),
+    UniformType.Vec3array => uploadFloats(gl, location, value, 3),
+    UniformType.Vec4array => uploadFloats(gl, location, value, 4),
+    UniformType.Intarray => uploadInts(gl, location, value, 1),
+    UniformType.Boolarray => uploadInts(gl, location, value, 1),
+    UniformType.Ivec2array => uploadInts(gl, location, value, 2),
+    UniformType.Ivec3array => uploadInts(gl, location, value, 3),
+    UniformType.Ivec4array => uploadInts(gl, location, value, 4),
+    UniformType.Bvec2array => uploadInts(gl, location, value, 2),
+    UniformType.Bvec3array => uploadInts(gl, location, value, 3),
+    UniformType.Bvec4array => uploadInts(gl, location, value, 4),
+    UniformType.Uintarray => uploadUints(gl, location, value, 1),
+    UniformType.Uvec2array => uploadUints(gl, location, value, 2),
+    UniformType.Uvec3array => uploadUints(gl, location, value, 3),
+    UniformType.Uvec4array => uploadUints(gl, location, value, 4),
+    // texture types are committed as samplers, never through here
+    _ => skipCommit()
+  };
+}

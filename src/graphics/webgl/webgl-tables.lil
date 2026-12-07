@@ -1,0 +1,164 @@
+// The engine-to-GL translation tables of the WebGL device (from src/platform/graphics/webgl/webgl-graphics-device.js,
+// playcanvas v2.24.3). Each is indexed by an engine constant and holds the GL enum read from the context, so mock and
+// recording contexts see their own values. The device keeps them as public fields by upstream's names.
+import {
+  UNIFORMTYPE_BOOL, UNIFORMTYPE_BVEC2, UNIFORMTYPE_BVEC3, UNIFORMTYPE_BVEC4, UNIFORMTYPE_FLOAT, UNIFORMTYPE_INT,
+  UNIFORMTYPE_ITEXTURE2D, UNIFORMTYPE_ITEXTURE2D_ARRAY, UNIFORMTYPE_ITEXTURE3D, UNIFORMTYPE_ITEXTURECUBE,
+  UNIFORMTYPE_IVEC2, UNIFORMTYPE_IVEC3, UNIFORMTYPE_IVEC4, UNIFORMTYPE_MAT2, UNIFORMTYPE_MAT3, UNIFORMTYPE_MAT4,
+  UNIFORMTYPE_TEXTURE2D, UNIFORMTYPE_TEXTURE2D_ARRAY, UNIFORMTYPE_TEXTURE2D_SHADOW, UNIFORMTYPE_TEXTURE3D,
+  UNIFORMTYPE_TEXTURECUBE, UNIFORMTYPE_TEXTURECUBE_SHADOW, UNIFORMTYPE_UINT, UNIFORMTYPE_UTEXTURE2D,
+  UNIFORMTYPE_UTEXTURE2D_ARRAY, UNIFORMTYPE_UTEXTURE3D, UNIFORMTYPE_UTEXTURECUBE, UNIFORMTYPE_UVEC2, UNIFORMTYPE_UVEC3,
+  UNIFORMTYPE_UVEC4, UNIFORMTYPE_VEC2, UNIFORMTYPE_VEC3, UNIFORMTYPE_VEC4
+} from "../../constants/graphics.lil";
+
+int glEnum(JsValue value) { return value as int; }
+
+// The GL sampler types of the uniforms that bind textures.
+export Set<int> glSamplerTypes(JsValue gl) {
+  return new Set<int>([
+    glEnum(gl.SAMPLER_2D), glEnum(gl.SAMPLER_CUBE), glEnum(gl.UNSIGNED_INT_SAMPLER_2D), glEnum(gl.INT_SAMPLER_2D),
+    glEnum(gl.SAMPLER_2D_SHADOW), glEnum(gl.SAMPLER_CUBE_SHADOW), glEnum(gl.SAMPLER_3D), glEnum(gl.INT_SAMPLER_3D),
+    glEnum(gl.UNSIGNED_INT_SAMPLER_3D), glEnum(gl.SAMPLER_2D_ARRAY), glEnum(gl.INT_SAMPLER_2D_ARRAY),
+    glEnum(gl.UNSIGNED_INT_SAMPLER_2D_ARRAY)
+  ]);
+}
+
+// ADDRESS_*
+export int[] glAddressTable(JsValue gl) {
+  return [glEnum(gl.REPEAT), glEnum(gl.CLAMP_TO_EDGE), glEnum(gl.MIRRORED_REPEAT)];
+}
+
+// BLENDEQUATION_*
+export int[] glBlendEquationTable(JsValue gl) {
+  return [glEnum(gl.FUNC_ADD), glEnum(gl.FUNC_SUBTRACT), glEnum(gl.FUNC_REVERSE_SUBTRACT), glEnum(gl.MIN), glEnum(gl.MAX)];
+}
+
+// BLENDMODE_* for the color channels: the dual-source factors are absent (undefined, as upstream) without
+// WEBGL_blend_func_extended
+export int[] glBlendFunctionColorTable(JsValue gl, JsValue blendFuncExtended) {
+  int[] table = [
+    glEnum(gl.ZERO), glEnum(gl.ONE), glEnum(gl.SRC_COLOR), glEnum(gl.ONE_MINUS_SRC_COLOR), glEnum(gl.DST_COLOR),
+    glEnum(gl.ONE_MINUS_DST_COLOR), glEnum(gl.SRC_ALPHA), glEnum(gl.SRC_ALPHA_SATURATE), glEnum(gl.ONE_MINUS_SRC_ALPHA),
+    glEnum(gl.DST_ALPHA), glEnum(gl.ONE_MINUS_DST_ALPHA), glEnum(gl.CONSTANT_COLOR), glEnum(gl.ONE_MINUS_CONSTANT_COLOR)
+  ];
+  pushDualSourceFactors(table, blendFuncExtended);
+  return table;
+}
+
+// BLENDMODE_* for the alpha channel
+export int[] glBlendFunctionAlphaTable(JsValue gl, JsValue blendFuncExtended) {
+  int[] table = [
+    glEnum(gl.ZERO), glEnum(gl.ONE), glEnum(gl.SRC_COLOR), glEnum(gl.ONE_MINUS_SRC_COLOR), glEnum(gl.DST_COLOR),
+    glEnum(gl.ONE_MINUS_DST_COLOR), glEnum(gl.SRC_ALPHA), glEnum(gl.SRC_ALPHA_SATURATE), glEnum(gl.ONE_MINUS_SRC_ALPHA),
+    glEnum(gl.DST_ALPHA), glEnum(gl.ONE_MINUS_DST_ALPHA), glEnum(gl.CONSTANT_ALPHA), glEnum(gl.ONE_MINUS_CONSTANT_ALPHA)
+  ];
+  pushDualSourceFactors(table, blendFuncExtended);
+  return table;
+}
+
+void pushDualSourceFactors(int[] table, JsValue ext) {
+  bool supported = ext.truthy();
+  table.push(glEnum(if (supported) { ext.SRC1_COLOR_WEBGL } else { undefined }));
+  table.push(glEnum(if (supported) { ext.ONE_MINUS_SRC1_COLOR_WEBGL } else { undefined }));
+  table.push(glEnum(if (supported) { ext.SRC1_ALPHA_WEBGL } else { undefined }));
+  table.push(glEnum(if (supported) { ext.ONE_MINUS_SRC1_ALPHA_WEBGL } else { undefined }));
+}
+
+// FUNC_*
+export int[] glComparisonTable(JsValue gl) {
+  return [
+    glEnum(gl.NEVER), glEnum(gl.LESS), glEnum(gl.EQUAL), glEnum(gl.LEQUAL), glEnum(gl.GREATER), glEnum(gl.NOTEQUAL),
+    glEnum(gl.GEQUAL), glEnum(gl.ALWAYS)
+  ];
+}
+
+// STENCILOP_*
+export int[] glStencilOpTable(JsValue gl) {
+  return [
+    glEnum(gl.KEEP), glEnum(gl.ZERO), glEnum(gl.REPLACE), glEnum(gl.INCR), glEnum(gl.INCR_WRAP), glEnum(gl.DECR),
+    glEnum(gl.DECR_WRAP), glEnum(gl.INVERT)
+  ];
+}
+
+// CLEARFLAG_* combinations
+export int[] glClearFlagTable(JsValue gl) {
+  int color = glEnum(gl.COLOR_BUFFER_BIT);
+  int depth = glEnum(gl.DEPTH_BUFFER_BIT);
+  int stencil = glEnum(gl.STENCIL_BUFFER_BIT);
+  return [0, color, depth, color | depth, stencil, stencil | color, stencil | depth, stencil | color | depth];
+}
+
+// CULLFACE_*
+export int[] glCullTable(JsValue gl) {
+  return [0, glEnum(gl.BACK), glEnum(gl.FRONT), glEnum(gl.FRONT_AND_BACK)];
+}
+
+// FRONTFACE_*
+export int[] glFrontFaceTable(JsValue gl) {
+  return [glEnum(gl.CCW), glEnum(gl.CW)];
+}
+
+// FILTER_*
+export int[] glFilterTable(JsValue gl) {
+  return [
+    glEnum(gl.NEAREST), glEnum(gl.LINEAR), glEnum(gl.NEAREST_MIPMAP_NEAREST), glEnum(gl.NEAREST_MIPMAP_LINEAR),
+    glEnum(gl.LINEAR_MIPMAP_NEAREST), glEnum(gl.LINEAR_MIPMAP_LINEAR)
+  ];
+}
+
+// PRIMITIVE_*
+export int[] glPrimitiveTable(JsValue gl) {
+  return [
+    glEnum(gl.POINTS), glEnum(gl.LINES), glEnum(gl.LINE_LOOP), glEnum(gl.LINE_STRIP), glEnum(gl.TRIANGLES),
+    glEnum(gl.TRIANGLE_STRIP), glEnum(gl.TRIANGLE_FAN)
+  ];
+}
+
+// TYPE_*
+export int[] glTypeTable(JsValue gl) {
+  return [
+    glEnum(gl.BYTE), glEnum(gl.UNSIGNED_BYTE), glEnum(gl.SHORT), glEnum(gl.UNSIGNED_SHORT), glEnum(gl.INT),
+    glEnum(gl.UNSIGNED_INT), glEnum(gl.FLOAT), glEnum(gl.HALF_FLOAT)
+  ];
+}
+
+// The UNIFORMTYPE_* of each GL uniform type, keyed by the GL enum (read by WebglShader). Upstream maps
+// UNSIGNED_INT_SAMPLER_2D twice; the later UNIFORMTYPE_UTEXTURECUBE wins, kept as is.
+export JsValue glUniformTypeTable(JsValue gl) {
+  JsValue table = object {};
+  table[gl.BOOL] = UNIFORMTYPE_BOOL;
+  table[gl.INT] = UNIFORMTYPE_INT;
+  table[gl.FLOAT] = UNIFORMTYPE_FLOAT;
+  table[gl.FLOAT_VEC2] = UNIFORMTYPE_VEC2;
+  table[gl.FLOAT_VEC3] = UNIFORMTYPE_VEC3;
+  table[gl.FLOAT_VEC4] = UNIFORMTYPE_VEC4;
+  table[gl.INT_VEC2] = UNIFORMTYPE_IVEC2;
+  table[gl.INT_VEC3] = UNIFORMTYPE_IVEC3;
+  table[gl.INT_VEC4] = UNIFORMTYPE_IVEC4;
+  table[gl.BOOL_VEC2] = UNIFORMTYPE_BVEC2;
+  table[gl.BOOL_VEC3] = UNIFORMTYPE_BVEC3;
+  table[gl.BOOL_VEC4] = UNIFORMTYPE_BVEC4;
+  table[gl.FLOAT_MAT2] = UNIFORMTYPE_MAT2;
+  table[gl.FLOAT_MAT3] = UNIFORMTYPE_MAT3;
+  table[gl.FLOAT_MAT4] = UNIFORMTYPE_MAT4;
+  table[gl.SAMPLER_2D] = UNIFORMTYPE_TEXTURE2D;
+  table[gl.SAMPLER_CUBE] = UNIFORMTYPE_TEXTURECUBE;
+  table[gl.UNSIGNED_INT] = UNIFORMTYPE_UINT;
+  table[gl.UNSIGNED_INT_VEC2] = UNIFORMTYPE_UVEC2;
+  table[gl.UNSIGNED_INT_VEC3] = UNIFORMTYPE_UVEC3;
+  table[gl.UNSIGNED_INT_VEC4] = UNIFORMTYPE_UVEC4;
+  table[gl.SAMPLER_2D_SHADOW] = UNIFORMTYPE_TEXTURE2D_SHADOW;
+  table[gl.SAMPLER_CUBE_SHADOW] = UNIFORMTYPE_TEXTURECUBE_SHADOW;
+  table[gl.SAMPLER_2D_ARRAY] = UNIFORMTYPE_TEXTURE2D_ARRAY;
+  table[gl.SAMPLER_3D] = UNIFORMTYPE_TEXTURE3D;
+  table[gl.INT_SAMPLER_2D] = UNIFORMTYPE_ITEXTURE2D;
+  table[gl.UNSIGNED_INT_SAMPLER_2D] = UNIFORMTYPE_UTEXTURE2D;
+  table[gl.INT_SAMPLER_CUBE] = UNIFORMTYPE_ITEXTURECUBE;
+  table[gl.UNSIGNED_INT_SAMPLER_2D] = UNIFORMTYPE_UTEXTURECUBE;
+  table[gl.INT_SAMPLER_3D] = UNIFORMTYPE_ITEXTURE3D;
+  table[gl.UNSIGNED_INT_SAMPLER_3D] = UNIFORMTYPE_UTEXTURE3D;
+  table[gl.INT_SAMPLER_2D_ARRAY] = UNIFORMTYPE_ITEXTURE2D_ARRAY;
+  table[gl.UNSIGNED_INT_SAMPLER_2D_ARRAY] = UNIFORMTYPE_UTEXTURE2D_ARRAY;
+  return table;
+}
+

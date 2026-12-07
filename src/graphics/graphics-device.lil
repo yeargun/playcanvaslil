@@ -21,6 +21,7 @@ import { BlendState } from "./blend-state.lil";
 import { BuiltInTextures } from "./built-in-textures.lil";
 import { debugGraphicsToString } from "./debug-graphics.lil";
 import { DepthState } from "./depth-state.lil";
+import { DrawCommands } from "./draw-commands.lil";
 import { DynamicBuffers } from "./dynamic-buffers.lil";
 import { GpuProfiler } from "./gpu-profiler.lil";
 import { IndexBuffer } from "./index-buffer.lil";
@@ -264,7 +265,7 @@ export sealed class GraphicsDevice extends EventHandler {
     this.updateClientRect();
   }
 
-  void postInit() {
+  virtual void postInit() {
     JsValue self = this as JsValue;
     VertexFormat vertexFormat = new VertexFormat(self, [
       object { semantic: SEMANTIC_POSITION, components: 2, type: TYPE_FLOAT32 }
@@ -328,7 +329,7 @@ export sealed class GraphicsDevice extends EventHandler {
     counts.set("shaders", this.shaders.length);
   }
 
-  void destroy() {
+  virtual void destroy() {
     emit(this, "destroy");
 
     VertexBuffer? quadVertexBuffer = this.quadVertexBuffer;
@@ -379,7 +380,7 @@ export sealed class GraphicsDevice extends EventHandler {
     this.canvas = null;
   }
 
-  void loseContext() {
+  virtual void loseContext() {
     debugLog("GraphicsDevice: Graphics context lost.");
     this.contextLost = true;
     this.backBufferSize.set(-1.0, -1.0);
@@ -396,7 +397,7 @@ export sealed class GraphicsDevice extends EventHandler {
     if (gpuProfiler != null) (gpuProfiler as JsValue).loseContext();
   }
 
-  void restoreContext() {
+  virtual void restoreContext() {
     debugLog("GraphicsDevice: Graphics context restored.");
     this.contextLost = false;
     JsValue self = this as JsValue;
@@ -412,7 +413,7 @@ export sealed class GraphicsDevice extends EventHandler {
     }
   }
 
-  bool isContextLost() {
+  virtual bool isContextLost() {
     return this.contextLost || this._destroyed;
   }
 
@@ -422,7 +423,7 @@ export sealed class GraphicsDevice extends EventHandler {
     return undefined;
   }
 
-  void initializeContextCaches() {
+  virtual void initializeContextCaches() {
     this.vertexBuffers = [];
     this.shader = null;
     this.shaderValid = undefined;
@@ -430,7 +431,7 @@ export sealed class GraphicsDevice extends EventHandler {
     this.renderTarget = null;
   }
 
-  void initializeRenderState() {
+  virtual void initializeRenderState() {
     this.blendState = new BlendState();
     this.depthState = new DepthState();
     this.cullMode = CULLFACE_BACK;
@@ -606,8 +607,8 @@ export sealed class GraphicsDevice extends EventHandler {
     this._renderTargetCreationTime += (now() as float) - startTime;
   }
 
-  virtual void draw(JsValue primitive, JsValue indexBuffer, int numInstances, JsValue drawCommands, bool first = true,
-    bool last = true, int firstInstance = 0) {
+  virtual void draw(JsValue primitive, JsValue indexBuffer, int? numInstances = null, DrawCommands? drawCommands = null,
+    bool first = true, bool last = true, int firstInstance = 0) {
     debugAssert(false);
   }
 
@@ -671,22 +672,22 @@ export sealed class GraphicsDevice extends EventHandler {
     }
   }
 
-  void startRenderPass(JsValue renderPass) {}
+  virtual void startRenderPass(JsValue renderPass) {}
 
-  void endRenderPass(JsValue renderPass) {}
+  virtual void endRenderPass(JsValue renderPass) {}
 
   void startComputePass(JsValue name) {}
 
   void endComputePass() {}
 
-  void frameStart() {
+  virtual void frameStart() {
     this.renderPassIndex = 0;
     this.renderVersion++;
     traceTextures(this.textures);
     traceBuffers(this.buffers);
   }
 
-  void frameEnd() {
+  virtual void frameEnd() {
     this.drawCommandsVersion++;
   }
 
